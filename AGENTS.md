@@ -49,3 +49,6 @@ memory or summary.
 A runner that achieves all of the above and runs continuously for at least
 15 minutes. The runner currently runs nothing else: only Grafana, heartbeats,
 and the random tests.
+
+## Roles (Muhammad, 2026-12-22 23:11 EET)
+Moos owns intent and design. Ins executes and audits under the written spec and does not redefine the goal. The log agent's reading/reporting purpose stays; proof simplification must not delete it.
