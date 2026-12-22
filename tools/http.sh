@@ -12,7 +12,14 @@ http_call() {
   local method="$1" url="$2" out="$3"; shift 3
   local attempt code
   for attempt in 1 2 3 4; do
-    code=$(curl -sS -o "$out" -w '%{http_code}' -X "$method" "$url" "$@" || echo 000)
+    if [ "$method" = "GET" ]; then
+      # -G puts --data-urlencode parameters in the query string. Without it curl sends
+      # them in a body that a GET discards, and the call silently asks a different
+      # question than the one written here.
+      code=$(curl -sS -G -o "$out" -w '%{http_code}' "$url" "$@" || echo 000)
+    else
+      code=$(curl -sS -o "$out" -w '%{http_code}' -X "$method" "$url" "$@" || echo 000)
+    fi
     case "$code" in
       502|503|504)
         echo "retry: $method $url http=$code attempt=$attempt/4" >&2
