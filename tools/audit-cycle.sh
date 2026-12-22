@@ -205,9 +205,9 @@ stop_run() { # stop_reason cycle nonce challenge_ts expected_json received_json
 # A line that does not continue the chain is a line the producer did not write, and the
 # run stops naming that line, not the stream.
 # ---------------------------------------------------------------------------
-RE_START='^attempt start source=[^ ]+ run=[^ ]+ seq=[0-9]+ writer=producer$'
-RE_HB='^HEARTBEAT source=[^ ]+ run=[^ ]+ age_s=[0-9]+ seq=[0-9]+ writer=producer$'
-RE_END='^attempt end source=[^ ]+ run=[^ ]+ seq=[0-9]+ writer=producer$'
+RE_START='^attempt start source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
+RE_HB='^HEARTBEAT source=[^ ]+ run=[^ ]+ age_s=[0-9]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
+RE_END='^attempt end source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
 
 stop_producer() { # source cycle nonce rule offending_line expected_text
   local src="$1" cycle="$2" nonce="$3" rule="$4" line="$5" want="$6"
@@ -267,7 +267,7 @@ producer_contract_check() { # source cycle nonce
         *" writer=producer"*) : ;;
         *) stop_producer "$src" "$cycle" "$nonce" writer "$line" "writer=producer - this line was written by something that is not the producer" ;;
       esac
-      stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n> writer=producer' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n> writer=producer' | 'attempt end source=<s> run=<r> seq=<n> writer=producer'"
+      stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer' | 'attempt end source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer'"
     fi
     run=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$line")
     seq=$(sed -n 's/.* seq=\([0-9]*\)$/\1/p' <<<"$line")

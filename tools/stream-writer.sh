@@ -58,6 +58,7 @@ say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead
 # is a line the producer never wrote. "seq gap" is in the plan's falsifier list; this is
 # where the seq comes from.
 SEQ=0
+OFF=0
 
 # the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
 # the same way and a fix there reaches all of them
@@ -65,9 +66,18 @@ SEQ=0
 # carries a line not written by the producer, so a write from anywhere else is caught even
 # if the credential that allowed it was misconfigured - the field does not depend on the
 # credential being right.
+# mono is the host's monotonic clock in microseconds, off is this stream's byte offset.
+# With both on the line, liveness and latency are measurable from the stream itself rather
+# than from the verifier's wall clock, so a capture that dies mid-run is shown dead by its
+# own last line instead of inferred from the absence of someone else's observation.
+mono_us() { awk '{printf "%d", $1 * 1000000}' /proc/uptime 2>/dev/null || date +%s%N; }
+
 push_line() { # text-without-seq
+  local line
   SEQ=$((SEQ + 1))
-  loki_push "$SOURCE" "$1 seq=$SEQ writer=producer" /tmp/push.out
+  line="$1 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer"
+  OFF=$((OFF + ${#line} + 1))
+  loki_push "$SOURCE" "$line" /tmp/push.out
 }
 
 # A control-only input: arm the producer to write one line it should never write. It is
@@ -103,7 +113,7 @@ if [ -n "${PRODUCER_INJECT:-}" ]; then
   # audit has to name this line rather than accept it as "expected".
   SEQ=$((SEQ + 1))
   say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ (one line the producer should not have written)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ writer=producer" /tmp/push.out || exit 1
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
 fi
 
 while [ "$(date +%s)" -lt "$END" ]; do
