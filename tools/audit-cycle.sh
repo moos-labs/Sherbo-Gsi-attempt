@@ -109,6 +109,32 @@ else
   RESPONDER_DECL="kind=none detail=no responder exists inside this workflow; an external one must answer or this run fails"
 fi
 
+# ---------------------------------------------------------------------------
+# Where the answer comes from.
+#
+# Moos ruled the answer travels over GitHub, not Loki: the responder's Loki credential is
+# logs:read with a label selector, so it has no Loki write capability at all, and its only
+# write is a GitHub token limited to this repository. That makes "cannot write to the stream
+# it answers from" a property of the credential rather than of a code path.
+#
+# The audit stream is the fallback for the control fixture only, and it is fenced: a run that
+# is not a control cannot read its answer from Loki, because in such a run there is nothing
+# inside this workflow that should be writing there.
+# ---------------------------------------------------------------------------
+ANSWER_SOURCE="${ANSWER_SOURCE:-github}"
+case "$ANSWER_SOURCE" in
+  github) ;;
+  loki)
+    if ! responder_present; then
+      say "REJECT: ANSWER_SOURCE=loki but no control is declared (AUDIT_CONTROL='$AUDIT_CONTROL')"
+      say "REJECT: reading the answer from the audit stream is a control-only path; a normal run reads it from GitHub, where this workflow cannot write as the responder"
+      exit 1
+    fi
+    ;;
+  *) say "REJECT: ANSWER_SOURCE='$ANSWER_SOURCE' is not one of github|loki"; exit 1 ;;
+esac
+say "AUDIT ANSWER SOURCE source=$ANSWER_SOURCE repo=${GITHUB_REPOSITORY:-unset} branch=${ANSWER_BRANCH:-answers}"
+
 fail=0
 if [ -z "$RUN_ID" ]; then say "REJECT: RUN_ID is not set - the attempt is this run, and this script carries no attempt identity"; fail=1; fi
 if [ -z "$JOB_LABEL" ]; then say "REJECT: JOB_LABEL is empty - it must come from the running workflow, not from a constant in this file"; fail=1; fi
@@ -193,6 +219,57 @@ stop_run() { # stop_reason cycle nonce challenge_ts expected_json received_json
     say "REJECT: the verdict line could not be written to the audit stream: $push_out"
   fi
   exit 1
+}
+
+# ---------------------------------------------------------------------------
+# fetch one answer from GitHub
+#
+# The answer is answers/<nonce>.json on the answers branch. A failure to read it is NOT a
+# dead capture and must never be reported as one: a slow or rate-limited GitHub stops the run
+# with stop_reason=answer-fetch, which says the answer could not be retrieved, not that
+# nobody answered. Returns 0 and prints the JSON body, 2 when it is simply not there yet.
+# ---------------------------------------------------------------------------
+stop_answer_fetch() { # cycle nonce detail
+  local cycle="$1" nonce="$2" detail="$3"
+  local verdict="AUDIT VERDICT run=$RUN_ID cycle=$cycle nonce=$nonce result=FAIL stop_reason=answer-fetch detail=$detail responder=$RESPONDER_KIND"
+  say "$verdict"
+  say "AUDIT STOP run=$RUN_ID cycle=$cycle stop_reason=answer-fetch detail=$detail - the answer could not be retrieved; this is not a dead capture and is not reported as one"
+  if ! push_out=$(loki_push "$PIN_AUDIT_SOURCE" "$verdict"); then
+    say "REJECT: the verdict line could not be written to the audit stream: $push_out"
+  fi
+  exit 1
+}
+
+answer_fetch_github() { # nonce cycle
+  local nonce="$1" cycle="$2" repo="${GITHUB_REPOSITORY:-}" branch="${ANSWER_BRANCH:-answers}"
+  local api token code
+  if [ -z "$repo" ]; then
+    say "REJECT: GITHUB_REPOSITORY is not set - the answer path has nowhere to read from"
+    stop_answer_fetch "$cycle" "$nonce" "GITHUB_REPOSITORY-unset"
+  fi
+  token="${ANSWER_READ_TOKEN:-}"
+  if [ -z "$token" ]; then
+    say "REJECT: ANSWER_READ_TOKEN is not set - the audit cannot read the answer it is waiting for"
+    stop_answer_fetch "$cycle" "$nonce" "ANSWER_READ_TOKEN-unset"
+  fi
+  api="https://api.github.com/repos/$repo/contents/answers/$nonce.json?ref=$branch"
+  code=$(curl -sS -o /tmp/answer-fetch.json -w '%{http_code}' \
+    -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github.raw+json' \
+    -H 'X-GitHub-Api-Version: 2022-11-28' "$api" 2>/tmp/answer-fetch.err || echo 000)
+  case "$code" in
+    200)
+      if ! jq -e . /tmp/answer-fetch.json >/dev/null 2>&1; then
+        stop_answer_fetch "$cycle" "$nonce" "github-200-not-json"
+      fi
+      cat /tmp/answer-fetch.json
+      return 0
+      ;;
+    404) return 2 ;;
+    *)
+      say "REJECT: could not read the answer from GitHub http=$code url=$api body=$(head -c 200 /tmp/answer-fetch.json 2>/dev/null)"
+      stop_answer_fetch "$cycle" "$nonce" "github-http-$code"
+      ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -386,20 +463,42 @@ run_cycle() {
   say "AUDIT CHALLENGE written source='$PIN_AUDIT_SOURCE' nonce=$nonce challenge_ts_ns=$cts reply_by_epoch_s=$deadline"
 
   # wait for the answer, up to the 60 s window
-  local line found='' answer='' answer_nonce='' wrong_nonce=''
+  local line found='' answer='' answer_nonce='' wrong_nonce='' fetched=''
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    now=$(date +%s%N)
-    if loki_lines "$PIN_AUDIT_SOURCE" "$((cts - 1000000000))" "$now" 50 backward " |= \"$nonce\"" "/tmp/audit-answer-$nonce.json"; then
-      while IFS= read -r line; do
-        case "$line" in
-          "AUDIT ANSWER "*) found="$line"; break ;;
-        esac
-      done < <(jq -r '.data.result[] | .values[] | .[1]' "/tmp/audit-answer-$nonce.json" 2>/dev/null || true)
+    if [ "$ANSWER_SOURCE" = "github" ]; then
+      answer_fetch_github "$nonce" "$cycle" > /tmp/answer-body.json 2>/dev/null
+      case "$?" in
+        0) fetched=1; break ;;
+        2) : ;;
+        *) say "REJECT: answer fetch failed unexpectedly"; exit 1 ;;
+      esac
+    else
+      now=$(date +%s%N)
+      if loki_lines "$PIN_AUDIT_SOURCE" "$((cts - 1000000000))" "$now" 50 backward " |= \"$nonce\"" "/tmp/audit-answer-$nonce.json"; then
+        while IFS= read -r line; do
+          case "$line" in
+            "AUDIT ANSWER "*) found="$line"; break ;;
+          esac
+        done < <(jq -r '.data.result[] | .values[] | .[1]' "/tmp/audit-answer-$nonce.json" 2>/dev/null || true)
+      fi
+      [ -n "$found" ] && break
     fi
-    [ -n "$found" ] && break
     sleep 2
   done
-
+  if [ "$ANSWER_SOURCE" = "github" ] && [ -n "$fetched" ]; then
+    answer_nonce=$(jq -r '.nonce // empty' /tmp/answer-body.json 2>/dev/null)
+    say "AUDIT ANSWER received source=github nonce=$answer_nonce responder=$(jq -r '.responder // "unknown"' /tmp/answer-body.json 2>/dev/null)"
+    if [ "$answer_nonce" != "$nonce" ]; then
+      say "AUDIT WRONG NONCE expected=$nonce got='$answer_nonce' file=answers/$nonce.json"
+      stop_run "nonce-mismatch" "$cycle" "$nonce" "$cts" "$exp" '{}'
+    fi
+    answer=$(jq -c '.lines_json // empty' /tmp/answer-body.json 2>/dev/null)
+    if [ -z "$answer" ] || ! jq -e . >/dev/null 2>&1 <<<"$answer"; then
+      say "AUDIT UNPARSEABLE answers/$nonce.json body=$(head -c 300 /tmp/answer-body.json 2>/dev/null)"
+      stop_run "missing-line" "$cycle" "$nonce" "$cts" "$exp" '{}'
+    fi
+    found="github"
+  fi
   if [ -z "$found" ]; then
     say "AUDIT NO ANSWER nonce=$nonce waited_s=$PIN_REPLY_WINDOW_S deadline_epoch_s=$deadline"
     stop_run "timeout" "$cycle" "$nonce" "$cts" "$exp" '{}'

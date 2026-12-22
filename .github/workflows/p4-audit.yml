@@ -50,22 +50,26 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
-          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""
+          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
           case "$CONTROL" in
-            mismatch) DURATION=90;  MODE=mismatch ;;
-            timeout)  DURATION=150; MODE=silent ;;
-            leak)     DURATION=45;  MODE=answer ;;
-            producer) DURATION=90;  MODE=answer; PRODUCER_INJECT=1 ;;
+            mismatch) DURATION=90;  MODE=mismatch; ANSWER_SRC=loki ;;
+            timeout)  DURATION=150; MODE=silent;   ANSWER_SRC=loki ;;
+            leak)     DURATION=45;  MODE=answer;   ANSWER_SRC=loki ;;
+            producer) DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_INJECT=1 ;;
             seam)     DURATION=130; MODE=answer ;;
             no-own-lines) DURATION=150; MODE=answer; SOURCE_OVERRIDE=p5-never-written ;;
             foreign-only) DURATION=150; MODE=answer; PRODUCER_FOREIGN=1 ;;
+            answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
             none)     DURATION=900; MODE=answer ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|none"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|none"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
           echo "PRODUCER_INJECT=$PRODUCER_INJECT" >> "$GITHUB_ENV"
           echo "AUDIT_CONTROL=$CONTROL" >> "$GITHUB_ENV"
+          echo "ANSWER_SOURCE=$ANSWER_SRC" >> "$GITHUB_ENV"
+          [ -n "$ANSWER_TOKEN" ] && echo "CONTROL_ANSWER_TOKEN=$ANSWER_TOKEN" >> "$GITHUB_ENV"
+          true
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
@@ -74,6 +78,9 @@ jobs:
           echo "AUDIT RESPONDER stub=TRUE independence=NOT-PROVEN (it runs inside this same workflow)"
 
       - name: Run the audit cycles
+        env:
+          ANSWER_BRANCH: answers
+          ANSWER_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
           RUN_ID="p4-${GITHUB_RUN_ID}-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -81,6 +88,10 @@ jobs:
           echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
           echo "run_id=$RUN_ID control=$CONTROL duration_s=$DURATION responder_mode=$RESPONDER_MODE"
           : > /tmp/audit.log
+          if [ -n "${CONTROL_ANSWER_TOKEN:-}" ]; then
+            export ANSWER_READ_TOKEN="$CONTROL_ANSWER_TOKEN"
+            echo "ANSWER_READ_TOKEN=control-deliberately-invalid (control=$CONTROL only)"
+          fi
 
           # the source under test stays alive for the whole run: a challenge against a
           # dead source would prove nothing
@@ -187,6 +198,13 @@ jobs:
               need "AUDIT FINDING first_challenge_bound_s=60"
               neednt "result=PASS"
               ;;
+            answer-fetch)
+              need "stop_reason=answer-fetch"
+              need "the answer could not be retrieved; this is not a dead capture"
+              need "AUDIT ANSWER SOURCE source=github"
+              neednt "stop_reason=timeout"
+              neednt "result=PASS"
+              ;;
             producer)
               if grep -Fq "PRODUCER INJECT" /tmp/stream.log 2>/dev/null; then echo "  ok   : the producer injected its line"
               else echo "  MISS : the producer never injected a line"; bad=1; fi
@@ -223,7 +241,7 @@ jobs:
             if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
             else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi
