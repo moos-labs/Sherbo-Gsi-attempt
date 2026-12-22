@@ -1,0 +1,85 @@
+name: p1-endpoint-proof
+
+on:
+  push:
+    branches: [p1-endpoint-proof]
+
+permissions: {}
+
+jobs:
+  push-and-read-back:
+    runs-on: ubuntu-latest
+    env:
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+    steps:
+      - name: Identify the run
+        run: |
+          set -euo pipefail
+          RUN_ID="p1-${GITHUB_RUN_ID}-$(date -u +%Y%m%dT%H%M%SZ)"
+          echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          echo "run_id=$RUN_ID"
+
+      - name: Push one line to Loki
+        run: |
+          set -euo pipefail
+          TS_NS="$(date +%s%N)"
+          echo "TS_NS=$TS_NS" >> "$GITHUB_ENV"
+          echo "push_line=p1-proof run=$RUN_ID ts=$TS_NS"
+          body=$(jq -nc --arg ts "$TS_NS" --arg line "p1-proof run=$RUN_ID ts=$TS_NS" \
+            '{streams:[{stream:{job:"p1-endpoint-proof",source:"github-runner"},values:[[$ts,$line]]}]}')
+          code=$(curl -sS -o /tmp/push.out -w '%{http_code}' -X POST "$LOKI_PUSH_URL" \
+            -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" \
+            -H 'Content-Type: application/json' --data-binary "$body")
+          echo "push_http=$code"
+          cat /tmp/push.out || true
+          test "$code" = "204"
+
+      - name: Query the line back
+        run: |
+          set -euo pipefail
+          PAYLOAD="p1-proof run=$RUN_ID ts=$TS_NS"
+          QUERY_URL="${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
+          if [ "${{ contains(github.event.head_commit.message, '[negative-control]') }}" = "true" ]; then
+            TARGET="p1-never-written-${GITHUB_RUN_ID}"
+            echo "negative_control=true target_run_id=$TARGET"
+          else
+            TARGET="$RUN_ID"
+            echo "negative_control=false target_run_id=$TARGET"
+          fi
+          matched=0
+          for i in $(seq 1 12); do
+            END=$(date +%s%N)
+            START=$((END - 900000000000))
+            curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
+              --data-urlencode "query={job=\"p1-endpoint-proof\", source=\"github-runner\"} |= \"$TARGET\"" \
+              --data-urlencode "start=$START" \
+              --data-urlencode "end=$END" \
+              --data-urlencode "limit=10" > /tmp/q.json
+            count=$(jq -r '[.data.result[].values[]] | length' /tmp/q.json 2>/dev/null || echo 0)
+            echo "attempt=$i lines=$count"
+            if [ "$count" != "0" ]; then
+              jq -c '.data.result[] | {stream: .stream, timestamp_ns: .values[0][0], line: .values[0][1]}' /tmp/q.json
+              if jq -r '.data.result[].values[][1]' /tmp/q.json | grep -Fxq "$PAYLOAD"; then
+                matched=1
+                break
+              fi
+            fi
+            sleep 5
+          done
+          if [ "$matched" != "1" ]; then
+            echo "PROOF FAILED: exact payload line not returned for run_id=$TARGET"
+            echo "expected_line=$PAYLOAD"
+            jq -c '{status, lines_returned: ([.data.result[].values[]] | length)}' /tmp/q.json || true
+            exit 1
+          fi
+          echo "PROOF OK: exact line returned"
+          echo "expected_line=$PAYLOAD"
+          echo "query_url=$QUERY_URL"
+
+# Negative control: a commit whose message contains [negative-control] points the
+# query at a run id that was never written, so this job must fail. That run is the
+# evidence the check bites.
+# negative-control rerun after the label change: 2026-12-22T21:34Z
