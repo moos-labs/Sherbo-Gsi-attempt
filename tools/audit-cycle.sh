@@ -529,15 +529,22 @@ run_cycle() {
     stop_run "timeout" "$cycle" "$nonce" "$cts" "$exp" '{}'
   fi
 
-  answer_nonce=$(sed -n 's/.* nonce=\([0-9a-f]*\).*/\1/p' <<<"$found")
-  if [ "$answer_nonce" != "$nonce" ]; then
-    say "AUDIT WRONG NONCE expected=$nonce got='$answer_nonce' answer='$found'"
-    stop_run "nonce-mismatch" "$cycle" "$nonce" "$cts" "$exp" '{}'
-  fi
-  answer=$(sed -n 's/.* lines_json=//p' <<<"$found")
-  if [ -z "$answer" ] || ! jq -e . >/dev/null 2>&1 <<<"$answer"; then
-    say "AUDIT UNPARSEABLE answer='$found'"
-    stop_run "missing-line" "$cycle" "$nonce" "$cts" "$exp" '{}'
+  # The GitHub answer is a file, not a log line, and it was already verified and parsed
+  # above. Parsing it a second time with the line-shaped sed below yields an empty nonce and
+  # an empty body, so this path could never pass: run 51199384182 answered correctly and was
+  # failed with stop_reason=nonce-mismatch received_lines=0. The line-shaped parse applies
+  # only to the Loki answer path, where the answer really is a line.
+  if [ "$found" != "github" ]; then
+    answer_nonce=$(sed -n 's/.* nonce=\([0-9a-f]*\).*/\1/p' <<<"$found")
+    if [ "$answer_nonce" != "$nonce" ]; then
+      say "AUDIT WRONG NONCE expected=$nonce got='$answer_nonce' answer='$found'"
+      stop_run "nonce-mismatch" "$cycle" "$nonce" "$cts" "$exp" '{}'
+    fi
+    answer=$(sed -n 's/.* lines_json=//p' <<<"$found")
+    if [ -z "$answer" ] || ! jq -e . >/dev/null 2>&1 <<<"$answer"; then
+      say "AUDIT UNPARSEABLE answer='$found'"
+      stop_run "missing-line" "$cycle" "$nonce" "$cts" "$exp" '{}'
+    fi
   fi
   say "AUDIT ANSWER received nonce=$nonce responder=$(sed -n 's/.* responder=\([a-z]*\).*/\1/p' <<<"$found")"
 

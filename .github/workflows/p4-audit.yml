@@ -236,17 +236,18 @@ jobs:
               neednt "AUDIT ANSWER received"
               ;;
             none)
-              # RED BY DESIGN until a responder outside this workflow answers. This control
-              # is the one that will be green once the owner log agent exists; until then a
-              # green here would mean the workflow answered for itself, which is the thing
-              # the seam exists to prevent. So the expected outcome is the failure, named.
+              # GREEN WITH THE OWNER. control=none means this workflow has no responder of
+              # its own: every answer must come from the owner workflow, which the audit
+              # wakes at each challenge. A green here without an external answer would mean
+              # the workflow answered for itself, which is the thing the seam prevents, so
+              # the answer and the owner's identity are required evidence, not optional.
               need "AUDIT RESPONDER kind=none"
-              need "stop_reason=timeout"
-              need "responder=none"
               need "AUDIT CHALLENGE written source='log agent audit'"
-              neednt "result=PASS"
-              neednt "AUDIT ANSWER received"
-              echo "NOTE: control=none is expected RED until the owner responder exists."
+              need "AUDIT OWNER DISPATCHED"
+              need "AUDIT ANSWER received source=github"
+              need "responder=owner-log-agent"
+              need "result=PASS"
+              neednt "stop_reason=timeout"
               ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
