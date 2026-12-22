@@ -82,3 +82,4 @@ jobs:
 # Negative control: a commit whose message contains [negative-control] points the
 # query at a run id that was never written, so this job must fail. That run is the
 # evidence the check bites.
+# negative-control rerun after the label change: 2026-12-22T21:34Z
