@@ -1,0 +1,11 @@
+{
+  "run_id": "p2-broken-run",
+  "grafana": {
+    "push_url": "https://logs-prod-012.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-012.grafana.net/loki/api/v1/query_range"
+  },
+  "sources": [],
+  "heartbeat_s": 30,
+  "countdown": { "first_s": 1, "min_s": 60, "max_s": 600 },
+  "audit": { "stream": "log agent audit", "last_n": 5 }
+}
