@@ -50,20 +50,24 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
-          PRODUCER_INJECT=""
+          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""
           case "$CONTROL" in
             mismatch) DURATION=90;  MODE=mismatch ;;
             timeout)  DURATION=150; MODE=silent ;;
             leak)     DURATION=45;  MODE=answer ;;
             producer) DURATION=90;  MODE=answer; PRODUCER_INJECT=1 ;;
             seam)     DURATION=130; MODE=answer ;;
+            no-own-lines) DURATION=150; MODE=answer; SOURCE_OVERRIDE=p5-never-written ;;
+            foreign-only) DURATION=150; MODE=answer; PRODUCER_FOREIGN=1 ;;
             none)     DURATION=900; MODE=answer ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|none"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|none"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
           echo "PRODUCER_INJECT=$PRODUCER_INJECT" >> "$GITHUB_ENV"
           echo "AUDIT_CONTROL=$CONTROL" >> "$GITHUB_ENV"
+          [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
+          [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -171,6 +175,18 @@ jobs:
               need "REJECT: AUDIT_INTERVAL_S is set to '5' but no control is declared"
               neednt "result=FAIL"
               ;;
+            no-own-lines)
+              need "stop_reason=no-own-lines"
+              need "rule=no-own-lines"
+              need "AUDIT FINDING first_challenge_bound_s=60"
+              neednt "result=PASS"
+              ;;
+            foreign-only)
+              need "stop_reason=foreign-only"
+              need "rule=foreign-only"
+              need "AUDIT FINDING first_challenge_bound_s=60"
+              neednt "result=PASS"
+              ;;
             producer)
               if grep -Fq "PRODUCER INJECT" /tmp/stream.log 2>/dev/null; then echo "  ok   : the producer injected its line"
               else echo "  MISS : the producer never injected a line"; bad=1; fi
@@ -181,8 +197,6 @@ jobs:
               neednt "result=PASS"
               ;;
             seam)
-              need "the in-workflow responder is a control fixture and will not start"
-              need "there is no fallback"
               need "AUDIT RESPONDER kind=none"
               need "stop_reason=timeout"
               need "window_s=60"
@@ -199,11 +213,13 @@ jobs:
               ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
-          if [ "$CONTROL" = "seam" ] && [ -f /tmp/responder.log ]; then
-            if grep -Fq "will not start" /tmp/responder.log; then echo "  ok   : the in-workflow responder refused to start"
+          if [ "$CONTROL" = "seam" ]; then
+            if grep -Fq "is a control fixture and will not start" /tmp/responder.log 2>/dev/null; then echo "  ok   : the in-workflow responder refused to start"
             else echo "  MISS : the in-workflow responder did not record its refusal"; bad=1; fi
+            if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
+            else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi

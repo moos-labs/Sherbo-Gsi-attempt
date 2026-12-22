@@ -35,6 +35,7 @@ PIN_COUNTDOWN_MAX_S=600
 PIN_REPLY_WINDOW_S=60
 PIN_LAST_N=5
 PIN_AUDIT_SOURCE="log agent audit"
+PIN_FIRST_CHALLENGE_BOUND_S=60
 
 # The responder is a stub in this step. It is labelled as one on every line it appears
 # on, and independence is NOT proven - the stub runs inside this same workflow, so it is
@@ -57,7 +58,7 @@ say() { echo "$*"; }
 # ---------------------------------------------------------------------------
 control_declared() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|seam) return 0 ;;
+    mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -67,10 +68,24 @@ control_declared() {
 # a run that is not a control has no responder inside this workflow to fall back to.
 responder_present() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer) return 0 ;;
+    mismatch|timeout|leak|producer|no-own-lines|foreign-only) return 0 ;;
     *) return 1 ;;
   esac
 }
+# two more control-only inputs, same fence: which source the audit checks, and whether
+# the producer stamps its lines with this run's id. Both exist only to make the two
+# contract failures reachable in a control, and neither is reachable in a normal run.
+if [ -n "${AUDIT_SOURCE_OVERRIDE:-}" ] && [ "$AUDIT_CONTROL" != "no-own-lines" ]; then
+  say "REJECT: AUDIT_SOURCE_OVERRIDE is set but the declared control is '$AUDIT_CONTROL'"
+  say "REJECT: choosing which source the audit checks is a control-only input"
+  exit 1
+fi
+if [ -n "${PRODUCER_FOREIGN:-}" ] && [ "$AUDIT_CONTROL" != "foreign-only" ]; then
+  say "REJECT: PRODUCER_FOREIGN is set but the declared control is '$AUDIT_CONTROL'"
+  say "REJECT: making the producer write a foreign run id is a control-only input"
+  exit 1
+fi
+
 if [ -n "${AUDIT_INTERVAL_S:-}" ]; then
   if ! control_declared; then
     say "REJECT: AUDIT_INTERVAL_S is set to '$AUDIT_INTERVAL_S' but no control is declared (AUDIT_CONTROL='$AUDIT_CONTROL')"
@@ -102,6 +117,10 @@ if [ ! -f "$CONFIG" ]; then say "REJECT: attempt config '$CONFIG' not found"; fa
 [ "$fail" -ne 0 ] && { say "REJECT: refusing to run with missing configuration; this attempt has no audit cycle"; exit 1; }
 
 mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
+if [ -n "${AUDIT_SOURCE_OVERRIDE:-}" ]; then
+  SOURCES=("$AUDIT_SOURCE_OVERRIDE")
+  say "AUDIT CONTROL source_override=$AUDIT_SOURCE_OVERRIDE (control=$AUDIT_CONTROL only)"
+fi
 if [ "${#SOURCES[@]}" -eq 0 ]; then
   say "REJECT: the attempt config carries no sources - there is nothing to challenge"
   exit 1
@@ -268,6 +287,44 @@ run_cycle() {
     exit 1
   fi
 
+  # The pinned countdown fires the first challenge 1 s in. Loki needs a few seconds to
+  # ingest this run's own first line, so on cycle one the challenge waits for it, bounded,
+  # and says so on its own line: the bent pin is visible here rather than inferable from
+  # timing. From cycle two the pin is asserted, not bent.
+  if [ "$cycle" -eq 1 ]; then
+    local waited=0 own_seen=0 probe n
+    while [ "$waited" -lt "$PIN_FIRST_CHALLENGE_BOUND_S" ]; do
+      own_seen=0
+      for src in "${SOURCES[@]}"; do
+        probe=$(date +%s%N)
+        if loki_lines "$src" "$((probe - 86400000000000))" "$probe" "$((PIN_LAST_N + 1))" backward "" "/tmp/audit-first-$src.json"; then
+          n=$(jq -r --arg r "$RUN_ID" '[.data.result[] | .values[] | .[1] | select(contains("run=" + $r))] | length' "/tmp/audit-first-$src.json" 2>/dev/null || echo 0)
+          [ "${n:-0}" -gt 0 ] && own_seen=$((own_seen + 1))
+        fi
+      done
+      [ "$own_seen" -eq "${#SOURCES[@]}" ] && break
+      sleep 2; waited=$((waited + 2))
+    done
+    say "AUDIT FIRST CHALLENGE first_challenge=wait-own-lines bounded=${PIN_FIRST_CHALLENGE_BOUND_S}s waited_s=$waited own_lines_visible=$own_seen/${#SOURCES[@]}"
+    if [ "$own_seen" -ne "${#SOURCES[@]}" ]; then
+      local w_seen=0 w_own=0 wl wr
+      for src in "${SOURCES[@]}"; do
+        wl=$(date +%s%N)
+        loki_lines "$src" "$((wl - 86400000000000))" "$wl" "$((PIN_LAST_N + 1))" backward "" "/tmp/audit-wait-$src.json" || continue
+        while IFS= read -r wr; do
+          [ -z "$wr" ] && continue
+          w_seen=$((w_seen + 1))
+          case "$wr" in *" run=$RUN_ID "*) w_own=$((w_own + 1)) ;; esac
+        done < <(jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' "/tmp/audit-wait-$src.json" 2>/dev/null || true)
+      done
+      say "AUDIT FINDING first_challenge_bound_s=$PIN_FIRST_CHALLENGE_BOUND_S waited_s=$waited window_lines=$w_seen own_lines=$w_own"
+      if [ "$w_seen" -eq 0 ]; then
+        stop_producer "${SOURCES[0]}" "$cycle" "$nonce" no-own-lines "(nothing)" "at least one line of run=$RUN_ID within ${PIN_FIRST_CHALLENGE_BOUND_S}s of the first challenge"
+      fi
+      stop_producer "${SOURCES[0]}" "$cycle" "$nonce" foreign-only "(no line of this run)" "at least one line of run=$RUN_ID; the window holds $w_seen line(s), none of them this run's"
+    fi
+  fi
+
   # the producer contract comes first: a stream that contains a line the producer never
   # wrote cannot be the reference for an exact match
   for src in "${SOURCES[@]}"; do
@@ -376,6 +433,7 @@ START=$(date +%s)
 RUN_START_NS=$(date +%s%N)
 END=$((START + DURATION_S))
 say "AUDIT COUNTDOWN start_epoch_s=$START end_epoch_s=$END duration_s=$DURATION_S first_s=$PIN_COUNTDOWN_FIRST_S"
+say "AUDIT PIN countdown_first_s=$PIN_COUNTDOWN_FIRST_S asserted_from_cycle=2 (cycle 1 waits for its own lines, bounded ${PIN_FIRST_CHALLENGE_BOUND_S}s, and reports it)"
 
 next_challenge=$((START + PIN_COUNTDOWN_FIRST_S))
 cycle=0

@@ -69,6 +69,16 @@ push_line() { # text-without-seq
 # A control-only input: arm the producer to write one line it should never write. It is
 # refused unless the declared control is exactly 'producer', so a normal run cannot be
 # made to inject a line into its own source stream.
+if [ -n "${PRODUCER_FOREIGN:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "foreign-only" ]; then
+    say "REJECT: PRODUCER_FOREIGN is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: making the producer write a run id that is not this run's is a control-only input"
+    exit 1
+  fi
+  RUN_ID="$RUN_ID-foreign"
+  say "PRODUCER FOREIGN control=$AUDIT_CONTROL run=$RUN_ID (this run's lines carry an identity that is not its own)"
+fi
+
 if [ -n "${PRODUCER_INJECT:-}" ]; then
   if [ "${AUDIT_CONTROL:-}" != "producer" ]; then
     say "REJECT: PRODUCER_INJECT is set but the declared control is '${AUDIT_CONTROL:-}'"
