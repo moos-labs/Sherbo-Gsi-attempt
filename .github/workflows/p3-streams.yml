@@ -35,17 +35,13 @@ jobs:
           echo "run=$RUN"
           bash tools/stream-writer.sh "$SRC" "$RUN" 25
 
-      # One folder per attempt, titled p3-<run id>, holding that attempt's
-      # dashboard and saved queries. Logs stay label-separated underneath.
+      # One folder per attempt, named by the attempt itself, holding that
+      # attempt's dashboard and saved queries. Logs stay label-separated underneath.
       - name: Create this attempt's Grafana folder, and read it back
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
           GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+          ATTEMPT_NAME: p3-${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ -z "${GRAFANA_URL:-}" ] || [ -z "${GRAFANA_FOLDER_TOKEN:-}" ]; then
-            echo "::warning::GRAFANA_FOLDER_URL / GRAFANA_FOLDER_TOKEN are not set in this repo, so this attempt has no Grafana folder."
-            echo "STOP: the folder step did not run. The purpose-only folder token exists and was proven by hand (folder create plus an independent read-back, recorded in the PR). Putting it into this repo's secrets needs the owner's approval, so this run proves the streams half only."
-            exit 0
-          fi
-          bash tools/folder-writer.sh "$GITHUB_RUN_ID"
+          bash tools/folder-writer.sh "$ATTEMPT_NAME"
