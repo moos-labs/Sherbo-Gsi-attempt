@@ -10,9 +10,17 @@ selector, so it has no Loki write capability at all; its only write is a GitHub 
 limited to this repository. That makes "cannot write to the stream it answers from" a
 property of the credential rather than of a code path.
 
-**This is the target, and it is not built yet.** The audit still reads the answer from the
-audit stream today. The section below is what a responder must do once the GitHub answer
-path lands.
+The credential's label selector is `{job="p4-audit"}` - the attempt's own streams. It must
+include the audit stream, because that is where the challenge is read from; it is the
+credential's read-only scope, not a selector, that stops the responder writing anything. A
+selector that excluded the audit stream would stop the responder reading the question it is
+asked. Moos settled this on 2026-12-23 01:27 EET.
+
+The audit reads the answer from GitHub today. The responder that writes it is
+`.github/workflows/p5-owner-log-agent.yml` with `tools/owner-responder.sh`, and its
+credential does not exist yet: it stops with `OWNER_CREDENTIAL_MISSING` naming
+`LOKI_OWNER_READ_TOKEN`, which is a different line from an auth error so the first run after
+the token lands proves the token is what changed.
 
 ## Why the workflow cannot answer for itself
 
@@ -50,14 +58,19 @@ the timestamp in the challenge, not the clock.
 
 ## What the responder writes
 
-**Target (not yet implemented): a file on a results branch.** The responder commits
-`answers/<nonce>.json` to the branch `answers`, containing the same object described below.
+**A file on a results branch.** The responder commits `answers/<nonce>.json` to the branch
+`answers`:
+
+```json
+{"nonce":"<the challenge nonce>","run":"<run id>","responder":"owner-log-agent","lines_json":{...}}
+```
+
 The audit reads it with the repository contents API and, if that read fails, stops the run
 with `stop_reason=answer-fetch` - never `timeout`, so a GitHub problem can never read as a
 dead capture.
 
-**What the audit reads today, and what the control fixture writes:** one line to the audit
-stream, starting `AUDIT ANSWER `:
+**What the control fixture writes, and what the audit reads for a control only:** one line
+to the audit stream, starting `AUDIT ANSWER `:
 
 ```
 AUDIT ANSWER nonce=<the challenge's nonce> run=<run id> responder=<your name> lines_json=<json>

@@ -119,3 +119,26 @@ decided here.
 
 `none` now fails by design until an external responder exists. The green machinery
 evidence is the `leak` control, which exercises the full cycle end to end.
+
+### The answer path, and the owner log agent
+
+The answer does not travel over Loki. The responder runs as a **second workflow**,
+`.github/workflows/p5-owner-log-agent.yml`, separate from the audit workflow, because the
+reader that answers the challenge must not be the process producing the logs. It reads the
+newest still-open challenge from the audit stream, reads the last 5 lines of every source at
+the challenge instant, and commits `answers/<nonce>.json` to the `answers` branch. The audit
+reads that file with the workflow's own `contents:read` token.
+
+The responder's Loki credential is `logs:read` only, so it has no Loki write capability at
+all: "cannot write to the stream it answers from" is a property of the credential, not of a
+code path. Its only write is a GitHub token limited to this repository. Its label selector is
+`{job="p4-audit"}`, which must include the audit stream - that is where the challenge is read
+from - and it is the read-only scope, not the selector, that prevents a write.
+
+A failed answer read is `stop_reason=answer-fetch`, never `timeout`, so a slow or rate-limited
+GitHub can never read as a dead capture. The `answer-fetch` control proves it.
+
+**The credential does not exist yet.** Until it does, the owner workflow stops with
+`OWNER_CREDENTIAL_MISSING` naming `LOKI_OWNER_READ_TOKEN` - a distinct line, so the first run
+after the token lands shows that the token is what changed. `control=none` is red until then,
+by design.
