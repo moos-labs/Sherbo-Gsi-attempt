@@ -11,6 +11,8 @@ jobs:
   write-and-verify:
     runs-on: ubuntu-latest
     env:
+      # comes from the running workflow, never from a constant in the script
+      JOB_LABEL: ${{ github.workflow }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}

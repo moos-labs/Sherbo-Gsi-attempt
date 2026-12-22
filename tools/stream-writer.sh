@@ -13,9 +13,11 @@ set -uo pipefail
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
 DURATION_S="${3:-25}"
+# The job label is NOT a constant: it comes from the attempt that is running, so a
+# later attempt can never inherit an earlier attempt's label. An empty one is refused.
+JOB_LABEL="${JOB_LABEL:-}"
 
 PIN_SOURCES="github-runner"
-PIN_JOB="p3-streams"
 PIN_HEARTBEAT_S=10
 PIN_HEARTBEAT_DEAD_S=15
 
@@ -38,6 +40,11 @@ case " $PIN_SOURCES " in
     ;;
 esac
 
+if [ -z "$JOB_LABEL" ]; then
+  say "REJECT: JOB_LABEL is empty - it must come from the running workflow, not from a constant in this file"
+  fail=1
+fi
+
 for v in LOKI_PUSH_URL LOKI_USER_ID LOKI_WRITE_TOKEN LOKI_READ_TOKEN; do
   if [ -z "${!v:-}" ]; then say "REJECT: $v is not set"; fail=1; fi
 done
@@ -45,12 +52,12 @@ if [ -z "$RUN_ID" ]; then say "REJECT: no run id given"; fail=1; fi
 [ "$fail" -ne 0 ] && exit 1
 
 QUERY_URL="${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
-say "source=$SOURCE run=$RUN_ID job=$PIN_JOB heartbeat_s=$PIN_HEARTBEAT_S dead_s=$PIN_HEARTBEAT_DEAD_S"
+say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead_s=$PIN_HEARTBEAT_DEAD_S"
 
 push_line() { # text
   local text="$1" ts body code
   ts="$(date +%s%N)"
-  body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$PIN_JOB" --arg src "$SOURCE" \
+  body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$SOURCE" \
     '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')
   code=$(curl -sS -o /tmp/push.out -w '%{http_code}' -X POST "$LOKI_PUSH_URL" \
     -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body")
@@ -80,7 +87,7 @@ push_line "attempt end source=$SOURCE run=$RUN_ID" || exit 1
 sleep 2
 ENDNS=$(date +%s%N); STARTNS=$((ENDNS - 600000000000))
 curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
-  --data-urlencode "query={job=\"$PIN_JOB\", source=\"$SOURCE\"} |= \"$RUN_ID\"" \
+  --data-urlencode "query={job=\"$JOB_LABEL\", source=\"$SOURCE\"} |= \"$RUN_ID\"" \
   --data-urlencode "start=$STARTNS" --data-urlencode "end=$ENDNS" \
   --data-urlencode "limit=200" > /tmp/q.json
 n=$(jq -r '[.data.result[].values[]] | length' /tmp/q.json 2>/dev/null || echo 0)
