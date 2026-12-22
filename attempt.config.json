@@ -1,0 +1,9 @@
+{
+  "run_id": "p2-example-run",
+  "grafana": {
+    "push_url": "https://logs-prod-012.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-012.grafana.net/loki/api/v1/query_range",
+    "user_id": "1833339"
+  },
+  "sources": ["github-runner"]
+}

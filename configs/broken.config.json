@@ -1,0 +1,15 @@
+{
+  "run_id": "p2-broken-run",
+  "grafana": {
+    "push_url": "https://logs-prod-012.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-012.grafana.net/loki/api/v1/query_range"
+  },
+  "sources": [],
+  "labels": ["run", "source"],
+  "heartbeat_s": 30,
+  "heartbeat_dead_s": 20,
+  "countdown": { "first_s": 2, "min_s": 30, "max_s": 900 },
+  "last_n": 4,
+  "reply_timeout_s": 90,
+  "verdict": "any"
+}
