@@ -61,9 +61,13 @@ SEQ=0
 
 # the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
 # the same way and a fix there reaches all of them
+# Every line also names the process that wrote it. The audit refuses a source stream that
+# carries a line not written by the producer, so a write from anywhere else is caught even
+# if the credential that allowed it was misconfigured - the field does not depend on the
+# credential being right.
 push_line() { # text-without-seq
   SEQ=$((SEQ + 1))
-  loki_push "$SOURCE" "$1 seq=$SEQ" /tmp/push.out
+  loki_push "$SOURCE" "$1 seq=$SEQ writer=producer" /tmp/push.out
 }
 
 # A control-only input: arm the producer to write one line it should never write. It is
@@ -99,7 +103,7 @@ if [ -n "${PRODUCER_INJECT:-}" ]; then
   # audit has to name this line rather than accept it as "expected".
   SEQ=$((SEQ + 1))
   say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ (one line the producer should not have written)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ" /tmp/push.out || exit 1
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ writer=producer" /tmp/push.out || exit 1
 fi
 
 while [ "$(date +%s)" -lt "$END" ]; do
