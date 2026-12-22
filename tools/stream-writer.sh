@@ -123,6 +123,20 @@ if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
   loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
 fi
 
+if [ -n "${PRODUCER_WRITER_SPOOF:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "writer-spoof" ]; then
+    say "REJECT: PRODUCER_WRITER_SPOOF is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line into a source stream is a control-only input, and only the writer-spoof control may arm it"
+    exit 1
+  fi
+  # shape-valid and sequence-valid, and it lies about who wrote it: writer=responder. This is
+  # the line the credential separation is supposed to make impossible, so the audit must name
+  # it rather than accept it. The shape rule passes, the seq rule passes, only writer fails.
+  SEQ=$((SEQ + 1))
+  say "PRODUCER WRITER SPOOF control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ writer=responder (a line claiming the responder wrote it)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=responder" /tmp/push.out || exit 1
+fi
+
 if [ -n "${PRODUCER_INJECT:-}" ]; then
   # a corrupted heartbeat: it continues the seq chain, so the sequence rule passes, and
   # its age field is not a number, so it is not a line the producer contract allows. The

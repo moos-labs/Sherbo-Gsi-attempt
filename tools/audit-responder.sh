@@ -41,7 +41,7 @@ case "$MODE" in answer|mismatch|silent) ;; *) say "REJECT: unknown responder mod
 # refusal.
 # ---------------------------------------------------------------------------
 case "${AUDIT_CONTROL:-}" in
-  mismatch|timeout|leak|producer|seq-gap) ;;
+  mismatch|timeout|leak|producer|seq-gap|writer-spoof) ;;
   *)
     say "REJECT: the in-workflow responder is a control fixture and will not start for AUDIT_CONTROL='${AUDIT_CONTROL:-}'"
     say "REJECT: a run that is not a control must be answered by a responder outside this workflow (p5/RESPONDER-CONTRACT.md); this run has none, and there is no fallback"

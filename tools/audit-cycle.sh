@@ -170,6 +170,16 @@ dispatch_owner() { # nonce
   if [ -z "$repo" ]; then say "REJECT: GITHUB_REPOSITORY is unset - the owner cannot be woken"; return 1; fi
   if [ -z "$ref" ]; then say "REJECT: GITHUB_REF_NAME is unset - the owner cannot be woken for this branch"; return 1; fi
   if [ -z "$token" ]; then say "REJECT: OWNER_DISPATCH_TOKEN is unset - the owner cannot be woken"; return 1; fi
+  if [ "${OWNER_DISPATCH_DISABLED:-}" = "1" ]; then
+    # made-to-fail for the none check: the same run shape with no owner evidence, so the check
+    # must still reject it. Arming this outside that control is refused, not ignored.
+    if [ "${AUDIT_CONTROL:-}" != "none-no-answer" ]; then
+      say "REJECT: OWNER_DISPATCH_DISABLED is set but the declared control is '${AUDIT_CONTROL:-}'"
+      return 1
+    fi
+    say "AUDIT OWNER DISPATCH SUPPRESSED control=none-no-answer (made-to-fail: no owner evidence is produced)"
+    return 0
+  fi
   code=$(curl -sS -o /tmp/owner-dispatch.json -w '%{http_code}' -X POST \
     -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github+json' \
     -H 'Content-Type: application/json' \

@@ -10,6 +10,8 @@ name: p4-audit
 #             itself and name the window
 #   leak      the interval override, and the proof it cannot reach a normal run
 #   producer  the producer writes one line it should never write; the audit must name it
+#   writer-spoof  the producer writes a shape-valid, seq-valid line that says writer=responder;
+#             only the writer rule can catch it, so it is the one control that evidences it
 #   seam      no responder exists inside the workflow, and the run must fail rather than
 #             fall back to the stub - the structural half of independence
 #   none      a full-length run. It FAILS until a responder outside this workflow exists,
@@ -66,11 +68,13 @@ jobs:
             foreign-only) DURATION=150; MODE=answer; PRODUCER_FOREIGN=1 ;;
             answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
+            writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
             none)     DURATION=900; MODE=answer ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|none"
+            none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|none|none-no-answer"
                exit 1 ;;
           esac
-          echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
+          echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
           echo "PRODUCER_INJECT=$PRODUCER_INJECT" >> "$GITHUB_ENV"
           echo "AUDIT_CONTROL=$CONTROL" >> "$GITHUB_ENV"
           echo "ANSWER_SOURCE=$ANSWER_SRC" >> "$GITHUB_ENV"
@@ -213,6 +217,14 @@ jobs:
               need "AUDIT PRODUCER SEEN"
               neednt "result=PASS"
               ;;
+            writer-spoof)
+              if grep -Fq "PRODUCER WRITER SPOOF" /tmp/stream.log 2>/dev/null; then echo "  ok   : the producer wrote the writer=responder line"
+              else echo "  MISS : the producer never wrote the writer=responder line"; bad=1; fi
+              need "stop_reason=producer-contract"
+              need "rule=writer"
+              need "AUDIT PRODUCER SEEN"
+              neednt "result=PASS"
+              ;;
             answer-fetch)
               need "stop_reason=answer-fetch"
               need "the answer could not be retrieved; this is not a dead capture"
@@ -235,8 +247,10 @@ jobs:
               need "window_s=60"
               neednt "AUDIT ANSWER received"
               ;;
-            none)
-              # GREEN WITH THE OWNER. control=none means this workflow has no responder of
+            none|none-no-answer)
+              # GREEN WITH THE OWNER. `none-no-answer` runs these same needs with the owner
+              # dispatch suppressed, as the made-to-fail for this check: it must go red on
+              # "AUDIT ANSWER received source=github", which is the evidence the green needs. control=none means this workflow has no responder of
               # its own: every answer must come from the owner workflow, which the audit
               # wakes at each challenge. A green here without an external answer would mean
               # the workflow answered for itself, which is the thing the seam prevents, so
@@ -257,7 +271,7 @@ jobs:
             if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
             else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ "$CONTROL" != "writer-spoof" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi

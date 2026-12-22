@@ -72,7 +72,7 @@ is that input.
 | `mismatch` | the responder alters one line per source | `stop_reason=mismatch` with `AUDIT EXPECTED` and `AUDIT RECEIVED` printed line by line |
 | `timeout` | the responder never answers | `stop_reason=timeout window_s=60` on the deadline itself |
 | `leak` | `AUDIT_INTERVAL_S` unset, then fenced, then honoured under a declared control | `source=random in_range=true` with no override; an override refused by name when no control is declared; `source=override` when one is |
-| `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time |
+| `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time, each answered by the **owner workflow** the audit wakes (`AUDIT OWNER DISPATCHED`, `AUDIT ANSWER received source=github`, `responder=owner-log-agent`) |
 
 ### The interval override
 A 60-600 s wait cannot be exercised in a control without spending up to ten minutes, so
@@ -116,9 +116,12 @@ decided here.
 |---|---|---|
 | `producer` | the producer writes one extra line, shape-valid and seq-invalid | `stop_reason=producer-contract rule=seq` naming that line, not the stream |
 | `seam` | nothing - no responder exists for this control | the fixture refuses by name, then `stop_reason=timeout` with `responder=none` and no `AUDIT ANSWER` |
+| `writer-spoof` | the producer writes a shape-valid, seq-valid line carrying `writer=responder` | `stop_reason=producer-contract rule=writer` naming that line. Shape and sequence both pass, so only the writer rule can catch it - which is why it has its own control |
 
-`none` now fails by design until an external responder exists. The green machinery
-evidence is the `leak` control, which exercises the full cycle end to end.
+`none` is green only when the owner workflow answers every cycle. A green there without
+`AUDIT ANSWER received source=github responder=owner-log-agent` would mean the workflow
+answered for itself, which is the thing the seam prevents, so the control requires the
+answer as evidence instead of merely tolerating it.
 
 ### The answer path, and the owner log agent
 
@@ -138,7 +141,20 @@ from - and it is the read-only scope, not the selector, that prevents a write.
 A failed answer read is `stop_reason=answer-fetch`, never `timeout`, so a slow or rate-limited
 GitHub can never read as a dead capture. The `answer-fetch` control proves it.
 
-**The credential does not exist yet.** Until it does, the owner workflow stops with
-`OWNER_CREDENTIAL_MISSING` naming `LOKI_OWNER_READ_TOKEN` - a distinct line, so the first run
-after the token lands shows that the token is what changed. `control=none` is red until then,
-by design.
+**The credential exists** - access policy `gsi-attempt-owner-read`, `logs:read` only, label
+selector `{source=~"github-runner|log agent audit"}`, no expiry. It is 188 characters and a
+vault login's password field caps at 128, so the vault entry keeps it in the **username**
+field: `tools vault fill --key username`. Without the secret the owner workflow still stops
+with `OWNER_CREDENTIAL_MISSING` naming `LOKI_OWNER_READ_TOKEN`, a distinct line from an auth
+error, so the first run after the token lands shows that the token is what changed.
+
+A 5-minute schedule cannot meet a 60-second window, so the audit **wakes** the owner at each
+challenge, carrying the nonce and the audit run id and nothing else. The owner still reads the
+challenge from the stream with its own credential, verifies the nonce against the stream and
+computes last-5 itself; a nonce that is not in the stream is refused by name. The trigger is
+the audit's, the answer is the owner's.
+
+The owner answers with exactly one of `OWNER: idle - no open challenge` (exit 0),
+`OWNER_MISSED_WINDOW nonce=<n> expired_s=<n>` (exit 1) or `OWNER: answered nonce=<n>` (exit 0),
+and the step echoes which one it was, so a green can never mean both "answered" and "had
+nothing to do".
