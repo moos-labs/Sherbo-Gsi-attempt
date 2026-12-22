@@ -270,7 +270,10 @@ producer_contract_check() { # source cycle nonce
       stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer' | 'attempt end source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer'"
     fi
     run=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$line")
-    seq=$(sed -n 's/.* seq=\([0-9]*\)$/\1/p' <<<"$line")
+    # seq is no longer the last field on the line - writer= follows it - so the extraction
+    # must not anchor to end-of-line. Anchoring there made every line look seq-less and the
+    # contract fired on the producer's own first line.
+    seq=$(sed -n 's/.* seq=\([0-9]*\).*/\1/p' <<<"$line")
     if [ -z "$seq" ]; then
       stop_producer "$src" "$cycle" "$nonce" seq "$line" "a seq=<n> the producer would have written"
     fi
