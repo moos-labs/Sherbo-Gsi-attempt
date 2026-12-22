@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
-          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
+          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; PRODUCER_SEQ_GAP=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
           case "$CONTROL" in
             mismatch) DURATION=90;  MODE=mismatch; ANSWER_SRC=loki ;;
             timeout)  DURATION=150; MODE=silent;   ANSWER_SRC=loki ;;
@@ -60,8 +60,9 @@ jobs:
             no-own-lines) DURATION=150; MODE=answer; SOURCE_OVERRIDE=p5-never-written ;;
             foreign-only) DURATION=150; MODE=answer; PRODUCER_FOREIGN=1 ;;
             answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
+            seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             none)     DURATION=900; MODE=answer ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|none"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|none"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
@@ -72,6 +73,7 @@ jobs:
           true
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
+          [ -n "$PRODUCER_SEQ_GAP" ] && echo "PRODUCER_SEQ_GAP=$PRODUCER_SEQ_GAP" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -198,6 +200,14 @@ jobs:
               need "AUDIT FINDING first_challenge_bound_s=60"
               neednt "result=PASS"
               ;;
+            seq-gap)
+              if grep -Fq "PRODUCER SEQ GAP" /tmp/stream.log 2>/dev/null; then echo "  ok   : the producer wrote the seq-skipping line"
+              else echo "  MISS : the producer never wrote the seq-skipping line"; bad=1; fi
+              need "stop_reason=producer-contract"
+              need "rule=seq"
+              need "AUDIT PRODUCER SEEN"
+              neednt "result=PASS"
+              ;;
             answer-fetch)
               need "stop_reason=answer-fetch"
               need "the answer could not be retrieved; this is not a dead capture"
@@ -241,7 +251,7 @@ jobs:
             if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
             else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi

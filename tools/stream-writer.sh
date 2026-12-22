@@ -93,6 +93,14 @@ if [ -n "${PRODUCER_FOREIGN:-}" ]; then
   say "PRODUCER FOREIGN control=$AUDIT_CONTROL run=$RUN_ID (this run's lines carry an identity that is not its own)"
 fi
 
+if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "seq-gap" ]; then
+    say "REJECT: PRODUCER_SEQ_GAP is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line that skips the sequence is a control-only input"
+    exit 1
+  fi
+fi
+
 if [ -n "${PRODUCER_INJECT:-}" ]; then
   if [ "${AUDIT_CONTROL:-}" != "producer" ]; then
     say "REJECT: PRODUCER_INJECT is set but the declared control is '${AUDIT_CONTROL:-}'"
@@ -106,6 +114,14 @@ END=$((START + DURATION_S))
 last_hb=0
 push_line "attempt start source=$SOURCE run=$RUN_ID" || exit 1
 last_hb=$(date +%s)
+
+if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
+  # shape-valid, sequence-invalid: the producer never wrote this line, and the seq is the
+  # only evidence of it. Shape passes, the chain does not.
+  SEQ=$((SEQ + 7))
+  say "PRODUCER SEQ GAP control=$AUDIT_CONTROL seq=$SEQ (one line that skips the sequence)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
+fi
 
 if [ -n "${PRODUCER_INJECT:-}" ]; then
   # a corrupted heartbeat: it continues the seq chain, so the sequence rule passes, and
