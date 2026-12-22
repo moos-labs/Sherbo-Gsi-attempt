@@ -208,7 +208,10 @@ producer_contract_check() { # source cycle nonce
   local src="$1" cycle="$2" nonce="$3"
   local out="/tmp/audit-contract-$src.json" now line run seq prev_run='' prev_seq='' want
   now=$(date +%s%N)
-  if ! loki_lines "$src" "$((now - 86400000000000))" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
+  # only the lines this run wrote. A stream outlives a run, and a line written before this
+  # contract existed is history, not a violation - judging it would fail every run on its
+  # predecessor's lines and call that a producer fault.
+  if ! loki_lines "$src" "$RUN_START_NS" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
     say "REJECT: could not read source '$src' to check the producer contract"
     return 1
   fi
@@ -352,6 +355,7 @@ run_cycle() {
 # the countdown loop
 # ---------------------------------------------------------------------------
 START=$(date +%s)
+RUN_START_NS=$(date +%s%N)
 END=$((START + DURATION_S))
 say "AUDIT COUNTDOWN start_epoch_s=$START end_epoch_s=$END duration_s=$DURATION_S first_s=$PIN_COUNTDOWN_FIRST_S"
 

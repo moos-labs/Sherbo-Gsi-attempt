@@ -63,6 +63,7 @@ jobs:
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
           echo "PRODUCER_INJECT=$PRODUCER_INJECT" >> "$GITHUB_ENV"
+          echo "AUDIT_CONTROL=$CONTROL" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -171,7 +172,8 @@ jobs:
               neednt "result=FAIL"
               ;;
             producer)
-              need "PRODUCER INJECT"
+              if grep -Fq "PRODUCER INJECT" /tmp/stream.log 2>/dev/null; then echo "  ok   : the producer injected its line"
+              else echo "  MISS : the producer never injected a line"; bad=1; fi
               need "AUDIT PRODUCER CONTRACT"
               need "rule=shape"
               need "AUDIT PRODUCER SEEN"
@@ -201,7 +203,7 @@ jobs:
             if grep -Fq "will not start" /tmp/responder.log; then echo "  ok   : the in-workflow responder refused to start"
             else echo "  MISS : the in-workflow responder did not record its refusal"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi
