@@ -14,6 +14,12 @@
 set -uo pipefail
 . "$(dirname "$0")/loki.sh"
 
+# THE SELECTOR. This string must match the label selector on the access policy character for
+# character. It is the credential's read scope: the attempt's source streams AND the audit
+# stream, because the challenge is read from the audit stream. The credential is logs:read
+# only, so it cannot write anything in Loki regardless of this selector.
+PIN_OWNER_SELECTOR='{source=~"github-runner|log agent audit"}'
+
 CONFIG="${CONFIG:-attempt.config.json}"
 JOB_LABEL="${JOB_LABEL:-}"
 ANSWER_BRANCH="${ANSWER_BRANCH:-answers}"
@@ -43,14 +49,36 @@ mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
 if [ "${#SOURCES[@]}" -eq 0 ]; then say "REJECT: the attempt config carries no sources"; exit 1; fi
 
 say "AUDIT RESPONDER owner=TRUE independence=external workflow=$JOB_LABEL sources=$(printf '%s,' "${SOURCES[@]}" | sed 's/,$//')"
+say "AUDIT OWNER SELECTOR $PIN_OWNER_SELECTOR (the access policy label selector must match this character for character)"
+
+owner_query() { # start_ns end_ns limit outfile
+  local start="$1" end="$2" limit="$3" out="$4" code
+  code=$(curl -sS -G -o "$out" -w '%{http_code}' "$(loki_query_url)" \
+    -u "${LOKI_USER_ID}:${LOKI_OWNER_READ_TOKEN}" \
+    --data-urlencode "query=$PIN_OWNER_SELECTOR" \
+    --data-urlencode "start=$start" --data-urlencode "end=$end" \
+    --data-urlencode "limit=$limit" --data-urlencode "direction=backward")
+  if [ "$code" != "200" ]; then
+    say "REJECT: owner query failed http=$code selector=$PIN_OWNER_SELECTOR body=$(head -c 200 "$out" 2>/dev/null)"
+    return 1
+  fi
+  return 0
+}
+
+owner_last_lines() { # source end_ns n
+  local src="$1" end="$2" n="$3" start
+  start=$(( end - 86400000000000 ))
+  owner_query "$start" "$end" "$n" /tmp/owner-src.json || return 1
+  jq -c --arg s "$src" '[.data.result[] | select(.stream.source == $s) | .values[]] | sort_by(.[0]) | .[-'"$n"':] | map(.[1])' /tmp/owner-src.json
+}
 
 # the newest challenge that is still inside its reply window and not yet answered
 now=$(date +%s%N)
-if ! loki_lines "log agent audit" "$((now - 900000000000))" "$now" 50 backward "" /tmp/owner-challenge.json; then
+if ! owner_query "$((now - 900000000000))" "$now" 50 /tmp/owner-challenge.json; then
   say "REJECT: could not read the audit stream"
   exit 1
 fi
-challenge=$(jq -r '[.data.result[] | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | first // empty' /tmp/owner-challenge.json 2>/dev/null || true)
+challenge=$(jq -r '[.data.result[] | select(.stream.source == "log agent audit") | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | first // empty' /tmp/owner-challenge.json 2>/dev/null || true)
 if [ -z "$challenge" ]; then
   say "OWNER: no challenge in the last 15 minutes - nothing to answer"
   exit 0
@@ -73,7 +101,7 @@ say "OWNER: answering nonce=$nonce run=$run challenge_ts_ns=$cts reply_by_epoch_
 # the last 5 lines of every source as Grafana holds them at the challenge instant
 body='{}'
 for src in "${SOURCES[@]}"; do
-  if ! lines=$(loki_last_lines "$src" "$((cts + 1))" 5 "/tmp/owner-$src.json"); then
+  if ! lines=$(owner_last_lines "$src" "$((cts + 1))" 5); then
     say "REJECT: could not read source '$src' at challenge_ts_ns=$cts"
     exit 1
   fi

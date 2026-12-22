@@ -10,7 +10,7 @@ selector, so it has no Loki write capability at all; its only write is a GitHub 
 limited to this repository. That makes "cannot write to the stream it answers from" a
 property of the credential rather than of a code path.
 
-The credential's label selector is `{job="p4-audit"}` - the attempt's own streams. It must
+The credential's label selector is `{source=~"github-runner|log agent audit"}` - the attempt's own streams. It must
 include the audit stream, because that is where the challenge is read from; it is the
 credential's read-only scope, not a selector, that stops the responder writing anything. A
 selector that excluded the audit stream would stop the responder reading the question it is

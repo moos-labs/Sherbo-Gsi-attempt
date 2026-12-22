@@ -132,7 +132,7 @@ reads that file with the workflow's own `contents:read` token.
 The responder's Loki credential is `logs:read` only, so it has no Loki write capability at
 all: "cannot write to the stream it answers from" is a property of the credential, not of a
 code path. Its only write is a GitHub token limited to this repository. Its label selector is
-`{job="p4-audit"}`, which must include the audit stream - that is where the challenge is read
+`{source=~"github-runner|log agent audit"}`, which must include the audit stream - that is where the challenge is read
 from - and it is the read-only scope, not the selector, that prevents a write.
 
 A failed answer read is `stop_reason=answer-fetch`, never `timeout`, so a slow or rate-limited

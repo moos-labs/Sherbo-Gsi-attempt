@@ -15,6 +15,11 @@ name: p5-owner-log-agent
 # error so the first run after the token lands proves the token is what changed.
 
 on:
+  # TEMPORARY, FOR THE TEST ONLY, AND REMOVED IN THE COMMIT THAT LANDS. dispatch and schedule
+  # both require this workflow to exist on the default branch, so until it lands the only way
+  # to run it is a push to this branch. It is not intended to ship.
+  push:
+    branches: [p5-independence]
   # schedule only fires from the default branch, so this is inert on a feature branch and
   # becomes the real trigger when this lands.
   schedule:
