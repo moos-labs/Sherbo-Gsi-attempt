@@ -13,6 +13,7 @@
 #   - a non-200, an empty result, or a result without this attempt's run id exits 1.
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
+. "$(dirname "$0")/http.sh"
 
 ATTEMPT_NAME="${1:-}"
 RUN_ID="${2:-}"
@@ -38,7 +39,7 @@ if [ -z "$QUERY_TOKEN" ]; then say "REJECT: GRAFANA_QUERY_TOKEN is not set"; fai
 say "attempt query proof name=$ATTEMPT_NAME run=$RUN_ID"
 
 # the saved query, read from the attempt's dashboard with the folder token
-code=$(curl -sS -o /tmp/qp-search.json -w '%{http_code}' -G "$GRAFANA_URL/api/search" \
+code=$(http_call GET "$GRAFANA_URL/api/search" /tmp/qp-search.json \
   --data-urlencode "query=$ATTEMPT_NAME" --data-urlencode "type=dash-db" \
   -H "Authorization: Bearer $FOLDER_TOKEN")
 if [ "$code" != "200" ]; then
@@ -50,7 +51,7 @@ if [ -z "$DASH_UID" ]; then
   say "REJECT: no dashboard titled '$ATTEMPT_NAME' exists - the dashboard step must run before this one"
   exit 1
 fi
-code=$(curl -sS -o /tmp/qp-dash.json -w '%{http_code}' "$GRAFANA_URL/api/dashboards/uid/$DASH_UID" \
+code=$(http_call GET "$GRAFANA_URL/api/dashboards/uid/$DASH_UID" /tmp/qp-dash.json \
   -H "Authorization: Bearer $FOLDER_TOKEN")
 if [ "$code" != "200" ]; then
   say "REJECT: could not read the dashboard http=$code body=$(cat /tmp/qp-dash.json)"
@@ -70,7 +71,7 @@ now=$(date +%s)000
 from=$(( $(date +%s) - 86400 ))000
 body=$(jq -nc --arg ds "$DS_UID" --arg expr "$EXPR" --arg from "$from" --arg to "$now" \
   '{from:$from, to:$to, queries:[{refId:"A", queryType:"range", maxLines:100, datasource:{type:"loki", uid:$ds}, expr:$expr}]}')
-code=$(curl -sS -o /tmp/qp-result.json -w '%{http_code}' -X POST "$GRAFANA_URL/api/ds/query" \
+code=$(http_call POST "$GRAFANA_URL/api/ds/query" /tmp/qp-result.json \
   -H "Authorization: Bearer $QUERY_TOKEN" -H 'Content-Type: application/json' --data-binary "$body")
 say "query http=$code"
 if [ "$code" != "200" ]; then

@@ -13,6 +13,7 @@
 #   - missing configuration is a REJECT with exit 1, never a warning with exit 0.
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
+. "$(dirname "$0")/http.sh"
 
 ATTEMPT_NAME="${1:-}"
 SOURCE="${2:-}"
@@ -47,7 +48,7 @@ fi
 say "attempt dashboard name=$ATTEMPT_NAME source=$SOURCE run=$RUN_ID job=$JOB_LABEL ds=$DS_UID"
 
 # the folder of this attempt, found by name; the folder step must have made it
-code=$(curl -sS -o /tmp/folders.json -w '%{http_code}' "$GRAFANA_URL/api/folders" -H "Authorization: Bearer $TOKEN")
+code=$(http_call GET "$GRAFANA_URL/api/folders" /tmp/folders.json -H "Authorization: Bearer $TOKEN")
 if [ "$code" != "200" ]; then
   say "REJECT: could not list folders http=$code body=$(cat /tmp/folders.json)"
   exit 1
@@ -97,7 +98,7 @@ body=$(jq -nc --arg t "$ATTEMPT_NAME" --arg ds "$DS_UID" --arg job "$JOB_LABEL" 
     overwrite: true
   }')
 
-code=$(curl -sS -o /tmp/dash-create.json -w '%{http_code}' -X POST "$GRAFANA_URL/api/dashboards/db" \
+code=$(http_call POST "$GRAFANA_URL/api/dashboards/db" /tmp/dash-create.json \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary "$body")
 say "dashboard create http=$code name=$ATTEMPT_NAME folder=$FOLDER_UID"
 if [ "$code" != "200" ]; then
@@ -108,7 +109,7 @@ DASH_UID=$(jq -r '.uid // empty' /tmp/dash-create.json)
 if [ -z "$DASH_UID" ]; then say "REJECT: create returned no dashboard uid"; exit 1; fi
 
 # the evidence is the read-back, not the create response
-code=$(curl -sS -o /tmp/dash-read.json -w '%{http_code}' "$GRAFANA_URL/api/dashboards/uid/$DASH_UID" \
+code=$(http_call GET "$GRAFANA_URL/api/dashboards/uid/$DASH_UID" /tmp/dash-read.json \
   -H "Authorization: Bearer $TOKEN")
 say "dashboard read-back http=$code uid=$DASH_UID"
 if [ "$code" != "200" ]; then
