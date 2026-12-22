@@ -28,8 +28,8 @@ jobs:
           TS_NS="$(date +%s%N)"
           echo "TS_NS=$TS_NS" >> "$GITHUB_ENV"
           echo "push_line=p1-proof run=$RUN_ID ts=$TS_NS"
-          body=$(jq -nc --arg ts "$TS_NS" --arg line "p1-proof run=$RUN_ID ts=$TS_NS" --arg run "$RUN_ID" \
-            '{streams:[{stream:{run:$run,source:"github-runner"},values:[[$ts,$line]]}]}')
+          body=$(jq -nc --arg ts "$TS_NS" --arg line "p1-proof run=$RUN_ID ts=$TS_NS" \
+            '{streams:[{stream:{job:"p1-endpoint-proof",source:"github-runner"},values:[[$ts,$line]]}]}')
           code=$(curl -sS -o /tmp/push.out -w '%{http_code}' -X POST "$LOKI_PUSH_URL" \
             -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" \
             -H 'Content-Type: application/json' --data-binary "$body")
@@ -54,7 +54,7 @@ jobs:
             END=$(date +%s%N)
             START=$((END - 900000000000))
             curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
-              --data-urlencode "query={run=\"$TARGET\", source=\"github-runner\"}" \
+              --data-urlencode "query={job=\"p1-endpoint-proof\", source=\"github-runner\"} |= \"$TARGET\"" \
               --data-urlencode "start=$START" \
               --data-urlencode "end=$END" \
               --data-urlencode "limit=10" > /tmp/q.json
