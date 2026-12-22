@@ -84,11 +84,12 @@ push_line "attempt start source=$SOURCE run=$RUN_ID" || exit 1
 last_hb=$(date +%s)
 
 if [ -n "${PRODUCER_INJECT:-}" ]; then
-  # shape-valid, sequence-invalid: the producer never wrote this line, and the seq is
-  # the evidence. The audit has to name it rather than accept it.
-  SEQ=$((SEQ + 7))
-  say "PRODUCER INJECT control=$AUDIT_CONTROL line=HEARTBEAT seq=$SEQ (one line the producer should not have written)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ" /tmp/push.out || exit 1
+  # a corrupted heartbeat: it continues the seq chain, so the sequence rule passes, and
+  # its age field is not a number, so it is not a line the producer contract allows. The
+  # audit has to name this line rather than accept it as "expected".
+  SEQ=$((SEQ + 1))
+  say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ (one line the producer should not have written)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ" /tmp/push.out || exit 1
 fi
 
 while [ "$(date +%s)" -lt "$END" ]; do

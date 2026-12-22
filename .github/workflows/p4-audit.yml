@@ -173,7 +173,7 @@ jobs:
             producer)
               need "PRODUCER INJECT"
               need "AUDIT PRODUCER CONTRACT"
-              need "rule=seq"
+              need "rule=shape"
               need "AUDIT PRODUCER SEEN"
               need "stop_reason=producer-contract"
               neednt "result=PASS"
