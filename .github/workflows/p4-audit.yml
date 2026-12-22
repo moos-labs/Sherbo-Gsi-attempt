@@ -85,14 +85,17 @@ jobs:
             fence_rc=$?
             set -e
             cat /tmp/leak-fence.log | tee -a /tmp/audit.log
+            # every line this step asserts on goes into /tmp/audit.log, because that is
+            # the file the check step reads - an assertion that looks in one place and
+            # writes in another is a gate that passes on nothing
             if [ "$fence_rc" -eq 0 ]; then
-              echo "LEAK FAILED: an interval override was accepted with no control declared"
+              echo "LEAK FAILED: an interval override was accepted with no control declared" | tee -a /tmp/audit.log
               rc=1
             elif ! grep -Fq "REJECT: AUDIT_INTERVAL_S is set to '5' but no control is declared" /tmp/leak-fence.log; then
-              echo "LEAK FAILED: the override was refused, but not by the fence and not by name"
+              echo "LEAK FAILED: the override was refused, but not by the fence and not by name" | tee -a /tmp/audit.log
               rc=1
             else
-              echo "LEAK CHECK OK: an override with no control declared is refused by name"
+              echo "LEAK CHECK OK: an override with no control declared is refused by name" | tee -a /tmp/audit.log
             fi
 
             # (b) the draw, override unset: the value used must be printed and in range
