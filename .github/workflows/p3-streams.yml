@@ -2,7 +2,7 @@ name: p3-streams
 
 on:
   push:
-    branches: [p3-streams, p3-folders]
+    branches: [p3-streams, p3-folders, p3-dashboard]
 
 permissions:
   contents: read
@@ -45,3 +45,16 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/folder-writer.sh "$ATTEMPT_NAME"
+
+      # The attempt's dashboard, with its saved queries, inside the attempt's folder.
+      # Created by the folder token; the panels' queries run through the query-only
+      # token, which cannot create or change anything.
+      - name: Put this attempt's dashboard in the attempt folder, and read it back
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
+          GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+          JOB_LABEL: ${{ github.workflow }}
+          ATTEMPT_NAME: p3-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bash tools/dashboard-writer.sh "$ATTEMPT_NAME" "$SRC" "$GITHUB_RUN_ID"
