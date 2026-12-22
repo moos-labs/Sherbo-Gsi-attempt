@@ -64,6 +64,7 @@ need_string '["run_id"]' 'run_id'
 need_string '["grafana","push_url"]' 'grafana.push_url'
 need_string '["grafana","query_url"]' 'grafana.query_url'
 need_string '["grafana","user_id"]' 'grafana.user_id'
+need_string '["grafana","datasource_uid"]' 'grafana.datasource_uid'
 
 nsrc=$(jq -r 'if (.sources|type)=="array" then (.sources|length) else 0 end' "$cfg" 2>/dev/null)
 if [ "${nsrc:-0}" = "0" ]; then

@@ -2,7 +2,7 @@ name: p3-streams
 
 on:
   push:
-    branches: [p3-streams, p3-folders]
+    branches: [p3-streams, p3-folders, p3-dashboard]
 
 permissions:
   contents: read
@@ -13,6 +13,8 @@ jobs:
     env:
       # comes from the running workflow, never from a constant in the script
       JOB_LABEL: ${{ github.workflow }}
+      # the attempt is this run; the scripts carry no attempt identity of their own
+      ATTEMPT_NAME: p3-${{ github.run_id }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
@@ -41,7 +43,26 @@ jobs:
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
           GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
-          ATTEMPT_NAME: p3-${{ github.run_id }}
         run: |
           set -euo pipefail
           bash tools/folder-writer.sh "$ATTEMPT_NAME"
+
+      # The attempt's dashboard, with its saved queries, inside the attempt's folder.
+      - name: Put this attempt's dashboard in the attempt folder, and read it back
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
+          GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash tools/dashboard-writer.sh "$ATTEMPT_NAME" "$SRC" "$GITHUB_RUN_ID"
+
+      # The panels really query: the saved query is read out of the dashboard with the
+      # folder token and executed with the query-only token, which cannot write anything.
+      - name: Run this attempt's saved query through the query-only token
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
+          GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+          GRAFANA_QUERY_TOKEN: ${{ secrets.GRAFANA_QUERY_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash tools/query-prover.sh "$ATTEMPT_NAME" "$GITHUB_RUN_ID"
