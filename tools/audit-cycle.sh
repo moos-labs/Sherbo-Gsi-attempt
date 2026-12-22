@@ -214,9 +214,14 @@ stop_producer() { # source cycle nonce rule offending_line expected_text
   say "AUDIT PRODUCER CONTRACT source=$src rule=$rule"
   say "AUDIT PRODUCER EXPECTED $want"
   say "AUDIT PRODUCER SEEN     $line"
-  local verdict="AUDIT VERDICT run=$RUN_ID cycle=$cycle nonce=$nonce result=FAIL stop_reason=producer-contract rule=$rule source=$src responder=$RESPONDER_KIND"
+  # the stop reason is the specific failure: no-own-lines and foreign-only name themselves,
+  # because "producer-contract" alone does not say whether the stream was empty or belonged
+  # to someone else, and those are different faults with different fixes
+  local reason=producer-contract
+  case "$rule" in no-own-lines|foreign-only) reason="$rule" ;; esac
+  local verdict="AUDIT VERDICT run=$RUN_ID cycle=$cycle nonce=$nonce result=FAIL stop_reason=$reason rule=$rule source=$src responder=$RESPONDER_KIND"
   say "$verdict"
-  say "AUDIT STOP run=$RUN_ID cycle=$cycle stop_reason=producer-contract rule=$rule source=$src window_s=$PIN_REPLY_WINDOW_S"
+  say "AUDIT STOP run=$RUN_ID cycle=$cycle stop_reason=$reason rule=$rule source=$src window_s=$PIN_REPLY_WINDOW_S"
   if ! push_out=$(loki_push "$PIN_AUDIT_SOURCE" "$verdict"); then
     say "REJECT: the verdict line could not be written to the audit stream: $push_out"
   fi
