@@ -2,7 +2,7 @@ name: p3-streams
 
 on:
   push:
-    branches: [p3-streams]
+    branches: [p3-streams, p3-folders]
 
 permissions:
   contents: read
@@ -34,3 +34,14 @@ jobs:
           RUN="p3-${GITHUB_RUN_ID}-$(date -u +%Y%m%dT%H%M%SZ)"
           echo "run=$RUN"
           bash tools/stream-writer.sh "$SRC" "$RUN" 25
+
+      # One folder per attempt, named by the attempt itself, holding that
+      # attempt's dashboard and saved queries. Logs stay label-separated underneath.
+      - name: Create this attempt's Grafana folder, and read it back
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
+          GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+          ATTEMPT_NAME: p3-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bash tools/folder-writer.sh "$ATTEMPT_NAME"
