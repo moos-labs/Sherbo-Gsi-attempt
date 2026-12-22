@@ -78,3 +78,7 @@ jobs:
           echo "PROOF OK: exact line returned"
           echo "expected_line=$PAYLOAD"
           echo "query_url=$QUERY_URL"
+
+# Negative control: a commit whose message contains [negative-control] points the
+# query at a run id that was never written, so this job must fail. That run is the
+# evidence the check bites.
