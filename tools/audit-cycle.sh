@@ -307,7 +307,9 @@ run_cycle() {
       for src in "${SOURCES[@]}"; do
         probe=$(date +%s%N)
         if loki_lines "$src" "$((probe - 86400000000000))" "$probe" "$((PIN_LAST_N + 1))" backward "" "/tmp/audit-first-$src.json"; then
-          n=$(jq -r --arg r "$RUN_ID" '[.data.result[] | .values[] | .[1] | select(contains("run=" + $r))] | length' "/tmp/audit-first-$src.json" 2>/dev/null || echo 0)
+          # exact field match, not a substring: run=<id>-foreign contains run=<id> and
+          # would have counted as this run's own line
+          n=$(jq -r --arg r "$RUN_ID" '[.data.result[] | .values[] | .[1] | capture("run=(?<v>[^ ]+)").v | select(. == $r)] | length' "/tmp/audit-first-$src.json" 2>/dev/null || echo 0)
           [ "${n:-0}" -gt 0 ] && own_seen=$((own_seen + 1))
         fi
       done
