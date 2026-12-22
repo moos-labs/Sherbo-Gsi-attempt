@@ -1,0 +1,184 @@
+name: p4-audit
+
+# One input selects the run: the contents of p4/control. Every control is a separate run
+# of this same workflow with that one file flipped, so the difference between a failing
+# run and the passing run is that input and nothing else.
+#
+#   mismatch  the responder answers with a deliberately altered line -> the verifier must
+#             fail and print both sides line by line
+#   timeout   the responder never answers -> the verifier must fail on the 60 s deadline
+#             itself and name the window
+#   leak      the interval override, and the proof it cannot reach a normal run
+#   none      the passing run: 15 minutes of cycles, exact-match verdicts
+#
+# The responder is a STUB. It runs inside this same workflow, so it proves the machinery
+# and not the independence the spec asks for. "Independence not proven" is an open item.
+
+on:
+  push:
+    branches: [p4-audit]
+
+permissions:
+  contents: read
+
+jobs:
+  audit-cycles:
+    runs-on: ubuntu-latest
+    env:
+      # comes from the running workflow, never from a constant in a script
+      JOB_LABEL: ${{ github.workflow }}
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      # the responder is a stub and says so on every line it writes
+      RESPONDER_KIND: stub
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Read the control, and refuse to guess one
+        run: |
+          set -euo pipefail
+          if [ ! -f p4/control ]; then
+            echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
+            exit 1
+          fi
+          CONTROL="$(tr -d '[:space:]' < p4/control)"
+          case "$CONTROL" in
+            mismatch) DURATION=90;  MODE=mismatch ;;
+            timeout)  DURATION=150; MODE=silent ;;
+            leak)     DURATION=45;  MODE=answer ;;
+            none)     DURATION=900; MODE=answer ;;
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|none"
+               exit 1 ;;
+          esac
+          echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE"
+          echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
+          echo "DURATION=$DURATION" >> "$GITHUB_ENV"
+          echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
+          echo "AUDIT RESPONDER stub=TRUE independence=NOT-PROVEN (it runs inside this same workflow)"
+
+      - name: Run the audit cycles
+        run: |
+          set -uo pipefail
+          RUN_ID="p4-${GITHUB_RUN_ID}-$(date -u +%Y%m%dT%H%M%SZ)"
+          export RUN_ID
+          echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          echo "run_id=$RUN_ID control=$CONTROL duration_s=$DURATION responder_mode=$RESPONDER_MODE"
+          : > /tmp/audit.log
+
+          # the source under test stays alive for the whole run: a challenge against a
+          # dead source would prove nothing
+          bash tools/stream-writer.sh github-runner "$RUN_ID" "$((DURATION + 20))" > /tmp/stream.log 2>&1 &
+          WPID=$!
+          sleep 3
+          bash tools/audit-responder.sh "$RESPONDER_MODE" > /tmp/responder.log 2>&1 &
+          RPID=$!
+          sleep 2
+
+          rc=0
+          if [ "$CONTROL" = "leak" ]; then
+            # (a) the fence: with no control declared, an override must be refused by name
+            set +e
+            AUDIT_CONTROL= AUDIT_INTERVAL_S=5 bash tools/audit-cycle.sh 30 > /tmp/leak-fence.log 2>&1
+            fence_rc=$?
+            set -e
+            cat /tmp/leak-fence.log | tee -a /tmp/audit.log
+            if [ "$fence_rc" -eq 0 ]; then
+              echo "LEAK FAILED: an interval override was accepted with no control declared"
+              rc=1
+            elif ! grep -Fq "REJECT: AUDIT_INTERVAL_S is set to '5' but no control is declared" /tmp/leak-fence.log; then
+              echo "LEAK FAILED: the override was refused, but not by the fence and not by name"
+              rc=1
+            else
+              echo "LEAK CHECK OK: an override with no control declared is refused by name"
+            fi
+
+            # (b) the draw, override unset: the value used must be printed and in range
+            AUDIT_CONTROL=leak bash tools/audit-cycle.sh "$DURATION" 2>&1 | tee -a /tmp/audit.log
+            [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+
+            # (c) the override honoured under a declared control, and labelled as one -
+            # an override path that is never exercised is dead code, not a feature
+            AUDIT_CONTROL=leak AUDIT_INTERVAL_S=5 bash tools/audit-cycle.sh 25 2>&1 | tee -a /tmp/audit.log
+            [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+          else
+            bash tools/audit-cycle.sh "$DURATION" 2>&1 | tee -a /tmp/audit.log
+            rc=${PIPESTATUS[0]}
+          fi
+
+          kill "$RPID" 2>/dev/null || true
+          if [ "$rc" -eq 0 ]; then
+            # the source must have stayed alive to its own end, not merely been killed here
+            wait "$WPID"; wrc=$?
+            if [ "$wrc" -ne 0 ]; then
+              echo "REJECT: the source writer exited $wrc - the source was not alive for the whole run"
+              rc=1
+            fi
+          else
+            kill "$WPID" 2>/dev/null || true
+          fi
+
+          echo "===== responder log (stub, independence NOT proven) ====="
+          cat /tmp/responder.log || true
+          echo "===== source writer log (tail) ====="
+          tail -20 /tmp/stream.log || true
+          exit "$rc"
+
+      - name: Check the control produced the failure it was meant to produce
+        if: always()
+        run: |
+          set -uo pipefail
+          LOG=/tmp/audit.log
+          if [ ! -f "$LOG" ]; then echo "REJECT: no audit log was produced - nothing to check"; exit 1; fi
+          bad=0
+          need() { if grep -Fq -- "$1" "$LOG"; then echo "  ok   : $1"; else echo "  MISS : $1"; bad=1; fi; }
+          neednt() { if grep -Fq -- "$1" "$LOG"; then echo "  UNWANTED: $1"; bad=1; else echo "  ok   : no '$1'"; fi; }
+          echo "control=$CONTROL"
+          case "$CONTROL" in
+            mismatch)
+              need "stop_reason=mismatch"
+              need "AUDIT EXPECTED   ["
+              need "AUDIT RECEIVED   ["
+              need "AUDIT EXPECTED source=github-runner"
+              need "AUDIT RECEIVED source=github-runner"
+              neednt "result=PASS"
+              ;;
+            timeout)
+              need "stop_reason=timeout"
+              need "window_s=60"
+              need "AUDIT NO ANSWER"
+              neednt "result=PASS"
+              ;;
+            leak)
+              need "source=random in_range=true"
+              need "source=override"
+              need "LEAK CHECK OK"
+              need "REJECT: AUDIT_INTERVAL_S is set to '5' but no control is declared"
+              neednt "result=FAIL"
+              ;;
+            none)
+              need "result=PASS"
+              need "AUDIT CHALLENGE written source='log agent audit'"
+              need "AUDIT RESPONDER kind=stub independence=NOT-PROVEN"
+              need "source=random in_range=true"
+              need "AUDIT RUN end"
+              neednt "result=FAIL"
+              neednt "stop_reason=timeout"
+              ;;
+            *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
+          esac
+          if [ "$CONTROL" != "timeout" ] && [ -f /tmp/responder.log ]; then
+            if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
+            else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
+          fi
+          if [ "$CONTROL" = "timeout" ] && [ -f /tmp/responder.log ]; then
+            if grep -Fq "decision=do-not-answer" /tmp/responder.log; then echo "  ok   : the responder deliberately withheld its answer"
+            else echo "  MISS : the responder did not record that it withheld its answer"; bad=1; fi
+          fi
+          if [ "$bad" -ne 0 ]; then
+            echo "CONTROL FAILED: this run did not produce the failure it was meant to produce"
+            exit 1
+          fi
+          echo "CONTROL MATCHED: control=$CONTROL produced exactly the evidence it exists to produce"

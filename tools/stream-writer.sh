@@ -9,6 +9,7 @@
 #   - heartbeat every 10 s, and a heartbeat older than 15 s is a dead capture.
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
+. "$(dirname "$0")/loki.sh"
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
@@ -45,24 +46,17 @@ if [ -z "$JOB_LABEL" ]; then
   fail=1
 fi
 
-for v in LOKI_PUSH_URL LOKI_USER_ID LOKI_WRITE_TOKEN LOKI_READ_TOKEN; do
-  if [ -z "${!v:-}" ]; then say "REJECT: $v is not set"; fail=1; fi
-done
+loki_require_env LOKI_PUSH_URL LOKI_USER_ID LOKI_WRITE_TOKEN LOKI_READ_TOKEN || fail=1
 if [ -z "$RUN_ID" ]; then say "REJECT: no run id given"; fail=1; fi
 [ "$fail" -ne 0 ] && exit 1
 
 QUERY_URL="${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
 say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead_s=$PIN_HEARTBEAT_DEAD_S"
 
+# the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
+# the same way and a fix there reaches all of them
 push_line() { # text
-  local text="$1" ts body code
-  ts="$(date +%s%N)"
-  body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$SOURCE" \
-    '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')
-  code=$(curl -sS -o /tmp/push.out -w '%{http_code}' -X POST "$LOKI_PUSH_URL" \
-    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body")
-  echo "push http=$code line=$text"
-  [ "$code" = "204" ] || { echo "REJECT: push failed http=$code"; return 1; }
+  loki_push "$SOURCE" "$1" /tmp/push.out
 }
 
 START=$(date +%s)
