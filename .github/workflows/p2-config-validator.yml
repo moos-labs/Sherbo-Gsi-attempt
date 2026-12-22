@@ -1,0 +1,32 @@
+name: p2-config-validator
+
+on:
+  push:
+    branches: [p2-config-validator]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show the target
+        run: |
+          set -euo pipefail
+          TARGET="$(tr -d '\n' < p2/target-config)"
+          echo "target=$TARGET"
+          echo "TARGET=$TARGET" >> "$GITHUB_ENV"
+
+      - name: Validate the template config
+        run: |
+          set -euo pipefail
+          bash tools/validate-config.sh attempt.config.json
+
+      - name: Validate the target config
+        run: |
+          set -euo pipefail
+          bash tools/validate-config.sh "$TARGET"
