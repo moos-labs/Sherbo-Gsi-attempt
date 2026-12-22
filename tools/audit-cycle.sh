@@ -207,16 +207,34 @@ stop_producer() { # source cycle nonce rule offending_line expected_text
 producer_contract_check() { # source cycle nonce
   local src="$1" cycle="$2" nonce="$3"
   local out="/tmp/audit-contract-$src.json" now line run seq prev_run='' prev_seq='' want
+  local seen=0 own=0 l r
   now=$(date +%s%N)
-  # only the lines this run wrote. A stream outlives a run, and a line written before this
-  # contract existed is history, not a violation - judging it would fail every run on its
-  # predecessor's lines and call that a producer fault.
-  if ! loki_lines "$src" "$RUN_START_NS" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
+  if ! loki_lines "$src" "$((now - 86400000000000))" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
     say "REJECT: could not read source '$src' to check the producer contract"
     return 1
   fi
+  # Absence of evidence is not agreement. A window with nothing in it, or with nothing of
+  # this run in it, cannot be judged and must not pass: a check that passes on nothing is
+  # the defect this step exists to stop repeating.
+  while IFS= read -r l; do
+    [ -z "$l" ] && continue
+    seen=$((seen + 1))
+    r=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$l")
+    [ "$r" = "$RUN_ID" ] && own=$((own + 1))
+  done < <(jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' "$out" 2>/dev/null || true)
+  if [ "$seen" -eq 0 ]; then
+    stop_producer "$src" "$cycle" "$nonce" no-own-lines "(nothing)" "at least one line of run=$RUN_ID in the last $((PIN_LAST_N + 1)) lines of this source"
+  fi
+  if [ "$own" -eq 0 ]; then
+    stop_producer "$src" "$cycle" "$nonce" foreign-only "(no line of this run)" "at least one line of run=$RUN_ID; the window holds $seen line(s), none of them this run's"
+  fi
   while IFS= read -r line; do
     [ -z "$line" ] && continue
+    # a stream outlives a run: lines from an earlier run are history, not a violation.
+    # Only the lines this run wrote are judged - but a window with none of them is the
+    # failure above, not a pass.
+    r=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$line")
+    [ "$r" = "$RUN_ID" ] || continue
     if [[ "$line" =~ $RE_START ]]; then :
     elif [[ "$line" =~ $RE_HB ]]; then :
     elif [[ "$line" =~ $RE_END ]]; then :
