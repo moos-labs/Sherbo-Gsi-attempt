@@ -203,13 +203,17 @@ jobs:
               neednt "AUDIT ANSWER received"
               ;;
             none)
-              need "result=PASS"
+              # RED BY DESIGN until a responder outside this workflow answers. This control
+              # is the one that will be green once the owner log agent exists; until then a
+              # green here would mean the workflow answered for itself, which is the thing
+              # the seam exists to prevent. So the expected outcome is the failure, named.
+              need "AUDIT RESPONDER kind=none"
+              need "stop_reason=timeout"
+              need "responder=none"
               need "AUDIT CHALLENGE written source='log agent audit'"
-              need "AUDIT RESPONDER kind=stub independence=NOT-PROVEN"
-              need "source=random in_range=true"
-              need "AUDIT RUN end"
-              neednt "result=FAIL"
-              neednt "stop_reason=timeout"
+              neednt "result=PASS"
+              neednt "AUDIT ANSWER received"
+              echo "NOTE: control=none is expected RED until the owner responder exists."
               ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
