@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The owner's log agent: the responder that lives OUTSIDE the audit workflow.
+#
+# This is the reader the spec describes - a process that is not the one producing the logs,
+# answering each challenge from what Grafana actually holds. It runs as its own GitHub
+# workflow (p5-owner-log-agent.yml), separate from the audit workflow, and it writes its
+# answer to GitHub rather than to Loki.
+#
+# Its credential is logs:read only, so it has no Loki write capability at all: "cannot write
+# to the stream it answers from" is a property of the credential, not of this code path.
+# Its only write is a GitHub token limited to this repository.
+#
+# LLM-free: plain bash + curl + jq.
+set -uo pipefail
+. "$(dirname "$0")/loki.sh"
+
+CONFIG="${CONFIG:-attempt.config.json}"
+JOB_LABEL="${JOB_LABEL:-}"
+ANSWER_BRANCH="${ANSWER_BRANCH:-answers}"
+REPO="${GITHUB_REPOSITORY:-}"
+
+say() { echo "$*"; }
+
+# ---------------------------------------------------------------------------
+# A missing credential stops here, by name, and says which one and why. It must never
+# reach Loki and come back as a generic 401: the first run after the token lands has to
+# show that the token was the thing that changed, and nothing else.
+# ---------------------------------------------------------------------------
+if [ -z "${LOKI_OWNER_READ_TOKEN:-}" ]; then
+  say "REJECT: OWNER_CREDENTIAL_MISSING LOKI_OWNER_READ_TOKEN"
+  say "REJECT: the owner log agent has no logs:read credential, so it cannot read a challenge"
+  say "REJECT: this is the expected state until the access policy is minted; it is not an auth failure and must not be read as one"
+  exit 1
+fi
+fail=0
+if [ -z "$JOB_LABEL" ]; then say "REJECT: JOB_LABEL is empty - it must come from the running workflow"; fail=1; fi
+if [ -z "$REPO" ]; then say "REJECT: GITHUB_REPOSITORY is unset - there is nowhere to write the answer"; fail=1; fi
+if [ -z "${ANSWER_WRITE_TOKEN:-}" ]; then say "REJECT: ANSWER_WRITE_TOKEN is unset - the answer has nowhere to go"; fail=1; fi
+loki_require_env LOKI_PUSH_URL LOKI_USER_ID || fail=1
+[ "$fail" -ne 0 ] && exit 1
+
+mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
+if [ "${#SOURCES[@]}" -eq 0 ]; then say "REJECT: the attempt config carries no sources"; exit 1; fi
+
+say "AUDIT RESPONDER owner=TRUE independence=external workflow=$JOB_LABEL sources=$(printf '%s,' "${SOURCES[@]}" | sed 's/,$//')"
+
+# the newest challenge that is still inside its reply window and not yet answered
+now=$(date +%s%N)
+if ! loki_lines "log agent audit" "$((now - 900000000000))" "$now" 50 backward "" /tmp/owner-challenge.json; then
+  say "REJECT: could not read the audit stream"
+  exit 1
+fi
+challenge=$(jq -r '[.data.result[] | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | first // empty' /tmp/owner-challenge.json 2>/dev/null || true)
+if [ -z "$challenge" ]; then
+  say "OWNER: no challenge in the last 15 minutes - nothing to answer"
+  exit 0
+fi
+
+nonce=$(sed -n 's/.* nonce=\([0-9a-f]*\).*/\1/p' <<<"$challenge")
+cts=$(sed -n 's/.* challenge_ts_ns=\([0-9]*\).*/\1/p' <<<"$challenge")
+reply_by=$(sed -n 's/.* reply_by_epoch_s=\([0-9]*\).*/\1/p' <<<"$challenge")
+run=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$challenge")
+if [ -z "$nonce" ] || [ -z "$cts" ] || [ -z "$reply_by" ]; then
+  say "REJECT: the newest challenge carries no nonce, instant or deadline: '$challenge'"
+  exit 1
+fi
+if [ "$(date +%s)" -ge "$reply_by" ]; then
+  say "OWNER: challenge nonce=$nonce expired at $reply_by - not answering a question whose window has closed"
+  exit 0
+fi
+say "OWNER: answering nonce=$nonce run=$run challenge_ts_ns=$cts reply_by_epoch_s=$reply_by"
+
+# the last 5 lines of every source as Grafana holds them at the challenge instant
+body='{}'
+for src in "${SOURCES[@]}"; do
+  if ! lines=$(loki_last_lines "$src" "$((cts + 1))" 5 "/tmp/owner-$src.json"); then
+    say "REJECT: could not read source '$src' at challenge_ts_ns=$cts"
+    exit 1
+  fi
+  if [ "$(jq 'length' <<<"$lines")" -eq 0 ]; then
+    say "REJECT: source '$src' returned no lines at challenge_ts_ns=$cts - an empty answer is not an answer"
+    exit 1
+  fi
+  body=$(jq -c --arg s "$src" --argjson v "$lines" '. + {($s): $v}' <<<"$body")
+done
+
+payload=$(jq -c -n --arg n "$nonce" --arg r "$run" --argjson l "$body" \
+  '{nonce:$n, run:$r, responder:"owner-log-agent", lines_json:$l}')
+
+# write answers/<nonce>.json to the answers branch, through the GitHub contents API
+api="https://api.github.com/repos/$REPO/contents/answers/$nonce.json"
+existing=$(curl -sS -o /tmp/owner-existing.json -w '%{http_code}' \
+  -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+  "$api?ref=$ANSWER_BRANCH" || echo 000)
+sha=''
+[ "$existing" = "200" ] && sha=$(jq -r '.sha // empty' /tmp/owner-existing.json)
+
+req=$(jq -c -n --arg m "answer $nonce" --arg c "$(printf '%s' "$payload" | base64 -w0)" --arg b "$ANSWER_BRANCH" --arg s "$sha" \
+  '{message:$m, content:$c, branch:$b} + (if $s == "" then {} else {sha:$s} end)')
+code=$(curl -sS -o /tmp/owner-put.json -w '%{http_code}' -X PUT "$api" \
+  -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+  -H 'Content-Type: application/json' --data-binary "$req" || echo 000)
+say "owner answer write http=$code nonce=$nonce branch=$ANSWER_BRANCH"
+if [ "$code" != "201" ] && [ "$code" != "200" ]; then
+  say "REJECT: the answer could not be written to GitHub http=$code body=$(head -c 300 /tmp/owner-put.json)"
+  exit 1
+fi
+say "OK: answered nonce=$nonce run=$run as the owner log agent, from outside the audit workflow"
