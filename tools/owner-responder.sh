@@ -78,9 +78,24 @@ if ! owner_query "$((now - 900000000000))" "$now" 50 /tmp/owner-challenge.json; 
   say "REJECT: could not read the audit stream"
   exit 1
 fi
-challenge=$(jq -r '[.data.result[] | select(.stream.source == "log agent audit") | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | first // empty' /tmp/owner-challenge.json 2>/dev/null || true)
+# Every challenge in the window, newest first. If the audit woke us it passes the nonce it
+# wrote, so we answer that one; without it we take the newest. Either way the answer is
+# computed here from the stream, not taken from the caller.
+challenges=$(jq -r '[.data.result[] | select(.stream.source == "log agent audit") | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | .[]' /tmp/owner-challenge.json 2>/dev/null || true)
+challenge=''
+if [ -n "${CHALLENGE_NONCE:-}" ]; then
+  challenge=$(printf '%s\n' "$challenges" | grep -F " nonce=$CHALLENGE_NONCE " | head -1 || true)
+  if [ -z "$challenge" ]; then
+    say "REJECT: CHALLENGE_NONCE=$CHALLENGE_NONCE was not found in the audit stream - refusing to answer a different question"
+    exit 1
+  fi
+else
+  challenge=$(printf '%s\n' "$challenges" | head -1 || true)
+fi
 if [ -z "$challenge" ]; then
-  say "OWNER: no challenge in the last 15 minutes - nothing to answer"
+  # A scheduled owner with nothing to answer is a legitimate state, and it must not read as
+  # a pass of anything: it says idle, and the step output says idle too.
+  say "OWNER: idle - no open challenge"
   exit 0
 fi
 
@@ -93,8 +108,11 @@ if [ -z "$nonce" ] || [ -z "$cts" ] || [ -z "$reply_by" ]; then
   exit 1
 fi
 if [ "$(date +%s)" -ge "$reply_by" ]; then
-  say "OWNER: challenge nonce=$nonce expired at $reply_by - not answering a question whose window has closed"
-  exit 0
+  # Not idle. A challenge existed and we were too slow, and the whole point of naming it
+  # apart from idle is that a green must never hide this.
+  say "OWNER_MISSED_WINDOW nonce=$nonce expired_s=$(( $(date +%s) - reply_by ))"
+  say "OWNER_MISSED_WINDOW: a challenge was open and its 60 s window closed before this run read it"
+  exit 1
 fi
 say "OWNER: answering nonce=$nonce run=$run challenge_ts_ns=$cts reply_by_epoch_s=$reply_by"
 
@@ -134,3 +152,4 @@ if [ "$code" != "201" ] && [ "$code" != "200" ]; then
   exit 1
 fi
 say "OK: answered nonce=$nonce run=$run as the owner log agent, from outside the audit workflow"
+say "OWNER: answered nonce=$nonce"

@@ -164,6 +164,25 @@ say "AUDIT RESPONDER $RESPONDER_DECL"
 # the nonce: 128 bits from the OS, so the responder cannot guess it and an answer to
 # some other cycle can never satisfy this one.
 # ---------------------------------------------------------------------------
+dispatch_owner() { # nonce
+  local nonce="$1" repo="${GITHUB_REPOSITORY:-}" wf="${OWNER_WORKFLOW:-p5-owner-log-agent.yml}"
+  local ref="${GITHUB_REF_NAME:-}" token="${OWNER_DISPATCH_TOKEN:-}" code
+  if [ -z "$repo" ]; then say "REJECT: GITHUB_REPOSITORY is unset - the owner cannot be woken"; return 1; fi
+  if [ -z "$ref" ]; then say "REJECT: GITHUB_REF_NAME is unset - the owner cannot be woken for this branch"; return 1; fi
+  if [ -z "$token" ]; then say "REJECT: OWNER_DISPATCH_TOKEN is unset - the owner cannot be woken"; return 1; fi
+  code=$(curl -sS -o /tmp/owner-dispatch.json -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github+json' \
+    -H 'Content-Type: application/json' \
+    "https://api.github.com/repos/$repo/actions/workflows/$wf/dispatches" \
+    -d "$(jq -c -n --arg r "$ref" --arg n "$nonce" '{ref:$r, inputs:{nonce:$n}}')" || echo 000)
+  if [ "$code" != "204" ] && [ "$code" != "200" ]; then
+    say "REJECT: OWNER_DISPATCH_FAILED http=$code workflow=$wf ref=$ref nonce=$nonce body=$(head -c 200 /tmp/owner-dispatch.json 2>/dev/null)"
+    return 1
+  fi
+  say "AUDIT OWNER DISPATCHED workflow=$wf ref=$ref nonce=$nonce"
+  return 0
+}
+
 nonce_hex() {
   local n
   if command -v openssl >/dev/null 2>&1; then
@@ -461,6 +480,10 @@ run_cycle() {
     exit 1
   fi
   say "AUDIT CHALLENGE written source='$PIN_AUDIT_SOURCE' nonce=$nonce challenge_ts_ns=$cts reply_by_epoch_s=$deadline"
+  # Wake the owner. It is told only that this nonce exists; it reads the stream with its own
+  # logs:read credential and computes its own answer. If it cannot be woken the cycle cannot
+  # be proven, so this fails rather than waiting out a window nobody was asked about.
+  dispatch_owner "$nonce" || exit 1
 
   # wait for the answer, up to the 60 s window
   local line found='' answer='' answer_nonce='' wrong_nonce='' fetched=''

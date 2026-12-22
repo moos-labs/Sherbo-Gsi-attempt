@@ -18,9 +18,41 @@ asked. Moos settled this on 2026-12-23 01:27 EET.
 
 The audit reads the answer from GitHub today. The responder that writes it is
 `.github/workflows/p5-owner-log-agent.yml` with `tools/owner-responder.sh`, and its
-credential does not exist yet: it stops with `OWNER_CREDENTIAL_MISSING` naming
-`LOKI_OWNER_READ_TOKEN`, which is a different line from an auth error so the first run after
-the token lands proves the token is what changed.
+credential is `LOKI_OWNER_READ_TOKEN`, minted 2026-12-23 from the access policy
+`gsi-attempt-owner-read` (`logs:read` only, no expiry). Without it the workflow stops with
+`OWNER_CREDENTIAL_MISSING` naming the secret, which is a different line from an auth error so
+the first run after the token lands proves the token is what changed.
+
+The token is 188 characters and a vault login's password field caps at 128, so it is stored in
+the vault entry's **username** field: `tools vault fill --key username`. Filling `--key
+password` finds nothing and looks like a broken token.
+
+## Three outcomes, and a green that says which one it was
+
+The owner answers with exactly one of three lines, because a green that cannot tell "answered"
+from "nothing to do" is the defect this whole exercise is about:
+
+| situation | line | exit |
+| --- | --- | --- |
+| no challenge in the window | `OWNER: idle - no open challenge` | 0 |
+| a challenge existed and its 60 s window closed | `OWNER_MISSED_WINDOW nonce=<n> expired_s=<n>` | 1 |
+| a challenge was open and answered | `OWNER: answered nonce=<n>` | 0 |
+
+Idle is a legitimate state for a scheduled responder and must not read as a pass of anything.
+A missed window is not idle: it means the responder was too slow, and it fails. The workflow
+step echoes `owner step outcome: ...` with the same distinction, so the run summary carries it
+too.
+
+## Who wakes the owner
+
+A 5-minute schedule cannot meet a 60-second window, so the audit workflow dispatches the owner
+at each challenge it writes, with the nonce in the dispatch inputs. The owner is told only that
+the nonce exists: it still reads the stream with its own `logs:read` credential and computes
+the last 5 lines itself, and it refuses a nonce it cannot find rather than answering a
+different question. **The trigger is the audit's; the answer is the owner's.** That is the
+property independence rests on, and it is why the dispatch carries a nonce and nothing else.
+If the dispatch fails, the cycle fails with `OWNER_DISPATCH_FAILED` rather than waiting out a
+window nobody was asked about.
 
 ## Why the workflow cannot answer for itself
 

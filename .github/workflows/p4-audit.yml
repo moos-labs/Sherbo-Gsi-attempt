@@ -25,6 +25,9 @@ on:
 
 permissions:
   contents: read
+  # dispatch the owner workflow at each challenge. workflow_dispatch is one of the two events
+  # GITHUB_TOKEN may trigger, so this needs no extra secret.
+  actions: write
 
 jobs:
   audit-cycles:
@@ -36,6 +39,8 @@ jobs:
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      # wakes the owner workflow; carries the nonce and nothing else
+      OWNER_DISPATCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # the responder is a stub and says so on every line it writes
       RESPONDER_KIND: stub
     steps:

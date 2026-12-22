@@ -24,7 +24,15 @@ on:
   # becomes the real trigger when this lands.
   schedule:
     - cron: '*/5 * * * *'
+  # Woken by the audit workflow at each challenge, with the nonce it just wrote. Being told
+  # that a challenge exists is not being told the answer: this workflow still reads the
+  # stream with its own credential and computes the last 5 lines itself. The trigger is the
+  # audit's, the answer is the owner's, and that is the property independence rests on.
   workflow_dispatch:
+    inputs:
+      nonce:
+        description: 'nonce of the challenge the audit just wrote'
+        required: false
 
 permissions:
   contents: write
@@ -44,6 +52,9 @@ jobs:
       LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
       ANSWER_WRITE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ANSWER_BRANCH: answers
+      # set only when the audit woke this run. The responder refuses a nonce it cannot find
+      # rather than answering a different question.
+      CHALLENGE_NONCE: ${{ inputs.nonce }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -60,5 +71,18 @@ jobs:
 
       - name: Answer the newest open challenge, from outside the audit workflow
         run: |
-          set -uo pipefail
-          bash tools/owner-responder.sh
+          set +e
+          out=$(bash tools/owner-responder.sh 2>&1); rc=$?
+          printf '%s\n' "$out"
+          # three outcomes, and the step says which one it was, so a green can never mean
+          # both "answered" and "had nothing to do"
+          if printf '%s\n' "$out" | grep -qx 'OWNER: idle - no open challenge'; then
+            echo "owner step outcome: idle - no open challenge, nothing was answered"
+          fi
+          if printf '%s\n' "$out" | grep -q '^OWNER: answered nonce='; then
+            echo "owner step outcome: answered"
+          fi
+          if printf '%s\n' "$out" | grep -q '^OWNER_MISSED_WINDOW '; then
+            echo "owner step outcome: MISSED WINDOW - the challenge existed and this run was too slow"
+          fi
+          exit $rc
