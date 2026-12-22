@@ -57,7 +57,17 @@ say() { echo "$*"; }
 # ---------------------------------------------------------------------------
 control_declared() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak) return 0 ;;
+    mismatch|timeout|leak|producer|seam) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# whether an in-workflow responder is permitted to exist for this run at all. The stub
+# refuses to start for 'seam' and for no control, which is the whole point of the seam:
+# a run that is not a control has no responder inside this workflow to fall back to.
+responder_present() {
+  case "$AUDIT_CONTROL" in
+    mismatch|timeout|leak|producer) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -67,6 +77,21 @@ if [ -n "${AUDIT_INTERVAL_S:-}" ]; then
     say "REJECT: the interval override is a control-only input; a normal run draws from the pinned range $PIN_COUNTDOWN_MIN_S-$PIN_COUNTDOWN_MAX_S s"
     exit 1
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# Who answers. The in-workflow responder is a control fixture and refuses to start
+# outside a declared control (tools/audit-responder.sh). So a run that is not a control
+# has NO responder inside this workflow, and this script says so up front: it waits for
+# a responder living outside it, and if none answers the run fails at the deadline.
+# There is no fallback, because there is nothing here to fall back to.
+# Where that responder runs and how it authenticates is open: p5/RESPONDER-CONTRACT.md.
+# ---------------------------------------------------------------------------
+if responder_present; then
+  RESPONDER_DECL="kind=$RESPONDER_KIND independence=$([ "$RESPONDER_KIND" = "stub" ] && echo 'NOT-PROVEN (the stub runs inside this same workflow)' || echo claimed)"
+else
+  RESPONDER_KIND="none"
+  RESPONDER_DECL="kind=none detail=no responder exists inside this workflow; an external one must answer or this run fails"
 fi
 
 fail=0
@@ -88,7 +113,7 @@ if [ "$DURATION_S" -lt 1 ]; then say "REJECT: duration must be at least 1 s"; ex
 
 say "AUDIT RUN start run=$RUN_ID job=$JOB_LABEL sources=$SOURCES_CSV audit_source='$PIN_AUDIT_SOURCE'"
 say "AUDIT PINS first_s=$PIN_COUNTDOWN_FIRST_S min_s=$PIN_COUNTDOWN_MIN_S max_s=$PIN_COUNTDOWN_MAX_S window_s=$PIN_REPLY_WINDOW_S last_n=$PIN_LAST_N verdict=exact-match"
-say "AUDIT RESPONDER kind=$RESPONDER_KIND independence=$([ "$RESPONDER_KIND" = "stub" ] && echo 'NOT-PROVEN (the stub runs inside this same workflow)' || echo claimed)"
+say "AUDIT RESPONDER $RESPONDER_DECL"
 
 # ---------------------------------------------------------------------------
 # the nonce: 128 bits from the OS, so the responder cannot guess it and an answer to
@@ -152,6 +177,66 @@ stop_run() { # stop_reason cycle nonce challenge_ts expected_json received_json
 }
 
 # ---------------------------------------------------------------------------
+# the producer contract
+#
+# The exact-match verdict compares the responder's answer to the stream, so a line the
+# producer should never have written becomes "expected" and matches. Nothing above this
+# can catch it. This can: every line in a source stream must be one of the three shapes
+# the producer writes, and within a run the sequence numbers must increase by exactly 1.
+# A line that does not continue the chain is a line the producer did not write, and the
+# run stops naming that line, not the stream.
+# ---------------------------------------------------------------------------
+RE_START='^attempt start source=[^ ]+ run=[^ ]+ seq=[0-9]+$'
+RE_HB='^HEARTBEAT source=[^ ]+ run=[^ ]+ age_s=[0-9]+ seq=[0-9]+$'
+RE_END='^attempt end source=[^ ]+ run=[^ ]+ seq=[0-9]+$'
+
+stop_producer() { # source cycle nonce rule offending_line expected_text
+  local src="$1" cycle="$2" nonce="$3" rule="$4" line="$5" want="$6"
+  say "AUDIT PRODUCER CONTRACT source=$src rule=$rule"
+  say "AUDIT PRODUCER EXPECTED $want"
+  say "AUDIT PRODUCER SEEN     $line"
+  local verdict="AUDIT VERDICT run=$RUN_ID cycle=$cycle nonce=$nonce result=FAIL stop_reason=producer-contract rule=$rule source=$src responder=$RESPONDER_KIND"
+  say "$verdict"
+  say "AUDIT STOP run=$RUN_ID cycle=$cycle stop_reason=producer-contract rule=$rule source=$src window_s=$PIN_REPLY_WINDOW_S"
+  if ! push_out=$(loki_push "$PIN_AUDIT_SOURCE" "$verdict"); then
+    say "REJECT: the verdict line could not be written to the audit stream: $push_out"
+  fi
+  exit 1
+}
+
+producer_contract_check() { # source cycle nonce
+  local src="$1" cycle="$2" nonce="$3"
+  local out="/tmp/audit-contract-$src.json" now line run seq prev_run='' prev_seq='' want
+  now=$(date +%s%N)
+  if ! loki_lines "$src" "$((now - 86400000000000))" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
+    say "REJECT: could not read source '$src' to check the producer contract"
+    return 1
+  fi
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    if [[ "$line" =~ $RE_START ]]; then :
+    elif [[ "$line" =~ $RE_HB ]]; then :
+    elif [[ "$line" =~ $RE_END ]]; then :
+    else
+      stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n>' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n>' | 'attempt end source=<s> run=<r> seq=<n>'"
+    fi
+    run=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$line")
+    seq=$(sed -n 's/.* seq=\([0-9]*\)$/\1/p' <<<"$line")
+    if [ -z "$seq" ]; then
+      stop_producer "$src" "$cycle" "$nonce" seq "$line" "a seq=<n> the producer would have written"
+    fi
+    if [ -n "$prev_seq" ] && [ "$run" = "$prev_run" ]; then
+      want=$((prev_seq + 1))
+      if [ "$seq" -ne "$want" ]; then
+        stop_producer "$src" "$cycle" "$nonce" seq "$line" "seq=$want (the line before it carries seq=$prev_seq for run=$run)"
+      fi
+    fi
+    prev_run="$run"; prev_seq="$seq"
+  done < <(jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' "$out" 2>/dev/null || true)
+  say "AUDIT PRODUCER OK source=$src last_n=$PIN_LAST_N seq_chain=continuous"
+}
+
+# ---------------------------------------------------------------------------
 # one cycle
 # ---------------------------------------------------------------------------
 run_cycle() {
@@ -161,6 +246,15 @@ run_cycle() {
     say "REJECT: nonce generation produced '${#nonce}' hex chars, expected 32 - refusing to challenge with a guessable nonce"
     exit 1
   fi
+
+  # the producer contract comes first: a stream that contains a line the producer never
+  # wrote cannot be the reference for an exact match
+  for src in "${SOURCES[@]}"; do
+    producer_contract_check "$src" "$cycle" "$nonce" || {
+      say "REJECT: the producer contract could not be checked for source '$src'"
+      exit 1
+    }
+  done
 
   # the challenge instant: the newest line visible across every source
   cts=0
@@ -292,7 +386,7 @@ while [ "$(date +%s)" -lt "$END" ]; do
   next_challenge=$(( $(date +%s) + drawn ))
 done
 
-say "AUDIT RUN end run=$RUN_ID cycles=$cycle duration_s=$DURATION_S verdict=exact-match responder=$RESPONDER_KIND independence=$([ "$RESPONDER_KIND" = "stub" ] && echo NOT-PROVEN || echo claimed)"
+say "AUDIT RUN end run=$RUN_ID cycles=$cycle duration_s=$DURATION_S verdict=exact-match $RESPONDER_DECL"
 if [ "$cycle" -eq 0 ]; then
   say "REJECT: the run ended with no completed cycle - nothing was challenged and nothing was proven"
   exit 1

@@ -9,14 +9,19 @@ name: p4-audit
 #   timeout   the responder never answers -> the verifier must fail on the 60 s deadline
 #             itself and name the window
 #   leak      the interval override, and the proof it cannot reach a normal run
-#   none      the passing run: 15 minutes of cycles, exact-match verdicts
+#   producer  the producer writes one line it should never write; the audit must name it
+#   seam      no responder exists inside the workflow, and the run must fail rather than
+#             fall back to the stub - the structural half of independence
+#   none      a full-length run. It FAILS until a responder outside this workflow exists,
+#             because the in-workflow stub refuses to start outside a control. That is
+#             the design, not a regression.
 #
 # The responder is a STUB. It runs inside this same workflow, so it proves the machinery
 # and not the independence the spec asks for. "Independence not proven" is an open item.
 
 on:
   push:
-    branches: [p4-audit]
+    branches: [p4-audit, p5-independence]
 
 permissions:
   contents: read
@@ -45,15 +50,19 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
+          PRODUCER_INJECT=""
           case "$CONTROL" in
             mismatch) DURATION=90;  MODE=mismatch ;;
             timeout)  DURATION=150; MODE=silent ;;
             leak)     DURATION=45;  MODE=answer ;;
+            producer) DURATION=90;  MODE=answer; PRODUCER_INJECT=1 ;;
+            seam)     DURATION=130; MODE=answer ;;
             none)     DURATION=900; MODE=answer ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|none"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|none"
                exit 1 ;;
           esac
-          echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE"
+          echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none}"
+          echo "PRODUCER_INJECT=$PRODUCER_INJECT" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -161,6 +170,22 @@ jobs:
               need "REJECT: AUDIT_INTERVAL_S is set to '5' but no control is declared"
               neednt "result=FAIL"
               ;;
+            producer)
+              need "PRODUCER INJECT"
+              need "AUDIT PRODUCER CONTRACT"
+              need "rule=seq"
+              need "AUDIT PRODUCER SEEN"
+              need "stop_reason=producer-contract"
+              neednt "result=PASS"
+              ;;
+            seam)
+              need "the in-workflow responder is a control fixture and will not start"
+              need "there is no fallback"
+              need "AUDIT RESPONDER kind=none"
+              need "stop_reason=timeout"
+              need "window_s=60"
+              neednt "AUDIT ANSWER received"
+              ;;
             none)
               need "result=PASS"
               need "AUDIT CHALLENGE written source='log agent audit'"
@@ -172,7 +197,11 @@ jobs:
               ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
-          if [ "$CONTROL" != "timeout" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" = "seam" ] && [ -f /tmp/responder.log ]; then
+            if grep -Fq "will not start" /tmp/responder.log; then echo "  ok   : the in-workflow responder refused to start"
+            else echo "  MISS : the in-workflow responder did not record its refusal"; bad=1; fi
+          fi
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi

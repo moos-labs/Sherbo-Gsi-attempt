@@ -53,17 +53,43 @@ if [ -z "$RUN_ID" ]; then say "REJECT: no run id given"; fail=1; fi
 QUERY_URL="${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
 say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead_s=$PIN_HEARTBEAT_DEAD_S"
 
+# Every line carries a sequence number for this source, starting at 1 and increasing by
+# exactly 1. The audit checks that chain: a line in the stream that does not continue it
+# is a line the producer never wrote. "seq gap" is in the plan's falsifier list; this is
+# where the seq comes from.
+SEQ=0
+
 # the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
 # the same way and a fix there reaches all of them
-push_line() { # text
-  loki_push "$SOURCE" "$1" /tmp/push.out
+push_line() { # text-without-seq
+  SEQ=$((SEQ + 1))
+  loki_push "$SOURCE" "$1 seq=$SEQ" /tmp/push.out
 }
+
+# A control-only input: arm the producer to write one line it should never write. It is
+# refused unless the declared control is exactly 'producer', so a normal run cannot be
+# made to inject a line into its own source stream.
+if [ -n "${PRODUCER_INJECT:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "producer" ]; then
+    say "REJECT: PRODUCER_INJECT is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line into a source stream is a control-only input, and only the producer control may arm it"
+    exit 1
+  fi
+fi
 
 START=$(date +%s)
 END=$((START + DURATION_S))
 last_hb=0
 push_line "attempt start source=$SOURCE run=$RUN_ID" || exit 1
 last_hb=$(date +%s)
+
+if [ -n "${PRODUCER_INJECT:-}" ]; then
+  # shape-valid, sequence-invalid: the producer never wrote this line, and the seq is
+  # the evidence. The audit has to name it rather than accept it.
+  SEQ=$((SEQ + 7))
+  say "PRODUCER INJECT control=$AUDIT_CONTROL line=HEARTBEAT seq=$SEQ (one line the producer should not have written)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ" /tmp/push.out || exit 1
+fi
 
 while [ "$(date +%s)" -lt "$END" ]; do
   now=$(date +%s)

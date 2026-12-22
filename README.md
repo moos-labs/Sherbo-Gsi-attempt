@@ -81,3 +81,41 @@ declared: a normal run that has it set is refused by name instead of silently ru
 the override. The `leak` control proves all three states of that fence, including that the
 override path actually works - an override that is never exercised is dead code, not a
 feature.
+
+## P5: independence, and the failing producer
+
+Two things P4 could not show. Mismatch proved the audit catches a wrong *answer*; it did
+not prove it catches a wrong *line from the producer*, because the responder faithfully
+reports the corrupted stream and matches it. And the responder was a stub inside the same
+workflow, so nothing proved a run could be answered from outside.
+
+### The producer contract
+Every line in a source stream must be `attempt start`, `HEARTBEAT` or `attempt end`, each
+carrying `source=`, `run=` and a `seq=` that increases by exactly 1 within a run. The audit
+checks that chain at every challenge, before it takes the challenge instant. A line that
+does not continue it stops the run with `stop_reason=producer-contract`, printing the
+offending line verbatim and the seq it expected against the seq it saw.
+
+`seq` is not a new idea: "seq gap" is in the plan's §15.3 falsifier list. This is where the
+seq comes from and where the gap is checked.
+
+### The seam
+`tools/audit-responder.sh` is a control fixture and refuses to start outside a declared
+control. A run that is not a control therefore has no responder inside the workflow, and
+if nothing outside answers it fails at the deadline naming `responder=none`. There is no
+fallback because there is nothing to fall back to. `p5/RESPONDER-CONTRACT.md` is the whole
+plug-in contract: what to read, what to write, what is checked, and what is deliberately
+left open.
+
+Where the owner's log agent runs and how it authenticates is Moos's to decide, and is not
+decided here.
+
+### Controls
+
+| `p4/control` | what it flips | what the run must show |
+|---|---|---|
+| `producer` | the producer writes one extra line, shape-valid and seq-invalid | `stop_reason=producer-contract rule=seq` naming that line, not the stream |
+| `seam` | nothing - no responder exists for this control | the fixture refuses by name, then `stop_reason=timeout` with `responder=none` and no `AUDIT ANSWER` |
+
+`none` now fails by design until an external responder exists. The green machinery
+evidence is the `leak` control, which exercises the full cycle end to end.

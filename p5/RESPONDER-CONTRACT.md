@@ -1,0 +1,100 @@
+# The responder plug-in point
+
+An audit cycle is a question and an answer. The runner asks; something else answers. This
+file is the whole contract for the something else, so a responder can be built outside this
+workflow without changing a line of it.
+
+**Where that responder runs and how it authenticates is not decided here.** Those are
+Moos's calls and this file leaves them open on purpose. Everything below is what the
+verifier already expects and already checks.
+
+## Why the workflow cannot answer for itself
+
+`tools/audit-responder.sh` is a control fixture. It refuses to start unless the run
+declares one of the controls that exists to exercise it (`mismatch`, `timeout`, `leak`,
+`producer`). For any other run - including `seam` and `none` - it exits with `REJECT` and
+nothing inside the workflow can produce an `AUDIT ANSWER` line.
+
+So a run that is not a control has no responder available to it at all. If nothing outside
+answers, the run fails at the 60 s deadline naming `responder=none`. There is no fallback
+path because there is no in-workflow responder present to fall back to. The `seam` control
+exists to prove exactly that: it starts the fixture the same way every run does, the
+fixture refuses by name, and the run then fails on the deadline.
+
+That is structural, not a convention: the capability is absent, not merely discouraged.
+
+## What the responder reads
+
+The challenge, from the audit stream:
+
+- stream selector: `{job="<the attempt's job label>", source="log agent audit"}`
+- the line starts `AUDIT CHALLENGE `
+- fields: `nonce=<32 hex>`, `last_n=5`, `challenge_ts_ns=<ns>`, `run=<run id>`,
+  `cycle=<n>`, `sources=<comma-separated>`, `reply_by_epoch_s=<epoch seconds>`
+
+## What the responder must do
+
+For every source in `sources`, read the last 5 lines **as Grafana holds them at
+`challenge_ts_ns`** - that is, with `end = challenge_ts_ns` - and answer with them,
+unchanged and in order, oldest first.
+
+The challenge instant is shared on purpose. Reading at "now" instead of at
+`challenge_ts_ns` will make a truthful answer fail, because lines arrive in between. Use
+the timestamp in the challenge, not the clock.
+
+## What the responder writes
+
+One line to the same stream, starting `AUDIT ANSWER `:
+
+```
+AUDIT ANSWER nonce=<the challenge's nonce> run=<run id> responder=<your name> lines_json=<json>
+```
+
+`lines_json` is a single-line JSON object mapping each source to its array of lines,
+oldest first:
+
+```
+{"github-runner":["<oldest line>","...","<newest line>"]}
+```
+
+The nonce is the whole point of it: it comes from the challenge, it is 128 bits from the
+OS, and an answer carrying any other nonce is not an answer to this question.
+
+## What the verifier checks, and what it does not
+
+It checks, per cycle:
+
+1. **The producer contract** on every source: each line is `attempt start`, `HEARTBEAT` or
+   `attempt end`, carrying `source=`, `run=` and a `seq=` that increases by exactly 1
+   within a run. A line that does not continue the chain stops the run naming that line.
+2. **The nonce** on the answer.
+3. **Exact match** of `lines_json` against the same slice read by the verifier, source by
+   source, line by line, order included.
+4. **The 60 s window** from challenge to answer.
+
+It does **not** check who the responder is. There is no authentication in the answer
+today, which is why this file does not claim any: a responder that could reach the stream
+could answer. Closing that is the open question, and the answer to it decides what gets
+added to this contract.
+
+## The failure modes, named
+
+`stop_reason=` on the verdict line is one of:
+
+| stop_reason | what happened |
+|---|---|
+| `producer-contract` | a line in a source stream is not one the producer wrote (`rule=shape` or `rule=seq`) |
+| `timeout` | no answer inside 60 s - including when no responder exists at all |
+| `nonce-mismatch` | an answer arrived for a different challenge |
+| `empty-result` | a source had no lines at the instant the challenge named |
+| `missing-line` | the answer has fewer lines than the source does |
+| `extra-line` | the answer has more lines than the source does |
+| `mismatch` | same count, different content |
+
+Each one stops the run with exit 1 and prints both sides line by line.
+
+## What is deliberately not here
+
+- Where the responder runs.
+- How it authenticates.
+- Whether the verdict is read by anything other than the run log and the audit stream.
