@@ -4,9 +4,15 @@ An audit cycle is a question and an answer. The runner asks; something else answ
 file is the whole contract for the something else, so a responder can be built outside this
 workflow without changing a line of it.
 
-**Where that responder runs and how it authenticates is not decided here.** Those are
-Moos's calls and this file leaves them open on purpose. Everything below is what the
-verifier already expects and already checks.
+**Decided (Moos, 2026-12-23 01:07 EET): the responder runs as a second GitHub workflow, and
+its answer travels over GitHub, not Loki.** Its Loki credential is `logs:read` with a label
+selector, so it has no Loki write capability at all; its only write is a GitHub token
+limited to this repository. That makes "cannot write to the stream it answers from" a
+property of the credential rather than of a code path.
+
+**This is the target, and it is not built yet.** The audit still reads the answer from the
+audit stream today. The section below is what a responder must do once the GitHub answer
+path lands.
 
 ## Why the workflow cannot answer for itself
 
@@ -44,7 +50,14 @@ the timestamp in the challenge, not the clock.
 
 ## What the responder writes
 
-One line to the same stream, starting `AUDIT ANSWER `:
+**Target (not yet implemented): a file on a results branch.** The responder commits
+`answers/<nonce>.json` to the branch `answers`, containing the same object described below.
+The audit reads it with the repository contents API and, if that read fails, stops the run
+with `stop_reason=answer-fetch` - never `timeout`, so a GitHub problem can never read as a
+dead capture.
+
+**What the audit reads today, and what the control fixture writes:** one line to the audit
+stream, starting `AUDIT ANSWER `:
 
 ```
 AUDIT ANSWER nonce=<the challenge's nonce> run=<run id> responder=<your name> lines_json=<json>
