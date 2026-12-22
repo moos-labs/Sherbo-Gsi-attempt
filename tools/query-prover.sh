@@ -38,19 +38,35 @@ if [ -z "$QUERY_TOKEN" ]; then say "REJECT: GRAFANA_QUERY_TOKEN is not set"; fai
 
 say "attempt query proof name=$ATTEMPT_NAME run=$RUN_ID"
 
-# the saved query, read from the attempt's dashboard with the folder token
-code=$(http_call GET "$GRAFANA_URL/api/search" /tmp/qp-search.json \
-  --data-urlencode "query=$ATTEMPT_NAME" --data-urlencode "type=dash-db" \
+# the saved query, read from the attempt's dashboard with the folder token.
+# The dashboard is found the same way the attempt names it: the folder of that name
+# first, then the dashboard of that name inside it. A search by name alone also matches
+# the folder itself, which is how a 404 on "Dashboard not found" happens.
+code=$(http_call GET "$GRAFANA_URL/api/folders" /tmp/qp-folders.json \
   -H "Authorization: Bearer $FOLDER_TOKEN")
 if [ "$code" != "200" ]; then
-  say "REJECT: could not search dashboards http=$code body=$(cat /tmp/qp-search.json)"
+  say "REJECT: could not list folders http=$code body=$(cat /tmp/qp-folders.json)"
   exit 1
 fi
-DASH_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/qp-search.json | head -1)
+FOLDER_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/qp-folders.json | head -1)
+if [ -z "$FOLDER_UID" ]; then
+  say "REJECT: no folder titled '$ATTEMPT_NAME' exists - the folder step must run before this one"
+  exit 1
+fi
+code=$(http_call GET "$GRAFANA_URL/api/search" /tmp/qp-search.json \
+  --data-urlencode "folderUIDs=$FOLDER_UID" --data-urlencode "type=dash-db" \
+  -H "Authorization: Bearer $FOLDER_TOKEN")
+if [ "$code" != "200" ]; then
+  say "REJECT: could not search the attempt folder http=$code body=$(cat /tmp/qp-search.json)"
+  exit 1
+fi
+DASH_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.type == "dash-db" and .title == $t) | .uid' /tmp/qp-search.json | head -1)
 if [ -z "$DASH_UID" ]; then
-  say "REJECT: no dashboard titled '$ATTEMPT_NAME' exists - the dashboard step must run before this one"
+  say "REJECT: no dashboard titled '$ATTEMPT_NAME' is in folder $FOLDER_UID - the dashboard step must run before this one"
+  say "search returned: $(head -c 400 /tmp/qp-search.json)"
   exit 1
 fi
+say "query dashboard uid=$DASH_UID title=$ATTEMPT_NAME folder=$FOLDER_UID"
 code=$(http_call GET "$GRAFANA_URL/api/dashboards/uid/$DASH_UID" /tmp/qp-dash.json \
   -H "Authorization: Bearer $FOLDER_TOKEN")
 if [ "$code" != "200" ]; then
