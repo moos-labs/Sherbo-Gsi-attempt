@@ -31,7 +31,10 @@ on:
   workflow_dispatch:
     inputs:
       nonce:
-        description: 'nonce of the challenge the audit just wrote'
+        description: 'nonce of the challenge the audit just wrote - a lookup key, nothing else'
+        required: false
+      run:
+        description: 'audit run id the challenge came from - recorded, never used to compute'
         required: false
 
 permissions:
@@ -55,6 +58,7 @@ jobs:
       # set only when the audit woke this run. The responder refuses a nonce it cannot find
       # rather than answering a different question.
       CHALLENGE_NONCE: ${{ inputs.nonce }}
+      CHALLENGE_RUN: ${{ inputs.run }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -72,6 +76,7 @@ jobs:
       - name: Answer the newest open challenge, from outside the audit workflow
         run: |
           set +e
+          echo "woken for nonce='${CHALLENGE_NONCE:-}' run='${CHALLENGE_RUN:-}' - both are lookup keys, the answer is computed from the stream"
           out=$(bash tools/owner-responder.sh 2>&1); rc=$?
           printf '%s\n' "$out"
           # three outcomes, and the step says which one it was, so a green can never mean

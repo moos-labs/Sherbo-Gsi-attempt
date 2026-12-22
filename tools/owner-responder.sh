@@ -134,7 +134,39 @@ payload=$(jq -c -n --arg n "$nonce" --arg r "$run" --argjson l "$body" \
   '{nonce:$n, run:$r, responder:"owner-log-agent", lines_json:$l}')
 
 # write answers/<nonce>.json to the answers branch, through the GitHub contents API
+# The answers branch may not exist yet, and an answer with nowhere to go is not an answer.
+# Create it from the default branch head, by name, rather than failing with a bare 404.
+ensure_answer_branch() {
+  local code base sha
+  code=$(curl -sS -o /tmp/owner-ref.json -w '%{http_code}' \
+    -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/git/ref/heads/$ANSWER_BRANCH" || echo 000)
+  [ "$code" = "200" ] && return 0
+  if [ "$code" != "404" ]; then
+    say "REJECT: ANSWER_BRANCH_LOOKUP_FAILED http=$code branch=$ANSWER_BRANCH"
+    return 1
+  fi
+  base=$(curl -sS -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO" | jq -r '.default_branch // empty')
+  if [ -z "$base" ]; then say "REJECT: ANSWER_BRANCH_CREATE_FAILED could not read the default branch of $REPO"; return 1; fi
+  sha=$(curl -sS -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/git/ref/heads/$base" | jq -r '.object.sha // empty')
+  if [ -z "$sha" ]; then say "REJECT: ANSWER_BRANCH_CREATE_FAILED no head for base=$base"; return 1; fi
+  code=$(curl -sS -o /tmp/owner-refcreate.json -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
+    -H 'Content-Type: application/json' "https://api.github.com/repos/$REPO/git/refs" \
+    -d "$(jq -c -n --arg r "refs/heads/$ANSWER_BRANCH" --arg s "$sha" '{ref:$r, sha:$s}')" || echo 000)
+  if [ "$code" != "201" ]; then
+    say "REJECT: ANSWER_BRANCH_CREATE_FAILED http=$code branch=$ANSWER_BRANCH body=$(head -c 200 /tmp/owner-refcreate.json)"
+    return 1
+  fi
+  say "OWNER: created the answers branch from $base at $sha"
+  return 0
+}
+
 api="https://api.github.com/repos/$REPO/contents/answers/$nonce.json"
+ensure_answer_branch || exit 1
+
 existing=$(curl -sS -o /tmp/owner-existing.json -w '%{http_code}' \
   -H "Authorization: Bearer $ANSWER_WRITE_TOKEN" -H 'Accept: application/vnd.github+json' \
   "$api?ref=$ANSWER_BRANCH" || echo 000)

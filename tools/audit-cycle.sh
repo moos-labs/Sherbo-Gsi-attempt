@@ -174,12 +174,12 @@ dispatch_owner() { # nonce
     -H "Authorization: Bearer $token" -H 'Accept: application/vnd.github+json' \
     -H 'Content-Type: application/json' \
     "https://api.github.com/repos/$repo/actions/workflows/$wf/dispatches" \
-    -d "$(jq -c -n --arg r "$ref" --arg n "$nonce" '{ref:$r, inputs:{nonce:$n}}')" || echo 000)
+    -d "$(jq -c -n --arg r "$ref" --arg n "$nonce" --arg run "$RUN_ID" '{ref:$r, inputs:{nonce:$n, run:$run}}')" || echo 000)
   if [ "$code" != "204" ] && [ "$code" != "200" ]; then
     say "REJECT: OWNER_DISPATCH_FAILED http=$code workflow=$wf ref=$ref nonce=$nonce body=$(head -c 200 /tmp/owner-dispatch.json 2>/dev/null)"
     return 1
   fi
-  say "AUDIT OWNER DISPATCHED workflow=$wf ref=$ref nonce=$nonce"
+  say "AUDIT OWNER DISPATCHED workflow=$wf ref=$ref nonce=$nonce run=$RUN_ID"
   return 0
 }
 
