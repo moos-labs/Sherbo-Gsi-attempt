@@ -15,7 +15,7 @@ RUN_ID="${2:-}"
 DURATION_S="${3:-25}"
 
 PIN_SOURCES="github-runner"
-PIN_JOB="p1-endpoint-proof"
+PIN_JOB="p3-streams"
 PIN_HEARTBEAT_S=10
 PIN_HEARTBEAT_DEAD_S=15
 
