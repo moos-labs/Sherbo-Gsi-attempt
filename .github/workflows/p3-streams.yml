@@ -1,0 +1,36 @@
+name: p3-streams
+
+on:
+  push:
+    branches: [p3-streams]
+
+permissions:
+  contents: read
+
+jobs:
+  write-and-verify:
+    runs-on: ubuntu-latest
+    env:
+      # comes from the running workflow, never from a constant in the script
+      JOB_LABEL: ${{ github.workflow }}
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show the target source
+        run: |
+          set -euo pipefail
+          SRC="$(tr -d '\n' < p3/target-source)"
+          echo "target_source=$SRC"
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+
+      - name: Write the source to its own stream, with heartbeats
+        run: |
+          set -euo pipefail
+          RUN="p3-${GITHUB_RUN_ID}-$(date -u +%Y%m%dT%H%M%SZ)"
+          echo "run=$RUN"
+          bash tools/stream-writer.sh "$SRC" "$RUN" 25
