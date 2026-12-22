@@ -261,7 +261,7 @@ answer_fetch_github() { # nonce cycle
       if ! jq -e . /tmp/answer-fetch.json >/dev/null 2>&1; then
         stop_answer_fetch "$cycle" "$nonce" "github-200-not-json"
       fi
-      cat /tmp/answer-fetch.json
+      cp /tmp/answer-fetch.json /tmp/answer-body.json
       return 0
       ;;
     404) return 2 ;;
@@ -466,7 +466,9 @@ run_cycle() {
   local line found='' answer='' answer_nonce='' wrong_nonce='' fetched=''
   while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$ANSWER_SOURCE" = "github" ]; then
-      answer_fetch_github "$nonce" "$cycle" > /tmp/answer-body.json 2>/dev/null
+      # no stdout redirect here: it swallowed the answer-fetch verdict into the body file,
+      # so the run failed for the right reason and printed nothing about it
+      answer_fetch_github "$nonce" "$cycle"
       case "$?" in
         0) fetched=1; break ;;
         2) : ;;
