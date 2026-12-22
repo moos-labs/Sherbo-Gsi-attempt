@@ -1,0 +1,22 @@
+{
+  "run_id": "p2-example-run",
+  "grafana": {
+    "push_url": "https://logs-prod-012.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-012.grafana.net/loki/api/v1/query_range",
+    "user_id": "1833339"
+  },
+  "sources": [
+    "github-runner"
+  ],
+  "heartbeat_s": 10,
+  "countdown": {
+    "first_s": 1,
+    "min_s": 60,
+    "max_s": 600
+  },
+  "audit": {
+    "stream": "log agent audit",
+    "last_n": 5,
+    "reply_timeout_s": 60
+  }
+}
