@@ -68,7 +68,7 @@ control_declared() {
 # a run that is not a control has no responder inside this workflow to fall back to.
 responder_present() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|no-own-lines|foreign-only) return 0 ;;
+    mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only) return 0 ;;
     *) return 1 ;;
   esac
 }
