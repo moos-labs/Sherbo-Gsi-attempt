@@ -37,6 +37,19 @@ fi
 
 say "attempt folder name=$ATTEMPT_NAME url=$GRAFANA_URL"
 
+# one folder per attempt: if this attempt's folder is already there, do not make a
+# second one - go straight to the read-back that proves it exists
+code=$(curl -sS -o /tmp/folders.json -w '%{http_code}' "$GRAFANA_URL/api/folders" \
+  -H "Authorization: Bearer $TOKEN")
+if [ "$code" != "200" ]; then
+  say "REJECT: could not list folders http=$code body=$(cat /tmp/folders.json)"
+  exit 1
+fi
+existing=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/folders.json | head -1)
+if [ -n "$existing" ]; then
+  say "folder already exists uid=$existing name=$ATTEMPT_NAME (this attempt's folder, not a new one)"
+  uid="$existing"
+else
 body=$(jq -nc --arg t "$ATTEMPT_NAME" '{title:$t}')
 code=$(curl -sS -o /tmp/folder-create.json -w '%{http_code}' -X POST "$GRAFANA_URL/api/folders" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary "$body")
@@ -49,6 +62,7 @@ uid=$(jq -r '.uid // empty' /tmp/folder-create.json)
 if [ -z "$uid" ]; then
   say "REJECT: create returned no folder uid"
   exit 1
+fi
 fi
 
 # the evidence is the read-back, not the create response
