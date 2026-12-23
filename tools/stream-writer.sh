@@ -53,17 +53,98 @@ if [ -z "$RUN_ID" ]; then say "REJECT: no run id given"; fail=1; fi
 QUERY_URL="${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
 say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead_s=$PIN_HEARTBEAT_DEAD_S"
 
+# Every line carries a sequence number for this source, starting at 1 and increasing by
+# exactly 1. The audit checks that chain: a line in the stream that does not continue it
+# is a line the producer never wrote. "seq gap" is in the plan's falsifier list; this is
+# where the seq comes from.
+SEQ=0
+OFF=0
+
 # the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
 # the same way and a fix there reaches all of them
-push_line() { # text
-  loki_push "$SOURCE" "$1" /tmp/push.out
+# Every line also names the process that wrote it. The audit refuses a source stream that
+# carries a line not written by the producer, so a write from anywhere else is caught even
+# if the credential that allowed it was misconfigured - the field does not depend on the
+# credential being right.
+# mono is the host's monotonic clock in microseconds, off is this stream's byte offset.
+# With both on the line, liveness and latency are measurable from the stream itself rather
+# than from the verifier's wall clock, so a capture that dies mid-run is shown dead by its
+# own last line instead of inferred from the absence of someone else's observation.
+mono_us() { awk '{printf "%d", $1 * 1000000}' /proc/uptime 2>/dev/null || date +%s%N; }
+
+push_line() { # text-without-seq
+  local line
+  SEQ=$((SEQ + 1))
+  line="$1 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer"
+  OFF=$((OFF + ${#line} + 1))
+  loki_push "$SOURCE" "$line" /tmp/push.out
 }
+
+# A control-only input: arm the producer to write one line it should never write. It is
+# refused unless the declared control is exactly 'producer', so a normal run cannot be
+# made to inject a line into its own source stream.
+if [ -n "${PRODUCER_FOREIGN:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "foreign-only" ]; then
+    say "REJECT: PRODUCER_FOREIGN is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: making the producer write a run id that is not this run's is a control-only input"
+    exit 1
+  fi
+  RUN_ID="$RUN_ID-foreign"
+  say "PRODUCER FOREIGN control=$AUDIT_CONTROL run=$RUN_ID (this run's lines carry an identity that is not its own)"
+fi
+
+if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "seq-gap" ]; then
+    say "REJECT: PRODUCER_SEQ_GAP is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line that skips the sequence is a control-only input"
+    exit 1
+  fi
+fi
+
+if [ -n "${PRODUCER_INJECT:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "producer" ]; then
+    say "REJECT: PRODUCER_INJECT is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line into a source stream is a control-only input, and only the producer control may arm it"
+    exit 1
+  fi
+fi
 
 START=$(date +%s)
 END=$((START + DURATION_S))
 last_hb=0
 push_line "attempt start source=$SOURCE run=$RUN_ID" || exit 1
 last_hb=$(date +%s)
+
+if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
+  # shape-valid, sequence-invalid: the producer never wrote this line, and the seq is the
+  # only evidence of it. Shape passes, the chain does not.
+  SEQ=$((SEQ + 7))
+  say "PRODUCER SEQ GAP control=$AUDIT_CONTROL seq=$SEQ (one line that skips the sequence)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
+fi
+
+if [ -n "${PRODUCER_WRITER_SPOOF:-}" ]; then
+  if [ "${AUDIT_CONTROL:-}" != "writer-spoof" ]; then
+    say "REJECT: PRODUCER_WRITER_SPOOF is set but the declared control is '${AUDIT_CONTROL:-}'"
+    say "REJECT: writing a line into a source stream is a control-only input, and only the writer-spoof control may arm it"
+    exit 1
+  fi
+  # shape-valid and sequence-valid, and it lies about who wrote it: writer=responder. This is
+  # the line the credential separation is supposed to make impossible, so the audit must name
+  # it rather than accept it. The shape rule passes, the seq rule passes, only writer fails.
+  SEQ=$((SEQ + 1))
+  say "PRODUCER WRITER SPOOF control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ writer=responder (a line claiming the responder wrote it)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=responder" /tmp/push.out || exit 1
+fi
+
+if [ -n "${PRODUCER_INJECT:-}" ]; then
+  # a corrupted heartbeat: it continues the seq chain, so the sequence rule passes, and
+  # its age field is not a number, so it is not a line the producer contract allows. The
+  # audit has to name this line rather than accept it as "expected".
+  SEQ=$((SEQ + 1))
+  say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ (one line the producer should not have written)"
+  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
+fi
 
 while [ "$(date +%s)" -lt "$END" ]; do
   now=$(date +%s)

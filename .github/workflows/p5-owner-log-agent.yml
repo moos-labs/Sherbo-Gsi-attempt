@@ -1,0 +1,95 @@
+name: p5-owner-log-agent
+
+# The owner's log agent. A second workflow, separate from the audit workflow, which is the
+# whole point: the reader that answers the challenge must not be the process producing the
+# logs. It reads the challenge from the audit stream, reads the last 5 lines of every source
+# at the challenge instant, and writes its answer to answers/<nonce>.json on the answers
+# branch - which the audit workflow then reads.
+#
+# Its Loki credential is logs:read only. It has no Loki write capability at all, so
+# "cannot write to the stream it answers from" is a property of the credential rather than
+# of this code. Its only write is a GitHub token limited to this repository.
+#
+# The credential does not exist yet. Until the access policy is minted the run stops with
+# OWNER_CREDENTIAL_MISSING naming LOKI_OWNER_READ_TOKEN, deliberately distinct from an auth
+# error so the first run after the token lands proves the token is what changed.
+
+on:
+  # NO push trigger. It was added on the belief that a workflow not yet on the default branch
+  # could not be dispatched; the runs say otherwise - 51202175585 and 51199700427 are both
+  # workflow_dispatch runs on this branch while the file is not on main. Worse, a
+  # push-triggered run answers the newest open challenge whoever woke it, so every push was
+  # itself an owner run, and that is precisely what made the first none-no-answer attempt
+  # unreadable: an owner run at 23:56 answered a challenge the audit had not dispatched. The
+  # owner is now woken by the audit and by nothing else.
+  # schedule only fires from the default branch, so this is inert on a feature branch and
+  # becomes the real trigger when this lands.
+  schedule:
+    - cron: '*/5 * * * *'
+  # Woken by the audit workflow at each challenge, with the nonce it just wrote. Being told
+  # that a challenge exists is not being told the answer: this workflow still reads the
+  # stream with its own credential and computes the last 5 lines itself. The trigger is the
+  # audit's, the answer is the owner's, and that is the property independence rests on.
+  workflow_dispatch:
+    inputs:
+      nonce:
+        description: 'nonce of the challenge the audit just wrote - a lookup key, nothing else'
+        required: false
+      run:
+        description: 'audit run id the challenge came from - recorded, never used to compute'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: p5-owner-log-agent
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    runs-on: ubuntu-latest
+    env:
+      JOB_LABEL: p4-audit
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      # read-only, and the name says so. Absent until the access policy is minted.
+      LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
+      ANSWER_WRITE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ANSWER_BRANCH: answers
+      # set only when the audit woke this run. The responder refuses a nonce it cannot find
+      # rather than answering a different question.
+      CHALLENGE_NONCE: ${{ inputs.nonce }}
+      CHALLENGE_RUN: ${{ inputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Say which credential this run has, without printing it
+        run: |
+          set -euo pipefail
+          if [ -n "${LOKI_OWNER_READ_TOKEN:-}" ]; then
+            echo "owner credential: present"
+          else
+            echo "owner credential: ABSENT - LOKI_OWNER_READ_TOKEN is not set"
+            echo "this is the expected state until the access policy is minted"
+          fi
+
+      - name: Answer the newest open challenge, from outside the audit workflow
+        run: |
+          set +e
+          echo "woken for nonce='${CHALLENGE_NONCE:-}' run='${CHALLENGE_RUN:-}' - both are lookup keys, the answer is computed from the stream"
+          out=$(bash tools/owner-responder.sh 2>&1); rc=$?
+          printf '%s\n' "$out"
+          # three outcomes, and the step says which one it was, so a green can never mean
+          # both "answered" and "had nothing to do"
+          if printf '%s\n' "$out" | grep -qx 'OWNER: idle - no open challenge'; then
+            echo "owner step outcome: idle - no open challenge, nothing was answered"
+          fi
+          if printf '%s\n' "$out" | grep -q '^OWNER: answered nonce='; then
+            echo "owner step outcome: answered"
+          fi
+          if printf '%s\n' "$out" | grep -q '^OWNER_MISSED_WINDOW '; then
+            echo "owner step outcome: MISSED WINDOW - the challenge existed and this run was too slow"
+          fi
+          exit $rc

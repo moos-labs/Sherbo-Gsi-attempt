@@ -33,6 +33,22 @@ say() { echo "$*"; }
 
 case "$MODE" in answer|mismatch|silent) ;; *) say "REJECT: unknown responder mode '$MODE' (answer|mismatch|silent)"; exit 2 ;; esac
 
+# ---------------------------------------------------------------------------
+# This script is a control fixture. It refuses to start unless the run declares one of
+# the controls that exists to exercise the responder, so a run that is not a control has
+# no responder inside this workflow at all - not by convention: there is nothing here to
+# answer with. 'seam' is deliberately NOT in the list; that control exists to prove this
+# refusal.
+# ---------------------------------------------------------------------------
+case "${AUDIT_CONTROL:-}" in
+  mismatch|timeout|leak|producer|seq-gap|writer-spoof) ;;
+  *)
+    say "REJECT: the in-workflow responder is a control fixture and will not start for AUDIT_CONTROL='${AUDIT_CONTROL:-}'"
+    say "REJECT: a run that is not a control must be answered by a responder outside this workflow (p5/RESPONDER-CONTRACT.md); this run has none, and there is no fallback"
+    exit 1
+    ;;
+esac
+
 fail=0
 if [ -z "$RUN_ID" ]; then say "REJECT: RUN_ID is not set - the responder answers this run's challenges only"; fail=1; fi
 if [ -z "${JOB_LABEL:-}" ]; then say "REJECT: JOB_LABEL is empty - it must come from the running workflow"; fail=1; fi

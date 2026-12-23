@@ -72,7 +72,7 @@ is that input.
 | `mismatch` | the responder alters one line per source | `stop_reason=mismatch` with `AUDIT EXPECTED` and `AUDIT RECEIVED` printed line by line |
 | `timeout` | the responder never answers | `stop_reason=timeout window_s=60` on the deadline itself |
 | `leak` | `AUDIT_INTERVAL_S` unset, then fenced, then honoured under a declared control | `source=random in_range=true` with no override; an override refused by name when no control is declared; `source=override` when one is |
-| `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time |
+| `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time, each answered by the **owner workflow** the audit wakes (`AUDIT OWNER DISPATCHED`, `AUDIT ANSWER received source=github`, `responder=owner-log-agent`) |
 
 ### The interval override
 A 60-600 s wait cannot be exercised in a control without spending up to ten minutes, so
@@ -81,3 +81,80 @@ declared: a normal run that has it set is refused by name instead of silently ru
 the override. The `leak` control proves all three states of that fence, including that the
 override path actually works - an override that is never exercised is dead code, not a
 feature.
+
+## P5: independence, and the failing producer
+
+Two things P4 could not show. Mismatch proved the audit catches a wrong *answer*; it did
+not prove it catches a wrong *line from the producer*, because the responder faithfully
+reports the corrupted stream and matches it. And the responder was a stub inside the same
+workflow, so nothing proved a run could be answered from outside.
+
+### The producer contract
+Every line in a source stream must be `attempt start`, `HEARTBEAT` or `attempt end`, each
+carrying `source=`, `run=` and a `seq=` that increases by exactly 1 within a run. The audit
+checks that chain at every challenge, before it takes the challenge instant. A line that
+does not continue it stops the run with `stop_reason=producer-contract`, printing the
+offending line verbatim and the seq it expected against the seq it saw.
+
+`seq` is not a new idea: "seq gap" is in the plan's §15.3 falsifier list. This is where the
+seq comes from and where the gap is checked.
+
+### The seam
+`tools/audit-responder.sh` is a control fixture and refuses to start outside a declared
+control. A run that is not a control therefore has no responder inside the workflow, and
+if nothing outside answers it fails at the deadline naming `responder=none`. There is no
+fallback because there is nothing to fall back to. `p5/RESPONDER-CONTRACT.md` is the whole
+plug-in contract: what to read, what to write, what is checked, and what is deliberately
+left open.
+
+Where the owner's log agent runs and how it authenticates is Moos's to decide, and is not
+decided here.
+
+### Controls
+
+| `p4/control` | what it flips | what the run must show |
+|---|---|---|
+| `producer` | the producer writes one extra line, shape-valid and seq-invalid | `stop_reason=producer-contract rule=seq` naming that line, not the stream |
+| `seam` | nothing - no responder exists for this control | the fixture refuses by name, then `stop_reason=timeout` with `responder=none` and no `AUDIT ANSWER` |
+| `writer-spoof` | the producer writes a shape-valid, seq-valid line carrying `writer=responder` | `stop_reason=producer-contract rule=writer` naming that line. Shape and sequence both pass, so only the writer rule can catch it - which is why it has its own control |
+
+`none` is green only when the owner workflow answers every cycle. A green there without
+`AUDIT ANSWER received source=github responder=owner-log-agent` would mean the workflow
+answered for itself, which is the thing the seam prevents, so the control requires the
+answer as evidence instead of merely tolerating it.
+
+### The answer path, and the owner log agent
+
+The answer does not travel over Loki. The responder runs as a **second workflow**,
+`.github/workflows/p5-owner-log-agent.yml`, separate from the audit workflow, because the
+reader that answers the challenge must not be the process producing the logs. It reads the
+newest still-open challenge from the audit stream, reads the last 5 lines of every source at
+the challenge instant, and commits `answers/<nonce>.json` to the `answers` branch. The audit
+reads that file with the workflow's own `contents:read` token.
+
+The responder's Loki credential is `logs:read` only, so it has no Loki write capability at
+all: "cannot write to the stream it answers from" is a property of the credential, not of a
+code path. Its only write is a GitHub token limited to this repository. Its label selector is
+`{source=~"github-runner|log agent audit"}`, which must include the audit stream - that is where the challenge is read
+from - and it is the read-only scope, not the selector, that prevents a write.
+
+A failed answer read is `stop_reason=answer-fetch`, never `timeout`, so a slow or rate-limited
+GitHub can never read as a dead capture. The `answer-fetch` control proves it.
+
+**The credential exists** - access policy `gsi-attempt-owner-read`, `logs:read` only, label
+selector `{source=~"github-runner|log agent audit"}`, no expiry. It is 188 characters and a
+vault login's password field caps at 128, so the vault entry keeps it in the **username**
+field: `tools vault fill --key username`. Without the secret the owner workflow still stops
+with `OWNER_CREDENTIAL_MISSING` naming `LOKI_OWNER_READ_TOKEN`, a distinct line from an auth
+error, so the first run after the token lands shows that the token is what changed.
+
+A 5-minute schedule cannot meet a 60-second window, so the audit **wakes** the owner at each
+challenge, carrying the nonce and the audit run id and nothing else. The owner still reads the
+challenge from the stream with its own credential, verifies the nonce against the stream and
+computes last-5 itself; a nonce that is not in the stream is refused by name. The trigger is
+the audit's, the answer is the owner's.
+
+The owner answers with exactly one of `OWNER: idle - no open challenge` (exit 0),
+`OWNER_MISSED_WINDOW nonce=<n> expired_s=<n>` (exit 1) or `OWNER: answered nonce=<n>` (exit 0),
+and the step echoes which one it was, so a green can never mean both "answered" and "had
+nothing to do".
