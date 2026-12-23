@@ -126,11 +126,14 @@ Proven 2026-12-23: controls red by name (runs 51255141164,
 challenges exact, `identical=true`, `interleaved=true`,
 `uncovered=0`; merged to main in PR #22 (`c8435b1c`), issue #1 closed.
 
-## Known gaps, not yet authorised
+## Known gaps — authorised, in execution
 
-Folder per attempt, anomaly reporting, multi-source config, owner shared write token (answer push still uses a shared write token until a scoped audit-stream credential exists), dispatch-input hardening, mutable PR-Agent ref. Open issues #9–#21 carry the measured gaps.
-
-Nothing here starts without Muhammad's word.
+Folder per attempt (#29), anomaly reporting (#36), multi-source
+config (#30), owner shared write token (#41), dispatch-input
+hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
+execution of the whole queue 2026-12-23 16:35 EET, in dependency
+order, under leadership + deep inspection; every unimplemented plan
+item is an open issue (#9, #13, #15, #29-#43, #49).
 
 ## Tests — two types, both necessary, 90% coverage
 
