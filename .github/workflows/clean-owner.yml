@@ -1,0 +1,19 @@
+name: clean-owner
+on:
+  workflow_dispatch:
+    inputs:
+      nonce: {required: true}
+      run: {required: true}
+      challenge_ts: {required: true}
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 clean/log_agent.py owner "${{ inputs.nonce }}" "${{ inputs.run }}" "${{ inputs.challenge_ts }}"
