@@ -36,6 +36,7 @@ def test_seq_lock():
     import multiprocessing as mp, os
     os.environ["RUN_ID"] = "fixture"
     import log_agent
+    log_agent.SEQF = "/tmp/clean-seq-fixture"  # tee claims live seq concurrently
     try: os.remove(log_agent.SEQF)
     except FileNotFoundError: pass
     try:
