@@ -307,7 +307,7 @@ the enumeration comes first and the diff second.
 
 | # | Goal element | Source | Item | State |
 |---|---|---|---|---|
-| G1 | Clean public template repo in `moos-labs`, Moos and Ins both collaborators, tokens created with every permission needed immediately - no postponement, no shortcuts | AGENTS.md 6-8 | 21 | open |
+| G1 | Clean public template repo in `moos-labs`, Moos and Ins both collaborators, tokens created with every permission needed immediately - no postponement, no shortcuts. Superseded in part by Muhammad, 2026-12-23: Ins has no role at all in this project, not even review; Moos alone builds, owns intent and design, and decides which free-reviewer findings are correct (item 30) | AGENTS.md 6-8, Muhammad 2026-12-23 | 21 | open |
 | G2 | Focus only on live, comprehensive management, writing and reading from Grafana; an LLM-free controller with full control of Grafana | AGENTS.md 10-11 | 22 | open |
 | G3 | The seed template, built one step at a time; every new attempt starts from this template | AGENTS.md 11-13 | 23 | open |
 | G4 | The template automatically creates a new Grafana branch/stream for every log source added to it and runs the log tests | AGENTS.md 13-14 | 23 | open |
@@ -327,7 +327,7 @@ the enumeration comes first and the diff second.
 | G18 | It answers every last-5-lines challenge from the actual Grafana source branches, never from memory or summary | AGENTS.md 44-46 | 27 | open |
 | G19 | Completion bar: a runner that achieves all of the above and runs continuously for at least 15 minutes | AGENTS.md 48-51 | 29 | open |
 | G20 | The runner currently runs nothing else: only Grafana, heartbeats, and the random tests | AGENTS.md 50-51 | 29 | open |
-| G21 | Roles: Moos owns intent and design, Ins executes and audits under the written spec and does not redefine the goal; the log agent's reading/reporting purpose stays, and proof simplification must not delete it | AGENTS.md 53-54 | 30 | open |
+| G21 | Roles: Moos owns intent and design, Ins executes and audits under the written spec and does not redefine the goal; the log agent's reading/reporting purpose stays, and proof simplification must not delete it. Superseded by Muhammad, 2026-12-23: Ins has no role at all, not even review; Moos builds everything himself, free reviewers on the repo (PR-Agent workflow on a Groq free model, plus CodeRabbit config) review, and Moos decides which findings are correct; the log agent's reading/reporting purpose still stays and proof simplification must not delete it | AGENTS.md 53-54, Muhammad 2026-12-23 | 30 | open |
 
 The six P0 pins (endpoint, label schema, heartbeat interval, countdown bounds, response window
 60 s, verdict rule) are the agreed values for elements G10-G15 and are carried in the items that
@@ -357,7 +357,9 @@ says what would close it - it does not describe the work already done toward it.
 ### 21. A clean public template repo, with both collaborators and its tokens minted up front
 **Goal:** G1. The repository is a public template in `moos-labs`; Moos and Ins are both
 collaborators; the tokens the attempt needs are created with the permissions they need at the time
-they are needed, not deferred.
+they are needed, not deferred. Muhammad ruled on 2026-12-23 that Ins has no role at all in this
+project, not even review, so the collaborator half of this goal is superseded: Moos alone builds
+and decides, with the free reviewers named in item 30; the token half stands unchanged.
 **Verification:** a read of the repository's own settings at the head being claimed - visibility,
 the collaborator list, and one entry per credential the run consumes with its scope - recorded on
 the proof line. No token is listed as "to be added later".
@@ -371,6 +373,10 @@ that produces, ships, verifies or answers a line.
 went to, and a `grep`-able statement that the path from producer to verdict contains no model call:
 the audit, the tee, the responder and the verdict are bash and jq, and the workflow that runs them
 names no model action. An item that says "the log backend" where the goal says Grafana fails this.
+**Log home (Muhammad, 2026-12-23):** Moos's Grafana stack `pinkimpatiens2422`, host
+`logs-prod-039`, Loki user `1929518` - not any other stack. Scoped write/read/owner-read policies
+were minted via the Grafana Cloud API, the repo secrets updated, and the switch probe-verified
+(scoped push 204, reads 200).
 **State: open.** The write path (`tools/loki.sh`) and the read path are Grafana and are exercised,
 but no line names the endpoint the way this item requires, and nothing asserts the LLM-free
 property. This item exists because the plan managed to discuss "the log backend" for twenty items
@@ -532,7 +538,10 @@ the prove step still reds on `coverage=unmeasured` (the local-capture basis), an
 **Goal:** G21. Moos owns intent and design; Ins executes and audits under the written spec and does
 not redefine the goal. Muhammad approved a clean restart on 2026-12-23 ("لو عايز تبدأ من الاول على
 نضيف لتجنب كثرة اخطاء إنس.. انا موافق") and directed that Moos builds everything himself with Ins
-reviewing only and Moos deciding which of Ins's notes are correct; the clean implementation lives
+reviewing only and Moos deciding which of Ins's notes are correct. Muhammad then superseded that
+the same day, 2026-12-23: Ins has no role at all in this project, not even review. Moos builds
+everything himself; the free reviewers on the repo - the PR-Agent workflow (Groq free model) plus
+the CodeRabbit config - review, and Moos decides which findings are correct. The clean implementation lives
 on branch `clean-log-agent` (PR #22) under this same plan, items edited in place, none shortened; the log agent's reading and reporting purpose stays, and a proof
 simplification must not delete it.
 **Verification:** this is satisfied by structure, not by a measurement: every goal element above has
@@ -861,6 +870,3 @@ proves it has not happened yet. No sentence in this item claims a run proved it.
 `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by design and it is what surfaced the
 ordering defect.
 
-
-## Log home and review (Muhammad, 2026-12-23)
-Ins has no role. Log home is Moos Grafana stack pinkimpatiens2422, host logs-prod-039, Loki user 1929518; scoped write/read/owner-read policies minted via Grafana Cloud API, repo secrets updated and probe-verified (scoped push 204, reads 200). Free reviewers on repo: PR-Agent workflow (Groq free model) plus CodeRabbit config; Moos decides which findings are correct.
