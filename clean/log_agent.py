@@ -55,8 +55,10 @@ def push(source, line, token):
 def trailer(raw, mono_ms):
     return f"{raw} seq={seq()} run={RUN} mono={mono_ms}"
 
-def query(source, token, end_ns=None, run=None, limit=1000):
-    end = end_ns or time.time_ns(); start = end - 3600 * 10**9
+def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
+    # 6h window covers a 900s run + long prove delay; a full page reaching the
+    # window start means older lines may be cut off -> named reject, never silent.
+    end = end_ns or time.time_ns(); start = end - window_s * 10**9
     q = f'{{job="clean-log-agent",source="{source}"}}'
     vals, seen, cursor = [], set(), end
     for _ in range(100):  # paginate backward; a full page is never truncation
@@ -70,6 +72,8 @@ def query(source, token, end_ns=None, run=None, limit=1000):
         vals += fresh
         if len(page) < limit:
             break
+        if min(int(v[0]) for v in page) <= start:
+            raise RuntimeError("REJECT query-window-truncated")
         nxt = min(int(v[0]) for v in page) - 1
         if nxt >= cursor:
             raise RuntimeError("REJECT query-page-cursor")
@@ -320,6 +324,30 @@ def fetch_job_log(repo, token, job_id):
 
 EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved"}
 
+def challenged_nonces(log):
+    return {m.group(1) for m in re.finditer(
+        r"AUDIT cycle=\d+ nonce=(\S+) expected=5 received=5 exact=true", log)}
+
+def answer_nonces(lines):
+    return {m.group(1) for l in lines if (m := re.search(r"^ANSWER nonce=(\S+)", l))}
+
+def named_red(prove_log, audit_log, control):
+    """Exact field match only: a REJECT/CONTROL-EXPECTED-RED line whose
+    reason= and control= fields equal this control's expected pair.
+    Substrings, suffixed values, or another control's red do not count."""
+    want = EXPECTED_RED.get(control)
+    if not want:
+        return False
+    for raw in prove_log.splitlines():
+        f = dict(re.findall(r"(\w+)=(\S+)", re.sub(r"^\S+Z ", "", raw)))
+        if raw.split("Z ", 1)[-1].startswith(("REJECT ", "CONTROL-EXPECTED-RED ")) \
+                and f.get("reason") == want and f.get("control") == control:
+            return True
+    if control == "plant-off":
+        return any(re.sub(r"^\S+Z ", "", l) == "REJECT plant-off heartbeats=0 control=plant-off"
+                   for l in audit_log.splitlines())
+    return False
+
 def control_check(control):
     """Red-by-name: prove job must have FAILED for the control's named reason."""
     gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
@@ -330,7 +358,7 @@ def control_check(control):
         print(f"CONTROL-CHECK FAIL control={control} reason=unknown-control"); return 1
     prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
     audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
-    named = (f"reason={want}" in prove_log) or (control == "plant-off" and "REJECT plant-off" in audit_log)
+    named = named_red(prove_log, audit_log, control)
     ok = by["prove"]["conclusion"] == "failure" and named
     print(f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
           f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
@@ -360,8 +388,8 @@ def prove(rtoken, control):
     m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
     sched_n = int(m_sched.group(1)) if m_sched else 0
     exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=5 received=5 exact=true", log))
-    answers = {m.group(1) for v in query(AUDIT_SRC, rtoken, run=RUN)
-               if (m := re.search(r"ANSWER nonce=(\S+)", v[1]))}
+    answers = answer_nonces([v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)])
+    challenged = challenged_nonces(log)
     want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
     run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
     reasons = []
@@ -370,7 +398,7 @@ def prove(rtoken, control):
     if not seq_continuous: reasons.append("seq-gap")
     if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
         reasons.append("challenge-count")
-    if control != "buffered" and len(answers) != exact_n:
+    if control != "buffered" and answers != challenged:
         reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if not inter["interleaved"]: reasons.append("not-interleaved")
