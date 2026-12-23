@@ -11,6 +11,7 @@
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/loki.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pins.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/seq-claim.sh"
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
@@ -57,8 +58,14 @@ say "source=$SOURCE run=$RUN_ID job=$JOB_LABEL heartbeat_s=$PIN_HEARTBEAT_S dead
 # exactly 1. The audit checks that chain: a line in the stream that does not continue it
 # is a line the producer never wrote. "seq gap" is in the plan's falsifier list; this is
 # where the seq comes from.
+#
+# The counter itself lives in tools/seq-claim.sh, because this process is no longer the
+# only writer: the log tee (tools/log-tee.sh) streams the run's own log into the same
+# stream, and two writers with process-local counters would both claim the same seq. One
+# function, one lock, both writers. Nothing here writes seq or off directly any more.
 SEQ=0
 OFF=0
+seq_reset
 
 # the push itself lives in tools/loki.sh, so every writer in this repo writes a stream
 # the same way and a fix there reaches all of them
@@ -70,13 +77,9 @@ OFF=0
 # With both on the line, liveness and latency are measurable from the stream itself rather
 # than from the verifier's wall clock, so a capture that dies mid-run is shown dead by its
 # own last line instead of inferred from the absence of someone else's observation.
-mono_us() { awk '{printf "%d", $1 * 1000000}' /proc/uptime 2>/dev/null || date +%s%N; }
-
 push_line() { # text-without-seq
   local line
-  SEQ=$((SEQ + 1))
-  line="$1 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer"
-  OFF=$((OFF + ${#line} + 1))
+  line=$(seq_claim producer "$1") || return 1
   loki_push "$SOURCE" "$line" /tmp/push.out
 }
 
@@ -117,10 +120,11 @@ last_hb=$(date +%s)
 
 if [ -n "${PRODUCER_SEQ_GAP:-}" ]; then
   # shape-valid, sequence-invalid: the producer never wrote this line, and the seq is the
-  # only evidence of it. Shape passes, the chain does not.
-  SEQ=$((SEQ + 7))
+  # only evidence of it. Shape passes, the chain does not. The bump is claimed through the
+  # same counter, so the state file stays the chain's single source of truth.
+  line=$(seq_claim producer "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0" 6) || exit 1
   say "PRODUCER SEQ GAP control=$AUDIT_CONTROL seq=$SEQ (one line that skips the sequence)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
+  loki_push "$SOURCE" "$line" /tmp/push.out || exit 1
 fi
 
 if [ -n "${PRODUCER_WRITER_SPOOF:-}" ]; then
@@ -132,18 +136,18 @@ if [ -n "${PRODUCER_WRITER_SPOOF:-}" ]; then
   # shape-valid and sequence-valid, and it lies about who wrote it: writer=responder. This is
   # the line the credential separation is supposed to make impossible, so the audit must name
   # it rather than accept it. The shape rule passes, the seq rule passes, only writer fails.
-  SEQ=$((SEQ + 1))
-  say "PRODUCER WRITER SPOOF control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ writer=responder (a line claiming the responder wrote it)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0 seq=$SEQ off=$OFF mono=$(mono_us) writer=responder" /tmp/push.out || exit 1
+  line=$(seq_claim responder "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=0") || exit 1
+  say "PRODUCER WRITER SPOOF control=$AUDIT_CONTROL seq=$SEQ line=$line (a line claiming the responder wrote it)"
+  loki_push "$SOURCE" "$line" /tmp/push.out || exit 1
 fi
 
 if [ -n "${PRODUCER_INJECT:-}" ]; then
   # a corrupted heartbeat: it continues the seq chain, so the sequence rule passes, and
   # its age field is not a number, so it is not a line the producer contract allows. The
   # audit has to name this line rather than accept it as "expected".
-  SEQ=$((SEQ + 1))
-  say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ (one line the producer should not have written)"
-  loki_push "$SOURCE" "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted seq=$SEQ off=$OFF mono=$(mono_us) writer=producer" /tmp/push.out || exit 1
+  line=$(seq_claim producer "HEARTBEAT source=$SOURCE run=$RUN_ID age_s=corrupted") || exit 1
+  say "PRODUCER INJECT control=$AUDIT_CONTROL seq=$SEQ line=$line (one line the producer should not have written)"
+  loki_push "$SOURCE" "$line" /tmp/push.out || exit 1
 fi
 
 while [ "$(date +%s)" -lt "$END" ]; do

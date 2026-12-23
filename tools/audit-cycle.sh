@@ -434,6 +434,12 @@ answer_fetch_github() { # nonce cycle
 RE_START='^attempt start source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
 RE_HB='^HEARTBEAT source=[^ ]+ run=[^ ]+ age_s=[0-9]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
 RE_END='^attempt end source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer$'
+# The run's own log, streamed by the tee on the same chain. Its free text comes last, after
+# every field, so the fields are parsed from the left - a greedy parse would read a run= or
+# a seq= out of the text the line carries and judge the line by what it quoted. The shape
+# is anchored at the end for the same reason: a line that ends with a field of its own is
+# not this shape.
+RE_LOG='^LOG source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer text=.*$'
 
 stop_producer() { # source cycle nonce rule offending_line expected_text
   local src="$1" cycle="$2" nonce="$3" rule="$4" line="$5" want="$6"
@@ -458,7 +464,7 @@ stop_producer() { # source cycle nonce rule offending_line expected_text
 producer_contract_check() { # source cycle nonce
   local src="$1" cycle="$2" nonce="$3"
   local out="/tmp/audit-contract-$src.json" now line run seq prev_run='' prev_seq='' want
-  local seen=0 own=0 l r
+  local seen=0 own=0 l r lr lseq
   now=$(date +%s%N)
   if ! loki_lines "$src" "$((now - 86400000000000))" "$now" "$((PIN_LAST_N + 1))" backward "" "$out"; then
     say "REJECT: could not read source '$src' to check the producer contract"
@@ -473,7 +479,12 @@ producer_contract_check() { # source cycle nonce
     # dead producer pass the own-lines check on a line the verifier wrote
     case "$l" in CANARY*) continue ;; esac
     seen=$((seen + 1))
-    r=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$l")
+    # a LOG line carries the run's own log after its fields, and that text can quote a
+    # line with a run= of its own: parse it from the left, like every other LOG field
+    case "$l" in
+      LOG*) r=$(sed -n 's/^LOG source=[^ ]* run=\([^ ]*\) .*/\1/p' <<<"$l") ;;
+      *)    r=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$l") ;;
+    esac
     [ "$r" = "$RUN_ID" ] && own=$((own + 1))
   done < <(jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' "$out" 2>/dev/null || true)
   if [ "$seen" -eq 0 ]; then
@@ -507,6 +518,30 @@ producer_contract_check() { # source cycle nonce
         continue
         ;;
     esac
+    # the log tee's line: the run's own log, on the producer's chain, in its own anchored
+    # shape. Judged like the other three shapes - wrong shape stops the run by name, a
+    # line from an earlier run is history, and a line of this run must continue the chain.
+    case "$line" in
+      LOG*)
+        if ! [[ "$line" =~ $RE_LOG ]]; then
+          stop_producer "$src" "$cycle" "$nonce" log-shape "$line" "LOG source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>"
+        fi
+        lr=$(sed -n 's/^LOG source=[^ ]* run=\([^ ]*\) .*/\1/p' <<<"$line")
+        [ "$lr" = "$RUN_ID" ] || continue
+        lseq=$(sed -n 's/^LOG source=[^ ]* run=[^ ]* seq=\([0-9]*\) .*/\1/p' <<<"$line")
+        if [ -z "$lseq" ]; then
+          stop_producer "$src" "$cycle" "$nonce" seq "$line" "a seq=<n> the producer would have written"
+        fi
+        if [ -n "$prev_seq" ] && [ "$lr" = "$prev_run" ]; then
+          want=$((prev_seq + 1))
+          if [ "$lseq" -ne "$want" ]; then
+            stop_producer "$src" "$cycle" "$nonce" seq "$line" "seq=$want (the line before it carries seq=$prev_seq for run=$lr)"
+          fi
+        fi
+        prev_run="$lr"; prev_seq="$lseq"
+        continue
+        ;;
+    esac
     # a stream outlives a run: lines from an earlier run are history, not a violation.
     # Only the lines this run wrote are judged - but a window with none of them is the
     # failure above, not a pass.
@@ -520,7 +555,7 @@ producer_contract_check() { # source cycle nonce
         *" writer=producer"*) : ;;
         *) stop_producer "$src" "$cycle" "$nonce" writer "$line" "writer=producer - this line was written by something that is not the producer" ;;
       esac
-      stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer' | 'attempt end source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer'"
+      stop_producer "$src" "$cycle" "$nonce" shape "$line" "one of: 'attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer' | 'HEARTBEAT source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer' | 'attempt end source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer' | 'LOG source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>'"
     fi
     run=$(sed -n 's/.* run=\([^ ]*\).*/\1/p' <<<"$line")
     # seq is no longer the last field on the line - writer= follows it - so the extraction

@@ -71,10 +71,35 @@ jobs:
             answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
+            runner-log-lossy)
+              # THE MADE-TO-FAIL FOR THE LOG TEE, losing lines: the tee drops every third
+              # line, so the stream carries fewer lines than the run printed and the proof
+              # must say so by name. The audit itself is unaffected - this is a control about
+              # the log path, not about the verdict - so the proof is the only thing that can
+              # catch it, which is why it has its own control.
+              need "LOG TEE DROPPED"
+              need "RUNNER LOG PROOF"
+              need "identical=false"
+              need "proof_exit=1"
+              neednt "identical=true"
+              ;;
+            runner-log-buffered)
+              # THE MADE-TO-FAIL FOR THE LOG TEE, holding lines back: the tee writes the right
+              # lines in one burst after the run stopped, so identical stays true and only the
+              # interleaving gives it away. A check that only compared text would pass this.
+              need "LOG TEE BUFFERED"
+              need "RUNNER LOG PROOF"
+              need "identical=true"
+              need "interleaved=false"
+              need "proof_exit=1"
+              neednt "interleaved=true"
+              ;;
             canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
+            runner-log-lossy)    DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_DROP_EVERY=3 ;;
+            runner-log-buffered) DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_BUFFER=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|none|none-no-answer"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|none|none-no-answer"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
@@ -93,6 +118,11 @@ jobs:
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_SEQ_GAP" ] && echo "PRODUCER_SEQ_GAP=$PRODUCER_SEQ_GAP" >> "$GITHUB_ENV"
+          # the log tee's two made-to-fail inputs, passed the same way as every other control
+          # flag: a flag that lives only in this step is not a control, because the tee runs
+          # in a later step and would never see it
+          [ -n "${LOG_TEE_DROP_EVERY:-}" ] && echo "LOG_TEE_DROP_EVERY=$LOG_TEE_DROP_EVERY" >> "$GITHUB_ENV"
+          [ -n "${LOG_TEE_BUFFER:-}" ] && echo "LOG_TEE_BUFFER=$LOG_TEE_BUFFER" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
@@ -110,6 +140,10 @@ jobs:
           echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
           echo "run_id=$RUN_ID control=$CONTROL duration_s=$DURATION responder_mode=$RESPONDER_MODE"
           : > /tmp/audit.log
+          # the local capture of the run's own log. It is what the proof compares against,
+          # and it is written by the same tee that feeds the stream, so the two sides are
+          # the same bytes rather than two accounts of the same run.
+          : > /tmp/joblog.txt
           if [ -n "${CONTROL_ANSWER_TOKEN:-}" ]; then
             export ANSWER_READ_TOKEN="$CONTROL_ANSWER_TOKEN"
             echo "ANSWER_READ_TOKEN=control-deliberately-invalid (control=$CONTROL only)"
@@ -154,7 +188,13 @@ jobs:
             AUDIT_CONTROL=leak AUDIT_INTERVAL_S=5 bash tools/audit-cycle.sh 25 2>&1 | tee -a /tmp/audit.log
             [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
           else
-            bash tools/audit-cycle.sh "$DURATION" 2>&1 | tee -a /tmp/audit.log
+            # the run's own log is streamed as it is printed, through the same counter and
+            # the same lock the heartbeats use (tools/seq-claim.sh). Before this, the stream
+            # carried only synthetic HEARTBEATs and the actual log of the run reached nobody.
+            bash tools/audit-cycle.sh "$DURATION" 2>&1 \
+              | tee -a /tmp/joblog.txt \
+              | bash tools/log-tee.sh github-runner "$RUN_ID" \
+              | tee -a /tmp/audit.log
             rc=${PIPESTATUS[0]}
           fi
 
@@ -175,6 +215,27 @@ jobs:
           echo "===== source writer log (tail) ====="
           tail -20 /tmp/stream.log || true
           exit "$rc"
+
+      - name: Prove the stream carries the run's own log
+        # every control that streams its log is proved, including the two made-to-fail ones:
+        # the leak control runs three audits and no single job log, so it is named as the
+        # exception rather than silently skipped inside the script.
+        if: always() && env.CONTROL != 'leak'
+        env:
+          LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+          LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+          LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+          LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+        run: |
+          set -uo pipefail
+          # Loki ingests asynchronously. A proof that queries before the last line lands
+          # would prove the lag, not the capture, so it waits - and says that it waited.
+          sleep 10
+          echo "RUNNER LOG PROOF basis=local-capture wait_s=10"
+          bash tools/log-proof.sh github-runner "$RUN_ID" /tmp/joblog.txt local-capture 2>&1 | tee -a /tmp/audit.log
+          prc=${PIPESTATUS[0]}
+          echo "proof_exit=$prc" | tee -a /tmp/audit.log
+          exit "$prc"
 
       - name: Upload the per-cycle verdict artifacts
         if: always()
@@ -280,6 +341,13 @@ jobs:
               need "responder=owner-log-agent"
               need "result=PASS"
               neednt "stop_reason=timeout"
+              # and the log is in the stream, line for line, interleaved with the heartbeats:
+              # a green that carries the proof is the only green this control accepts
+              need "RUNNER LOG PROOF basis=local-capture"
+              need "identical=true"
+              need "interleaved=true"
+              need "uncovered=0"
+              need "proof_exit=0"
               ;;
             none-no-answer)
               # THE MADE-TO-FAIL FOR none, and it proves the check by SUCCEEDING as a control:
@@ -295,6 +363,29 @@ jobs:
               need "AUDIT OWNER DISPATCH SUPPRESSED"
               neednt "AUDIT ANSWER received"
               neednt "result=PASS"
+              ;;
+            runner-log-lossy)
+              # THE MADE-TO-FAIL FOR THE LOG TEE, losing lines: the tee drops every third
+              # line, so the stream carries fewer lines than the run printed and the proof
+              # must say so by name. The audit itself is unaffected - this is a control about
+              # the log path, not about the verdict - so the proof is the only thing that can
+              # catch it, which is why it has its own control.
+              need "LOG TEE DROPPED"
+              need "RUNNER LOG PROOF"
+              need "identical=false"
+              need "proof_exit=1"
+              neednt "identical=true"
+              ;;
+            runner-log-buffered)
+              # THE MADE-TO-FAIL FOR THE LOG TEE, holding lines back: the tee writes the right
+              # lines in one burst after the run stopped, so identical stays true and only the
+              # interleaving gives it away. A check that only compared text would pass this.
+              need "LOG TEE BUFFERED"
+              need "RUNNER LOG PROOF"
+              need "identical=true"
+              need "interleaved=false"
+              need "proof_exit=1"
+              neednt "interleaved=true"
               ;;
             canary)
               # THE MADE-TO-FAIL FOR THE CANARY SHAPE. The verifier writes its canary with a

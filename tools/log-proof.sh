@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Prove the stream carries the run's own log, line for line, and that the two writers
+# really shared one chain instead of one of them running to completion first.
+#
+# One line comes out of this, because this is the line the verdict and the check step read:
+#
+#   RUNNER LOG PROOF basis=<what the local side is> run=<id> source=<s> lines_local=<n>
+#     lines_stream=<n> identical=<true|false> interleaved=<true|false> uncovered=<n>
+#     extra=<n> malformed=<n> verdict=<PASS|FAIL>
+#
+# What each field means, so none of them can be read as something it is not:
+#   lines_local   the lines the run printed, captured on the runner before the tee
+#   lines_stream  the LOG lines this run has in its source stream
+#   identical     the two lists are equal element for element, in order - not "the same
+#                 count", and not "a sample matched"
+#   interleaved   at least one of the producer's HEARTBEAT seqs falls between two adjacent
+#                 LOG seqs. A tee that holds its lines back and writes them in one burst at
+#                 the end produces the right lines in the wrong relationship to the
+#                 heartbeats, and this is the field that says so.
+#   uncovered     local lines with no identical counterpart at the same position. Any
+#                 number above zero is a line the run printed and the stream does not carry.
+#   malformed     LOG-shaped lines in the stream that do not match the LOG shape
+#   basis         what the local side actually is. It is named inside the line on purpose:
+#                 a proof that compares against a weaker local capture must say so, never
+#                 pass itself off as the GitHub job log.
+#
+# usage: tools/log-proof.sh <source> <run-id> <local-log-file> [basis]
+# LLM-free: plain bash + curl + jq + sed + awk.
+
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$HERE/loki.sh"
+. "$HERE/pins.sh"
+
+SOURCE="${1:-}"
+RUN_ID="${2:-}"
+LOCAL="${3:-}"
+BASIS="${4:-local-capture}"
+
+if [ -z "$SOURCE" ] || [ -z "$RUN_ID" ] || [ -z "$LOCAL" ]; then
+  echo "REJECT: usage: log-proof.sh <source> <run-id> <local-log-file> [basis]"
+  exit 2
+fi
+if [ ! -f "$LOCAL" ]; then
+  echo "REJECT: the local log $LOCAL does not exist - there is nothing to prove against"
+  exit 1
+fi
+
+SEP=$(printf '\x01')
+now=$(date +%s%N)
+start=$(( now - 86400000000000 ))
+
+if ! loki_lines "$SOURCE" "$start" "$now" 5000 forward " |= \"$RUN_ID\"" /tmp/proof-q.json; then
+  echo "RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=0 identical=false interleaved=false uncovered=0 extra=0 malformed=0 verdict=FAIL reason=query-failed"
+  exit 1
+fi
+
+# every line of this run, in the order the stream holds it
+jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' /tmp/proof-q.json 2>/dev/null > /tmp/proof-lines.txt
+
+# the LOG lines: parsed from the left, because the free text comes last and may quote a
+# line that carries seq=/run= fields of its own. A greedy parse would read a field out of
+# the text and judge the line by what it quoted.
+log_total=$(grep -c '^LOG ' /tmp/proof-lines.txt || true)
+sed -nE 's/^LOG source=[^ ]+ run=([^ ]+) seq=([0-9]+) off=([0-9]+) mono=([0-9]+) writer=producer text=(.*)$/\1\x01\2\x01LOG\x01\5/p' \
+  /tmp/proof-lines.txt > /tmp/proof-log-fields.txt
+log_parsed=$(wc -l < /tmp/proof-log-fields.txt | tr -d ' ')
+malformed=$(( log_total - log_parsed ))
+
+awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $4}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
+
+# the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
+# chain's own order rather than on ingestion timestamps
+sed -nE 's/^HEARTBEAT source=[^ ]+ run=([^ ]+) age_s=[^ ]+ seq=([0-9]+) .*/\1\x01\2\x01HB/p' \
+  /tmp/proof-lines.txt > /tmp/proof-hb-fields.txt
+
+lines_local=$(wc -l < "$LOCAL" | tr -d ' ')
+lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ')
+
+# element-for-element, in order. Not a count, not a sample.
+read -r mismatched extra < <(awk -v n_local="$lines_local" '
+  NR==FNR { a[FNR]=$0; next }
+  { if (FNR <= n_local) { if ($0 != a[FNR]) bad++ } else extra++ }
+  END { printf "%d %d\n", bad+0, extra+0 }
+' "$LOCAL" /tmp/proof-stream.txt)
+
+# uncovered is the lines the run printed that the stream does not carry at all: the
+# multiset difference, so one dropped line reads as one uncovered line rather than as every
+# line after it having shifted. Order is a separate fact, and `identical` carries it.
+uncovered=$(awk '
+  NR==FNR { loc[$0]++; next }
+  { str[$0]++ }
+  END { for (k in loc) { d = loc[k] - (str[k]+0); if (d > 0) u += d } printf "%d\n", u+0 }
+' "$LOCAL" /tmp/proof-stream.txt)
+identical=false
+if [ "$lines_local" -eq "$lines_stream" ] && [ "$mismatched" -eq 0 ]; then identical=true; fi
+
+interleaved=$(awk -F"$SEP" -v run="$RUN_ID" '
+  $1==run && $3=="LOG" { nl++; ls[nl]=$2+0 }
+  $1==run && $3=="HB"  { nh++; hs[nh]=$2+0 }
+  END {
+    if (nl < 2 || nh < 1) { print "false"; exit }
+    for (i=1;i<=nh;i++) {
+      h=hs[i]; lo=0; hi=0
+      for (j=1;j<=nl;j++) { if (ls[j] < h) lo=ls[j]; }
+      for (j=1;j<=nl;j++) { if (ls[j] > h && (hi==0 || ls[j]<hi)) hi=ls[j]; }
+      if (lo > 0 && hi > 0) { print "true"; exit }
+    }
+    print "false"
+  }
+' /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt)
+
+verdict=PASS
+[ "$identical" = "true" ] || verdict=FAIL
+[ "$interleaved" = "true" ] || verdict=FAIL
+[ "$uncovered" -eq 0 ] || verdict=FAIL
+[ "$malformed" -eq 0 ] || verdict=FAIL
+
+line="RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict"
+echo "$line"
+
+# the proof is an artifact and a stream line, not only a print: a check that reads a print
+# and a proof that is never kept are the same defect this step exists to stop
+mkdir -p /tmp/audit-verdicts
+printf '%s\n' "$line" > /tmp/audit-verdicts/runner-log-proof.txt
+if push_out=$(loki_push "$PIN_AUDIT_SOURCE" "$line"); then
+  :
+else
+  echo "REJECT: the proof line could not be written to the audit stream: $push_out"
+fi
+
+[ "$verdict" = "PASS" ]

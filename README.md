@@ -72,6 +72,8 @@ is that input.
 | `mismatch` | the responder alters one line per source | `stop_reason=mismatch` with `AUDIT EXPECTED` and `AUDIT RECEIVED` printed line by line |
 | `timeout` | the responder never answers | `stop_reason=timeout window_s=60` on the deadline itself |
 | `leak` | `AUDIT_INTERVAL_S` unset, then fenced, then honoured under a declared control | `source=random in_range=true` with no override; an override refused by name when no control is declared; `source=override` when one is |
+| `runner-log-lossy` | the log tee drops every third line | `RUNNER LOG PROOF` with `identical=false`, `proof_exit=1` |
+| `runner-log-buffered` | the log tee holds every line and writes them after the run stops | `RUNNER LOG PROOF` with `identical=true` and `interleaved=false`, `proof_exit=1` |
 | `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time, each answered by the **owner workflow** the audit wakes (`AUDIT OWNER DISPATCHED`, `AUDIT ANSWER received source=github`, `responder=owner-log-agent`) |
 
 ### The interval override
@@ -90,14 +92,69 @@ reports the corrupted stream and matches it. And the responder was a stub inside
 workflow, so nothing proved a run could be answered from outside.
 
 ### The producer contract
-Every line in a source stream must be `attempt start`, `HEARTBEAT` or `attempt end`, each
-carrying `source=`, `run=` and a `seq=` that increases by exactly 1 within a run. The audit
-checks that chain at every challenge, before it takes the challenge instant. A line that
-does not continue it stops the run with `stop_reason=producer-contract`, printing the
-offending line verbatim and the seq it expected against the seq it saw.
+Every line in a source stream must be one of four shapes, each carrying `source=`, `run=`,
+`seq=`, `off=`, `mono=` and `writer=producer`:
+
+```
+attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer
+HEARTBEAT     source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer
+attempt end   source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer
+LOG           source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>
+```
+
+`seq` increases by exactly 1 within a run. The audit checks that chain at every challenge,
+before it takes the challenge instant. A line that does not continue it stops the run with
+`stop_reason=producer-contract`, printing the offending line verbatim and the seq it
+expected against the seq it saw.
+
+`LOG` is the run's own log, streamed by `tools/log-tee.sh` as it is printed. Before it
+existed the stream carried only the producer's synthetic heartbeats, so "the log is in
+Grafana" was true of a run whose actual log reached nobody. The free text of a `LOG` line
+comes **last**, after every field: a field is parsed from the left, never with a greedy
+match, because the text can quote a line that carries `run=` or `seq=` of its own and a
+greedy parse would then judge the line by what it quoted.
 
 `seq` is not a new idea: "seq gap" is in the plan's §15.3 falsifier list. This is where the
 seq comes from and where the gap is checked.
+
+### One counter, one lock, plain decimal
+`seq` and `off` are claimed in `tools/seq-claim.sh` by one function under one lock, held
+across the whole claim: the counter is read, the line is formatted, the offset is advanced
+by that line's length plus one, and the new state is written, all inside one critical
+section. Both writers - the heartbeat writer and the log tee - go through that function;
+nothing else writes `seq` or `off`. With two writers and process-local counters both would
+claim the same `seq` and both would compute `off` from the same starting point, and the
+chain would still look continuous.
+
+The width is **plain decimal, never zero-padded**. Padding was considered, to make the line
+length invariant so the offset could be computed without reading the line back, and
+withdrawn: bash reads a leading zero as octal, so `000000000008` is either an error or
+eight, and a wire format that needs a parsing trick is a defect waiting for a red run. It
+is not needed - the offset is computed from the line that was actually formatted, inside
+the same critical section. A state file that ever holds a padded number is refused by name
+rather than read as base 8.
+
+### The proof that the log is in the stream
+`tools/log-proof.sh` compares the run's local capture with the `LOG` lines this run has in
+its stream, element for element and in order, and prints one line:
+
+```
+RUNNER LOG PROOF basis=local-capture run=<id> source=<s> lines_local=<n> lines_stream=<n> \
+  identical=<true|false> interleaved=<true|false> uncovered=<n> extra=<n> malformed=<n> verdict=<PASS|FAIL>
+```
+
+`interleaved` is the field that catches a tee which holds its lines back and writes them in
+one burst at the end: the right lines, in the right order, in the wrong relationship to the
+heartbeats written while they were being held. It is true when at least one of the
+producer's `HEARTBEAT` seqs falls between two adjacent `LOG` seqs. `uncovered` is the count
+of lines the run printed that the stream does not carry, and it must be zero. `basis` names
+what the local side actually is, inside the line, so a proof made against a weaker local
+capture can never pass itself off as the GitHub job log.
+
+Two controls exist to keep this check honest, both of which must go red:
+`runner-log-lossy` (the tee drops every third line -> `identical=false`) and
+`runner-log-buffered` (the tee writes everything at the end -> `interleaved=false` with
+`identical=true`, so a check that only compared text would pass it).
 
 ### The seam
 `tools/audit-responder.sh` is a control fixture and refuses to start outside a declared
