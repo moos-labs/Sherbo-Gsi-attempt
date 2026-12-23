@@ -41,7 +41,7 @@ reject() { echo "REJECT: $*"; fails=$((fails + 1)); }
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$key" in
-    run_id|grafana|sources|inspection) ;;
+    run_id|grafana|sources|inspection|attempt) ;;
     labels)            reject "invariant in config: labels (pinned: $PIN_LABELS, and the run id is never a label)" ;;
     heartbeat_s)       reject "invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
     heartbeat_dead_s)  reject "invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;

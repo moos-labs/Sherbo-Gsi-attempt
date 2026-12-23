@@ -359,7 +359,77 @@ def test_config_review_round():
         assert r.returncode == 1 and "REJECT" in r.stdout, (cfg, r.stdout)
 
 
+def test_folder_per_attempt():
+    # #29: clean path creates the attempt's own Grafana folder + a dashboard
+    # inside it (one panel per source + audit), read back exact; wrong stack,
+    # missing credential, or read-back mismatch reject by name.
+    import log_agent
+    calls = []
+    state = {"folders": [], "dash": None}
+    def fake(method, path, body=None):
+        calls.append((method, path))
+        if method == "GET" and path == "/api/folders":
+            return 200, state["folders"]
+        if method == "POST" and path == "/api/folders":
+            f = {"uid": "f1", "title": body["title"]}; state["folders"].append(f)
+            return 200, f
+        if method == "GET" and path == "/api/folders/f1":
+            return 200, state["folders"][0]
+        if method == "POST" and path == "/api/dashboards/db":
+            state["dash"] = body; return 200, {"uid": body["dashboard"]["uid"]}
+        if method == "GET" and path.startswith("/api/dashboards/uid/"):
+            d = state["dash"]
+            return 200, {"dashboard": d["dashboard"], "meta": {"folderUid": d["folderUid"]}}
+        raise AssertionError((method, path))
+    srcs = [{"name": "github-runner", "plantable": True},
+            {"name": "gsi-logcat", "plantable": False}]
+    out = log_agent.ensure_attempt_folder(
+        "https://pinkimpatiens2422.grafana.net", "tok", "Sherbo-Gsi-attempt",
+        srcs, "grafanacloud-logs", http=fake)
+    assert out == {"folder_uid": "f1", "created": True,
+                   "dashboard_uid": "sherbo-gsi-attempt"}, out
+    panels = state["dash"]["dashboard"]["panels"]
+    assert [p["title"] for p in panels] == ["github-runner", "gsi-logcat", "log agent audit"], panels
+    assert all(p["datasource"] == {"type": "loki", "uid": "grafanacloud-logs"} for p in panels)
+    assert 'source="gsi-logcat"' in panels[1]["targets"][0]["expr"]
+    # idempotent: existing folder reused, no second create
+    calls.clear()
+    out = log_agent.ensure_attempt_folder(
+        "https://pinkimpatiens2422.grafana.net", "tok", "Sherbo-Gsi-attempt",
+        srcs, "grafanacloud-logs", http=fake)
+    assert out["created"] is False and ("POST", "/api/folders") not in calls, (out, calls)
+    # made-to-fail: missing token / wrong stack / read-back mismatch, by name
+    for url, tok, want in [("https://pinkimpatiens2422.grafana.net", "", "folder-token-missing"),
+                           ("", "tok", "folder-url-missing"),
+                           ("https://sunnybroccoli2973.grafana.net", "tok", "folder-wrong-stack")]:
+        try:
+            log_agent.ensure_attempt_folder(url, tok, "A", srcs, "ds", http=fake)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert want in str(e), e
+    state["folders"] = [{"uid": "f1", "title": "Other"}]
+    def lying(method, path, body=None):
+        if path == "/api/folders/f1":
+            return 200, {"uid": "f1", "title": "Other"}
+        return fake(method, path, body)
+    try:
+        log_agent.ensure_attempt_folder("https://pinkimpatiens2422.grafana.net",
+                                        "tok", "Sherbo-Gsi-attempt", srcs, "ds", http=lying)
+        raise AssertionError("readback")
+    except RuntimeError as e:
+        assert "folder-readback-mismatch" in str(e), e
+    # config carries the attempt name; bad name rejected by name
+    cfg = log_agent._validate_config({"attempt": "My Attempt",
+                                      "sources": [{"name": "github-runner"}]})
+    assert cfg["attempt"] == "My Attempt", cfg
+    try:
+        log_agent._validate_config({"attempt": "../evil", "sources": [{"name": "x"}]})
+        raise AssertionError("attempt name")
+    except RuntimeError as e:
+        assert "config-attempt-name" in str(e), e
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt()
     print("fixtures ok")

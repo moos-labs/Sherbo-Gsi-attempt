@@ -48,7 +48,12 @@ plus one special stream named `log agent audit`.
   challenges can pass.
 - The runner executes the LLM-free commands in that file: create the
   attempt's Grafana folder, create one stream per source inside it,
-  and run the log tests automatically.
+  and run the log tests automatically. Implemented (#29): the clean
+  audit first ensures the attempt's own folder on the pinned home stack
+  (create-or-reuse by exact title, duplicate/wrong-stack/missing-token
+  rejected by name) with a dashboard inside it — one Loki panel per
+  source plus `log agent audit` — both read back exact before the run
+  proceeds; the attempt name comes from the template file.
 - First and only log source for now: the GitHub runner itself.
 
 ## Heartbeats and planted lines
@@ -139,7 +144,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-Folder per attempt (#29), anomaly reporting (#36), new-Action-per-runner
+Anomaly reporting (#36), new-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
 owner shared write token (#41), dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
