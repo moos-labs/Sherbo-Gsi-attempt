@@ -22,6 +22,13 @@ secret_guard() {
       esac
     done <<< "$value"
   done < <(compgen -e)
+  # the Loki tokens themselves, however short
+  for frag in "${LOKI_WRITE_TOKEN:-}" "${LOKI_READ_TOKEN:-}"; do
+    [ -n "$frag" ] || continue
+    case "$line" in
+      *"$frag"*) echo "REJECT credential-in-line reason=secret-env-value"; return 1 ;;
+    esac
+  done
   # credential shapes, even when the value is not in this run's environment
   local re='gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{15,}|glc_[A-Za-z0-9+/=_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----|Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{10,}'
   if printf '%s' "$line" | grep -Eqi "$re"; then
