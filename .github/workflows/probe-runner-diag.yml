@@ -1,0 +1,65 @@
+name: probe-runner-diag
+# A probe, not a step of the attempt: what is actually on a hosted runner under _diag, whether
+# its pages are per step or per job, whether they fill in real time, and what the job user may
+# read. It answers a question about the runner, so it runs on the runner and prints what it
+# finds instead of quoting documentation.
+on:
+  push:
+    branches: [probe-diag]
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Locate _diag and snapshot it before any output
+        run: |
+          echo "PROBE whoami=$(id -un) uid=$(id -u)"
+          echo "PROBE runner env: RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset}"
+          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag "$(dirname "${RUNNER_TEMP:-/tmp}")/_diag"; do
+            if [ -d "$d" ]; then
+              echo "PROBE _diag found: $d"
+              ls -la --time-style=full-iso "$d" | head -30
+              if [ -d "$d/pages" ]; then
+                echo "PROBE pages dir: $d/pages"
+                ls -la --time-style=full-iso "$d/pages" | head -20
+                stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s mtime=%y' "$d/pages"/* 2>/dev/null | head -10
+              else
+                echo "PROBE no pages dir under $d"
+              fi
+            else
+              echo "PROBE no _diag at $d"
+            fi
+          done
+          find / -maxdepth 4 -type d -name _diag 2>/dev/null | head -5
+
+      - name: Emit lines slowly, snapshotting the pages dir as they are printed
+        run: |
+          D=""
+          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag; do
+            [ -d "$d/pages" ] && D="$d/pages" && break
+          done
+          echo "PROBE pages_dir=${D:-none}"
+          snap() { echo "--- snapshot t=$(date -u +%H:%M:%S.%3N)"; ls -la --time-style=full-iso "$D" 2>/dev/null | tail -5; for f in "$D"/*; do [ -f "$f" ] && echo "    $(basename "$f") bytes=$(wc -c < "$f")"; done; }
+          [ -n "$D" ] && snap
+          for i in $(seq 1 8); do
+            echo "PROBE LINE $i printed at $(date -u +%H:%M:%S.%3N)"
+            sleep 3
+            [ -n "$D" ] && snap
+          done
+
+      - name: After the previous step closed, read what the pages hold
+        run: |
+          D=""
+          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag; do
+            [ -d "$d/pages" ] && D="$d/pages" && break
+          done
+          echo "PROBE pages_dir_after=${D:-none}"
+          ls -la --time-style=full-iso "$D" 2>/dev/null | tail -10
+          echo "PROBE newest page, last 40 lines:"
+          f=$(ls -t "$D"/* 2>/dev/null | head -1)
+          echo "PROBE newest_page=$f"
+          [ -n "$f" ] && tail -40 "$f"
+          echo "PROBE searching every page for the probe lines:"
+          grep -l "PROBE LINE 8 printed" "$D"/* 2>/dev/null | head -3
+          grep -c "PROBE LINE" "$D"/* 2>/dev/null | head -5
