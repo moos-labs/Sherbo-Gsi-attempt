@@ -142,7 +142,15 @@ Proof, computed from the artefacts, never asserted:
 - The log agent reads the logs live, line by line, moment by moment, and
   reports anything strange, erroneous or unexpected to its owner.
 - The log agent puts its answers on the `log agent audit` stream. Only
-  the answers go there; challenges never do.
+  the answers go there; challenges never do. Implemented (#41): the
+  owner answers with its own dedicated `logs:write` policy
+  (`clean-owner-write`), never the shared audit-writer token, and a
+  missing owner token rejects by name instead of falling back; the
+  owner push path refuses any stream but `log agent audit` by name.
+  Grafana LBAC label selectors apply to read scopes only — a write
+  policy carrying a selector is rejected by the Cloud API (proven
+  2026-12-23) — so write restriction is Grafana's separate-token-per-
+  sender model plus that code guard.
 - The runner checks every answer against each source stream of its
   attempt and streams the results in the source log (or directly to stream if planting to source is not possible) including response time of the log agent between receiving the challenge and answering it. It keeps running while all answers match exactly within a
   bounded window (3 minutes).
@@ -186,7 +194,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 Attempt-scoped stream labels + datasource/token management (#29 remainder), anomaly reporting (#36), new-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
-owner shared write token (#41), dispatch-input
+dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
