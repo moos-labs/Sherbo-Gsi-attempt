@@ -141,6 +141,12 @@ jobs:
             echo "REJECT: the job-log classification failed its own unit test - refusing to run a proof whose step attribution is wrong"
             exit 1
           fi
+          # and the anchor the verdict compares against: a per-cycle call with no state, so
+          # cycle 2 of a 900 s run cannot inherit cycle 1's set, and a failed query fails closed
+          if ! bash tools/test-anchor.sh; then
+            echo "REJECT: the verdict anchor failed its own unit test - refusing to run a verdict whose comparison set may be inherited or missing"
+            exit 1
+          fi
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
