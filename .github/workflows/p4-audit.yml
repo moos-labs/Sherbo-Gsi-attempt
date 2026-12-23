@@ -57,7 +57,7 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
-          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; PRODUCER_SEQ_GAP=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
+          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; PRODUCER_SEQ_GAP=""; PRODUCER_WRITER_SPOOF=""; OWNER_DISPATCH_DISABLED=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
           case "$CONTROL" in
             mismatch) DURATION=90;  MODE=mismatch; ANSWER_SRC=loki ;;
             timeout)  DURATION=150; MODE=silent;   ANSWER_SRC=loki ;;
@@ -82,8 +82,10 @@ jobs:
           # a control flag that is only a shell variable in this step is not a control: the
           # audit scripts run in later steps and would never see it. Every flag below is
           # passed the same way as the ones above.
-          [ -n "$OWNER_DISPATCH_DISABLED" ] && echo "OWNER_DISPATCH_DISABLED=$OWNER_DISPATCH_DISABLED" >> "$GITHUB_ENV"
-          [ -n "$PRODUCER_WRITER_SPOOF" ] && echo "PRODUCER_WRITER_SPOOF=$PRODUCER_WRITER_SPOOF" >> "$GITHUB_ENV"
+          # ${VAR:-} because the step runs under set -u and an unset control flag is the
+          # normal case for every control that does not arm it.
+          [ -n "${OWNER_DISPATCH_DISABLED:-}" ] && echo "OWNER_DISPATCH_DISABLED=$OWNER_DISPATCH_DISABLED" >> "$GITHUB_ENV"
+          [ -n "${PRODUCER_WRITER_SPOOF:-}" ] && echo "PRODUCER_WRITER_SPOOF=$PRODUCER_WRITER_SPOOF" >> "$GITHUB_ENV"
           true
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
