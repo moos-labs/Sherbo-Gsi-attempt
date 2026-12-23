@@ -153,7 +153,46 @@ def test_named_red_exact_fields_only():
     assert not named_red("", ts + "REJECT plant-off heartbeats=3 control=plant-off", "plant-off")
     assert named_red("", ts + "REJECT plant-off heartbeats=0 control=plant-off", "plant-off")
 
+def test_credential_guard():
+    # Made-to-fail (#15): secret env value / credential shapes refused by
+    # name before print or push; clean 32-hex nonce passes.
+    import io, contextlib, os
+    import log_agent
+    os.environ["FAKE_WRITE_TOKEN"] = "s3cr3t-value-123456"
+    try:
+        for bad in ["leak s3cr3t-value-123456 here",
+                    "ghp_" + "A" * 36, "github_pat_" + "B" * 30,
+                    "glpat-" + "c" * 20, "AKIA" + "D" * 16,
+                    "xoxb-" + "1" * 12, "-----BEGIN RSA PRIVATE KEY-----",
+                    "Authorization: Bearer abcdefghij123456"]:
+            try:
+                log_agent.guard(bad); raise AssertionError(f"passed: {bad[:20]}")
+            except RuntimeError as e:
+                assert "credential-in-line" in str(e) and "s3cr3t" not in str(e), e
+        log_agent.guard("clean nonce=" + "a1" * 16 + " seq=1")  # 32-hex passes
+        # tee refuses before the line reaches stdout (job log) or push
+        pushed, orig_push, orig_stdin = [], log_agent.push, log_agent.sys.stdin
+        log_agent.push = lambda *a: pushed.append(a)
+        log_agent.sys.stdin = io.StringIO("ok line\nleak s3cr3t-value-123456\n")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                log_agent.tee("tok", "none")
+            raise AssertionError("tee passed credential")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
+        assert "s3cr3t" not in buf.getvalue() and len(pushed) == 1, (buf.getvalue(), pushed)
+        # push refuses without touching network
+        try:
+            log_agent.push("s", "ghp_" + "A" * 36, "tok"); raise AssertionError("push passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+    finally:
+        del os.environ["FAKE_WRITE_TOKEN"]
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard()
     print("fixtures ok")
