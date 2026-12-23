@@ -488,10 +488,46 @@ def test_direct_plant_fallback():
     # but must not carry the arrival/mono ratio (work lines decide that)
     vals = [[str(a * 10**6), l] for a, l in [
         (0, "work line 0 seq=1 run=r mono=0"),
-        (10000, "planted@stream HEARTBEAT source=github-runner run=r mono=10000"),
+        (999999, "planted@stream HEARTBEAT source=github-runner run=r mono=10000"),
         (20000, "work line 1 seq=2 run=r mono=20000")]]
-    r = interleave(vals)
+    r = interleave(vals)  # direct hb arrival is wild; ratio/spread = work only
     assert r["heartbeats"] == 1 and r["hb_between"] == 1 and r["interleaved"] is True, r
+    assert r["ratio"] == 1.0 and r["offset_spread_ms"] == 0, r
+    # do_challenge itself (not just plant) routes direct for plantable=false
+    import json, os
+    orig = (log_agent.SOURCES, log_agent.query, log_agent.push)
+    pushed2 = []
+    lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
+    def fake_query(source, token, end_ns=None, run=None, **k):
+        if source == log_agent.AUDIT_SRC:
+            nonce = [l.split("nonce=")[1].split()[0] for _, l in pushed2 if "CHALLENGE" in l][0]
+            return [["9", f"ANSWER nonce={nonce} lines={json.dumps(lines5)} seq=0 run=r mono=9"]]
+        return [[str(i), l] for i, l in enumerate(lines5)]
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": False}]
+    log_agent.query = fake_query
+    log_agent.push = lambda src, line, tok: pushed2.append((src, line))
+    orig_urlopen = log_agent.urllib.request.urlopen
+    log_agent.urllib.request.urlopen = lambda req, timeout=30: None
+    os.environ["GITHUB_TOKEN"] = "t"; os.environ["GITHUB_REPOSITORY"] = "o/r"
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert log_agent.do_challenge("w", "r", 1, 1, 0) is True
+        assert "planted@source CHALLENGE" not in buf.getvalue(), buf.getvalue()
+        assert any(l.startswith("planted@stream CHALLENGE") for _, l in pushed2), pushed2
+        # canary planted per source; secondary heartbeats counted for prove
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": False},
+                             {"name": "ext-log", "plantable": False}]
+        pushed2.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.plant_canaries("w")
+        assert {src for src, l in pushed2 if "CANARY" in l} == {"github-runner", "ext-log"}, pushed2
+        log_agent.query = lambda source, token, end_ns=None, run=None, **k: \
+            [["1", "planted@stream HEARTBEAT source=ext-log run=r mono=1"]] if source == "ext-log" else []
+        assert log_agent.secondary_heartbeats("r") == {"ext-log": 1}
+    finally:
+        log_agent.SOURCES, log_agent.query, log_agent.push = orig
+        log_agent.urllib.request.urlopen = orig_urlopen
 
 
 if __name__ == "__main__":
