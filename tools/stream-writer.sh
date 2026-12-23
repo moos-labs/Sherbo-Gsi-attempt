@@ -114,6 +114,13 @@ fi
 
 START=$(date +%s)
 END=$((START + DURATION_S))
+# THE PRODUCER NOW OUTLIVES THE STEP THAT STARTS IT. It is started before the first tee, so the
+# source carries `attempt start` and heartbeats from its first line, and it runs until a stop file
+# is written by the last streamed step. DURATION_S is the hard backstop, not the intended end: a
+# producer that ends when its own step does leaves every later step streaming into a dead source,
+# which is what put 165 of a run's 232 streamed lines outside the producer's life.
+STOP_FILE="${PRODUCER_STOP_FILE:-}"
+say "PRODUCER start source=$SOURCE run=$RUN_ID backstop_s=$DURATION_S stop_file=${STOP_FILE:-none}"
 last_hb=0
 push_line "attempt start source=$SOURCE run=$RUN_ID" || exit 1
 last_hb=$(date +%s)
@@ -151,6 +158,10 @@ if [ -n "${PRODUCER_INJECT:-}" ]; then
 fi
 
 while [ "$(date +%s)" -lt "$END" ]; do
+  if [ -n "$STOP_FILE" ] && [ -f "$STOP_FILE" ]; then
+    say "PRODUCER stop requested source=$SOURCE run=$RUN_ID at_s=$(( $(date +%s) - START ))"
+    break
+  fi
   now=$(date +%s)
   age=$((now - last_hb))
   if [ "$age" -ge "$PIN_HEARTBEAT_S" ]; then
@@ -162,31 +173,62 @@ done
 
 push_line "attempt end source=$SOURCE run=$RUN_ID" || exit 1
 
+# seq_gaps_of <file-of "ts line"> -> the gaps in the seq chain, one "a->b" per gap, empty if none.
+# A function rather than an inline awk so a fixture can drive it with a run of any size: the
+# defect it exists to catch was a check that judged a truncated window, and a check that can only
+# be exercised by a run shorter than one query page cannot catch that.
+seq_gaps_of() {
+  sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' "$1" | sort -n | uniq |
+    awk 'NR>1 && $1 != prev+1 {printf "%s%s->%s", (n++ ? " " : ""), prev, $1} {prev=$1}'
+}
+
 # Prove it landed, and prove the heartbeat is inside the dead threshold - MEASURED, not
 # counted. This block used to print "prove the heartbeat is inside the dead threshold" and
 # then only count that at least one heartbeat existed over the whole run, so a capture that
 # died at second three and one that lived to the end produced the same green line.
 sleep 2
 ENDNS=$(date +%s%N); STARTNS=$((ENDNS - 600000000000))
-curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
-  --data-urlencode "query={job=\"$JOB_LABEL\", source=\"$SOURCE\"} |= \"$RUN_ID\"" \
-  --data-urlencode "start=$STARTNS" --data-urlencode "end=$ENDNS" \
-  --data-urlencode "limit=200" > /tmp/q.json
-n=$(jq -r '[.data.result[].values[]] | length' /tmp/q.json 2>/dev/null || echo 0)
-hb=$(jq -r '[.data.result[].values[][1] | select(test("HEARTBEAT "))] | length' /tmp/q.json 2>/dev/null || echo 0)
-say "query lines=$n heartbeats=$hb labels=$(jq -c '[.data.result[].stream] | unique' /tmp/q.json)"
+# THE WHOLE RUN, NOT A WINDOW. This check used to ask for limit=200 over 600 s and then treat any
+# non-consecutive seq as a dropped line. A run that holds more than 200 lines in that window (this
+# one held 165 + 49 + 48 = 262) therefore reported a gap that was its own truncation - a check
+# calling its blind spot a defect in the writer. It now pages backwards from the end until a page
+# comes back short, so the set it judges is the run's own lines and nothing else.
+: > /tmp/q-all.txt
+q_end=$ENDNS
+q_rounds=0
+q_lines=0
+while : ; do
+  q_rounds=$((q_rounds + 1))
+  curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
+    --data-urlencode "query={job=\"$JOB_LABEL\", source=\"$SOURCE\"} |= \"$RUN_ID\"" \
+    --data-urlencode "start=$STARTNS" --data-urlencode "end=$q_end" \
+    --data-urlencode "limit=1000" > /tmp/q.json
+  jq -r '.data.result[].values[] | "\(.[0]) \(.[1])"' /tmp/q.json 2>/dev/null >> /tmp/q-all.txt
+  got=$(jq -r '[.data.result[].values[]] | length' /tmp/q.json 2>/dev/null || echo 0)
+  q_lines=$((q_lines + got))
+  [ "$got" -ge 1000 ] || break
+  q_end=$(jq -r '[.data.result[].values[][0] | tonumber] | min' /tmp/q.json 2>/dev/null)
+  case "$q_end" in ''|null|*[!0-9]*) break ;; esac
+  [ "$q_rounds" -lt 50 ] || break
+done
+n=$(wc -l < /tmp/q-all.txt | tr -d ' ')
+hb=$(awk '/ HEARTBEAT /{c++} END{print c+0}' /tmp/q-all.txt)
+say "query lines=$n heartbeats=$hb pages=$q_rounds labels=$(jq -c '[.data.result[].stream] | unique' /tmp/q.json)"
 if [ "${n:-0}" -lt 2 ]; then say "REJECT: fewer than 2 lines came back for this run"; exit 1; fi
 if [ "${hb:-0}" -lt 1 ]; then say "REJECT: no heartbeat came back for this run"; exit 1; fi
 
 # 1. the seq numbers that came back must be consecutive: a gap is a dropped line.
 # The field is not first on the line - the producer's shape ends with
 # "seq=<n> off=<b> mono=<us> writer=producer" - so it is parsed wherever it appears.
-seqs=$(jq -r '.data.result[].values[][1]' /tmp/q.json | sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' | sort -n | uniq)
+# Prove it landed, and prove the heartbeat is inside the dead threshold - MEASURED, not
+# counted.
+
+seqs=$(sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' /tmp/q-all.txt | sort -n | uniq)
 if [ -z "$seqs" ]; then
   say "REJECT: no line carried a seq= field - the per-line sequence is not on the stream"
   exit 1
 fi
-gaps=$(printf '%s\n' "$seqs" | awk 'NR>1 && $1 != prev+1 {print prev"->"$1} {prev=$1}')
+gaps=$(seq_gaps_of /tmp/q-all.txt)
 if [ -n "$gaps" ]; then
   say "REJECT: seq gap in the stream ($gaps) - lines were dropped between the writer and Grafana"
   exit 1
@@ -199,8 +241,8 @@ fi
 say "seq ok first=$(printf '%s\n' "$seqs" | sed -n '1p') last=$seq_last contiguous=true"
 
 # 2. the longest gap between two heartbeats, and the age of the newest one
-hb_gap_ms=$(jq -r '[.data.result[].values[] | select(.[1] | test("HEARTBEAT ")) | .[0] | tonumber] | sort | . as $t | if length < 2 then 0 else [range(1; length) as $i | (($t[$i] - $t[$i-1]) / 1000000 | floor)] | max end' /tmp/q.json 2>/dev/null || echo 0)
-hb_last_ns=$(jq -r '[.data.result[].values[] | select(.[1] | test("HEARTBEAT ")) | .[0] | tonumber] | max // empty' /tmp/q.json 2>/dev/null)
+hb_gap_ms=$(awk '/ HEARTBEAT /{t=$1+0; if(p && t-p>g) g=t-p; p=t} END{printf "%d", g/1000000}' /tmp/q-all.txt)
+hb_last_ns=$(awk '/ HEARTBEAT /{t=$1+0; if(t>m) m=t} END{if(m) print m}' /tmp/q-all.txt)
 hb_age_ms=0
 if [ -n "$hb_last_ns" ]; then hb_age_ms=$(( (ENDNS - hb_last_ns) / 1000000 )); fi
 say "heartbeat max_gap_ms=${hb_gap_ms:-0} newest_age_ms=$hb_age_ms dead_ms=$((PIN_HEARTBEAT_DEAD_S * 1000))"

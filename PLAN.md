@@ -705,3 +705,41 @@ reds four checks including `a first attempt that times out and a second that suc
 handshake that a 5 s deadline called a failure; 30 s max-time sits above it so the two deadlines
 cannot be confused; 3 attempts at 2 s sleep cost at most 94 s for one chunk, under the 180 s step
 bound.
+
+### 36. The producer's position, lifetime and self-check: one defect seen from four sides
+**Goal:** item 25's property - a source whose silence is distinguishable from its failure - holds for
+the whole run, not for one step of it. Run 51232130270 and 51233047016 both showed the same four
+symptoms, and they are one cause: the producer (the only writer of `attempt start` and `HEARTBEAT`)
+started two steps after the first tee.
+1. `step_interleave=read-control:false(hb=0/need=1,tail=0,n=165)`: the first streamed step claimed
+   and pushed 165 lines with no producer alive, so it could not carry a heartbeat and a tee that
+   died there would look like a quiet step.
+2. The seq gap `REJECT: seq gap in the stream (3->5 / 17->19)` in step 4: `tools/stream-writer.sh:68`
+   calls `seq_reset` when the producer starts, and it started at 03:01:00 - after the read-control tee
+   had already claimed `seq=165` at 03:00:48 - so `attempt start ... seq=1` began a second chain on a
+   source that already held 1..165.
+3. `REJECT: the source writer exited 1`: the producer's own post-run check
+   (`tools/stream-writer.sh`, `seq_gaps_of`) queried `limit=200` over 600 s and called its own
+   truncation a dropped line - the window held 262 lines.
+4. Every step after the audit step streamed into a source whose producer had already exited.
+**Implemented:** the producer starts in the first streamed step, before the tee
+(`.github/workflows/p4-audit.yml`, `PRODUCER start pid=...` at the top of "Read the control"), exactly
+once in the whole workflow; its lifetime is the job, ended by a stop file
+(`/tmp/producer.stop`) that the new "Stop the producer, and read its exit status" step writes after
+the last streamed step, with `PRODUCER_BACKSTOP_S` 2400 as the hard ceiling; the audit step and the
+LOG_PATH_ONLY branch reuse it by pid instead of starting a second one, which is what keeps `seq_reset`
+ahead of every claim; the tee still writes only LOG lines, never the heartbeat
+(`tools/seq-claim.sh` one claim function); the post-run check pages backwards from the end until a
+page comes back short (`tools/stream-writer.sh`, `query lines=<n> ... pages=<n>`, `limit=1000`), so
+it judges the run and not a window; and the interleave measurement now prints what it judged against -
+`hmax=<mono>` on the verdict line and `max_mono=<mono>` per step - because `tail=0` on a step that
+streamed 25 s after the producer's `attempt end` was a number nobody could account for.
+**Verification:** `tools/test-producer-order.sh`, 12 checks: the producer starts before the first tee
+(`producer :177, first tee :328`); exactly one producer start; the stop step exists and reds by name
+when the writer exited non-zero; a step inside the producer's life is `interleaved=true` with
+`max_mono=` on its row and `hmax=110000` on the verdict; the mutation - the same step's lines before
+the producer starts - prints `STEP read-control false 0 1` (hb then need) and `VERDICT false`; and
+`seq_gaps_of`, extracted from the script itself, reports no gap over 1200 lines (six times the old
+window) while still naming `499->501` when one is removed.
+**State: implemented at this head.** `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by
+design and it is what surfaced the ordering defect.

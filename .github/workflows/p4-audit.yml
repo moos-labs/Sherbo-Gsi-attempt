@@ -158,6 +158,25 @@ jobs:
 
       - name: Read the control, and refuse to guess one
         run: |
+          # THE PRODUCER STARTS HERE, BEFORE THE FIRST TEE. It is the only writer of
+          # `attempt start` and `HEARTBEAT`, and it used to start two steps later inside the
+          # audit step: everything this step streamed was therefore claimed and pushed with no
+          # producer alive (165 of the run's 232 lines on 51232130270), so the source had no
+          # liveness signal for its first section, and the seq counter was reset under the
+          # already-claimed chain when the producer finally started (stream-writer.sh:68:
+          # `attempt start ... seq=1` at 03:01:00 after the tee had claimed seq=165 at 03:00:48 -
+          # the seq gap 3->5 / 17->19 the audit step then reported).
+          # Its lifetime is the job, ended by a stop file the last streamed step writes; the
+          # duration below is only a backstop. The tee does NOT write the heartbeat: that would
+          # make a second writer of the producer's field.
+          rm -f /tmp/stream.log /tmp/producer.stop
+          : > /tmp/stream.log
+          PRODUCER_BACKSTOP_S="${PRODUCER_BACKSTOP_S:-2400}"
+          PRODUCER_STOP_FILE=/tmp/producer.stop
+          export PRODUCER_STOP_FILE
+          bash tools/stream-writer.sh github-runner "$RUN_ID" "$PRODUCER_BACKSTOP_S" > /tmp/stream.log 2>&1 &
+          echo "$!" > /tmp/producer.pid
+          echo "PRODUCER start pid=$(cat /tmp/producer.pid) step=read-control backstop_s=$PRODUCER_BACKSTOP_S stop_file=$PRODUCER_STOP_FILE"
           {
           # the banner goes through the tee like every other line: printed before the
           # pipeline, it was the one line of the step the stream could never carry, and the
@@ -361,24 +380,27 @@ jobs:
             # the tee, thirty seconds of this step's own log, and then the proof. The proof
             # step is the one that must fail by name; the check step confirms that exact line.
             echo "LOG PATH CONTROL control=$CONTROL duration_s=$DURATION drop_armed=$([ "$CONTROL" = runner-log-lossy ] && echo yes || echo no) buffered=${LOG_TEE_BUFFER:-0}"
-            rm -f /tmp/stream.fifo
-            mkfifo /tmp/stream.fifo
-            bash tools/stream-writer.sh github-runner "$RUN_ID" "$DURATION" > /tmp/stream.fifo 2>&1 &
-            WPID=$!
-            tee /tmp/stream.log < /tmp/stream.fifo &
-            WTEE=$!
+            # the producer is the job-wide one started before the first tee. Starting a second
+            # here would reset the seq counter under the running chain - the defect this head
+            # removes - so this control reuses it and checks that it is alive.
+            WPID=$(cat /tmp/producer.pid 2>/dev/null || echo 0)
+            if ! kill -0 "$WPID" 2>/dev/null; then
+              echo "REJECT: the producer is not alive for the log-path control (pid=$WPID)"
+              exit 1
+            fi
             i=0
             while [ "$i" -lt 20 ]; do
               i=$((i + 1))
               echo "LOG PATH line=$i control=$CONTROL"
               sleep 1
             done
-            wait "$WPID"; wrc=$?
-            wait "$WTEE"; trc=$?
-            echo "LOG PATH PRODUCER exit=$wrc tee_exit=$trc"
+            # the producer outlives this step now, so its exit status is read by the stop step,
+            # not here; what this control asserts is that it stayed alive while its lines streamed
+            wrc=0
+            if ! kill -0 "$WPID" 2>/dev/null; then wrc=1; fi
+            echo "LOG PATH PRODUCER alive=$([ "$wrc" -eq 0 ] && echo yes || echo no) pid=$WPID exit=deferred-to-stop-step"
             rc=0
             [ "$wrc" -eq 0 ] || rc=1
-            [ "$trc" -eq 0 ] || rc=1
             # the source writer's lines are already in the stream and in this step's own
             # output; reprinting them here would put them in the job log twice, and the
             # job-log basis counts a second copy as a line the stream lost.
@@ -392,12 +414,16 @@ jobs:
           # counter as the heartbeats and the step's own log. The fifo exists so the producer
           # keeps its own exit status - a pipeline would hand `wait` the tee's status instead,
           # and the "the source was not alive for the whole run" check would stop checking.
-          rm -f /tmp/stream.fifo /tmp/responder.fifo
-          mkfifo /tmp/stream.fifo /tmp/responder.fifo
-          bash tools/stream-writer.sh github-runner "$RUN_ID" "$((DURATION + 20))" > /tmp/stream.fifo 2>&1 &
-          WPID=$!
-          tee /tmp/stream.log < /tmp/stream.fifo &
-          WTEE=$!
+          rm -f /tmp/responder.fifo
+          mkfifo /tmp/responder.fifo
+          # the producer is the job-wide one started before the first tee; a second one here
+          # would reset the seq counter under the chain it is supposed to extend
+          WPID=$(cat /tmp/producer.pid 2>/dev/null || echo 0)
+          if ! kill -0 "$WPID" 2>/dev/null; then
+            echo "REJECT: the producer is not alive at the start of the audit step (pid=$WPID)"
+            exit 1
+          fi
+          echo "PRODUCER alive pid=$WPID at=audit-cycles-start"
           sleep 3
           bash tools/audit-responder.sh "$RESPONDER_MODE" > /tmp/responder.fifo 2>&1 &
           RPID=$!
@@ -445,21 +471,17 @@ jobs:
           fi
 
           kill "$RPID" 2>/dev/null || true
-          if [ "$rc" -eq 0 ]; then
-            # the source must have stayed alive to its own end, not merely been killed here
-            wait "$WPID"; wrc=$?
-            if [ "$wrc" -ne 0 ]; then
-              echo "REJECT: the source writer exited $wrc - the source was not alive for the whole run"
-              rc=1
-            fi
-          else
-            kill "$WPID" 2>/dev/null || true
+          # the source must have stayed alive for the whole run, and it now outlives this step:
+          # it is checked here for liveness and its exit status is read by the stop step, which
+          # is the step that ends it
+          if [ "$rc" -eq 0 ] && ! kill -0 "$WPID" 2>/dev/null; then
+            echo "REJECT: the source writer was not alive at the end of the audit step (pid=$WPID)"
+            rc=1
           fi
 
           # the two process tees finish when their fifo closes, which is when the process
           # writing it exits. Waiting for them is what makes their last lines land inside
           # this run rather than after the proof has already read the stream.
-          wait "$WTEE" 2>/dev/null || true
           wait "$RTEE" 2>/dev/null || true
 
           echo "===== responder log (stub, independence NOT proven) ====="
@@ -820,6 +842,34 @@ jobs:
           if [ -s /tmp/diag-tail-status ]; then
             echo "REJECT: the pages capture failed for at least one step:"
             cat /tmp/diag-tail-status
+            exit 1
+          fi
+
+      - name: Stop the producer, and read its exit status
+        if: always()
+        # The producer now lives for the whole job, so something has to end it: the stop file is
+        # what turns "the source was alive for the whole run" from a duration guess into a fact.
+        # This step writes it, waits for the producer, and reds by name if the writer exited
+        # non-zero - the check that used to sit inside the audit step, where the producer died
+        # two steps early and every later step streamed into a dead source.
+        run: |
+          PID=$(cat /tmp/producer.pid 2>/dev/null || echo 0)
+          if [ "$PID" = "0" ]; then echo "PRODUCER STOP FAILED reason=no-pid-file"; exit 1; fi
+          echo "PRODUCER STOP requested pid=$PID"
+          : > /tmp/producer.stop
+          i=0
+          while [ "$i" -lt 60 ] && kill -0 "$PID" 2>/dev/null; do i=$((i + 1)); sleep 1; done
+          wrc=0
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "PRODUCER STOP FAILED reason=still-alive-after-60s pid=$PID"
+            kill "$PID" 2>/dev/null || true
+            wrc=1
+          else
+            wait "$PID" 2>/dev/null; wrc=$?
+          fi
+          echo "PRODUCER STOP exit=$wrc pid=$PID waited_s=$i"
+          if [ "$wrc" -ne 0 ]; then
+            echo "REJECT: the source writer exited $wrc - the source was not alive for the whole run"
             exit 1
           fi
 

@@ -57,14 +57,14 @@ interleave_measure() { # log-fields hb-fields run-id cadence-ms
         # a quiet step legitimately has long gaps and gating on them would false-red a correct run
         gapmax=0
         for (i=1;i<n;i++) { d=(mo[i+1]-mo[i])/1000; if (d>gapmax) gapmax=d }
-        printf "STEP %s %s %d %d %d %d gap_max_ms=%d\n", st, ok, hb, expected, tail, n, gapmax
+        printf "STEP %s %s %d %d %d %d gap_max_ms=%d max_mono=%d\n", st, ok, hb, expected, tail, n, gapmax, mo[n]
         if (ok=="false") verdict="false"
       }
       # the criterion, on the line, with its numbers: at least 3 lines in the step, at least 2
       # heartbeats in the run, and at least as many heartbeats landing between adjacent lines of the
       # step as the mono span of that step allows. Undecidable is computed from those numbers,
       # a feeling about the run.
-      printf "VERDICT %s criterion=lines>=3_and_heartbeats>=2_and_hb_between>=expected need_lines=3 need_hb=2 have_lines=%d have_hb=%d\n", verdict, nlines, nh
+      printf "VERDICT %s criterion=lines>=3_and_heartbeats>=2_and_hb_between>=expected need_lines=3 need_hb=2 have_lines=%d have_hb=%d hmax=%d\n", verdict, nlines, nh, hmax+0
     }
   ' "$lf" "$hf"
 }
