@@ -354,7 +354,7 @@ def tee(token, control, heartbeat_s=10, reset=False):
         try:
             push(SRC, line, token); pushed += 1
         except Exception as e:
-            if "HEARTBEAT" in line:
+            if is_heartbeat(line):
                 raise RuntimeError(f"REJECT heartbeat-failed: {e}")
             raise
     print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
@@ -386,7 +386,7 @@ def plant_canaries(wtoken):
 
 def secondary_heartbeats(rtoken):
     return {src["name"]: sum(1 for v in query(src["name"], rtoken, run=RUN)
-            if "HEARTBEAT" in v[1]) for src in SOURCES[1:]}
+            if is_heartbeat(v[1])) for src in SOURCES[1:]}
 
 def heartbeat_stats(vals, bound_s=15):
     """#9 liveness from the stream itself (mono= stamps, so buffered
@@ -397,7 +397,7 @@ def heartbeat_stats(vals, bound_s=15):
     alone proves nothing."""
     monos = [int(m.group(1)) for _, l in vals if (m := re.search(r" mono=(\d+)$", l))]
     hb = [int(m.group(1)) for _, l in vals
-          if "HEARTBEAT" in l and (m := re.search(r" mono=(\d+)$", l))]
+          if is_heartbeat(l) and (m := re.search(r" mono=(\d+)$", l))]
     gaps = [(b - a) / 1000 for a, b in zip(hb, hb[1:])]
     tail = (max(monos) - max(hb)) / 1000 if monos and hb else None
     max_gap = max(gaps) if gaps else 0.0
@@ -414,7 +414,7 @@ def check_liveness(rtoken, control, bound_s, phase, now_ns=None):
     now_ns = now_ns or time.time_ns()
     for src in SOURCES:
         vals = query(src["name"], rtoken, run=RUN)
-        hb = [int(v[0]) for v in vals if "HEARTBEAT" in v[1]]
+        hb = [int(v[0]) for v in vals if is_heartbeat(v[1])]
         age = (now_ns - max(hb)) / 1e9 if hb else None
         if age is None or age > bound_s:
             print(f"REJECT heartbeat-stale source={src['name']} phase={phase} "
@@ -591,7 +591,7 @@ def audit(wtoken, rtoken, control, dur):
         time.sleep(min(5, max(0, deadline - time.time())))
     time.sleep(2)
     vals = query(SRC, rtoken, run=RUN)
-    hb = [v for v in vals if "HEARTBEAT" in v[1]]
+    hb = [v for v in vals if is_heartbeat(v[1])]
     if control != "buffered" and not hb:
         print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1
     if control not in ("buffered", "lossy", "plant-off"):
@@ -829,6 +829,11 @@ def accounting(joblog, streamlines):
         ["pre_job", "post_job", "measurement", "step_echo", "group_headers", "annotations", "action_output"]}
     return classes
 
+def is_heartbeat(line):
+    """Anchored heartbeat shape only: work output merely containing the
+    word HEARTBEAT must never count as a heartbeat (false liveness)."""
+    return line.startswith(("planted@source HEARTBEAT ", "planted@stream HEARTBEAT "))
+
 def interleave(vals):
     pts, hb_mono = [], []
     for ts, line in vals:
@@ -836,7 +841,7 @@ def interleave(vals):
         if not m:
             continue
         if line.startswith("planted@stream"):
-            if " HEARTBEAT " in line:  # direct heartbeat: real, counts below
+            if is_heartbeat(line):  # direct heartbeat: real, counts below
                 hb_mono.append(int(m.group(1)))
             continue
         pts.append((int(ts) // 10**6, int(m.group(1)), line))
@@ -849,8 +854,8 @@ def interleave(vals):
     arr_span = max(p[0] for p in pts) - min(p[0] for p in pts)
     offsets = sorted(p[0] - p[1] for p in pts)  # realtime: ~constant; buffered/two-burst: spread ~span
     spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]
-    hb = [p[1] for p in pts if "HEARTBEAT" in p[2]] + hb_mono
-    work = [p[1] for p in pts if "HEARTBEAT" not in p[2]]
+    hb = [p[1] for p in pts if is_heartbeat(p[2])] + hb_mono
+    work = [p[1] for p in pts if not is_heartbeat(p[2])]
     hb_between = sum(1 for h in hb if work and min(work) < h < max(work))
     hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density
     ratio = (arr_span / mono_span) if mono_span else 0
@@ -858,13 +863,23 @@ def interleave(vals):
     # interval (10 s) without a heartbeat landing between them. Measure the
     # longest first-to-last work run inside any heartbeat-free segment
     # (edges included); density alone can pass while a tail runs bare.
-    max_work_run = 0; seg = []
-    for mono, is_hb in sorted([(m, True) for m in hb] + [(m, False) for m in work]):
+    # Emission order breaks mono ties (stream order), never event type.
+    events = [(p[1], i, is_heartbeat(p[2])) for i, p in enumerate(pts)]
+    events += [(m, len(pts) + i, True) for i, m in enumerate(hb_mono)]
+    max_work_run = 0; seg = []; prev_hb = None
+    for mono, _, is_hb in sorted(events):
         if is_hb:
-            if seg: max_work_run = max(max_work_run, seg[-1] - seg[0]); seg = []
+            if seg:
+                # head segment: work ran from its first line to this heartbeat
+                run = mono - seg[0] if prev_hb is None else seg[-1] - seg[0]
+                max_work_run = max(max_work_run, run); seg = []
+            prev_hb = mono
         else:
             seg.append(mono)
-    if seg: max_work_run = max(max_work_run, seg[-1] - seg[0])
+    if seg:
+        # bare tail: step still producing lines long after its last heartbeat
+        run = seg[-1] - prev_hb if prev_hb is not None else seg[-1] - seg[0]
+        max_work_run = max(max_work_run, run)
     ok = (ratio >= 0.8 and hb_between >= hb_need and spread <= 15000
           and max_work_run <= 10000)
     reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"
@@ -1133,7 +1148,7 @@ def prove(rtoken, control, wtoken=""):
     planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))
     identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
                  and acc["ordered_identical"])
-    hb_stream = sum(1 for l in streamlines if "HEARTBEAT" in l)
+    hb_stream = sum(1 for l in streamlines if is_heartbeat(l))
     canary_stream = sum(1 for l in streamlines if "CANARY" in l)
     seqs = sorted(n for l in streamlines if (n := trailer_seq(l)))
     seq_continuous = seqs == list(range(1, len(seqs) + 1))
