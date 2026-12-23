@@ -42,7 +42,7 @@ jobs:
       CONTROL: ${{ inputs.control || 'none' }}
       DURATION_S: ${{ inputs.duration_s || '90' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: validate dispatch inputs (#42)
         timeout-minutes: 2
         run: python3 clean/log_agent.py validate audit
@@ -94,7 +94,7 @@ jobs:
       CONTROL: ${{ inputs.control || 'none' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: whole-log accounting and interleaving proof
         run: python3 clean/log_agent.py prove
   control-check:
@@ -106,6 +106,6 @@ jobs:
       CONTROL: ${{ inputs.control }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: control red by name
         run: python3 clean/log_agent.py control-check

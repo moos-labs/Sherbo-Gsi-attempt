@@ -237,6 +237,11 @@ duration by name before any work — choice inputs cannot be dispatched
 invalid via the API, so the code gate is what an env/code path hits.
 Inputs reach shell only through env, never interpolation.
 
+Every action reference is pinned to a full 40-character commit SHA with
+its version in a comment (#43) — `actions/checkout` v4.4.0 and
+`the-pr-agent/pr-agent` v0.51.0, SHAs resolved and verified through the
+GitHub API; a fixture asserts no mutable ref survives in any workflow.
+
 ## Done means
 
 This step is complete when a runner does all of the above and runs
@@ -250,8 +255,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 ## Known gaps — authorised, in execution
 
 New-Action-per-runner
-generation and owner read-selector extension per source (#30 remainder),
-mutable PR-Agent ref (#43). Muhammad authorised
+generation and owner read-selector extension per source (#30 remainder). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
 item is an open issue (#29, #30, #34-#43, #49). `AGENTS.md` points to
