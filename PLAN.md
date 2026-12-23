@@ -91,6 +91,21 @@ contiguous block of the job log is red `page-not-in-job-log`. A page present at 
 gone at the end is COUNTED, never verdicted, because the probes measured replacement during the run
 to be normal. Mutations: a truncated final page goes red; an intact snapshot stays green.
 
+**The transport, ruled and fixed 2026-12-23 (Moos, on the plant-off evidence from run 51228263286).**
+The capture was one POST per line, so its cost was linear in page size: a check-control page carries
+the echo of a ~1000-line inlined script, and at a quarter to half a second per line a 700-line page
+cost 175-350 s, which is why both `diag-tail.sh` invocations in 51228263286 printed their page line
+and then died at `bound_s=180` (steps 4 and 8, verbatim in that run's log). The capture is batched
+now: `seq_claim` still claims one seq per line through the one claim function, and `loki_push_batch`
+POSTs the claimed lines in chunks of `DIAG_TAIL_CHUNK` (200), so the transport is O(chunks). Each
+request carries a hard deadline, `LOKI_PUSH_MAX_TIME_S` (10 s) with `LOKI_CONNECT_TIMEOUT_S` (5 s),
+and a timeout reds by name - `REJECT: batch push timed out after 10s source=<source> lines=<n>
+reason=request-timed-out` - distinct from the step bound. Measured by `tools/test-diag-tail.sh`:
+`a 701-line page ships in full` (701 lines), `in 4 chunks of at most 200, not 701 requests`, and a
+real stalling socket returning `stalled POST returned in 2s with LOKI_PUSH_MAX_TIME_S=2` with the
+named red. The step bound stays as the backstop (item 16); it is no longer the only thing between a
+stalled request and a dead job.
+
 ### 7. Superseded: the tailer ships action pages into the stream
 This was ordered: the tailer streams action pages into `github-runner` with `writer=producer`, so
 action output is carried rather than classed. It is **superseded by measurement** on probes

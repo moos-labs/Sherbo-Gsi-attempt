@@ -76,14 +76,68 @@ mkdir -p "$T/pages4"
 : > "$T/pushed.txt"
 seq_claim() { printf '%s' "${4:-}"; }
 loki_push() { printf '%s\n' "$2" >> "$T/pushed.txt"; return 0; }
+# the transport is batched now: the claim is still one per line, the POST is one per chunk, so the
+# stub captures every line of every chunk in order and counts the chunks it was given
+: > "$T/chunks.txt"
+loki_push_batch() { local src="$1" out="$2"; shift 2; printf '%s\n' "$@" >> "$T/pushed.txt"; echo "$#" >> "$T/chunks.txt"; return 0; }
 out=$(diag_tail_ship run-test read-control "$T/pages4")
 check "every line of the page shipped, none skipped" "5" "$(wc -l < "$T/pushed.txt" | tr -d ' ')"
 check "both empty lines are among them, empty text and all" "2" "$(grep -cx ' text=' "$T/pushed.txt")"
 check "and the blank rides the summary line by name" "1" "$(grep -c 'DIAG TAIL shipped=5 read=5 empty_line=2 step=read-control' <<<"$out")"
 
 
+# --- case 5: a page the size that failed in production completes, and says how. Run 51228263286
+# timed out at bound_s=180 on a check-control page that carries the echo of a ~1000-line inlined
+# script: at one POST per line that is 175-350 s of round trips. The capture must now be O(chunks).
+mkdir -p "$T/pages5"
+{ printf '2026-12-23T01:36:20.1000001Z STEP read-control\n'
+  i=0
+  while [ "$i" -lt 700 ]; do printf '2026-12-23T01:36:21.4000004Z line %s of the big page\n' "$i"; i=$((i + 1)); done
+} > "$T/pages5/job1_read-control_1.log"
+: > "$T/pushed.txt"; : > "$T/chunks.txt"
+started=$(date +%s)
+out=$(DIAG_TAIL_CHUNK=200 diag_tail_ship run-test read-control "$T/pages5"); rc=$?
+elapsed=$(( $(date +%s) - started ))
+check "a 701-line page ships in full" "701" "$(wc -l < "$T/pushed.txt" | tr -d ' ')"
+check "in 4 chunks of at most 200, not 701 requests" "4" "$(wc -l < "$T/chunks.txt" | tr -d ' ')"
+check "and the summary line carries the chunk count" "1" "$(grep -c 'DIAG TAIL shipped=701 read=701 empty_line=0 step=read-control' <<<"$out")"
+echo "         measured: 701 lines, $(wc -l < "$T/chunks.txt" | tr -d ' ') chunks, ${elapsed}s with the transport stubbed"
+check "the run returns 0" "0" "$rc"
+
+# --- case 6: a chunk POST that stalls reds BY NAME inside the per-request deadline, rather than
+# hanging until the step bound. The stall is a real socket that accepts and never answers, so the
+# thing under test is curl's --max-time and not a stub of it.
+python3 - "$T" <<'PYS' &
+import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+open(sys.argv[1] + "/port.txt", "w").write(str(port))
+s.listen(1)
+c, _ = s.accept()
+time.sleep(30)
+PYS
+stall_pid=$!
+i=0; while [ ! -s "$T/port.txt" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+port=$(cat "$T/port.txt" 2>/dev/null || echo 0)
+if [ "$port" = "0" ]; then
+  echo "  MISS : could not start the stalling socket, so the per-request deadline is untested"
+  bad=1
+else
+  started=$(date +%s)
+  sout=$( ( . "$HERE/loki.sh"; JOB_LABEL=fixture LOKI_PUSH_URL="http://127.0.0.1:$port/loki/api/v1/push" \
+      LOKI_USER_ID=x LOKI_WRITE_TOKEN=y LOKI_PUSH_MAX_TIME_S=2 \
+      loki_push_batch diag-pages /tmp/stall.out "a line" ) 2>&1 ); src=$?
+  elapsed=$(( $(date +%s) - started ))
+  kill "$stall_pid" 2>/dev/null
+  check "a stalled chunk fails, it does not hang" "1" "$src"
+  check "inside the per-request deadline, not the step bound" "1" "$([ "$elapsed" -le 6 ] && echo 1 || echo 0)"
+  check "and names the deadline it died under" "1" "$(grep -c 'REJECT: batch push timed out after 2s source=diag-pages lines=1 reason=request-timed-out' <<<"$sout")"
+  echo "         measured: stalled POST returned in ${elapsed}s with LOKI_PUSH_MAX_TIME_S=2"
+fi
+
 if [ "$bad" -ne 0 ]; then
   echo "DIAG-TAIL TEST: a case did not behave"
   exit 1
 fi
 echo "DIAG-TAIL TEST: every case behaved"
+

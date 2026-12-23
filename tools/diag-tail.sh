@@ -106,8 +106,25 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
 # code as the single-step path: a second shipping loop would be a second thing to prove.
 diag_tail_ship_page() { # <run> <step> <page>
   local run="$1" step="$2" page="$3"
-  local n=0 shipped=0 empty_n=0 line
-  echo "DIAG TAIL page=$(basename "$page") step=$step run=$run"
+  local n=0 shipped=0 empty_n=0 chunks=0 line claimed
+  # The transport is batched and the seqs are not: one claim per line through the one claim
+  # function, then one POST per chunk. The first version POSTed per line, which made the capture
+  # linear in page size - a 700-line page cost 175-350 s of round trips and hit the 180 s bound on
+  # every run, so the pages cross-check could never pass. Measured on run 51228263286: both
+  # diag-tail invocations printed their page line and then timed out at bound_s=180.
+  local chunk="${DIAG_TAIL_CHUNK:-200}"
+  local -a batch=()
+  echo "DIAG TAIL page=$(basename "$page") step=$step run=$run chunk=$chunk"
+  flush_batch() {
+    [ "${#batch[@]}" -gt 0 ] || return 0
+    if ! loki_push_batch "$SOURCE" /tmp/diag-tail-push.out "${batch[@]}" >>/tmp/diag-tail-push.txt 2>&1; then
+      echo "REJECT: diag-tail could not write chunk $((chunks + 1)) of step=$step to source '$SOURCE'"
+      return 1
+    fi
+    chunks=$((chunks + 1))
+    shipped=$((shipped + ${#batch[@]}))
+    batch=()
+  }
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     # An empty line is SHIPPED, not skipped. Skipping it was a silent exception: the job log
@@ -115,18 +132,17 @@ diag_tail_ship_page() { # <run> <step> <page>
     # cannot tell "there was no line" from "the capture dropped one". It is counted by name on
     # the summary line instead, so the count is visible without the line being hidden.
     if [ -z "$line" ]; then empty_n=$((empty_n + 1)); fi
-    local claimed
     if ! claimed=$(seq_claim producer "LOG source=$SOURCE run=$run step=$step" 0 " text=$line"); then
       echo "REJECT: diag-tail could not claim a seq for page line $n of step=$step"
       return 1
     fi
-    if ! loki_push "$SOURCE" "$claimed" /tmp/diag-tail-push.out >>/tmp/diag-tail-push.txt 2>&1; then
-      echo "REJECT: diag-tail could not write page line $n of step=$step to source '$SOURCE'"
-      return 1
+    batch+=("$claimed")
+    if [ "${#batch[@]}" -ge "$chunk" ]; then
+      flush_batch || return 1
     fi
-    shipped=$((shipped + 1))
   done < <(diag_strip < "$page")
-  echo "DIAG TAIL shipped=$shipped read=$n empty_line=$empty_n step=$step run=$run source=$SOURCE"
+  flush_batch || return 1
+  echo "DIAG TAIL shipped=$shipped read=$n empty_line=$empty_n step=$step run=$run source=$SOURCE chunks=$chunks chunk_size=$chunk"
   return 0
 }
 

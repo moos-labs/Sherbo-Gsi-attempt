@@ -45,13 +45,60 @@ loki_push() {
   ts="$(date +%s%N)"
   body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$source" \
     '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')
-  code=$(curl -sS -o "$out" -w '%{http_code}' -X POST "$LOKI_PUSH_URL" \
-    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body")
+  # A request with no deadline hangs for as long as the far end holds the socket open, and one
+  # stalled request is enough to hold a whole step: the capture was bounded at the step and the
+  # single POST inside it was not. LOKI_PUSH_MAX_TIME_S is the hard per-request deadline, and a
+  # timeout reds BY NAME with the deadline in it, distinct from a slow capture overall.
+  local rc=0
+  code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "${LOKI_CONNECT_TIMEOUT_S:-5}" \
+    --max-time "${LOKI_PUSH_MAX_TIME_S:-10}" \
+    -X POST "$LOKI_PUSH_URL" \
+    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
+  if [ "$rc" -eq 28 ]; then
+    echo "REJECT: push timed out after ${LOKI_PUSH_MAX_TIME_S:-10}s source=$source reason=request-timed-out"
+    return 1
+  fi
   echo "push http=$code line=$text"
   if [ "$code" != "204" ]; then
     echo "REJECT: push failed http=$code source=$source body=$(head -c 300 "$out" 2>/dev/null)"
     return 1
   fi
+  return 0
+}
+
+# loki_push_batch <source> <outfile> <line>...
+# One POST for many lines of one source, same stream, same deadline. Loki takes an array of
+# values in one stream entry, so a page of N lines costs one round trip per chunk instead of N:
+# the capture was linear in page size, which is why a 700-line page took 175-350 s and hit the
+# 180 s bound on every run. The seqs are still claimed one per line by the caller - the batch is
+# only the transport, so the one-claim-function rule is untouched.
+loki_push_batch() {
+  local source="$1" out="$2"; shift 2
+  local ts body code rc=0 leak l values="[]"
+  [ "$#" -gt 0 ] || return 0
+  for l in "$@"; do
+    if leak=$(secret_leak "$l"); then
+      echo "REJECT: refusing to write a line that carries a credential ($leak) source=$source"
+      return 1
+    fi
+    values=$(jq -c --arg ts "$(date +%s%N)" --arg line "$l" '. + [[$ts,$line]]' <<<"$values")
+  done
+  ts="$(date +%s%N)"
+  body=$(jq -nc --arg job "$JOB_LABEL" --arg src "$source" --argjson v "$values" \
+    '{streams:[{stream:{job:$job,source:$src},values:$v}]}')
+  code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "${LOKI_CONNECT_TIMEOUT_S:-5}" \
+    --max-time "${LOKI_PUSH_MAX_TIME_S:-10}" \
+    -X POST "$LOKI_PUSH_URL" \
+    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
+  if [ "$rc" -eq 28 ]; then
+    echo "REJECT: batch push timed out after ${LOKI_PUSH_MAX_TIME_S:-10}s source=$source lines=$# reason=request-timed-out"
+    return 1
+  fi
+  if [ "$code" != "204" ]; then
+    echo "REJECT: batch push failed http=$code source=$source lines=$# body=$(head -c 300 "$out" 2>/dev/null)"
+    return 1
+  fi
+  echo "push batch http=$code lines=$# source=$source"
   return 0
 }
 
