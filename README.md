@@ -151,6 +151,16 @@ of lines the run printed that the stream does not carry, and it must be zero. `b
 what the local side actually is, inside the line, so a proof made against a weaker local
 capture can never pass itself off as the GitHub job log.
 
+`basis=local-capture` is the fast check inside the run, and it is named as the weaker one
+on purpose: it compares the stream with the capture the run made of itself, which proves the
+capture is self-consistent and not that GitHub received the lines. The proof that matters is
+`basis=github-job-log`, produced by a **second job** (`runner-log-proof`) of the same run: a
+job cannot read its own log, so that job fetches the log GitHub kept for the audit job, strips
+the runner's timestamp prefix, reads the run id out of that log, and compares the stream
+against the section of the job log the stream covers. The section is found from the data (its
+first and last streamed line), and the boundary is named in the line as
+`scope=streamed-section`, so the job log outside it is never quietly counted as checked.
+
 Two controls exist to keep this check honest, both of which must go red:
 `runner-log-lossy` (the tee drops every third line -> `identical=false`) and
 `runner-log-buffered` (the tee writes everything at the end -> `interleaved=false` with

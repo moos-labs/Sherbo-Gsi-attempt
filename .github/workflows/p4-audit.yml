@@ -34,6 +34,52 @@ permissions:
   actions: write
 
 jobs:
+  # A job cannot read its own log: the API has it only once the job has finished. So the
+  # proof that matters is a second job of the same run, comparing the stream against the log
+  # GitHub actually kept for the audit job, rather than against a copy the run made of
+  # itself. A run comparing its own capture with its own capture would prove only that the
+  # capture is self-consistent.
+  runner-log-proof:
+    needs: audit-cycles
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      JOB_LABEL: ${{ github.workflow }}
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Prove the stream carries the job's own log
+        run: |
+          set -uo pipefail
+          CONTROL="$(tr -d '[:space:]' < p4/control)"
+          if [ "$CONTROL" = "leak" ]; then
+            # named, never silent: the leak control runs three separate audits and has no
+            # single job log to compare, so it is out of scope for this proof and says so
+            echo "RUNNER LOG PROOF SKIPPED control=leak reason=three-audits-no-single-job-log"
+            exit 0
+          fi
+          bash tools/job-log-proof.sh github-runner 2>&1 | tee -a /tmp/joblog-proof.log
+          prc=${PIPESTATUS[0]}
+          exit "$prc"
+
+      - name: Upload the job-log proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-log-proof-${{ github.run_id }}
+          path: /tmp/audit-verdicts/runner-log-proof.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   audit-cycles:
     runs-on: ubuntu-latest
     env:
@@ -71,29 +117,6 @@ jobs:
             answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
-            runner-log-lossy)
-              # THE MADE-TO-FAIL FOR THE LOG TEE, losing lines: the tee drops every third
-              # line, so the stream carries fewer lines than the run printed and the proof
-              # must say so by name. The audit itself is unaffected - this is a control about
-              # the log path, not about the verdict - so the proof is the only thing that can
-              # catch it, which is why it has its own control.
-              need "LOG TEE DROPPED"
-              need "RUNNER LOG PROOF"
-              need "identical=false"
-              need "proof_exit=1"
-              neednt "identical=true"
-              ;;
-            runner-log-buffered)
-              # THE MADE-TO-FAIL FOR THE LOG TEE, holding lines back: the tee writes the right
-              # lines in one burst after the run stopped, so identical stays true and only the
-              # interleaving gives it away. A check that only compared text would pass this.
-              need "LOG TEE BUFFERED"
-              need "RUNNER LOG PROOF"
-              need "identical=true"
-              need "interleaved=false"
-              need "proof_exit=1"
-              neednt "interleaved=true"
-              ;;
             canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
             runner-log-lossy)    DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_DROP_EVERY=3 ;;
             runner-log-buffered) DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_BUFFER=1 ;;

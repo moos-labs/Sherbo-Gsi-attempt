@@ -41,12 +41,16 @@ if [ -z "$SOURCE" ] || [ -z "$RUN_ID" ] || [ -z "$LOCAL" ]; then
   echo "REJECT: usage: log-proof.sh <source> <run-id> <local-log-file> [basis]"
   exit 2
 fi
-if [ ! -f "$LOCAL" ]; then
+# --github-job-log means the local side is fetched from the API below, so there is no file
+# to check yet. Any other value must name a file that exists: a proof with no local side is
+# a proof of nothing.
+if [ "$LOCAL" != "--github-job-log" ] && [ ! -f "$LOCAL" ]; then
   echo "REJECT: the local log $LOCAL does not exist - there is nothing to prove against"
   exit 1
 fi
 
 SEP=$(printf '\x01')
+EXTRA_FIELDS=""
 now=$(date +%s%N)
 start=$(( now - 86400000000000 ))
 
@@ -68,6 +72,42 @@ log_parsed=$(wc -l < /tmp/proof-log-fields.txt | tr -d ' ')
 malformed=$(( log_total - log_parsed ))
 
 awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $4}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
+
+# The GitHub job log, when that is the basis. The stream is the subset that was teed, so the
+# comparison is made against the section of the job log that the stream covers, and the
+# section is found from the data - the first and last streamed line - rather than from
+# assumptions about the runner's step markers. What the proof does NOT cover is named in
+# the line: scope=streamed-section says the job log outside that section was not compared,
+# so nobody can read this as "the whole job log was checked".
+SCOPE=whole-capture
+if [ "$LOCAL" = "--github-job-log" ]; then
+  JOBLOG="${GITHUB_JOB_LOG:-/tmp/github-job-clean.log}"
+  if [ ! -f "$JOBLOG" ]; then
+    echo "RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ') identical=false interleaved=false uncovered=0 extra=0 malformed=$malformed scope=none verdict=FAIL reason=job-log-missing"
+    exit 1
+  fi
+  first=$(head -1 /tmp/proof-stream.txt)
+  last=$(tail -1 /tmp/proof-stream.txt)
+  if ! FIRST="$first" LAST="$last" awk '
+        { lines[NR]=$0 }
+        $0==ENVIRON["FIRST"] && !f { f=NR }
+        $0==ENVIRON["LAST"] { l=NR }
+        END { if (!f || !l || l < f) exit 1; for (i=f;i<=l;i++) print lines[i] }
+      ' "$JOBLOG" > /tmp/proof-local-from-joblog.txt; then
+    echo "RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ') identical=false interleaved=false uncovered=0 extra=0 malformed=$malformed scope=streamed-section verdict=FAIL reason=streamed-section-not-found-in-job-log"
+    exit 1
+  fi
+  LOCAL=/tmp/proof-local-from-joblog.txt
+  SCOPE=streamed-section
+  # the boundary is taken from the stream, so the proof cannot see a stream that starts or
+  # ends early. What it can do is count what it did not compare: the job log's total and the
+  # lines outside the section are both on the line, so the coverage is a number rather than
+  # an assumption.
+  lines_joblog=$(wc -l < "$JOBLOG" | tr -d ' ')
+  lines_section=$(wc -l < "$LOCAL" | tr -d ' ')
+  outside=$(( lines_joblog - lines_section ))
+  EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside"
+fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
 # chain's own order rather than on ingestion timestamps
@@ -116,7 +156,7 @@ verdict=PASS
 [ "$uncovered" -eq 0 ] || verdict=FAIL
 [ "$malformed" -eq 0 ] || verdict=FAIL
 
-line="RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict"
+line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"
 
 # the proof is an artifact and a stream line, not only a print: a check that reads a print
