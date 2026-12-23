@@ -117,6 +117,14 @@ jobs:
             echo "REJECT: the interleaving gate failed its own unit test - refusing to run it"
             exit 1
           fi
+          # and the print that names the lines the stream lost is tested the same way: the
+          # first version of it walked both files by index and named 57 lines that the job log
+          # contained. A diagnostic read as evidence is a check that lies, so it gets a test
+          # that fails when it is broken - and this one does.
+          if ! bash tools/test-missing-lines.sh; then
+            echo "REJECT: the missing-lines print failed its own unit test - refusing to run a proof whose diagnostic names the wrong lines"
+            exit 1
+          fi
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"

@@ -22,8 +22,11 @@
 #                 between them, and a tee that holds its lines and writes them in one burst
 #                 produces exactly such a run. Too few lines to judge is `undecidable`, which
 #                 fails the verdict - never a pass by default.
-#   uncovered     local lines with no identical counterpart at the same position. Any
-#                 number above zero is a line the run printed and the stream does not carry.
+#   uncovered     the multiset difference: for each distinct line, how many copies the local
+#                 side holds beyond the copies the stream holds. Any number above zero is a
+#                 line the run printed that the stream does not carry. It is NOT a positional
+#                 walk - one dropped line would then read as every line after it having
+#                 shifted, which is a count of lines that are present. Order is `identical`.
 #   malformed     LOG-shaped lines in the stream that do not match the LOG shape
 #   basis         what the local side actually is. It is named inside the line on purpose:
 #                 a proof that compares against a weaker local capture must say so, never
@@ -37,6 +40,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/loki.sh"
 . "$HERE/pins.sh"
 . "$HERE/interleave.sh"
+. "$HERE/missing-lines.sh"
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
@@ -249,15 +253,13 @@ fi
 
 EXTRA_FIELDS=" tee_events=$tee_events interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
 
-# On a mismatch the missing lines are printed, not only counted: a reader who is given a count
-# has to take the author's word for what the lines are, and that word has been wrong before.
-if [ "$identical" != "true" ] && [ -f /tmp/proof-local-from-joblog.txt -o "$LOCAL" != "--github-job-log" ]; then
-  awk 'NR==FNR { a[FNR]=$0; next } FNR<=length(a) && $0 != a[FNR] { print "  " a[FNR]; n++ } END { }' "$LOCAL" /tmp/proof-stream.txt > /tmp/proof-missing.txt 2>/dev/null || true
-  miss_n=$(wc -l < /tmp/proof-missing.txt | tr -d ' ')
-  if [ "${miss_n:-0}" -gt 0 ]; then
-    echo "RUNNER LOG PROOF MISSING count=$miss_n (first 10, in order)"
-    head -10 /tmp/proof-missing.txt | sed 's/^/RUNNER LOG PROOF MISSING /'
-  fi
+# On a mismatch the lines are printed, not only counted: a reader who is given a count has to
+# take the author's word for what the lines are, and that word has been wrong before. The
+# print lives in tools/missing-lines.sh so it can be tested without a run, and it is the same
+# multiset difference `uncovered` counts rather than a positional walk - the first version of
+# this print was positional and named 57 lines the job log contained (run 51217462445).
+if [ "$identical" != "true" ]; then
+  missing_lines_report "$LOCAL" /tmp/proof-stream.txt "${lines_local:-0}" "${uncovered:-0}" "${mismatched:-0}"
 fi
 
 line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
