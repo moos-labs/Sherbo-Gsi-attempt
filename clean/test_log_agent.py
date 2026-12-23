@@ -600,7 +600,65 @@ def test_tee_heartbeats_every_streamed_step():
     finally:
         log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig_push, orig_stdin, orig_sources
 
+def test_heartbeat_age_fail():
+    # #9: heartbeat age >15s = FAIL, cycle-start age >60s = FAIL before
+    # challenge. A source that died early must not pass on its last 5 lines.
+    import io, contextlib, time
+    import log_agent
+    def vals(hb_monos, last_mono, base_ns=10**18):
+        out = [[str(base_ns + m * 10**6), f"planted@source HEARTBEAT run=r seq={i} run=r mono={m}"]
+               for i, m in enumerate(hb_monos, 1)]
+        out.append([str(base_ns + last_mono * 10**6), f"work seq=99 run=r mono={last_mono}"])
+        return out
+    live = log_agent.heartbeat_stats(vals([0, 10000, 20000], 25000))
+    assert live["stale"] is False and live["max_gap_s"] == 10.0, live
+    gap = log_agent.heartbeat_stats(vals([0, 10000, 40000], 45000))
+    assert gap["stale"] is True and gap["max_gap_s"] == 30.0, gap
+    tail = log_agent.heartbeat_stats(vals([0, 10000], 60000))  # died, work continued
+    assert tail["stale"] is True and tail["tail_gap_s"] == 50.0, tail
+    none = log_agent.heartbeat_stats(vals([], 60000))
+    assert none["stale"] is True and none["heartbeats"] == 0, none
+    # audit liveness gate: newest heartbeat arrival age vs bound, by name
+    now_ns = 10**18 + 100_000 * 10**6
+    orig_query = log_agent.query
+    try:
+        log_agent.query = lambda src, tok, run=None: vals([0], 5000)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = log_agent.check_liveness("rtok", "none", 15, "verdict", now_ns=now_ns)
+        assert ok is False and "REJECT heartbeat-stale" in buf.getvalue(), buf.getvalue()
+        assert "phase=verdict" in buf.getvalue() and "bound_s=15" in buf.getvalue()
+        # cycle-start bound is 60: 50s-old heartbeat passes it, fails 15
+        log_agent.query = lambda src, tok, run=None: [[str(now_ns - 50 * 10**9),
+            "planted@source HEARTBEAT run=r seq=1 run=r mono=0"]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert log_agent.check_liveness("rtok", "none", 60, "cycle-start", now_ns=now_ns) is True
+            assert log_agent.check_liveness("rtok", "none", 15, "verdict", now_ns=now_ns) is False
+        # controls whose red reason is their own are not re-labelled stale
+        with contextlib.redirect_stdout(io.StringIO()):
+            for c in ("buffered", "lossy", "plant-off"):
+                assert log_agent.check_liveness("rtok", c, 15, "verdict", now_ns=now_ns) is True, c
+    finally:
+        log_agent.query = orig_query
+    # heartbeat-stale control: initial beat only, periodic beats suppressed,
+    # so the age gate has a made-to-fail control red by its own name
+    assert log_agent.EXPECTED_RED["heartbeat-stale"] == "heartbeat-stale"
+    orig_push, orig_stdin = log_agent.push, log_agent.sys.stdin
+    pushed = []
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    try:
+        def slow():
+            yield "a\n"; time.sleep(0.23); yield "b\n"
+        log_agent.sys.stdin = slow()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "heartbeat-stale", heartbeat_s=0.05)
+        hb = [l for l in pushed if "HEARTBEAT" in l]
+        assert len(hb) == 1, pushed
+    finally:
+        log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail()
     print("fixtures ok")

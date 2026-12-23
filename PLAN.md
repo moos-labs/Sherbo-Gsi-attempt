@@ -68,6 +68,15 @@ a heartbeat push failure fails the step by name. Jobs that run after
 the source ends (prove, control-check) do not heartbeat the source
 stream: that would fake liveness of a dead source.
 
+Liveness is measured, not assumed (#9): heartbeat age over 15 s is a
+FAIL. The audit checks newest-heartbeat age per source before every
+challenge (60 s cycle-start bound) and at every verdict and at the
+end (15 s bound), and the proof recomputes the longest heartbeat gap
+and the tail gap from the stream's own mono stamps — a source that
+died early still has last-5 lines, so heartbeat existence alone
+proves nothing. `buffered`/`lossy`/`plant-off` keep their own red
+reason and are not re-labelled stale.
+
 Challenges and heartbeats are planted in the log source itself, so
 silence can be told apart. If a log cannot accept planting in its
 source, they are sent to Grafana directly into that source's stream.
@@ -137,6 +146,7 @@ Before any green claim, these controls run on the final head and must
 fail by their own name, for their own reason:
 
 - `plant-off` — planting armed off; no planted lines, red by name.
+- `heartbeat-stale` — initial beat then silence; age/gap FAIL by name.
 - `lossy` — the tee drops lines; accounting shows them uncovered.
 - `buffered` — the tee holds output to EOF; arrival span collapses.
 - `diag-tail-broken`, `diag-hang` — the pages cross-check broken or

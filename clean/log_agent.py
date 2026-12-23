@@ -281,9 +281,11 @@ def tee(token, control, heartbeat_s=10, reset=False):
                 buf.append(line)
             else:
                 push(SRC, line, token); pushed += 1
-    def beat_once():
+    def beat_once(periodic=False):
         if control == "plant-off":
             return
+        if periodic and control == "heartbeat-stale":
+            return  # #9 control: initial beat, then silence -> age FAIL
         if SOURCES[0]["plantable"]:
             emit(f"planted@source HEARTBEAT run={RUN}")
         else:  # direct into its stream, never printed (#33)
@@ -296,7 +298,7 @@ def tee(token, control, heartbeat_s=10, reset=False):
         while not stop.wait(max(0, deadline - time.monotonic())):
             deadline += heartbeat_s
             try:
-                beat_once()
+                beat_once(periodic=True)
             except Exception as e:  # never a silently dead heartbeat thread
                 hb_error.append(e); stop.set(); return
     if reset:
@@ -365,6 +367,41 @@ def plant_canaries(wtoken):
 def secondary_heartbeats(rtoken):
     return {src["name"]: sum(1 for v in query(src["name"], rtoken, run=RUN)
             if "HEARTBEAT" in v[1]) for src in SOURCES[1:]}
+
+def heartbeat_stats(vals, bound_s=15):
+    """#9 liveness from the stream itself (mono= stamps, so buffered
+    arrival collapse cannot fake or break it): longest gap between
+    heartbeats and tail gap from newest heartbeat to newest line.
+    Either over bound_s (15s pin), or no heartbeat at all, is stale:
+    a source that died early still has last-5 lines, so existence
+    alone proves nothing."""
+    monos = [int(m.group(1)) for _, l in vals if (m := re.search(r" mono=(\d+)$", l))]
+    hb = [int(m.group(1)) for _, l in vals
+          if "HEARTBEAT" in l and (m := re.search(r" mono=(\d+)$", l))]
+    gaps = [(b - a) / 1000 for a, b in zip(hb, hb[1:])]
+    tail = (max(monos) - max(hb)) / 1000 if monos and hb else None
+    max_gap = max(gaps) if gaps else 0.0
+    stale = not hb or max_gap > bound_s or (tail is not None and tail > bound_s)
+    return {"heartbeats": len(hb), "max_gap_s": max_gap,
+            "tail_gap_s": tail, "stale": stale}
+
+def check_liveness(rtoken, control, bound_s, phase, now_ns=None):
+    """#9 audit gate: newest heartbeat arrival age per source must be
+    within bound_s (60 cycle-start before challenge, 15 at verdict).
+    buffered/lossy/plant-off keep their own red reason, not stale."""
+    if control in ("buffered", "lossy", "plant-off"):
+        return True
+    now_ns = now_ns or time.time_ns()
+    for src in SOURCES:
+        vals = query(src["name"], rtoken, run=RUN)
+        hb = [int(v[0]) for v in vals if "HEARTBEAT" in v[1]]
+        age = (now_ns - max(hb)) / 1e9 if hb else None
+        if age is None or age > bound_s:
+            print(f"REJECT heartbeat-stale source={src['name']} phase={phase} "
+                  f"age_s={age if age is None else round(age, 1)} bound_s={bound_s} "
+                  f"control={control}", flush=True)
+            return False
+    return True
 
 def challenge_schedule(dur, rng=random):
     """First challenge ~1s, then random gaps in [60,600] capped only so the
@@ -464,7 +501,11 @@ def audit(wtoken, rtoken, control, dur):
             time.sleep(min(5, max(0, off - (time.time() - t0))))
         if control != "buffered":
             gap = off - prev if prev is not None else 0
+            if not check_liveness(rtoken, control, 60, "cycle-start"):
+                return 1
             if not do_challenge(wtoken, rtoken, cycle, off, gap):
+                return 1
+            if not check_liveness(rtoken, control, 15, "verdict"):
                 return 1
         prev = off
     deadline = t0 + dur
@@ -476,6 +517,14 @@ def audit(wtoken, rtoken, control, dur):
     hb = [v for v in vals if "HEARTBEAT" in v[1]]
     if control != "buffered" and not hb:
         print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1
+    if control not in ("buffered", "lossy", "plant-off"):
+        stats = heartbeat_stats(vals)
+        if stats["stale"]:
+            print(f"REJECT heartbeat-stale source={SRC} phase=final "
+                  f"max_gap_s={stats['max_gap_s']} tail_gap_s={stats['tail_gap_s']} "
+                  f"bound_s=15 control={control}", flush=True); return 1
+        if not check_liveness(rtoken, control, 15, "final"):
+            return 1
     print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
     return 0
 
@@ -609,7 +658,8 @@ def fetch_job_log(repo, token, job_id):
                 time.sleep(10); continue
             raise
 
-EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved"}
+EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",
+                "heartbeat-stale": "heartbeat-stale"}
 
 def challenged_nonces(log):
     return {m.group(1) for m in re.finditer(
@@ -692,6 +742,11 @@ def prove(rtoken, control):
     if hb_stream == 0: reasons.append("plant-off")
     sec_hb = secondary_heartbeats(rtoken)
     if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")
+    hb_stats = heartbeat_stats(vals)
+    sec_stale = [src["name"] for src in SOURCES[1:]
+                 if heartbeat_stats(query(src["name"], rtoken, run=RUN))["stale"]]
+    if control != "lossy" and (hb_stats["stale"] or sec_stale):
+        reasons.append("heartbeat-stale")
     if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     ok = not reasons and control == "none"
@@ -705,7 +760,9 @@ def prove(rtoken, control):
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
+          f"hb_max_gap_s={hb_stats['max_gap_s']} hb_tail_gap_s={hb_stats['tail_gap_s']} "
           f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "
+          f"secondary_stale={','.join(sec_stale) or 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
     for r in reasons:
