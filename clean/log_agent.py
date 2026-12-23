@@ -223,6 +223,14 @@ def push(source, line, token):
 def trailer(raw, mono_ms):
     return f"{raw} seq={seq()} run={RUN} mono={mono_ms}"
 
+def trailer_seq(line):
+    """Seq of a streamed line = its tee trailer, anchored at end of line.
+    A body may carry its own seq=0 audit trailer (the tee'd DIAG line);
+    reading the first seq= invents a seq-gap on a continuous stream."""
+    m = re.search(r" seq=(\d+) run=\S+ mono=\d+$", line)
+    n = int(m.group(1)) if m else 0
+    return n or None
+
 def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
     # 6h window covers a 900s run + long prove delay; a full page reaching the
     # window start means older lines may be cut off -> named reject, never silent.
@@ -667,7 +675,7 @@ def scan_anomalies(vals, source):
     (a gap may still fill live, so this runs at watch end), heartbeat gap
     over the 15 s pin, malformed trailer (no mono= stamp)."""
     out = []
-    seqs = [int(m.group(1)) for _, l in vals if (m := re.search(r" seq=(\d+) run=", l))]
+    seqs = [n for _, l in vals if (n := trailer_seq(l))]
     if seqs:
         missing = sorted(set(range(min(seqs), max(seqs) + 1)) - set(seqs))
         if missing:
@@ -963,21 +971,18 @@ def diag(wtoken, rtoken, control, wait_s=240):
                           "missing_sample": [], "tail_ok": False}
                 break
             result = diag_cross_check(page_lines, streamlines)
-            seqs = {int(m.group(1)) for l in streamlines
-                    if (m := re.search(r" seq=(\d+) run=", l))}
+            seqs = {n for l in streamlines if (n := trailer_seq(l))}
             # complete stream: seq continuous from 1 and AUDIT done in it;
             # diag-step tee heartbeats after that are outside the cutoff
-            done_seq = [int(m.group(1)) for l in streamlines
-                        if l.startswith("AUDIT done ")
-                        and (m := re.search(r" seq=(\d+) run=", l))]
+            done_seq = [n for l in streamlines
+                        if l.startswith("AUDIT done ") and (n := trailer_seq(l))]
             expected_seq = done_seq[-1] if done_seq else 0
             complete = bool(done_seq) and set(range(1, expected_seq + 1)) <= seqs
             if complete:  # cross-check only up to the AUDIT done cutoff
                 result = diag_cross_check(
                     page_lines,
                     [l for l in streamlines
-                     if (m := re.search(r" seq=(\d+) run=", l))
-                     and int(m.group(1)) <= expected_seq])
+                     if (n := trailer_seq(l)) and n <= expected_seq])
             result["expected_seq"] = expected_seq
             result["stream_complete"] = complete
             if not complete and result["reason"] is None:
@@ -1071,8 +1076,7 @@ def prove(rtoken, control, wtoken=""):
     # so a lagging query cannot fake a seq-gap (lossy keeps its own red)
     for attempt in range(13):
         vals = query(SRC, rtoken, run=RUN)
-        seqs_now = sorted(int(m.group(1)) for v in vals
-                          if (m := re.search(r" seq=(\d+) run=", v[1])))
+        seqs_now = sorted(n for v in vals if (n := trailer_seq(v[1])))
         if seqs_now == list(range(1, len(seqs_now) + 1)) or attempt == 12:
             break
         time.sleep(5)
@@ -1084,8 +1088,7 @@ def prove(rtoken, control, wtoken=""):
                  and acc["ordered_identical"])
     hb_stream = sum(1 for l in streamlines if "HEARTBEAT" in l)
     canary_stream = sum(1 for l in streamlines if "CANARY" in l)
-    seqs = sorted(int(m.group(1)) for l in streamlines
-                  if (m := re.search(r" seq=(\d+) run=", l)))
+    seqs = sorted(n for l in streamlines if (n := trailer_seq(l)))
     seq_continuous = seqs == list(range(1, len(seqs) + 1))
     m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)
     dur = int(m_dur.group(1)) if m_dur else 0
