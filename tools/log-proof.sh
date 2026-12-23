@@ -200,7 +200,10 @@ interleaved=$(awk -F"$SEP" -v run="$RUN_ID" '
   $1==run && $3=="LOG" { nl++; lm[nl]=$4+0 }
   $1==run && $3=="HB"  { nh++; if (hmin==0 || $4+0<hmin) hmin=$4+0; if ($4+0>hmax) hmax=$4+0 }
   END {
-    if (nl < 2 || nh < 1) { print "false"; exit }
+    # Too few lines to judge is not a pass: a run with two log lines and one heartbeat has no
+    # median worth reading, and answering "true" by default is how a small run would certify
+    # itself. undecidable is its own answer and the verdict treats it as a failure.
+    if (nl < 3 || nh < 2) { print "undecidable"; exit }
     for (i=1;i<=nl;i++) for (j=i+1;j<=nl;j++) if (lm[j]<lm[i]) { t=lm[i]; lm[i]=lm[j]; lm[j]=t }
     med = (nl%2) ? lm[(nl+1)/2] : int((lm[nl/2]+lm[nl/2+1])/2)
     if (med > hmin && med < hmax) { print "true" } else { print "false" }
