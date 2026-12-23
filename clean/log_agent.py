@@ -616,7 +616,9 @@ def audit(wtoken, rtoken, control, dur):
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
     # #36: owner's log agent watches live for the whole attempt
-    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": str(dur + 240)  # number input, but dispatch API takes strings (int -> 422, proven #42),
+    # duration_s is a number input, but the dispatch API takes string
+    # values (int -> 422, proven live #42)
+    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": str(dur + 240),
                     "config": json.dumps(CONFIG)})
     print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
     if control == "anomaly":  # runtime control: planted error must be reported
@@ -1311,21 +1313,21 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
         kind = sys.argv[2]
-        vals = ({"control": os.environ.get("CONTROL", "none"),
-                 "duration_s": os.environ.get("DURATION_S", "90")} if kind == "audit"
+        vals = ({"control": os.environ.get("CONTROL") or "none",
+                 "duration_s": os.environ.get("DURATION_S") or "90"} if kind == "audit"
                 else {"mode": os.environ.get("MODE", "answer"),
                       "nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),
                       "challenge_ts": os.environ.get("CHALLENGE_TS", ""),
-                      "duration_s": os.environ.get("DURATION_S", "600")})
+                      "duration_s": os.environ.get("DURATION_S") or "600"})
         try:
             dur = validate_dispatch(kind, vals)
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
         print(f"INPUTS OK kind={kind} duration_s={dur}", flush=True); sys.exit(0)
     w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")
-    control = os.environ.get("CONTROL", "none")
+    control = os.environ.get("CONTROL") or "none"
     if cmd == "audit":
-        sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S", "90"))))
+        sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S") or "90")))
     if cmd == "folder":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),

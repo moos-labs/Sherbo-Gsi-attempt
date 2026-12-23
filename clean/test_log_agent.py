@@ -1264,7 +1264,8 @@ def test_workflow_hardening_42_43_38():
     for bad, name in [({"control": "bogus", "duration_s": "90"}, "unknown-control"),
                       ({"control": "none", "duration_s": "abc"}, "duration-invalid"),
                       ({"control": "none", "duration_s": "99999"}, "duration-invalid"),
-                      ({"control": "none", "duration_s": "-5"}, "duration-invalid")]:
+                      ({"control": "none", "duration_s": "-5"}, "duration-invalid"),
+                      ({"control": "none", "duration_s": "0"}, "duration-invalid")]:
         try:
             log_agent.validate_dispatch("audit", bad); raise AssertionError(bad)
         except RuntimeError as e:
@@ -1298,6 +1299,7 @@ def test_workflow_hardening_42_43_38():
             if "inputs." in line:
                 assert re.match(r"\s+(if:|\w+:)", line) and "run:" not in line, (f, line)
         assert "validate" in wf[f], f  # in-workflow validation gate step
+    assert "|| '90'" not in audit_wf  # zero duration must reach validation, not default
     for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml",
               ".github/workflows/pr-agent.yml"):  # #38: every step bounded
         lines = wf[f].splitlines(); steps = []

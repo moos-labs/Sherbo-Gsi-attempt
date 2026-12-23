@@ -39,8 +39,8 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}
-      CONTROL: ${{ inputs.control || 'none' }}
-      DURATION_S: ${{ inputs.duration_s || '90' }}
+      CONTROL: ${{ inputs.control }}
+      DURATION_S: ${{ inputs.duration_s }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
@@ -96,7 +96,7 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}
-      CONTROL: ${{ inputs.control || 'none' }}
+      CONTROL: ${{ inputs.control }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
