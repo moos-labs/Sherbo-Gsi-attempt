@@ -52,12 +52,15 @@ def test_controls_real():
         assert mid == [0, 0, 0, 0] and len(pushed) == 4, (mid, pushed)
     finally:
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
+    orig_sources = log_agent.SOURCES
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
     for control, want in [("plant-off", False), ("none", True)]:
         buf = io.StringIO(); stop = threading.Event()
         with contextlib.redirect_stdout(buf):
             t = threading.Thread(target=log_agent.producer, args=(control, stop)); t.start()
             time.sleep(0.3); stop.set(); t.join(2)
         assert ("HEARTBEAT" in buf.getvalue()) is want, (control, buf.getvalue())
+    log_agent.SOURCES = orig_sources
 
 def test_seq_lock():
     # cross-process: concurrent claimants get unique seqs (flock in seq())

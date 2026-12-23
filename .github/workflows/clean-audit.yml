@@ -40,6 +40,8 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py folder 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
+        env:
+          ATTEMPT_CONFIG_JSON: ''  # fixtures assert template defaults, not dispatch config
         run: |
           set -o pipefail
           python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
