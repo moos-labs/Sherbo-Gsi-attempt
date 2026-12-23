@@ -3,20 +3,40 @@
 # classification is what decides which step a line belongs to and whether the stream lost it,
 # so it is the part that must not be trusted on its name.
 #
-# usage: awk -v SEP="$(printf '\x01')" -f tools/job-log-classify.awk <stream-lines> <job-log>
+# usage: awk -v SEP="$(printf '\x01')" -v SF=<stream-lines> -f tools/job-log-classify.awk <stream-lines> <job-log>
 #   writes /tmp/proof-local-from-joblog.txt, /tmp/proof-excepted.count, /tmp/proof-steps.txt
-    BEGIN { printf "" > "/tmp/proof-annot-per-step.txt" }
-    FNR==1 { f++ }
-    f==1 { S[$0]++; next }
-    f==2 {
+    BEGIN { printf "" > "/tmp/proof-annot-per-step.txt"; printf "" > "/tmp/proof-actions.txt" }
+    # the stream file is identified by NAME, not by an FNR counter: an empty stream file never
+    # advances the counter, and then the whole job log is read as if it were the stream. That
+    # made every action step read no-output in a fixture with an empty stream.
+    FILENAME==SF { S[$0]++; next }
+    {
       if (substr($0,1,13)=="##[group]Run ") {
-        ns++; nm[ns]=substr($0,14); cur=ns; ing=1
-        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/ || nm[ns] ~ /^actions\//)
+        ns++; nm[ns]=substr($0,14); cur=ns; inrun=1; depth=1
+        # an action step's output is in the job log like any other line: it was unattributed,
+        # not unavailable, so it is compared like any other step. Only the measurement step is
+        # excepted, because its own output quotes the lines it measured.
+        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/)
         hdr++; next
       }
-      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; hdr++; next }
-      if (substr($0,1,12)=="##[endgroup]") { ing=0; hdr++; next }
-      if (ing) { echoed++; next }
+      # A group the step or the action printed itself. It is NOT the runner echoing a script:
+      # the runner's echo is the Run group's own header block, which ends at that group's
+      # endgroup. Treating every in-group line as echo silently dropped an action's output,
+      # which is where most of an action's lines live - checkout prints nested groups.
+      # NOTE the length: "##[group]" is nine characters, and this branch compared thirteen, so
+      # it never matched and every group header a step or an action printed was counted as a line
+      # of output. Measured on job 158198898818's shape.
+      if (substr($0,1,9)=="##[group]") {
+        if (inrun) { depth++ } else { depth=1 }
+        hdr++; next
+      }
+      if (substr($0,1,12)=="##[endgroup]") {
+        if (inrun && depth<=1) { inrun=0; depth=0 }
+        else if (depth>0) { depth-- }
+        hdr++; next
+      }
+      # the echo block: the Run group's own header, and nothing else
+      if (inrun) { echoed++; next }
       if (cur>0 && !excl[cur]) {
         # the tee own event lines are printed to stdout and deliberately not streamed: they
         # are the tee talking about itself, not log content. Counted as their own class rather
@@ -59,12 +79,19 @@
         else {
           name=h
           if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
+          else if (substr(h,1,4)=="Run ") { name=substr(h,5) }
         }
         nmn[i]=name
         printf "%s|%d\n", nmn[i], annotp[i]+0 >> "/tmp/proof-annot-per-step.txt"
-        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", name, cnt[i]+0, hit[i]+0; continue }
-        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
         st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
+        # action steps keep their own file so the proof can say how many there are and how many
+        # of them the stream actually carries. They are judged by the same rule as any step.
+        if (h ~ /^actions\//) {
+          printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st >> "/tmp/proof-actions.txt"
+          printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
+          continue
+        }
+        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
         printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
       }
     }

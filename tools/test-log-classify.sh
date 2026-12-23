@@ -28,7 +28,7 @@ check() { # check <label> <expected-file> <actual-file>
 }
 
 run_case() { # run_case <stream> <joblog>
-  awk -v SEP="$SEP" -f "$HERE/job-log-classify.awk" "$1" "$2" > /tmp/proof-steps.txt
+  awk -v SEP="$SEP" -v SF="$1" -f "$HERE/job-log-classify.awk" "$1" "$2" > /tmp/proof-steps.txt
 }
 
 # --- case 1: the shape this branch now produces. The banner is streamed like every other
@@ -214,6 +214,42 @@ cp /tmp/proof-steps.txt "$T/a7.steps"
 check "a ##[ line the stream carries is counted as streamed" "$T/e7.steps" "$T/a7.steps"
 echo "check-control|0" > "$T/e7.annot"
 check "and it is not excepted as an annotation" "$T/e7.annot" /tmp/proof-annot-per-step.txt
+
+# --- case 8: an action step is compared, not excepted, and its output is not mistaken for the
+# runner's echo. The shape is the one a real job log has (measured on job 158198898818): the Run
+# group holds the action's inputs and closes, then the action's own output follows, much of it
+# inside groups the action opens itself. Echo is the Run group's header block and nothing else;
+# a nested group is output.
+cat > "$T/j8.log" <<'E'
+##[group]Run actions/checkout@v4
+with:
+  repository: moos-labs/x
+##[endgroup]
+Syncing repository: moos-labs/x
+##[group]Getting Git version info
+git version 2.56.1
+##[endgroup]
+HEAD is now at abc1234
+E
+cat > "$T/s8.log" <<'E'
+Syncing repository: moos-labs/x
+git version 2.56.1
+HEAD is now at abc1234
+E
+cat > "$T/e8.steps" <<'E'
+actions/checkout@v4|3|3|streamed
+E
+run_case "$T/s8.log" "$T/j8.log"
+cp /tmp/proof-actions.txt "$T/a8.steps"
+check "an action step whose output the stream carries reads streamed, by name" "$T/e8.steps" "$T/a8.steps"
+cp /tmp/proof-actions.txt "$T/a8.actions"
+check "and its own output inside a nested group is counted as output, not as echo" "$T/e8.steps" "$T/a8.actions"
+
+: > "$T/s8b.log"
+run_case "$T/s8b.log" "$T/j8.log"
+cp /tmp/proof-actions.txt "$T/a8b.steps"
+echo "actions/checkout@v4|3|0|UNCOVERED" > "$T/e8b.steps"
+check "an action step the stream does not carry reads UNCOVERED, not excepted" "$T/e8b.steps" "$T/a8b.steps"
 
 if [ "$bad" -ne 0 ]; then
   echo "LOG-CLASSIFY TEST: a case did not behave"

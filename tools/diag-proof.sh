@@ -84,7 +84,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' /tmp/diag-q.json 2>/dev/null > /tmp/diag-lines.txt
   sed -nE 's/^LOG source=diag-pages run=[^ ]+ step=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer text=(.*)$/\1/p' /tmp/diag-lines.txt > /tmp/diag-pages-lines.txt
   # the job log's compared lines, from the same classifier the other bases use
-  awk -v SEP="$(printf '\x01')" -f "$HERE/job-log-classify.awk" /tmp/diag-pages-lines.txt "$JOBLOG" > /tmp/diag-steps.txt
+  awk -v SEP="$(printf '\x01')" -v SF=/tmp/diag-pages-lines.txt -f "$HERE/job-log-classify.awk" /tmp/diag-pages-lines.txt "$JOBLOG" > /tmp/diag-steps.txt
   sed -E "$STRIP" < "$JOBLOG" | awk '/^##\[group\]Run /{ing=1; next} /^##\[endgroup\]/{ing=0; next} ing' > /tmp/diag-echo.txt
   set -- $(diag_compare /tmp/diag-pages-lines.txt /tmp/proof-local-from-joblog.txt /tmp/diag-echo.txt)
   identical="$1"; uncovered="$2"; extra="$3"; order="$4"; echo_excluded="$5"; lp="$6"; lj="$7"; empty_n="$8"

@@ -9,5 +9,5 @@
 # proof_line reads the caller's variables - the same ones log-proof.sh sets - and prints the line.
 
 proof_line() {
-  echo "RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
+  echo "RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local_raw=$lines_local_raw lines_stream_raw=$lines_stream_raw planted_removed_local=$planted_removed_local planted_removed_stream=$planted_removed_stream lines_local=$lines_local lines_stream=$lines_stream arithmetic=$arithmetic identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 }

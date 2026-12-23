@@ -114,7 +114,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   #   excepted      everything else: the runner preamble, its own groups, action steps, and
   #                 the measurement step - the set named in excepted_set on the line
   # Nothing is dropped without being counted, so outside can reconcile to 0 honestly.
-  awk -v SEP="$SEP" -f "$HERE/job-log-classify.awk" /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
+  awk -v SEP="$SEP" -v SF=/tmp/proof-stream.txt -f "$HERE/job-log-classify.awk" /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
 
   LOCAL=/tmp/proof-local-from-joblog.txt
   SCOPE=streamed-steps
@@ -129,9 +129,13 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # a class that is counted but not subtracted here reads as an unexplained line
   outside_unexplained=$(( outside - excepted - step_echo - group_headers - tee_events - runner_annotations ))
 
-  steps_all=$(wc -l < /tmp/proof-steps.txt | tr -d ' ')
-  steps_action=$(grep -c '|action$' /tmp/proof-steps.txt || true)
-  steps_shell=$(( steps_all - steps_action ))
+  # action steps are compared like any other step now, and counted in their own file: they were
+  # excepted as a class, which said "unavailable" about something that was only unattributed.
+  steps_shell=$(wc -l < /tmp/proof-steps.txt | tr -d ' ')
+  steps_action=$(wc -l < /tmp/proof-actions.txt | tr -d ' ')
+  steps_all=$(( steps_shell + steps_action ))
+  steps_action_streamed=$(grep -c '|streamed$' /tmp/proof-actions.txt || true); steps_action_streamed=${steps_action_streamed:-0}
+  steps_action_uncovered=$(grep -c '|UNCOVERED$\||PARTIAL$' /tmp/proof-actions.txt || true); steps_action_uncovered=${steps_action_uncovered:-0}
   steps_streamed=$(grep -c '|streamed$' /tmp/proof-steps.txt || true)
   steps_partial=$(grep -c '|PARTIAL$' /tmp/proof-steps.txt || true)
   steps_no_output=$(grep -c '|no-output$' /tmp/proof-steps.txt || true)
@@ -143,7 +147,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # counter it reconciles against. A hardcoded string that lists a class the counters do not
   # have is the silent-subset defect in miniature: it reads as named coverage while the
   # numbers beside it come from somewhere else.
-  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=runner-error-annotation-exit-code-N,bound=one-per-step,seen-in=51218657922)"
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=runner-error-annotation-exit-code-N,bound=one-per-step,seen-in=51218657922)"
 fi
 
 # ---- planted lines -------------------------------------------------------------------
@@ -156,7 +160,13 @@ fi
 # Grafana and never printed, so they are not LOG lines and never enter the compared set. What
 # they prove is stated on its own terms, in its own fields, so a green on planted@stream can
 # never be read as the source path.
+# the raw shape first, so a reader can reconcile the line without opening anything: what each
+# side held, what the named exclusion removed, and what was actually compared
+lines_local_raw=$(wc -l < "$LOCAL" | tr -d ' ')
+lines_stream_raw=$(wc -l < /tmp/proof-stream.txt | tr -d ' ')
 PLANT_SPLIT=$(plant_split /tmp/proof-stream.txt "$LOCAL" /tmp/proof-plant)
+planted_removed_local=$(sed -n 's/.*removed_local=\([0-9]*\).*/\1/p' <<<"$PLANT_SPLIT"); planted_removed_local=${planted_removed_local:-0}
+planted_removed_stream=$(sed -n 's/.*removed_stream=\([0-9]*\).*/\1/p' <<<"$PLANT_SPLIT"); planted_removed_stream=${planted_removed_stream:-0}
 PLANT_FIELDS=$(plant_fields /tmp/proof-plant.stream.planted /tmp/proof-plant.local.planted "$LOCAL")
 planted_verdict=$(sed -n 's/.* planted_verdict=\([A-Z]*\).*/\1/p' <<<"$PLANT_FIELDS"); planted_verdict=${planted_verdict:-FAIL}
 planted_in_joblog=$(wc -l < /tmp/proof-plant.local.planted | tr -d ' ')
@@ -228,6 +238,13 @@ verdict=PASS
 # nothing planted, malformed planted lines, or an emitted path that was not observed are each
 # red here by name, on the planted assertion rather than on a neighbour's
 [ "$planted_verdict" = "PASS" ] || verdict=FAIL
+# and the line's own numbers must add up: raw minus the named exclusion is what was compared.
+# A proof line whose counts do not reconcile is the positional-versus-multiset defect again, so
+# it fails here rather than being read as a small discrepancy.
+arithmetic=ok
+[ $(( lines_local_raw - planted_removed_local )) -eq "$lines_local" ] || arithmetic=bad
+[ $(( lines_stream_raw - planted_removed_stream )) -eq "$lines_stream" ] || arithmetic=bad
+[ "$arithmetic" = "ok" ] || verdict=FAIL
 # a line in the stream that the job log does not contain is a line nobody's log explains
 [ "${extra:-0}" -eq 0 ] || verdict=FAIL
 # and a shell step of this job with output in the job log and none in the stream is a step
@@ -254,7 +271,7 @@ else
   COVERAGE_MEANING=this-basis-cannot-compute-step-coverage-so-the-gate-fails-instead-of-passing
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) burst_bound_from=pins.sh:PIN_HEARTBEAT_S=$PIN_HEARTBEAT_S lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS planted_excluded_from_identity=$PLANT_SPLIT"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) burst_bound_from=pins.sh:PIN_HEARTBEAT_S=$PIN_HEARTBEAT_S lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_action_streamed=$steps_action_streamed steps_action_uncovered=$steps_action_uncovered steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS planted_excluded_from_identity=$PLANT_SPLIT"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The

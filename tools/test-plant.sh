@@ -99,11 +99,29 @@ check "a malformed planted line is RED, by name" "1" "$(grep -c 'planted_verdict
 
 # --- the proof line itself -------------------------------------------------------------------
 line_for() { # <report> <stream-planted> <local-planted>
+  # the fixture builds the two sides and runs the REAL exclusion, then sets every count from the
+  # result. It does not type numbers the proof is supposed to compute - that is how a line ends
+  # up not adding up.
+  { printf 'LOG-A\n'; cat "$2" 2>/dev/null; printf 'LOG-B\n'; } > "$T/lf.stream"
+  { printf 'LOG-A\n'; cat "$3" 2>/dev/null; printf 'LOG-B\n'; } > "$T/lf.local"
+  lines_local_raw=$(wc -l < "$T/lf.local" | tr -d ' ')
+  lines_stream_raw=$(wc -l < "$T/lf.stream" | tr -d ' ')
+  local split; split=$(plant_split "$T/lf.stream" "$T/lf.local" "$T/lf.split")
+  planted_removed_local=$(sed -n 's/.*removed_local=\([0-9]*\).*/\1/p' <<<"$split")
+  planted_removed_stream=$(sed -n 's/.*removed_stream=\([0-9]*\).*/\1/p' <<<"$split")
+  lines_local=$(wc -l < "$T/lf.local" | tr -d ' ')
+  lines_stream=$(wc -l < "$T/lf.stream" | tr -d ' ')
+  identical=true; interleaved=true; uncovered=0; extra=0; malformed=0
+  arithmetic=ok
+  [ $(( lines_local_raw - planted_removed_local )) -eq "$lines_local" ] || arithmetic=bad
+  [ $(( lines_stream_raw - planted_removed_stream )) -eq "$lines_stream" ] || arithmetic=bad
+
   PLANT_FIELDS=$(plant_fields "$2" "$3" "$1")
   local pv; pv=$(sed -n 's/.* planted_verdict=\([A-Z]*\).*/\1/p' <<<"$PLANT_FIELDS")
   BASIS=github-job-log; SCOPE=streamed-steps; AUDIT_CONTROL=$(sed -n 's/.* control=\([a-z-]*\).*/\1/p' "$1"); RUN_ID=p4-fixture; SOURCE=github-runner
-  lines_local=3; lines_stream=3; identical=true; interleaved=true; uncovered=0; extra=0; malformed=0
-  verdict=PASS; [ "$pv" = "PASS" ] || verdict=FAIL
+  verdict=PASS
+  [ "$pv" = "PASS" ] || verdict=FAIL
+  [ "$arithmetic" = "ok" ] || verdict=FAIL
   EXTRA_FIELDS=" coverage=measured coverage_meaning=every-coverage-field-on-this-line-was-computed-from-this-basis-not-assumed $PLANT_FIELDS"
   proof_line
 }
@@ -111,11 +129,26 @@ on=$(line_for "$T/rep-yes.txt" "$T/p-stream.txt" "$T/p-local.txt")
 off=$(line_for "$T/rep-no.txt" "$T/p-stream.txt" "$T/p-local.txt")
 check "armed on: planted_verdict=PASS and the line's verdict is PASS" "1" "$(grep -c 'planted_verdict=PASS planted_reason=none' <<<"$on")"
 check "armed on: control= names the control that run declared" "1" "$(grep -c ' control=none ' <<<"$on")"
+check "armed on: raw counts, removals and compared counts all on the line" "1" "$(grep -c 'lines_local_raw=3 lines_stream_raw=4 planted_removed_local=1 planted_removed_stream=2 lines_local=2 lines_stream=2 arithmetic=ok' <<<"$on")"
+check "armed on: and they reconcile - 3-1=2 and 4-2=2" "1" "$(grep -c 'arithmetic=ok' <<<"$on")"
 check "armed off: the line's verdict is FAIL" "1" "$(grep -c 'verdict=FAIL' <<<"$off")"
 check "armed off: control= names plant-off, the control that run declared" "1" "$(grep -c ' control=plant-off ' <<<"$off")"
 check "armed off: and every other field is identical to the armed-on line" \
   "1" "$(diff <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//; s/control=[a-z-]*//' <<<"$on") \
             <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//; s/control=[a-z-]*//' <<<"$off") >/dev/null && echo 1 || echo 0)"
+
+# a line whose numbers do not add up is red, not "close enough"
+bad_arith=$(PLANT_FIELDS=$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/rep-yes.txt"); \
+  BASIS=github-job-log; SCOPE=streamed-steps; AUDIT_CONTROL=none; RUN_ID=p4-fixture; SOURCE=github-runner; \
+  lines_local_raw=5; lines_stream_raw=5; planted_removed_local=0; planted_removed_stream=0; \
+  lines_local=3; lines_stream=3; arithmetic=ok; \
+  [ $(( lines_local_raw - planted_removed_local )) -eq "$lines_local" ] || arithmetic=bad; \
+  [ $(( lines_stream_raw - planted_removed_stream )) -eq "$lines_stream" ] || arithmetic=bad; \
+  verdict=PASS; [ "$arithmetic" = "ok" ] || verdict=FAIL; \
+  identical=true; interleaved=true; uncovered=0; extra=0; malformed=0; \
+  EXTRA_FIELDS=" $PLANT_FIELDS"; proof_line)
+check "counts that do not reconcile are red by name" "1" "$(grep -c 'arithmetic=bad' <<<"$bad_arith")"
+check "and that red reaches the verdict" "1" "$(grep -c 'verdict=FAIL' <<<"$bad_arith")"
 
 if [ "$bad" -ne 0 ]; then echo "PLANT TEST: a case did not behave"; exit 1; fi
 echo "PLANT TEST: every case behaved"

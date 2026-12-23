@@ -430,7 +430,10 @@ jobs:
           # pipeline, it was the one line of the step the stream could never carry, and the
           # proof counted it as a line the stream had lost.
           echo "STEP check-control"
-          bash tools/diag-tail.sh "$RUN_ID" run-audit-cycles || echo "DIAG TAIL FAILED step=run-audit-cycles" >> /tmp/diag-tail-status
+          # --all, not one step: an action step's output is in the job log like any other line,
+          # so it needs the same capture. The pages are per step and the action steps have pages
+          # of their own, which is the only capture that exists while the run is still going.
+          bash tools/diag-tail.sh "$RUN_ID" --all || echo "DIAG TAIL FAILED step=all" >> /tmp/diag-tail-status
           set -uo pipefail
           LOG=/tmp/audit.log
           # the log-path controls print their evidence from the step and from the tee, and

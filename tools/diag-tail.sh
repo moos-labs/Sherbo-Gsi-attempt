@@ -99,6 +99,13 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
     echo "DIAG TAIL BROKEN armed=yes control=$AUDIT_CONTROL page=$(basename "$page") shipped=0 reason=the-capture-was-armed-off"
     return 0
   fi
+  diag_tail_ship_page "$run" "$step" "$page"
+}
+
+# one page, already chosen. Split out so the all-pages path ships a page through exactly the same
+# code as the single-step path: a second shipping loop would be a second thing to prove.
+diag_tail_ship_page() { # <run> <step> <page>
+  local run="$1" step="$2" page="$3"
   local n=0 shipped=0 empty_n=0 line
   echo "DIAG TAIL page=$(basename "$page") step=$step run=$run"
   while IFS= read -r line || [ -n "$line" ]; do
@@ -123,11 +130,59 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
   return 0
 }
 
+
+# The step a page belongs to, from the page itself: our own banner when the step printed one, and
+# the runner's echo of an action's run line when it did not. An action page has no STEP banner -
+# actions are not our scripts - so its name comes from the `Run <action>` line the runner writes
+# first. That is attribution from the artifact, not from position.
+diag_step_name() { # <page>
+  local f="$1" n
+  n=$(diag_strip < "$f" | sed -n 's/^STEP \(.*\)$/\1/p' | head -1)
+  if [ -n "$n" ]; then printf '%s\n' "$n"; return 0; fi
+  diag_strip < "$f" | sed -n 's/^Run \(.*\)$/\1/p' | head -1
+}
+
+# Every page in the directory except the measurement step's. The action steps are the point:
+# their output is in the job log like any other line, so it is unattributed until something
+# captures it, and the page is the only capture that exists during the run.
+diag_tail_ship_all() { # <run> [pages-dir]
+  local run="$1" dir="${2:-}" f name pages=0 shipped_pages=0 excluded=0 rc=0
+  if [ -z "$dir" ]; then
+    if ! dir=$(diag_pages_dir); then
+      echo "DIAG TAIL FAILED no-pages-dir step=all run=$run"
+      return 1
+    fi
+  fi
+  for f in "$dir"/*_1.log; do
+    [ -f "$f" ] || continue
+    name=$(diag_step_name "$f")
+    if [ -z "$name" ]; then
+      echo "DIAG TAIL FAILED no-step-name-for-page page=$(basename "$f") run=$run"
+      rc=1
+      continue
+    fi
+    pages=$((pages + 1))
+    if [ "$name" = "$MEASUREMENT_STEP" ]; then
+      echo "DIAG TAIL excluded step=$name reason=the-page-of-the-measurement-contains-the-lines-it-quoted"
+      excluded=$((excluded + 1))
+      continue
+    fi
+    diag_tail_ship_page "$run" "$name" "$f" || rc=1
+    shipped_pages=$((shipped_pages + 1))
+  done
+  echo "DIAG TAIL ALL run=$run pages=$pages shipped_pages=$shipped_pages excluded=$excluded dir=$dir"
+  return "$rc"
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   RUN_ID="${1:-}"; STEP="${2:-}"; DIR="${3:-}"
   if [ -z "$RUN_ID" ] || [ -z "$STEP" ]; then
-    echo "REJECT: usage: diag-tail.sh <run-id> <step-name> [pages-dir]"
+    echo "REJECT: usage: diag-tail.sh <run-id> <step-name|--all> [pages-dir]"
     exit 2
+  fi
+  if [ "$STEP" = "--all" ]; then
+    diag_tail_ship_all "$RUN_ID" "$DIR"
+    exit $?
   fi
   diag_tail_ship "$RUN_ID" "$STEP" "$DIR"
 fi
