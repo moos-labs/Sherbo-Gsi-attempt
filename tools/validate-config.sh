@@ -53,6 +53,10 @@ while IFS= read -r key; do
     *)                 reject "unknown key: $key" ;;
   esac
 done < <(jq -r 'keys[]' "$cfg")
+attempt=$(jq -r '.attempt // "Sherbo-Gsi-attempt"' "$cfg")
+case "$attempt" in
+  *[!A-Za-z0-9\ _.-]*|"") reject "config-attempt-name attempt=$attempt" ;;
+esac
 
 # 1b. no credential-shaped key at any depth (#15) — refused by path name,
 # value never echoed. Credentials are vault-only, never in a config.

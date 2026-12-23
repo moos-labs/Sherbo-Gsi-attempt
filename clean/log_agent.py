@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, json, os, random, re, sys, threading, time
+import base64, fcntl, hashlib, json, os, random, re, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -41,14 +41,14 @@ def load_config(path=None):
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
-    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt"}
+    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
     if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):
         raise RuntimeError(f"REJECT config-attempt-name attempt={attempt!r}")
     grafana = cfg.get("grafana", {})
-    ds_uid = grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None
+    ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)
     if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):
         raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")
     raw = cfg.get("sources")
@@ -97,6 +97,14 @@ def _grafana_http(url, token):
             return e.code, e.read()[:200].decode("utf-8", "replace")
     return call
 
+def dash_uid_for(attempt):
+    slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")
+    if slug == attempt.lower() and len(slug) <= 40:
+        return slug
+    return slug[:31] + "-" + hashlib.sha256(attempt.encode()).hexdigest()[:8]
+
+dash_uid = dash_uid_for
+
 def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     """#29: the attempt's own Grafana folder, dashboard inside it with one
     panel per source plus the audit stream. Create-or-reuse by exact title;
@@ -106,7 +114,8 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
         raise RuntimeError("REJECT folder-url-missing")
     if not token:
         raise RuntimeError("REJECT folder-token-missing")
-    if urllib.parse.urlparse(url).hostname != "pinkimpatiens2422.grafana.net":
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or u.hostname != "pinkimpatiens2422.grafana.net":
         raise RuntimeError(f"REJECT folder-wrong-stack url={url}")
     http = http or _grafana_http(url, token)
     code, folders = http("GET", "/api/folders")
@@ -126,7 +135,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
-    dash_uid = re.sub(r"[^a-z0-9-]", "-", attempt.lower())[:40]
+    dash_uid = dash_uid_for(attempt)
     panels = [{"id": i + 1, "type": "logs", "title": name,
                "datasource": {"type": "loki", "uid": ds_uid},
                "targets": [{"refId": "A", "expr":
@@ -140,9 +149,10 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     if code != 200 or made.get("uid") != dash_uid:
         raise RuntimeError(f"REJECT dashboard-create-failed http={code}")
     code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
-    got = [p.get("title") for p in back.get("dashboard", {}).get("panels", [])] \
-        if code == 200 else []
+    dash = back.get("dashboard", {}) if code == 200 else {}
+    got = [p.get("title") for p in dash.get("panels", [])]
     if code != 200 or back.get("meta", {}).get("folderUid") != uid \
+            or dash.get("uid") != dash_uid or dash.get("title") != attempt \
             or got != [p["title"] for p in panels]:
         raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
     print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "

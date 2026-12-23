@@ -418,6 +418,21 @@ def test_folder_per_attempt():
         raise AssertionError("readback")
     except RuntimeError as e:
         assert "folder-readback-mismatch" in str(e), e
+    # normalized config round-trips (owner receives it verbatim in dispatch)
+    cfg = log_agent._validate_config({"attempt": "My Attempt",
+                                      "sources": [{"name": "github-runner"}]})
+    rt = log_agent._validate_config(cfg)
+    assert rt["attempt"] == "My Attempt" and rt["datasource_uid"] == cfg["datasource_uid"], rt
+    # dashboard uid cannot collide across distinct attempt names
+    assert log_agent.dash_uid("A.B") != log_agent.dash_uid("A-B")
+    assert log_agent.dash_uid("Sherbo-Gsi-attempt") == "sherbo-gsi-attempt"
+    # http to the pinned host still refuses (bearer must not travel clear)
+    try:
+        log_agent.ensure_attempt_folder("http://pinkimpatiens2422.grafana.net",
+                                        "tok", "A", srcs, "ds", http=fake)
+        raise AssertionError("https")
+    except RuntimeError as e:
+        assert "folder-wrong-stack" in str(e), e
     # config carries the attempt name; bad name rejected by name
     cfg = log_agent._validate_config({"attempt": "My Attempt",
                                       "sources": [{"name": "github-runner"}]})
