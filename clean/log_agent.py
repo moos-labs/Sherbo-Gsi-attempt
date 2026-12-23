@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
+in the source stream, owner answers last-5 exact, second job accounts whole log."""
+import base64, fcntl, json, os, random, re, sys, threading, time
+import urllib.error, urllib.parse, urllib.request
+from collections import Counter
+
+PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")
+QUERY = PUSH.replace("/push", "/query_range")
+UID = os.environ.get("LOKI_USER_ID", "1929518")
+RUN = os.environ.get("RUN_ID", "local")
+SEQF = "/tmp/clean-seq"
+SRC, AUDIT_SRC = "github-runner", "log agent audit"
+
+def seq_reset():
+    with open(SEQF + ".lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        open(SEQF, "w").write("0")
+    print(f"SEQ RESET run={RUN}", flush=True)
+
+def seq():
+    with open(SEQF + ".lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            n = int(open(SEQF).read())
+        except FileNotFoundError:
+            raise RuntimeError("REJECT seq-state-missing: seq_reset not run")
+        except ValueError:
+            raise RuntimeError("REJECT seq-state-corrupt")
+        n += 1
+        open(SEQF, "w").write(str(n))
+        return n
+
+def _req(url, token, data=None):
+    return urllib.request.Request(url, data=data, headers={
+        "Content-Type": "application/json",
+        "Authorization": "Basic " + base64.b64encode(f"{UID}:{token}".encode()).decode()})
+
+def push(source, line, token):
+    body = json.dumps({"streams": [{"stream": {"job": "clean-log-agent", "source": source},
+                                     "values": [[str(time.time_ns()), line]]}]}).encode()
+    for a in range(3):
+        try:
+            with urllib.request.urlopen(_req(PUSH, token, body), timeout=30) as r:
+                if r.status not in (200, 204):
+                    raise RuntimeError(f"push http={r.status} unexpected")
+                return r.status
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503) or a == 2:
+                raise RuntimeError(f"push http={e.code} body={e.read()[:200]!r}")
+        except Exception as e:
+            if a == 2: raise RuntimeError(f"push failed {e}")
+        time.sleep(2)
+
+def trailer(raw, mono_ms):
+    return f"{raw} seq={seq()} run={RUN} mono={mono_ms}"
+
+def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
+    # 6h window covers a 900s run + long prove delay; a full page reaching the
+    # window start means older lines may be cut off -> named reject, never silent.
+    end = end_ns or time.time_ns(); start = end - window_s * 10**9
+    q = f'{{job="clean-log-agent",source="{source}"}}'
+    vals, seen, cursor = [], set(), end
+    for _ in range(100):  # paginate backward; a full page is never truncation
+        url = (f"{QUERY}?query=" + urllib.parse.quote(q)
+               + f"&start={start}&end={cursor}&limit={limit}&direction=backward")
+        with urllib.request.urlopen(_req(url, token), timeout=30) as r:
+            d = json.load(r)
+        page = [v for s in d["data"]["result"] for v in s["values"]]
+        fresh = [v for v in page if (v[0], v[1]) not in seen]
+        for v in fresh: seen.add((v[0], v[1]))
+        vals += fresh
+        if len(page) < limit:
+            break
+        if min(int(v[0]) for v in page) <= start:
+            raise RuntimeError("REJECT query-window-truncated")
+        nxt = min(int(v[0]) for v in page) - 1
+        if nxt >= cursor:
+            raise RuntimeError("REJECT query-page-cursor")
+        cursor = nxt
+    else:
+        raise RuntimeError("REJECT query-page-cap")
+    vals.sort(key=lambda x: int(x[0]))
+    if run:
+        vals = [v for v in vals if f" run={run} " in v[1]]
+    return vals
+
+def last5(source, token, end_ns, run):
+    return [v[1] for v in query(source, token, end_ns, run)[-5:]]
+
+def tee(token, control):
+    """Print every stdin line (job log) and push it realtime, same stream.
+    mono stamped at receipt. buffered holds pushes to EOF (arrival span
+    collapses vs mono span). lossy drops every 3rd push."""
+    n = pushed = 0; buf = []
+    for raw in sys.stdin:
+        raw = raw.rstrip("\n"); mono = int(time.monotonic() * 1000)
+        line = trailer(raw, mono)
+        print(line, flush=True); n += 1  # suffix printed: job log line == stream line exact
+        if control == "lossy" and n % 3 == 0:
+            continue
+        if control == "buffered":
+            buf.append(line)
+        else:
+            push(SRC, line, token); pushed += 1
+    for line in buf:
+        push(SRC, line, token); pushed += 1
+    print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
+
+def producer(control, stop):
+    while not stop.is_set():
+        if control != "plant-off":
+            print(f"planted@source HEARTBEAT run={RUN}", flush=True)
+        stop.wait(10)
+
+def challenge_schedule(dur, rng=random):
+    """First challenge ~1s, then random gaps in [60,600] capped only so the
+    target count fits the run (cap stays >=60). Returns offsets (s)."""
+    target = 3 if dur >= 600 else 2 if dur >= 180 else 1
+    times, t = [], 1
+    while len(times) < target and t <= dur - 30:
+        times.append(t)
+        left = target - len(times)
+        if not left: break
+        latest = dur - 30 - 60 * (left - 1)
+        t += min(rng.randint(60, 600), max(60, latest - t))
+    return times
+
+def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
+    nonce = random.randbytes(8).hex()
+    for _ in range(3):  # lossy drops every 3rd push; nonce must survive in source
+        print(f"planted@source CHALLENGE nonce={nonce} cycle={cycle}", flush=True)
+    time.sleep(2)
+    ts = time.time_ns()
+    expected = last5(SRC, rtoken, ts, RUN)
+    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
+    body = json.dumps({"ref": os.environ.get("GITHUB_REF_NAME", "clean-log-agent"),
+                       "inputs": {"nonce": nonce, "run": RUN, "challenge_ts": str(ts)}}).encode()
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
+        data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
+    urllib.request.urlopen(req, timeout=30)
+    print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} gap_s={gap_s} expected={len(expected)}", flush=True)
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]
+        if ans:
+            got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+            # Anchor: recompute expected at verdict time at same ts; lines pushed
+            # with ts<=challenge_ts may ingest after the first read.
+            expected = last5(SRC, rtoken, ts, RUN)
+            ok = got == expected and len(expected) == 5
+            print(f"AUDIT cycle={cycle} nonce={nonce} expected={len(expected)} received={len(got)} exact={str(ok).lower()}", flush=True)
+            if not ok:
+                print(f"REJECT answer-mismatch cycle={cycle} nonce={nonce} expected={expected} received={got}", flush=True)
+            return ok
+        time.sleep(5)
+    print(f"REJECT answer-timeout cycle={cycle} nonce={nonce}", flush=True)
+    return False
+
+def audit(wtoken, rtoken, control, dur):
+    stop = threading.Event()
+    threading.Thread(target=producer, args=(control, stop), daemon=True).start()
+    t0 = time.time()
+    print(f"AUDIT start control={control} duration_s={dur}", flush=True)
+    push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
+    for _ in range(3):
+        print(f"planted@source CANARY run={RUN}", flush=True)
+    time.sleep(2)
+    vals = query(SRC, rtoken, run=RUN)
+    if control != "buffered" and not any("CANARY" in v[1] for v in vals[-5:]):
+        print("REJECT canary-absent-in-expected", flush=True); stop.set(); return 1
+    if control == "buffered":
+        print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
+    sched = challenge_schedule(dur)
+    print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)
+    i = 0; prev = None
+    for cycle, off in enumerate(sched, 1):
+        while time.time() - t0 < off:
+            print(f"work line {i}", flush=True); i += 1
+            time.sleep(min(5, max(0, off - (time.time() - t0))))
+        if control != "buffered":
+            gap = off - prev if prev is not None else 0
+            if not do_challenge(wtoken, rtoken, cycle, off, gap):
+                stop.set(); return 1
+        prev = off
+    deadline = t0 + dur
+    while time.time() < deadline:
+        print(f"work line {i}", flush=True); i += 1
+        time.sleep(min(5, max(0, deadline - time.time())))
+    time.sleep(2)
+    vals = query(SRC, rtoken, run=RUN)
+    hb = [v for v in vals if "HEARTBEAT" in v[1]]
+    stop.set()
+    if control != "buffered" and not hb:
+        print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1
+    print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
+    return 0
+
+def owner(wtoken, rtoken, nonce, run, ts):
+    # Verify the nonce was actually planted in the source stream for this run;
+    # a bogus nonce gets no answer (named refusal, nonzero exit).
+    src = query(SRC, rtoken, run=run)
+    if not any(f"CHALLENGE nonce={nonce}" in v[1] for v in src):
+        print(f"REJECT bogus-nonce nonce={nonce} run={run}: not in source stream, no answer")
+        return 1
+    lines = last5(SRC, rtoken, int(ts), run)
+    if len(lines) != 5:
+        print(f"REJECT owner-lines lines={len(lines)} nonce={nonce}: expected 5, no answer")
+        return 1
+    global RUN; RUN = run
+    push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
+    for _ in range(12):  # readback: payload in Grafana must equal payload sent
+        ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]
+        if ans:
+            got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+            if got != lines:
+                raise RuntimeError(f"REJECT owner-answer-payload-mismatch nonce={nonce}")
+            break
+        time.sleep(5)
+    else:
+        raise RuntimeError("REJECT owner-answer-not-readable")
+    print(f"OWNER answered nonce={nonce} lines={len(lines)} readback=payload-equal nonce_verified=true")
+    return 0
+
+def accounting(joblog, streamlines):
+    stream = Counter(streamlines)  # exact-line: no stripping either side
+    c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
+    for l in joblog:
+        s = re.sub(r"^\S+Z ", "", l)
+        if s.startswith("##[group]Run "):
+            seen_run, in_echo, echo_n = True, True, 0
+            action_step = s.startswith("##[group]Run actions/")
+            c["action_output" if action_step else "step_echo"] += 1; continue
+        if s.startswith("##[endgroup]"):
+            in_echo = False; c["group_headers"] += 1; continue
+        if s.startswith("##[group]"):
+            c["group_headers"] += 1; continue
+        if s.startswith("##[error]Process completed"):
+            c["annotations"] += 1; continue
+        if s.startswith("Post job cleanup") or s.startswith("Cleaning up orphan"):
+            post = True
+        if stream[s] > 0:
+            stream[s] -= 1; c["compared"] += 1; continue
+        if s.startswith("planted@stream"):
+            c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
+        if action_step:  # action step inputs+output: named class, not streamed (no shell)
+            c["action_output"] += 1
+        elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo
+            echo_n += 1; c["step_echo"] += 1
+        elif s.startswith("LOG TEE") and c["measurement"] < 4:
+            c["measurement"] += 1
+        elif not seen_run:
+            c["pre_job"] += 1
+        elif post:
+            c["post_job"] += 1
+        else:
+            c["uncovered"] += 1; uncovered_set.append(s[:80])
+    classes = {k: c[k] for k in ["compared", "pre_job", "post_job", "measurement",
+                                 "step_echo", "group_headers", "annotations", "action_output", "uncovered"]}
+    classes["sum"] = sum(classes.values())
+    classes["total"] = len(joblog)
+    classes["extra_stream"] = sum(stream.values())
+    # ordered exact after defined strip only (runner timestamp prefix, above):
+    # compared job-log lines in order must equal stream order minus planted@stream
+    stream_seq = [l for l in streamlines if not l.startswith("planted@stream")]
+    avail = Counter(stream_seq); ordered = []
+    for l in joblog:
+        s2 = re.sub(r"^\S+Z ", "", l)
+        if avail[s2] > 0:
+            avail[s2] -= 1; ordered.append(s2)
+    classes["ordered_identical"] = ordered == stream_seq
+    classes["uncovered_sample"] = uncovered_set[:10]
+    classes["excepted"] = {k: classes[k] for k in
+        ["pre_job", "post_job", "measurement", "step_echo", "group_headers", "annotations", "action_output"]}
+    return classes
+
+def interleave(vals):
+    pts = []
+    for ts, line in vals:
+        m = re.search(r" mono=(\d+)$", line)
+        if m and not line.startswith("planted@stream"):
+            pts.append((int(ts) // 10**6, int(m.group(1)), line))
+    if len(pts) < 3:
+        return {"interleaved": False, "reason": "too-few", "n": len(pts)}
+    mono_span = max(p[1] for p in pts) - min(p[1] for p in pts)
+    arr_span = max(p[0] for p in pts) - min(p[0] for p in pts)
+    offsets = sorted(p[0] - p[1] for p in pts)  # realtime: ~constant; buffered/two-burst: spread ~span
+    spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]
+    hb = [p[1] for p in pts if "HEARTBEAT" in p[2]]
+    work = [p[1] for p in pts if "HEARTBEAT" not in p[2]]
+    hb_between = sum(1 for h in hb if work and min(work) < h < max(work))
+    hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density
+    ratio = (arr_span / mono_span) if mono_span else 0
+    ok = (mono_span >= 10000 and ratio >= 0.8 and hb_between >= hb_need
+          and spread <= 15000)
+    return {"interleaved": ok, "mono_span_ms": mono_span, "arrival_span_ms": arr_span,
+            "ratio": round(ratio, 3), "offset_spread_ms": spread,
+            "hb_between": hb_between, "hb_need": hb_need, "heartbeats": len(hb), "n": len(pts)}
+
+def gh_get(path, token):
+    req = urllib.request.Request(f"https://api.github.com{path}", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+def fetch_job_log(repo, token, job_id):
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    class NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k): return None
+    for attempt in range(6):
+        try:
+            with urllib.request.build_opener(NoRedir).open(req, timeout=30) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                with urllib.request.urlopen(e.headers["Location"], timeout=30) as r:
+                    return r.read().decode("utf-8", "replace")
+            if e.code == 404 and attempt < 5:
+                time.sleep(10); continue
+            raise
+
+EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved"}
+
+def challenged_nonces(log):
+    return {m.group(1) for m in re.finditer(
+        r"AUDIT cycle=\d+ nonce=(\S+) expected=5 received=5 exact=true", log)}
+
+def answer_nonces(lines):
+    return {m.group(1) for l in lines if (m := re.search(r"^ANSWER nonce=(\S+)", l))}
+
+def named_red(prove_log, audit_log, control):
+    """Exact field match only: a REJECT/CONTROL-EXPECTED-RED line whose
+    reason= and control= fields equal this control's expected pair.
+    Substrings, suffixed values, or another control's red do not count."""
+    want = EXPECTED_RED.get(control)
+    if not want:
+        return False
+    for raw in prove_log.splitlines():
+        f = dict(re.findall(r"(\w+)=(\S+)", re.sub(r"^\S+Z ", "", raw)))
+        if raw.split("Z ", 1)[-1].startswith(("REJECT ", "CONTROL-EXPECTED-RED ")) \
+                and f.get("reason") == want and f.get("control") == control:
+            return True
+    if control == "plant-off":
+        return any(re.sub(r"^\S+Z ", "", l) == "REJECT plant-off heartbeats=0 control=plant-off"
+                   for l in audit_log.splitlines())
+    return False
+
+def control_check(control):
+    """Red-by-name: prove job must have FAILED for the control's named reason."""
+    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
+    jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
+    by = {j["name"]: j for j in jobs}
+    want = EXPECTED_RED.get(control)
+    if not want:
+        print(f"CONTROL-CHECK FAIL control={control} reason=unknown-control"); return 1
+    prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
+    audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
+    named = named_red(prove_log, audit_log, control)
+    ok = by["prove"]["conclusion"] == "failure" and named
+    print(f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
+          f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
+          f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()}")
+    return 0 if ok else 1
+
+
+def prove(rtoken, control):
+    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
+    jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
+    audit_job = [j for j in jobs if j["name"] == "audit"][0]
+    log = fetch_job_log(repo, gh, audit_job["id"])
+    vals = query(SRC, rtoken, run=RUN)
+    streamlines = [v[1] for v in vals]
+    acc = accounting(log.splitlines(), streamlines)
+    inter = interleave(vals)
+    planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))
+    identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
+                 and acc["ordered_identical"])
+    hb_stream = sum(1 for l in streamlines if "HEARTBEAT" in l)
+    canary_stream = sum(1 for l in streamlines if "CANARY" in l)
+    seqs = sorted(int(m.group(1)) for l in streamlines
+                  if (m := re.search(r" seq=(\d+) run=", l)))
+    seq_continuous = seqs == list(range(1, len(seqs) + 1))
+    m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)
+    dur = int(m_dur.group(1)) if m_dur else 0
+    m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
+    sched_n = int(m_sched.group(1)) if m_sched else 0
+    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=5 received=5 exact=true", log))
+    answers = answer_nonces([v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)])
+    challenged = challenged_nonces(log)
+    want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
+    run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
+    reasons = []
+    if audit_job.get("conclusion") != "success": reasons.append("audit-failed")
+    if canary_stream == 0: reasons.append("canary-absent")
+    if not seq_continuous: reasons.append("seq-gap")
+    if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
+        reasons.append("challenge-count")
+    if control != "buffered" and answers != challenged:
+        reasons.append("answers-count")
+    if acc["uncovered"] > 0: reasons.append("uncovered-lines")
+    if not inter["interleaved"]: reasons.append("not-interleaved")
+    if hb_stream == 0: reasons.append("plant-off")
+    if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
+    if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
+    ok = not reasons and control == "none"
+    print(f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "
+          f"challenges_scheduled={sched_n} challenges_exact={exact_n} answers={len(answers)} "
+          f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
+          f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
+          f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
+          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
+          f"planted_stream={planted_stream} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
+          f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
+          f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
+          f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
+          f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
+          f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
+    for r in reasons:
+        print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
+    if control != "none":
+        print(f"REJECT reason=control-cannot-be-goal control={control}")
+        if EXPECTED_RED.get(control) in reasons:
+            print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
+    return 0 if ok else 1
+
+if __name__ == "__main__":
+    cmd = sys.argv[1]
+    w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")
+    control = os.environ.get("CONTROL", "none")
+    if cmd == "audit":
+        sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S", "90"))))
+    if cmd == "reset-seq":
+        seq_reset()
+    if cmd == "tee":
+        tee(w, control)
+    if cmd == "owner":
+        sys.exit(owner(w, os.environ["LOKI_OWNER_READ_TOKEN"], sys.argv[2], sys.argv[3], sys.argv[4]))
+    if cmd == "control-check":
+        sys.exit(control_check(control))
+    if cmd == "prove":
+        sys.exit(prove(r, control))

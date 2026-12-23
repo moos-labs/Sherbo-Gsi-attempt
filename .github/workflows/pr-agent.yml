@@ -1,0 +1,22 @@
+name: PR-Agent
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+jobs:
+  pr-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: the-pr-agent/pr-agent@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          config.model: cohere/command-a-03-2025
+          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          github_action_config.auto_review: true
+          github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
+          github_action_config.auto_describe: false
+          github_action_config.auto_improve: false

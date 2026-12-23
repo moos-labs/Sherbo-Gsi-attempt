@@ -4,7 +4,9 @@ Full plan: https://github.com/moos-labs/gsi-boot-review/blob/main/09-detailed-ex
 Rules: https://github.com/moos-labs/gsi-boot-review/blob/main/RULES.md
 
 ## Purpose (Muhammad, 2026-12-22 22:57 EET)
-Clean public template repo in moos-labs. Moos and Ins are both collaborators.
+Clean public template repo in moos-labs. Moos builds and owns this project.
+Ins has no role in it at all, not even review (Muhammad, 2026-12-23). The log
+home is Moos's Grafana stack `pinkimpatiens2422` on host `logs-prod-039`.
 Create tokens with every permission needed immediately; no postponement, no shortcuts.
 
 Focus ONLY on live, comprehensive management, writing and reading from Grafana:
@@ -50,15 +52,20 @@ A runner that achieves all of the above and runs continuously for at least
 15 minutes. The runner currently runs nothing else: only Grafana, heartbeats,
 and the random tests.
 
-## Roles (Muhammad, 2026-12-22 23:11 EET)
-Moos owns intent and design. Ins executes and audits under the written spec and does not redefine the goal. The log agent's reading/reporting purpose stays; proof simplification must not delete it.
+## Roles (Muhammad, 2026-12-23)
+Moos owns intent and design and builds this project himself. Ins has no role
+in it at all, not even review. The free reviewers on this repo are PR-Agent
+and CodeRabbit; Moos reads their findings and decides which are correct
+before acting on them. The log home is Moos's Grafana stack
+`pinkimpatiens2422` on host `logs-prod-039`. The log agent's
+reading/reporting purpose stays; proof simplification must not delete it.
 
 ## P0 pins (2026-12-22)
 Values the runner and the log agent must agree on. Every pin is quoted from the written spec, with the source named; a field the spec does not state is marked OPEN with its question and is not filled with a plausible number. An OPEN field blocks the build; a pinned field is not a licence to change the spec.
 
 | # | Field | Pin | Source |
 |---|-------|-----|--------|
-| 1 | Endpoint | org `sunnybroccoli2973` (org ID `1948785`), stack `1875563`, host `logs-prod-012`, Loki user id `1833339`. The URL and credentials never live in the repo: the push and query URLs come from the environment (`$LOKI_PUSH_URL`, `$LOKI_QUERY_URL`) and the token from the vault, scoped `logs:write`. | Design call, 2026-12-22 23:27 EET (log home stays where the P1 proof already ran), matching the org and stack recorded on the live Grafana pages: org ID 1948785, stack 1875563, host logs-prod-012, user 1833339. Shape from plan §15.1 row 8 ("forwarder POSTs each line to `$LOKI_PUSH_URL` ... scoped logs:write token from vault, never in repo") and RULES B15. AGENTS.md, issue #1 and RULES name no host, so the host and user id are design facts pinned here, not spec text. |
+| 1 | Endpoint | Moos Grafana org/stack `pinkimpatiens2422` (stack ID `1971745`, org ID `2030565`), host `logs-prod-039`, Loki user id `1929518`. Muhammad 2026-12-23: Ins has no role; log home is Moos stack, not Ins sunnybroccoli2973/logs-prod-012. Scoped policies clean-log-write (logs:write), clean-log-read (logs:read), clean-owner-read (logs:read, label selector source github-runner/log agent audit); tokens in repo secrets only. |
 | 2 | Label schema | one stream per source, labelled `job=<job>` and `source=<source>`; the run id travels inside the log line, never as a label. **Revised 2026-12-22 23:33 EET on Moos's word:** this pin read `run=<run-id>` and `source=<source>` until then; a run id as a label makes one new stream per run, which is high-cardinality by construction and passes a single-run proof while degrading as streams accumulate. | Stream per source: AGENTS.md "a new branch/stream inside it for every source" and "a dedicated branch/stream per attempt ... named `log agent audit`". Label set revised from plan §15.1 row 8 on the design call above. |
 | 3 | Heartbeat interval | 10 s per source, written by the forwarder even when the source itself is silent; heartbeat age >15 s = FAIL, attempt halted. | RULES B4: "Heartbeat every 10 s/source; age >15 s = FAIL". plan §15.2: "If a source emits nothing for 10 s the forwarder itself writes a `HEARTBEAT` line ... heartbeat age >15 s = FAIL, attempt halted". |
 | 4 | Countdown bounds | First challenge 1 s after the run starts, then a random interval of 60-600 s between challenges. | AGENTS.md: "Countdown: first challenge after 1 second, then random 60–600 seconds". issue #1: "countdown 1s then random 60-600s". RULES B5. |

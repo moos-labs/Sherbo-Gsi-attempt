@@ -1,0 +1,70 @@
+name: clean-audit
+on:
+  push:
+    branches: [clean-log-agent]
+  workflow_dispatch:
+    inputs:
+      control: {default: none}
+      duration_s: {default: '90'}
+concurrency:
+  group: clean-audit-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  actions: write
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      RUN_ID: clean-${{ github.run_id }}
+      CONTROL: ${{ inputs.control || 'none' }}
+      DURATION_S: ${{ inputs.duration_s || '90' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: seq reset
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py reset-seq 2>&1 | python3 clean/log_agent.py tee
+      - name: fixtures
+        run: |
+          set -o pipefail
+          python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
+      - name: audit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
+  prove:
+    needs: audit
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      RUN_ID: clean-${{ github.run_id }}
+      CONTROL: ${{ inputs.control || 'none' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: whole-log accounting and interleaving proof
+        run: python3 clean/log_agent.py prove
+  control-check:
+    needs: [audit, prove]
+    if: always() && inputs.control != 'none' && inputs.control != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CONTROL: ${{ inputs.control }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: control red by name
+        run: python3 clean/log_agent.py control-check
