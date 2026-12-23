@@ -203,13 +203,17 @@ def owner(wtoken, rtoken, nonce, run, ts):
         return 1
     global RUN; RUN = run
     push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
-    for _ in range(12):  # readback: answer must be readable in Grafana
-        if any(f"ANSWER nonce={nonce}" in v[1] for v in query(AUDIT_SRC, rtoken, run=run)):
+    for _ in range(12):  # readback: payload in Grafana must equal payload sent
+        ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]
+        if ans:
+            got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+            if got != lines:
+                raise RuntimeError(f"REJECT owner-answer-payload-mismatch nonce={nonce}")
             break
         time.sleep(5)
     else:
         raise RuntimeError("REJECT owner-answer-not-readable")
-    print(f"OWNER answered nonce={nonce} lines={len(lines)} readback=ok nonce_verified=true")
+    print(f"OWNER answered nonce={nonce} lines={len(lines)} readback=payload-equal nonce_verified=true")
     return 0
 
 def accounting(joblog, streamlines):
@@ -350,7 +354,7 @@ def prove(rtoken, control):
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
           f"annotations={acc['annotations']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
-          f"planted_stream={planted_stream} identical={str(identical).lower()} interleaved={str(inter['interleaved']).lower()} "
+          f"planted_stream={planted_stream} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "

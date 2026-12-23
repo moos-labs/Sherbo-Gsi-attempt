@@ -44,11 +44,15 @@ def test_seq_lock():
     except RuntimeError as e:
         assert "seq-state-missing" in str(e)
     log_agent.seq_reset()
-    with mp.Pool(4) as pool:
+    with mp.Pool(4, initializer=_init_claim) as pool:
         got = pool.map(_claim, range(40))
-    assert sorted(got) == list(range(1, 41)), got
+    pids = {pid for pid, _ in got}
+    assert len(pids) > 1, f"claims not from distinct processes: {pids}"
+    assert sorted(n for _, n in got) == list(range(1, 41)), got
+def _init_claim():
+    import log_agent; log_agent.SEQF = "/tmp/clean-seq-fixture"
 def _claim(_):
-    import log_agent; return log_agent.seq()
+    import log_agent, os; return (os.getpid(), log_agent.seq())
 
 
 def test_interleave_two_burst_and_schedule():
