@@ -1,12 +1,6 @@
 {
-  "run_id": "p2-example-run",
-  "grafana": {
-    "push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
-    "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
-    "user_id": "1929518",
-    "datasource_uid": "grafanacloud-logs"
-  },
   "sources": [
-    "github-runner"
-  ]
+    {"name": "github-runner", "plantable": true}
+  ],
+  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}
 }
