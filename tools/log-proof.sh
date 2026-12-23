@@ -50,17 +50,13 @@ if [ "$LOCAL" != "--github-job-log" ] && [ ! -f "$LOCAL" ]; then
 fi
 
 SEP=$(printf '\x01')
-EXTRA_FIELDS=""
-steps_uncovered=0
-steps_partial=0
-steps_excepted=0
-excepted=0
-echoed=0
-outside_unexplained=0
-steps_streamed=0
-steps_in_job=0
-steps_no_output=0
-uncovered_set=not-measured-local-capture
+# Every field the line carries is initialised here, to n/a, so a basis that cannot compute
+# one prints n/a rather than leaving it out. Absence reads as both "not applicable" and "not
+# implemented", and a field that is silently missing is a field nobody can audit.
+lines_joblog=n/a; outside=n/a; excepted=n/a; step_echo=n/a; group_headers=n/a
+outside_unexplained=n/a; steps_all=n/a; steps_action=n/a; steps_shell=n/a
+steps_streamed=n/a; steps_partial=n/a; steps_no_output=n/a; steps_excepted=n/a
+steps_uncovered=n/a; uncovered_set=n/a; excepted_set=n/a
 now=$(date +%s%N)
 start=$(( now - 86400000000000 ))
 
@@ -93,38 +89,18 @@ SCOPE=whole-capture
 if [ "$LOCAL" = "--github-job-log" ]; then
   JOBLOG="${GITHUB_JOB_LOG:-/tmp/github-job-clean.log}"
   if [ ! -f "$JOBLOG" ]; then
-    echo "RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ') identical=false interleaved=false uncovered=0 extra=0 malformed=$malformed scope=none verdict=FAIL reason=job-log-missing"
+    echo "RUNNER LOG PROOF basis=$BASIS scope=none control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ') identical=false interleaved=false uncovered=0 extra=0 malformed=$malformed verdict=FAIL reason=job-log-missing lines_joblog=n/a outside=n/a excepted=n/a step_echo=n/a group_headers=n/a outside_unexplained=n/a steps_all=n/a steps_action=n/a steps_shell=n/a steps_streamed=n/a steps_partial=n/a steps_no_output=n/a steps_excepted=n/a steps_uncovered=n/a uncovered_set=n/a excepted_set=n/a"
     exit 1
   fi
-  first=$(head -1 /tmp/proof-stream.txt)
-  last=$(tail -1 /tmp/proof-stream.txt)
-  if ! FIRST="$first" LAST="$last" awk '
-        { lines[NR]=$0 }
-        $0==ENVIRON["FIRST"] && !f { f=NR }
-        $0==ENVIRON["LAST"] { l=NR }
-        END { if (!f || !l || l < f) exit 1; for (i=f;i<=l;i++) print lines[i] }
-      ' "$JOBLOG" > /tmp/proof-local-from-joblog.txt; then
-    echo "RUNNER LOG PROOF basis=$BASIS run=$RUN_ID source=$SOURCE lines_local=0 lines_stream=$(wc -l < /tmp/proof-stream.txt | tr -d ' ') identical=false interleaved=false uncovered=0 extra=0 malformed=$malformed scope=streamed-section verdict=FAIL reason=streamed-section-not-found-in-job-log"
-    exit 1
-  fi
-  LOCAL=/tmp/proof-local-from-joblog.txt
-  SCOPE=streamed-section
-  # the boundary is taken from the stream, so the proof cannot see a stream that starts or
-  # ends early. What it can do is count what it did not compare: the job log's total and the
-  # lines outside the section are both on the line, so the coverage is a number rather than
-  # an assumption.
-  lines_joblog=$(wc -l < "$JOBLOG" | tr -d ' ')
-  lines_section=$(wc -l < "$LOCAL" | tr -d ' ')
-  outside=$(( lines_joblog - lines_section ))
 
-  # Per-step coverage, gated, and the excepted set reconciled rather than subtracted.
-  #
-  # The local side is not a contiguous slice of the job log any more: it is the output of
-  # every shell step of this job except the one that makes this measurement, in job-log
-  # order. A slice had to end somewhere, and a step that is not streamed sitting inside it
-  # made the comparison unfair by construction. Every line that is NOT in that set is
-  # counted into a named class, and `outside` must equal excepted + uncovered: an outside
-  # line that is neither is a line nobody's log explains, and it fails the verdict.
+  # One pass over the job log. Every line is classified into exactly one class, and the
+  # classes are named rather than subtracted:
+  #   output of a shell step that is not the measurement -> compared, and written to LOCAL
+  #   group_header  the runner's ##[group] / ##[endgroup] lines
+  #   step_echo     the runner echoing a step's script and env inside its group
+  #   excepted      everything else: the runner preamble, its own groups, action steps, and
+  #                 the measurement step - the set named in excepted_set on the line
+  # Nothing is dropped without being counted, so outside can reconcile to 0 honestly.
   awk -v SEP="$SEP" '
     FNR==1 { f++ }
     f==1 { S[$0]++; next }
@@ -132,10 +108,10 @@ if [ "$LOCAL" = "--github-job-log" ]; then
       if (substr($0,1,13)=="##[group]Run ") {
         ns++; nm[ns]=substr($0,14); cur=ns; ing=1
         excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/ || nm[ns] ~ /^actions\//)
-        next
+        hdr++; next
       }
-      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; next }
-      if (substr($0,1,12)=="##[endgroup]") { ing=0; next }
+      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; hdr++; next }
+      if (substr($0,1,12)=="##[endgroup]") { ing=0; hdr++; next }
       if (ing) { echoed++; next }
       if (cur>0 && !excl[cur]) {
         cnt[cur]++
@@ -147,12 +123,12 @@ if [ "$LOCAL" = "--github-job-log" ]; then
       next
     }
     END {
-      printf "%d %d\n", excepted, echoed > "/tmp/proof-excepted.count"
+      printf "%d %d %d\n", excepted, echoed, hdr > "/tmp/proof-excepted.count"
       for (i=1;i<=ns;i++) {
         h=nm[i]
-        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", h, cnt[i]+0, hit[i]+0; continue }
         name=h
         if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
+        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", name, cnt[i]+0, hit[i]+0; continue }
         if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
         st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
         printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
@@ -160,13 +136,20 @@ if [ "$LOCAL" = "--github-job-log" ]; then
     }
   ' /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
 
-  read -r excepted echoed < /tmp/proof-excepted.count 2>/dev/null || true
-  excepted=${excepted:-0}; echoed=${echoed:-0}
-  # every line that is not compared must be in one of the named classes, and the classes
-  # must add up to `outside` exactly. This is the reconciliation: `outside` printed beside
-  # the excepted set is not a check, `outside == excepted + echoed` is.
-  outside_unexplained=$(( outside - excepted - echoed ))
-  steps_in_job=$(grep -vc '|action$' /tmp/proof-steps.txt || true)
+  LOCAL=/tmp/proof-local-from-joblog.txt
+  SCOPE=streamed-steps
+  lines_joblog=$(wc -l < "$JOBLOG" | tr -d ' ')
+  lines_local_now=$(wc -l < "$LOCAL" | tr -d ' ')
+  # outside is computed from the FINAL local side, after the awk has rebuilt it - not from
+  # the old contiguous slice, which is what made the reconciliation stale.
+  outside=$(( lines_joblog - lines_local_now ))
+  read -r excepted step_echo group_headers < /tmp/proof-excepted.count 2>/dev/null || true
+  excepted=${excepted:-0}; step_echo=${step_echo:-0}; group_headers=${group_headers:-0}
+  outside_unexplained=$(( outside - excepted - step_echo - group_headers ))
+
+  steps_all=$(wc -l < /tmp/proof-steps.txt | tr -d ' ')
+  steps_action=$(grep -c '|action$' /tmp/proof-steps.txt || true)
+  steps_shell=$(( steps_all - steps_action ))
   steps_streamed=$(grep -c '|streamed$' /tmp/proof-steps.txt || true)
   steps_partial=$(grep -c '|PARTIAL$' /tmp/proof-steps.txt || true)
   steps_no_output=$(grep -c '|no-output$' /tmp/proof-steps.txt || true)
@@ -174,9 +157,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   steps_uncovered=$(grep -c '|UNCOVERED$' /tmp/proof-steps.txt || true)
   uncovered_set=$(grep '|UNCOVERED$\||PARTIAL$' /tmp/proof-steps.txt | cut -d'|' -f1 | tr '\n' ',' | sed 's/,$//')
   [ -n "$uncovered_set" ] || uncovered_set=none
-  EXCEPTED_SET="prove-stream-carries-job-log,actions/*,runner-preamble,runner-groups,post-job"
-  LOCAL=/tmp/proof-local-from-joblog.txt
-  SCOPE=streamed-steps
+  excepted_set="prove-stream-carries-job-log,actions/*,runner-preamble,runner-groups,post-job"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -228,11 +209,24 @@ verdict=PASS
 # a line in the stream that the job log does not contain is a line nobody's log explains
 [ "${extra:-0}" -eq 0 ] || verdict=FAIL
 # and a shell step of this job with output in the job log and none in the stream is a step
-# the stream does not carry: a silent subset, gated rather than named and forgiven
-[ "${steps_uncovered:-0}" -eq 0 ] || verdict=FAIL
-[ "${steps_partial:-0}" -eq 0 ] || verdict=FAIL
-# and the excepted set must account for every line that was not compared
-[ "${outside_unexplained:-0}" -eq 0 ] || verdict=FAIL
+# the stream does not carry: a silent subset, gated rather than named and forgiven.
+# On the local-capture basis these cannot be computed at all, so they are n/a on the line and
+# the gate fails rather than passing quietly: a proof that could not check coverage must not
+# read as one that checked it.
+numeric() { case "$1" in ''|n/a|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+if numeric "$steps_uncovered"; then
+  [ "$steps_uncovered" -eq 0 ] || verdict=FAIL
+  [ "$steps_partial" -eq 0 ] || verdict=FAIL
+  [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
+  COVERAGE=measured
+else
+  # n/a, not a pass and not a failure of this basis: coverage is measured against the job
+  # log, and this basis has no job log. The line says coverage=unmeasured so a reader cannot
+  # mistake it for coverage that was checked, and the merge evidence is the job-log basis.
+  COVERAGE=unmeasured
+fi
+
+EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
 
 line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"

@@ -56,6 +56,13 @@ if [ -n "${LOG_TEE_BUFFER:-}" ] && [ "${AUDIT_CONTROL:-}" != "runner-log-buffere
   exit 1
 fi
 
+# The tee's own events go to a file as well as to the screen. They are not stream content
+# (they are the tee talking about itself), so they must not go into the local capture the
+# proof compares - but a check that reads the run's evidence has to be able to find them, and
+# a control that drops every third line from the display can drop the very line that says so.
+EVENTS="${LOG_TEE_EVENTS:-/tmp/log-tee-events.log}"
+event() { printf '%s\n' "$*"; printf '%s\n' "$*" >> "$EVENTS"; }
+
 lines_in=0
 lines_streamed=0
 dropped=0
@@ -67,7 +74,7 @@ stream_one() { # the local line, verbatim
   if [ -n "${LOG_TEE_DROP_EVERY:-}" ] && [ $(( lines_in % LOG_TEE_DROP_EVERY )) -eq 0 ]; then
     # the lossy control: the line is in the local log and never reaches the stream
     dropped=$((dropped + 1))
-    echo "LOG TEE DROPPED control=$AUDIT_CONTROL line_no=$lines_in"
+    event "LOG TEE DROPPED control=$AUDIT_CONTROL line_no=$lines_in"
     return 0
   fi
   line=$(seq_claim producer "LOG source=$SOURCE run=$RUN_ID" 0 " text=$l") || return 1
@@ -91,10 +98,10 @@ if [ -n "${LOG_TEE_BUFFER:-}" ]; then
   # the buffered control: everything the run printed, written in one burst after the run
   # stopped, so the stream carries the right lines in the wrong relationship to the
   # heartbeats that were written while they were being held
-  echo "LOG TEE BUFFERED control=$AUDIT_CONTROL lines=${#buffered[@]} (writing them all now)"
+  event "LOG TEE BUFFERED control=$AUDIT_CONTROL lines=${#buffered[@]} (writing them all now)"
   for l in "${buffered[@]}"; do
     stream_one "$l" || exit 1
   done
 fi
 
-echo "LOG TEE lines_in=$lines_in lines_streamed=$lines_streamed dropped=$dropped buffered=${LOG_TEE_BUFFER:-0} source=$SOURCE run=$RUN_ID"
+event "LOG TEE lines_in=$lines_in lines_streamed=$lines_streamed dropped=$dropped buffered=${LOG_TEE_BUFFER:-0} source=$SOURCE run=$RUN_ID"

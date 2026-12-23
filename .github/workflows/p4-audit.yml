@@ -348,7 +348,9 @@ jobs:
           # found where it is written instead of where the check happens to look.
           case "$CONTROL" in
             runner-log-lossy|runner-log-buffered)
-              cat /tmp/audit.log /tmp/joblog.txt > /tmp/check-input.log 2>/dev/null || true
+              # the tee's own events are neither stream content nor step output: they go to
+              # their own file, and a check that reads the run's evidence reads that too
+              cat /tmp/audit.log /tmp/joblog.txt /tmp/log-tee-events.log > /tmp/check-input.log 2>/dev/null || true
               LOG=/tmp/check-input.log
               ;;
           esac
