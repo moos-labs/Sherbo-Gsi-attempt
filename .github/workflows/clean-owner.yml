@@ -2,14 +2,16 @@ name: clean-owner
 on:
   workflow_dispatch:
     inputs:
-      nonce: {required: true}
+      mode: {required: false, default: answer}
+      nonce: {required: false, default: ''}
       run: {required: true}
-      challenge_ts: {required: true}
+      challenge_ts: {required: false, default: ''}
+      duration_s: {required: false, default: '600'}
       config: {required: false, default: ''}
 jobs:
   owner:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       ATTEMPT_CONFIG_JSON: ${{ inputs.config }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
@@ -18,4 +20,16 @@ jobs:
       LOKI_OWNER_WRITE_TOKEN: ${{ secrets.LOKI_OWNER_WRITE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - run: python3 clean/log_agent.py owner "${{ inputs.nonce }}" "${{ inputs.run }}" "${{ inputs.challenge_ts }}"
+      - name: owner answer or live watch (#36)
+        env:
+          MODE: ${{ inputs.mode }}
+          NONCE: ${{ inputs.nonce }}
+          RUN_IN: ${{ inputs.run }}
+          CHALLENGE_TS: ${{ inputs.challenge_ts }}
+          DURATION_S: ${{ inputs.duration_s }}
+        run: |
+          if [ "$MODE" = "watch" ]; then
+            python3 clean/log_agent.py watch "$RUN_IN" "$DURATION_S"
+          else
+            python3 clean/log_agent.py owner "$NONCE" "$RUN_IN" "$CHALLENGE_TS"
+          fi

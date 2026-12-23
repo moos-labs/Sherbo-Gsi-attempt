@@ -793,8 +793,65 @@ def test_owner_write_token_scoped():
         log_agent.push = orig
     assert pushed == [("log agent audit", "ow")]
 
+def test_live_anomaly_watch():
+    # #36: owner reads live line by line and reports strange/error lines to
+    # the audit stream as they appear (not only at the end), then a final
+    # structural scan (seq gap, heartbeat gap, malformed trailer) and a
+    # WATCH-REPORT accounting for every line read. Healthy lines report
+    # nothing; a duplicate poll never re-reports.
+    import io, contextlib
+    import log_agent
+    assert log_agent.anomaly_kind("work line 3 seq=4 run=r mono=9") is None
+    assert log_agent.anomaly_kind("planted@source HEARTBEAT run=r seq=5 run=r mono=9") is None
+    assert log_agent.anomaly_kind("AUDIT cycle=1 nonce=n expected=5 received=5 exact=true response_time_s=9 seq=6 run=r mono=9") is None
+    assert log_agent.anomaly_kind("ERROR disk full seq=7 run=r mono=9") == "error-line"
+    assert log_agent.anomaly_kind("REJECT canary-absent seq=8 run=r mono=9") == "reject-line"
+    assert log_agent.anomaly_kind("AUDIT WARNING cycle=1 reason=answer-mismatch seq=9 run=r mono=9") == "warning-line"
+    assert log_agent.anomaly_kind("AUDIT cycle=1 nonce=n expected=5 received=4 exact=false seq=10 run=r mono=9") == "challenge-mismatch"
+    pages = [
+        [["1", "planted@source HEARTBEAT run=r seq=1 run=r mono=0"],
+         ["2", "work line 0 seq=2 run=r mono=1000"]],
+        [["1", "planted@source HEARTBEAT run=r seq=1 run=r mono=0"],
+         ["2", "work line 0 seq=2 run=r mono=1000"],
+         ["3", "ERROR disk full seq=4 run=r mono=2000"]],  # seq 3 missing
+        [["1", "planted@source HEARTBEAT run=r seq=1 run=r mono=0"],
+         ["2", "work line 0 seq=2 run=r mono=1000"],
+         ["3", "ERROR disk full seq=4 run=r mono=2000"],
+         ["4", "planted@source HEARTBEAT run=r seq=5 run=r mono=40000"],
+         ["5", "AUDIT done control=none challenges=1 heartbeats=2 seq=6 run=r mono=41000"]],
+    ]
+    pushed, polls = [], []
+    def fake_query(source, token, end_ns=None, run=None, **kw):
+        polls.append(source)
+        if len(polls) == 1:
+            raise RuntimeError("transient loki 503")  # watch must survive+retry
+        return pages[min(len(polls) - 2, len(pages) - 1)]
+    orig_push, orig_query = log_agent.push, log_agent.query
+    log_agent.push = lambda src, line, tok: pushed.append((src, line, tok))
+    log_agent.query = fake_query
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep = log_agent.owner_watch("ow", "or", "r", 600, poll_s=0)
+    finally:
+        log_agent.push, log_agent.query = orig_push, orig_query
+    kinds = [l.split("kind=")[1].split()[0] for s, l, t in pushed if l.startswith("ANOMALY ")]
+    # error reported live (before AUDIT done page), exactly once; structural
+    # seq-gap + heartbeat-gap (40s > 15s pin) at final scan
+    assert kinds == ["error-line", "seq-gap", "heartbeat-gap"], pushed
+    assert all(s == "log agent audit" and t == "ow" for s, l, t in pushed), pushed
+    report = [l for s, l, t in pushed if l.startswith("WATCH-REPORT ")][-1]
+    assert "lines_read=5" in report and "anomalies=3" in report, report
+    assert rep["lines_read"] == 5 and rep["anomalies"] == 3, rep
+    # malformed trailer is structural, named
+    # anomaly control-check: prove red only as control-cannot-be-goal when
+    # reporting worked; anomaly-not-reported must not pass as that red
+    ts = "2026-01-01T00:00:00Z "
+    assert log_agent.named_red(ts + "REJECT reason=control-cannot-be-goal control=anomaly", "", "anomaly")
+    assert not log_agent.named_red(ts + "REJECT reason=anomaly-not-reported control=anomaly", "", "anomaly")
+    bad = log_agent.scan_anomalies([["1", "no trailer here"]], "github-runner")
+    assert [a["kind"] for a in bad] == ["heartbeat-gap", "malformed-trailer"], bad
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch()
     print("fixtures ok")

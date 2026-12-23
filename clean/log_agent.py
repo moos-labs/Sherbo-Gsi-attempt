@@ -451,6 +451,15 @@ def payload_ok(payload):
 
 RESPONSE_WINDOW_S = 180  # bounded window (PLAN: 3 minutes)
 
+def dispatch_owner(inputs):
+    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
+    body = json.dumps({"ref": os.environ.get("GITHUB_REF_NAME", "clean-log-agent"),
+                       "inputs": inputs}).encode()
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
+        data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
+    urllib.request.urlopen(req, timeout=30)
+
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
                  window_s=RESPONSE_WINDOW_S, poll_s=5, actual_offset_s=None):
     nonce = random.randbytes(8).hex()
@@ -462,15 +471,9 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
     time.sleep(2)
     ts = time.time_ns()
     expected = expected_last5(rtoken, ts, RUN)
-    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
-    body = json.dumps({"ref": os.environ.get("GITHUB_REF_NAME", "clean-log-agent"),
-                       "inputs": {"nonce": nonce, "run": RUN, "challenge_ts": str(ts),
-                                  "config": json.dumps(CONFIG)}}).encode()
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
-        data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
     dispatched = time.monotonic()  # response time: dispatch -> answer observed
-    urllib.request.urlopen(req, timeout=30)
+    dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,
+                    "challenge_ts": str(ts), "config": json.dumps(CONFIG)})
     print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
     deadline = time.time() + window_s
     while time.time() < deadline:
@@ -514,6 +517,12 @@ def audit(wtoken, rtoken, control, dur):
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
+    # #36: owner's log agent watches live for the whole attempt
+    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": str(dur + 240),
+                    "config": json.dumps(CONFIG)})
+    print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
+    if control == "anomaly":  # runtime control: planted error must be reported
+        print("ERROR anomaly-control planted error line", flush=True)
     push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
     for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
         push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
@@ -573,6 +582,23 @@ def audit(wtoken, rtoken, control, dur):
         if not check_liveness(rtoken, control, 15, "final"):
             return 1
     print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
+    if control in ("none", "anomaly"):
+        # watch stops on AUDIT done; its report is the #36 evidence. Other
+        # controls keep their own red reason and do not wait on the watcher
+        # (buffered holds AUDIT done to step EOF by design).
+        for _ in range(30):
+            time.sleep(5)
+            reps = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)
+                    if v[1].startswith("WATCH-REPORT ")]
+            if reps:
+                m = re.search(r"lines_read=(\d+) anomalies=(\d+) kinds=(\S+)", reps[-1])
+                print(f"AUDIT watch lines_read={m.group(1)} anomalies={m.group(2)} kinds={m.group(3)}", flush=True)
+                if control == "anomaly" and "error-line:" not in m.group(3):
+                    print("REJECT anomaly-not-reported kinds=" + m.group(3), flush=True)
+                    return 1
+                return 0
+        print("REJECT watch-absent: no WATCH-REPORT within 150s of AUDIT done", flush=True)
+        return 1
     return 0
 
 def owner_tokens(env):
@@ -620,6 +646,104 @@ def owner(wtoken, rtoken, nonce, run, ts):
         raise RuntimeError("REJECT owner-answer-not-readable")
     print(f"OWNER answered nonce={nonce} lines={payload_count(lines)} sources={len(SOURCES)} readback=payload-equal nonce_verified=true")
     return 0
+
+ANOMALY_PATTERNS = [
+    ("reject-line", re.compile(r"^REJECT ")),
+    ("warning-line", re.compile(r"^AUDIT WARNING ")),
+    ("challenge-mismatch", re.compile(r"^AUDIT cycle=\d+ .* exact=false")),
+    ("error-line", re.compile(r"\b(ERROR|FATAL|Traceback|Exception|panic)\b")),
+]
+
+def anomaly_kind(line):
+    """#36 immediate kinds: strange/erroneous/unexpected, named. Healthy
+    work/heartbeat/challenge/exact-verdict lines match nothing."""
+    for kind, pat in ANOMALY_PATTERNS:
+        if pat.search(line):
+            return kind
+    return None
+
+def scan_anomalies(vals, source):
+    """#36 structural kinds over the lines read so far: seq gap/duplicate
+    (a gap may still fill live, so this runs at watch end), heartbeat gap
+    over the 15 s pin, malformed trailer (no mono= stamp)."""
+    out = []
+    seqs = [int(m.group(1)) for _, l in vals if (m := re.search(r" seq=(\d+) run=", l))]
+    if seqs:
+        missing = sorted(set(range(min(seqs), max(seqs) + 1)) - set(seqs))
+        if missing:
+            out.append({"kind": "seq-gap", "source": source,
+                        "detail": f"missing={missing[:20]} count={len(missing)}"})
+        dups = sorted(s for s, n in Counter(seqs).items() if n > 1)
+        if dups:
+            out.append({"kind": "seq-duplicate", "source": source,
+                        "detail": f"seqs={dups[:20]} count={len(dups)}"})
+    stats = heartbeat_stats(vals)
+    if vals and stats["stale"]:
+        out.append({"kind": "heartbeat-gap", "source": source,
+                    "detail": f"max_gap_s={stats['max_gap_s']} tail_gap_s={stats['tail_gap_s']} bound_s=15"})
+    bad = [l for _, l in vals if not re.search(r" mono=\d+$", l)]
+    if bad:
+        out.append({"kind": "malformed-trailer", "source": source,
+                    "detail": f"count={len(bad)} first={bad[0][:80]!r}"})
+    return out
+
+def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
+    """#36: the owner's log agent reads every source stream live, line by
+    line, for the whole attempt — dispatched by the audit at start, with
+    the owner's own read/write tokens. Strange/error lines are reported
+    to the audit stream (and this job log, the owner's view) as they
+    appear; structural anomalies at the end; a WATCH-REPORT accounts for
+    every line read. Catch-up: each poll re-reads the run and dedups, so
+    a late-starting watcher misses nothing already streamed."""
+    global RUN
+    RUN = run
+    seen, vals_by_src, anomalies = set(), {s["name"]: [] for s in SOURCES}, []
+    def report(kind, source, detail="", line=None):
+        anomalies.append(kind)
+        body = f"ANOMALY kind={kind} source={source} {detail}".rstrip()
+        if line is not None:
+            body += f" line={json.dumps(line[:200])}"
+        body += f" seq=0 run={run} mono={int(time.monotonic()*1000)}"
+        try:
+            owner_push(AUDIT_SRC, body, wtoken)
+        except RuntimeError as e:  # credential-like line: report redacted
+            if "credential-in-line" not in str(e):
+                raise
+            owner_push(AUDIT_SRC, f"ANOMALY kind=credential-like-line source={source} "
+                       f"redacted=true seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
+            body = f"ANOMALY kind=credential-like-line source={source} redacted=true"
+        print(body, flush=True)
+    deadline = time.monotonic() + dur_s
+    while True:
+        done = False
+        for src in SOURCES:
+            try:
+                vals = query(src["name"], rtoken, run=run)
+            except Exception as e:  # transient read failure: retry next poll,
+                print(f"WATCH query-failed source={src['name']} error={e}", flush=True)
+                continue  # deadline bounds it; no report -> watch-absent red
+            for ts, line in vals:
+                if (src["name"], ts, line) in seen:
+                    continue
+                seen.add((src["name"], ts, line))
+                vals_by_src[src["name"]].append([ts, line])
+                if src["name"] == SRC and line.startswith("AUDIT done "):
+                    done = True
+                kind = anomaly_kind(line)
+                if kind:
+                    report(kind, src["name"], line=line)
+        if done or time.monotonic() >= deadline:
+            break
+        time.sleep(poll_s)
+    for src in SOURCES:
+        for a in scan_anomalies(vals_by_src[src["name"]], src["name"]):
+            report(a["kind"], a["source"], detail=a["detail"])
+    kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"
+    owner_push(AUDIT_SRC, f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} "
+               f"kinds={kinds} sources={len(SOURCES)} seq=0 run={run} "
+               f"mono={int(time.monotonic()*1000)}", wtoken)
+    print(f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} kinds={kinds} run={run}", flush=True)
+    return {"lines_read": len(seen), "anomalies": len(anomalies), "kinds": kinds}
 
 def accounting(joblog, streamlines):
     stream = Counter(streamlines)  # exact-line: no stripping either side
@@ -726,7 +850,9 @@ def fetch_job_log(repo, token, job_id):
             raise
 
 EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",
-                "heartbeat-stale": "heartbeat-stale"}
+                "heartbeat-stale": "heartbeat-stale",
+                # anomaly reporting worked: prove is red only as a control
+                "anomaly": "control-cannot-be-goal"}
 
 def challenged_nonces(log):
     # exact cycles only, and only when the response time was streamed (#13)
@@ -801,7 +927,10 @@ def prove(rtoken, control):
     m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
     sched_n = int(m_sched.group(1)) if m_sched else 0
     exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", log))
-    answers = answer_nonces([v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)])
+    audit_stream = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)]
+    answers = answer_nonces(audit_stream)
+    watch = [l for l in audit_stream if l.startswith("WATCH-REPORT ")]
+    wm = re.search(r"lines_read=(\d+) anomalies=(\d+) kinds=(\S+)", watch[-1]) if watch else None
     want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
     run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
     reasons = []
@@ -825,6 +954,9 @@ def prove(rtoken, control):
         reasons.append("heartbeat-stale")
     if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
+    if control == "none" and not wm: reasons.append("watch-absent")  # #36
+    if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
+        reasons.append("anomaly-not-reported")
     ok = not reasons and control == "none"
     print(f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "
           f"challenges_scheduled={sched_n} challenges_exact={exact_n} answers={len(answers)} "
@@ -839,14 +971,16 @@ def prove(rtoken, control):
           f"hb_max_gap_s={hb_stats['max_gap_s']} hb_tail_gap_s={hb_stats['tail_gap_s']} "
           f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "
           f"secondary_stale={','.join(sec_stale) or 'none'} "
+          f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "
+          f"watch_kinds={wm.group(3) if wm else 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
+    if control != "none" and not (control == "anomaly" and reasons):
+        reasons.append("control-cannot-be-goal")
     for r in reasons:
         print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
-    if control != "none":
-        print(f"REJECT reason=control-cannot-be-goal control={control}")
-        if EXPECTED_RED.get(control) in reasons:
-            print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
+    if control != "none" and EXPECTED_RED.get(control) in reasons:
+        print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
     return 0 if ok else 1
 
 if __name__ == "__main__":
@@ -866,6 +1000,9 @@ if __name__ == "__main__":
     if cmd == "owner":
         ow, orr = owner_tokens(os.environ)
         sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
+    if cmd == "watch":
+        ow, orr = owner_tokens(os.environ)
+        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3]))
     if cmd == "control-check":
         sys.exit(control_check(control))
     if cmd == "prove":
