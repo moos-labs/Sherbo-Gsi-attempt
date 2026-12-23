@@ -607,7 +607,7 @@ producer_contract_check() { # source cycle nonce
 PLANT_EMITTED_SOURCE=0
 PLANT_EMITTED_STREAM=0
 plant_cycle() { # <cycle>
-  local c="$1" out
+  local c="$1" out line
   if [ "${AUDIT_PLANT_ARMED:-1}" != "1" ]; then
     if [ "$AUDIT_CONTROL" != "plant-off" ]; then
       say "REJECT: AUDIT_PLANT_ARMED is set to '${AUDIT_PLANT_ARMED}' but the declared control is '${AUDIT_CONTROL}'"
@@ -617,17 +617,26 @@ plant_cycle() { # <cycle>
     say "AUDIT PLANTED cycle=$c armed=no control=$AUDIT_CONTROL emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM reason=planting-was-armed-off"
     return 0
   fi
-  if ! out=$(plant_emit source "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles" 2>&1); then
-    say "AUDIT PLANTED FAILED cycle=$c path=source detail=$out"
+
+  # SOURCE PATH: printed to stdout, and pushed nowhere by this script. It lands in the job log
+  # because the step prints it, and in the stream because the tee carries it. That is the path
+  # being tested, and the line exists on BOTH sides when it works.
+  if ! line=$(plant_line source "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles"); then
+    say "AUDIT PLANTED FAILED cycle=$c path=source detail=line-could-not-be-built"
     return 1
   fi
+  printf '%s\n' "$line"
   PLANT_EMITTED_SOURCE=$((PLANT_EMITTED_SOURCE + 1))
-  if ! out=$(plant_emit stream "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles" 2>&1); then
+
+  # BRANCH PATH: pushed straight to the stream, never printed. It exists in the stream and
+  # nowhere in the job log - the fact the proof reads as "the branch was exercised".
+  if ! out=$(plant_branch "$RUN_ID" "cycle=$c step=run-audit-cycles" 2>&1); then
     say "AUDIT PLANTED FAILED cycle=$c path=stream detail=$out"
     return 1
   fi
   PLANT_EMITTED_STREAM=$((PLANT_EMITTED_STREAM + 1))
-  say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner"
+
+  say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner control=${AUDIT_CONTROL:-none}"
   return 0
 }
 

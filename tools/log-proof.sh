@@ -156,9 +156,17 @@ fi
 # Grafana and never printed, so they are not LOG lines and never enter the compared set. What
 # they prove is stated on its own terms, in its own fields, so a green on planted@stream can
 # never be read as the source path.
-grep '^planted@' /tmp/proof-lines.txt > /tmp/proof-planted.txt 2>/dev/null || true
-PLANT_FIELDS=$(plant_fields /tmp/proof-planted.txt "$LOCAL")
+PLANT_SPLIT=$(plant_split /tmp/proof-stream.txt "$LOCAL" /tmp/proof-plant)
+PLANT_FIELDS=$(plant_fields /tmp/proof-plant.stream.planted /tmp/proof-plant.local.planted "$LOCAL")
 planted_verdict=$(sed -n 's/.* planted_verdict=\([A-Z]*\).*/\1/p' <<<"$PLANT_FIELDS"); planted_verdict=${planted_verdict:-FAIL}
+planted_in_joblog=$(wc -l < /tmp/proof-plant.local.planted | tr -d ' ')
+# The exclusion is a class, so the job log's own accounting stays true after it: planted lines
+# are subtracted where outside is reconciled, or they would read as unexplained lines.
+if [ "$LOCAL" = "/tmp/proof-local-from-joblog.txt" ]; then
+  lines_local_now=$(wc -l < "$LOCAL" | tr -d ' ')
+  outside=$(( lines_joblog - lines_local_now - planted_in_joblog ))
+  outside_unexplained=$(( outside - excepted - step_echo - group_headers - tee_events - runner_annotations ))
+fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
 # chain's own order rather than on ingestion timestamps
@@ -246,7 +254,7 @@ else
   COVERAGE_MEANING=this-basis-cannot-compute-step-coverage-so-the-gate-fails-instead-of-passing
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) burst_bound_from=pins.sh:PIN_HEARTBEAT_S=$PIN_HEARTBEAT_S lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS planted_excluded_from_identity=$PLANT_SPLIT"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The

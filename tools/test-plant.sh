@@ -25,65 +25,97 @@ check "valid lines counted per path, malformed counted, text mention ignored" "s
 printf 'plain\nlines\nonly\n' > "$T/silent.txt"
 check "a silent source is observed=none, not a pass" "source=0 stream=0 malformed=0 observed=none" "$(plant_classify "$T/silent.txt")"
 
-# --- plant_fields: the four fields, what the run said it emitted, and the verdict -----------
-# The cases that matter are the ones where the field would otherwise be decoration: armed off,
-# nothing planted, and an emitted path the stream does not carry. Each must be FAIL by name on
-# the planted assertion, not merely a number beside verdict=PASS.
-mkrep() { printf 'AUDIT PLANTED cycle=1 armed=%s emitted_source=%s emitted_stream=%s source=github-runner\n' "$1" "$2" "$3"; }
+# --- the two paths, as artifacts --------------------------------------------------------------
+# The source path is a line printed by the step: it is in the job log AND in the stream. The
+# branch path is a line pushed direct: it is in the stream and NOT in the job log. Both facts are
+# read from files here, because reading them from the code that took the branch is exactly the
+# mistake the earlier design made.
+. "$HERE/proof-line.sh"
 
-printf 'planted@source run=x kind=heartbeat mono=1 text=a\nplanted@stream run=x kind=heartbeat mono=2 text=b\n' > "$T/p-both.txt"
-mkrep yes 1 1 > "$T/rep-yes.txt"
-check "both paths emitted and both observed is PASS" \
-  "planted_source=1 planted_stream=1 planted_malformed=0 planted_observed=both planted_emitted_source=1 planted_emitted_stream=1 planted_verdict=PASS planted_reason=none" \
-  "$(plant_fields "$T/p-both.txt" "$T/rep-yes.txt")"
+# the branch line's shape must be one the producer contract accepts. The regex is READ OUT of
+# audit-cycle.sh rather than retyped, so this cannot pass on a shape the contract would stop.
+RE_LOG_FROM_CODE=$(sed -n "s/^RE_LOG='\(.*\)'$/\1/p" "$HERE/audit-cycle.sh")
+check "the contract's LOG shape was read out of audit-cycle.sh" "1" "$([ -n "$RE_LOG_FROM_CODE" ] && echo 1 || echo 0)"
 
-mkrep no 0 0 > "$T/rep-no.txt"
-out=$(plant_fields "$T/p-both.txt" "$T/rep-no.txt")
-check "planting armed off is RED on the planted assertion, by name" "planted_verdict=FAIL planted_reason=planting-armed-off" "$(sed -n 's/.*\(planted_verdict=FAIL planted_reason=planting-armed-off\)/\1/p' <<<"$out")"
+seq_claim() { printf '%s seq=1 off=0 mono=1 writer=producer%s' "${2}" "${4}"; }
+loki_push() { printf '%s\n' "$2" >> "$T/pushed.txt"; return 0; }
+: > "$T/pushed.txt"
+branch_line=$(plant_branch run-1 "cycle=1 step=run-audit-cycles")
+check "the branch line is a LOG shape the producer contract accepts" "1" "$([[ "$branch_line" =~ $RE_LOG_FROM_CODE ]] && echo 1 || echo 0)"
+check "and it carries the planted@stream label the proof counts by name" "1" "$(grep -c ' text=planted@stream run=run-1 kind=heartbeat mono=[0-9]* text=cycle=1 step=run-audit-cycles$' <<<"$branch_line")"
+
+# --- plant_split: the named exclusion, and extra keeps meaning what it meant ------------------
+printf 'LOG-A\nplanted@source run=1 kind=heartbeat mono=1 text=a\nLOG-B\n' > "$T/local.txt"
+printf 'LOG-A\nplanted@source run=1 kind=heartbeat mono=1 text=a\nLOG-B\nplanted@stream run=1 kind=heartbeat mono=2 text=b\n' > "$T/stream.txt"
+split=$(plant_split "$T/stream.txt" "$T/local.txt" "$T/split")
+check "the exclusion removes both classes and counts them" "removed_stream=2 removed_local=1" "$split"
+check "and what is left compares equal, so extra=0 still means no non-planted extras" "1" "$(diff -q "$T/stream.txt" "$T/local.txt" >/dev/null && echo 1 || echo 0)"
+
+# --- plant_fields: the two assertions, each able to fail alone --------------------------------
+mkrep() { printf 'AUDIT PLANTED cycle=1 armed=%s emitted_source=%s emitted_stream=%s source=github-runner control=%s\n' "$1" "$2" "$3" "$4"; }
+SRC='planted@source run=1 kind=heartbeat mono=1 text=a'
+BR='planted@stream run=1 kind=heartbeat mono=2 text=b'
+printf '%s\n' "$SRC" > "$T/p-local.txt"
+printf '%s\n%s\n' "$SRC" "$BR" > "$T/p-stream.txt"
+mkrep yes 1 1 none > "$T/rep-yes.txt"
+
+check "both paths proven reads observed=both, verdict=PASS" \
+  "planted_source=1 planted_stream=1 planted_malformed=0 planted_observed=both planted_source_local=1 planted_source_stream=1 planted_stream_local=0 planted_emitted_source=1 planted_emitted_stream=1 planted_verdict=PASS planted_reason=none" \
+  "$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/rep-yes.txt")"
+
+printf '%s\n' "$SRC" > "$T/p-stream-bad.txt"
+out=$(plant_fields "$T/p-stream-bad.txt" /dev/null "$T/rep-yes.txt")
+check "a source line in the stream but not in the job log is RED as source-not-in-job-log" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=source-not-in-job-log' <<<"$out")"
+
+printf '%s\n' "$BR" > "$T/p-branch-only.txt"
+out=$(plant_fields "$T/p-branch-only.txt" /dev/null "$T/rep-yes.txt")
+check "an emitted source path with nothing in the job log is RED, by name" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=source-not-in-job-log' <<<"$out")"
+
+printf '%s\n' "$BR" > "$T/p-both-sides.txt"
+printf '%s\n' "$SRC" > "$T/p-src-local.txt"
+printf '%s\n%s\n' "$SRC" "$BR" > "$T/p-src-stream.txt"
+out=$(plant_fields "$T/p-src-stream.txt" "$T/p-both-sides.txt" "$T/rep-yes.txt")
+check "a branch line that reached the job log is RED as stream-in-job-log" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=stream-in-job-log' <<<"$out")"
+
+printf '%s\n' "$SRC" > "$T/p-lost.txt"
+out=$(plant_fields /dev/null "$T/p-lost.txt" "$T/rep-yes.txt")
+check "a source line in the job log that the stream lost is RED as source-not-in-stream" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=source-not-in-stream' <<<"$out")"
+
+mkrep no 0 0 plant-off > "$T/rep-no.txt"
+out=$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/rep-no.txt")
+check "planting armed off is RED on the planted assertion, by name" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=planting-armed-off' <<<"$out")"
 
 : > "$T/rep-empty.txt"
-out=$(plant_fields "$T/p-both.txt" "$T/rep-empty.txt")
-check "a run that never says it planted is RED, by name" "planted_verdict=FAIL planted_reason=planting-not-reported" "$(sed -n 's/.*\(planted_verdict=FAIL planted_reason=planting-not-reported\)/\1/p' <<<"$out")"
+out=$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/rep-empty.txt")
+check "a run that never says it planted is RED, by name" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=planting-not-reported' <<<"$out")"
 
-mkrep yes 0 0 > "$T/rep-zero.txt"
-out=$(plant_fields "$T/p-both.txt" "$T/rep-zero.txt")
-check "armed but nothing emitted is RED, by name" "planted_verdict=FAIL planted_reason=nothing-was-planted" "$(sed -n 's/.*\(planted_verdict=FAIL planted_reason=nothing-was-planted\)/\1/p' <<<"$out")"
+mkrep yes 0 0 none > "$T/rep-zero.txt"
+out=$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/rep-zero.txt")
+check "armed but nothing emitted is RED, by name" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=nothing-was-planted' <<<"$out")"
 
-# the case the field exists for: the source path was emitted, and only planted@stream is in the
-# stream. A green here would let a green on planted@stream be cited for the source path.
-printf 'planted@stream run=x kind=heartbeat mono=2 text=b\n' > "$T/p-stream.txt"
-out=$(plant_fields "$T/p-stream.txt" "$T/rep-yes.txt")
-check "an emitted source path the stream does not carry is RED, by name" "planted_verdict=FAIL planted_reason=source-path-not-observed" "$(sed -n 's/.*\(planted_verdict=FAIL planted_reason=source-path-not-observed\)/\1/p' <<<"$out")"
-check "and the observed path on that line says stream, not both" "planted_observed=stream" "$(sed -n 's/.*\(planted_observed=[a-z]*\).*/\1/p' <<<"$out")"
+printf '%s\n%s\n' "$SRC" 'planted@source run=1 kind=heartbeat text=no-mono' > "$T/p-bad.txt"
+out=$(plant_fields "$T/p-bad.txt" /dev/null "$T/rep-yes.txt")
+check "a malformed planted line is RED, by name" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=malformed-planted-lines' <<<"$out")"
 
-printf 'planted@source run=x kind=heartbeat mono=1 text=a\nplanted@source run=x kind=heartbeat text=no-mono\n' > "$T/p-bad.txt"
-out=$(plant_fields "$T/p-bad.txt" "$T/rep-yes.txt")
-check "a malformed planted line is RED, by name" "planted_verdict=FAIL planted_reason=malformed-planted-lines" "$(sed -n 's/.*\(planted_verdict=FAIL planted_reason=malformed-planted-lines\)/\1/p' <<<"$out")"
-
-
-# --- the proof line itself: the planted fields land on the line that ships --------------------
-# proof_line formats the RUNNER LOG PROOF line in one place, so this fixture prints the line the
-# run prints. The two cases below are the whole point of the field: armed on is PASS, armed off
-# is FAIL on the planted assertion, with every other field held identical.
-. "$HERE/proof-line.sh"
-line_for() { # <report-file> <planted-file> -> the printed proof line
-  PLANT_FIELDS=$(plant_fields "$2" "$1")
+# --- the proof line itself -------------------------------------------------------------------
+line_for() { # <report> <stream-planted> <local-planted>
+  PLANT_FIELDS=$(plant_fields "$2" "$3" "$1")
   local pv; pv=$(sed -n 's/.* planted_verdict=\([A-Z]*\).*/\1/p' <<<"$PLANT_FIELDS")
-  BASIS=github-job-log; SCOPE=streamed-steps; AUDIT_CONTROL=plant-off; RUN_ID=p4-fixture; SOURCE=github-runner
+  BASIS=github-job-log; SCOPE=streamed-steps; AUDIT_CONTROL=$(sed -n 's/.* control=\([a-z-]*\).*/\1/p' "$1"); RUN_ID=p4-fixture; SOURCE=github-runner
   lines_local=3; lines_stream=3; identical=true; interleaved=true; uncovered=0; extra=0; malformed=0
   verdict=PASS; [ "$pv" = "PASS" ] || verdict=FAIL
   EXTRA_FIELDS=" coverage=measured coverage_meaning=every-coverage-field-on-this-line-was-computed-from-this-basis-not-assumed $PLANT_FIELDS"
   proof_line
 }
-on=$(line_for "$T/rep-yes.txt" "$T/p-both.txt")
-off=$(line_for "$T/rep-no.txt" "$T/p-both.txt")
-check "armed on: the line carries planted_verdict=PASS and verdict=PASS" "1" "$(grep -c 'planted_verdict=PASS planted_reason=none' <<<"$on")"
-check "armed on: and the line's own verdict is PASS" "1" "$(grep -c 'verdict=PASS ' <<<"$on")"
-check "armed off: the line is verdict=FAIL" "1" "$(grep -c 'verdict=FAIL' <<<"$off")"
-check "armed off: and every other field on it is identical to the armed-on line" \
-  "1" "$(diff <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//' <<<"$on") \
-            <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//' <<<"$off") >/dev/null && echo 1 || echo 0)"
-
+on=$(line_for "$T/rep-yes.txt" "$T/p-stream.txt" "$T/p-local.txt")
+off=$(line_for "$T/rep-no.txt" "$T/p-stream.txt" "$T/p-local.txt")
+check "armed on: planted_verdict=PASS and the line's verdict is PASS" "1" "$(grep -c 'planted_verdict=PASS planted_reason=none' <<<"$on")"
+check "armed on: control= names the control that run declared" "1" "$(grep -c ' control=none ' <<<"$on")"
+check "armed off: the line's verdict is FAIL" "1" "$(grep -c 'verdict=FAIL' <<<"$off")"
+check "armed off: control= names plant-off, the control that run declared" "1" "$(grep -c ' control=plant-off ' <<<"$off")"
+check "armed off: and every other field is identical to the armed-on line" \
+  "1" "$(diff <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//; s/control=[a-z-]*//' <<<"$on") \
+            <(sed 's/verdict=[A-Z]*//; s/planted_emitted_source=[0-9]*//; s/planted_emitted_stream=[0-9]*//; s/planted_verdict=[A-Z]*//; s/planted_reason=[a-z-]*//; s/control=[a-z-]*//' <<<"$off") >/dev/null && echo 1 || echo 0)"
 
 if [ "$bad" -ne 0 ]; then echo "PLANT TEST: a case did not behave"; exit 1; fi
 echo "PLANT TEST: every case behaved"

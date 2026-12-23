@@ -22,6 +22,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/seq-claim.sh"
 
 SOURCE=github-runner
+T_PLANT_TMP=${T_PLANT_TMP:-/tmp/plant-fields}
 PLANT_LABEL_RE='^planted@(source|stream) run=[^ ]+ kind=(heartbeat|challenge|result) mono=[0-9]+ text='
 
 plant_line() { # <source|stream> <run> <kind> <text>
@@ -75,26 +76,84 @@ plant_classify() {
   }
 }
 
-# plant_fields <planted-lines-file> <local-side-file>
+# plant_branch <run> <text>
 #
-# The four fields the proof line carries, plus what the run said it emitted, plus the planted
-# verdict and its reason. It lives here, next to plant_classify, so a fixture can drive it
-# without a run and the negative case is a test rather than a promise.
+# The branch path: a planted line pushed STRAIGHT to the stream, never printed. It carries the
+# planted@stream label in its text, so it is excluded by name from the identity set and can be
+# counted - and it is absent from the job log, which is the whole point: a line that is in the
+# stream and not in the job log can only have got there without passing the tee.
 #
-# planted_observed can read none, and none is RED: a cycle that armed planting and reported
-# emitting, with nothing observed in the stream, is the source path failing to reach Grafana.
-# Printing planted_observed=none with verdict=PASS would make the field decoration.
-plant_fields() {
-  local planted="$1" local_side="$2"
-  local cls ps pw pm po rep armed es et v=PASS r=none
-  cls=$(plant_classify "$planted" 2>/dev/null)
-  ps=$(sed -n 's/.*source=\([0-9]*\).*/\1/p' <<<"$cls"); ps=${ps:-0}
-  pw=$(sed -n 's/.*stream=\([0-9]*\).*/\1/p' <<<"$cls"); pw=${pw:-0}
-  pm=$(sed -n 's/.*malformed=\([0-9]*\).*/\1/p' <<<"$cls"); pm=${pm:-0}
-  po=$(sed -n 's/.*observed=\([a-z]*\).*/\1/p' <<<"$cls"); po=${po:-none}
+# Why it is LOG-shaped rather than a raw planted@ line: the producer contract in
+# tools/audit-cycle.sh stops the run on any shape it does not know, so a raw new shape in this
+# source would kill every cycle before the branch could be observed. The shape is the contract's;
+# the label is ours, and it is what the proof reads.
+plant_branch() { # <run> <text>
+  local run="$1" text="$2" line claimed
+  line=$(plant_line stream "$run" heartbeat "$text") || return 1
+  if ! claimed=$(seq_claim producer "LOG source=$SOURCE run=$run step=run-audit-cycles" 0 " text=$line"); then
+    echo "REJECT: planted@stream could not claim a seq"
+    return 1
+  fi
+  if ! loki_push "$SOURCE" "$claimed" /tmp/plant-push.out >>/tmp/plant-push.txt 2>&1; then
+    echo "REJECT: planted@stream could not be written to source '$SOURCE'"
+    return 1
+  fi
+  # what went to the stream is what is returned: the shape asserted in the fixture must be the
+  # shape the stream received, not the label before the writer dressed it
+  printf '%s\n' "$claimed"
+}
 
-  # what the run says it emitted: the LAST AUDIT PLANTED line of this run, which carries the
-  # running totals. A proof that cannot read it fails rather than assuming a count.
+# plant_split <stream-lines-file> <local-lines-file> <prefix>
+#
+# The named exclusion. Planted lines are removed from both sides of the line-for-line comparison
+# and written to their own files, so the identity set stays honest and the exclusion is visible
+# as counts on the proof line rather than implicit in the code.
+plant_split() {
+  local sfile="$1" lfile="$2" prefix="$3"
+  grep -E '^planted@' "$sfile" > "$prefix.stream.planted" 2>/dev/null || true
+  grep -E '^planted@' "$lfile" > "$prefix.local.planted" 2>/dev/null || true
+  grep -vE '^planted@' "$sfile" > "$prefix.s.tmp" 2>/dev/null || true
+  mv "$prefix.s.tmp" "$sfile"
+  grep -vE '^planted@' "$lfile" > "$prefix.l.tmp" 2>/dev/null || true
+  mv "$prefix.l.tmp" "$lfile"
+  printf 'removed_stream=%s removed_local=%s\n' \
+    "$(wc -l < "$prefix.stream.planted" | tr -d ' ')" \
+    "$(wc -l < "$prefix.local.planted" | tr -d ' ')"
+}
+
+# plant_fields <planted-in-stream> <planted-in-job-log> <local-side-file>
+#
+# Two assertions, each able to fail alone, both read off the ARTIFACTS rather than off what the
+# code believes it did:
+#   traversal  every planted@source line is in the job log AND in the stream
+#   branch     every planted@stream line is in the stream AND absent from the job log
+# planted_observed is derived from those facts, so it can read source, stream, both or none.
+#
+# The two classes are compared SEPARATELY. Comparing all planted lines against each other would
+# make the branch line look like a source line the job log lost, which is the wrong red.
+#
+# The negative that matters: a planted@source line present in the stream but ABSENT from the job
+# log is red as source-not-in-job-log - the source path went around the tee. The earlier design
+# printed PASS on exactly that.
+plant_fields() {
+  local sfile="$1" lfile="$2" local_side="$3"
+  local s_src s_str s_bad l_src l_str l_bad
+  local rep armed es et v=PASS r=none observed=none s_only l_only
+  local t="$T_PLANT_TMP"
+  mkdir -p "$t"
+
+  grep '^planted@source ' "$sfile" > "$t/s.src" 2>/dev/null || true
+  grep '^planted@stream ' "$sfile" > "$t/s.str" 2>/dev/null || true
+  grep '^planted@source ' "$lfile" > "$t/l.src" 2>/dev/null || true
+  grep '^planted@stream ' "$lfile" > "$t/l.str" 2>/dev/null || true
+  s_src=$(wc -l < "$t/s.src" | tr -d ' '); s_str=$(wc -l < "$t/s.str" | tr -d ' ')
+  l_src=$(wc -l < "$t/l.src" | tr -d ' '); l_str=$(wc -l < "$t/l.str" | tr -d ' ')
+  s_bad=$(plant_classify "$sfile" 2>/dev/null | sed -n 's/.*malformed=\([0-9]*\).*/\1/p'); s_bad=${s_bad:-0}
+  l_bad=$(plant_classify "$lfile" 2>/dev/null | sed -n 's/.*malformed=\([0-9]*\).*/\1/p'); l_bad=${l_bad:-0}
+
+  s_only=$(awk 'NR==FNR { l[$0]++; next } { if (l[$0] > 0) { l[$0]--; next } n++ } END { printf "%d", n+0 }' "$t/l.src" "$t/s.src")
+  l_only=$(awk 'NR==FNR { s[$0]++; next } { if (s[$0] > 0) { s[$0]--; next } n++ } END { printf "%d", n+0 }' "$t/s.src" "$t/l.src")
+
   rep=$(grep '^AUDIT PLANTED ' "$local_side" 2>/dev/null | tail -1)
   armed=unknown; es=unknown; et=unknown
   if [ -n "$rep" ]; then
@@ -106,17 +165,32 @@ plant_fields() {
   if [ -z "$rep" ]; then
     v=FAIL; r=planting-not-reported
   elif [ "$armed" != "yes" ]; then
-    # the made-to-fail: planting armed off is red on this assertion specifically, by name
     v=FAIL; r=planting-armed-off
-  elif [ "$pm" -gt 0 ]; then
+  elif [ "$s_bad" -gt 0 ] || [ "$l_bad" -gt 0 ]; then
     v=FAIL; r=malformed-planted-lines
   elif [ "$es" = "0" ] && [ "$et" = "0" ]; then
     v=FAIL; r=nothing-was-planted
-  elif [ "$es" != "0" ] && [ "$ps" -eq 0 ]; then
-    v=FAIL; r=source-path-not-observed
-  elif [ "$et" != "0" ] && [ "$pw" -eq 0 ]; then
+  elif [ "$l_str" -gt 0 ]; then
+    v=FAIL; r=stream-in-job-log
+  elif [ "$s_only" -gt 0 ]; then
+    v=FAIL; r=source-not-in-job-log
+  elif [ "$l_only" -gt 0 ]; then
+    v=FAIL; r=source-not-in-stream
+  elif [ "$es" != "0" ] && [ "$l_src" -eq 0 ]; then
+    v=FAIL; r=source-not-in-job-log
+  elif [ "$es" != "0" ] && [ "$s_src" -eq 0 ]; then
+    v=FAIL; r=source-not-in-stream
+  elif [ "$et" != "0" ] && [ "$s_str" -eq 0 ]; then
     v=FAIL; r=stream-path-not-observed
   fi
-  printf 'planted_source=%s planted_stream=%s planted_malformed=%s planted_observed=%s planted_emitted_source=%s planted_emitted_stream=%s planted_verdict=%s planted_reason=%s\n' \
-    "$ps" "$pw" "$pm" "$po" "$es" "$et" "$v" "$r"
+
+  if [ "$s_src" -gt 0 ] && [ "$l_src" -gt 0 ] && [ "$s_only" -eq 0 ] && [ "$l_only" -eq 0 ]; then
+    observed=source
+  fi
+  if [ "$s_str" -gt 0 ] && [ "$l_str" -eq 0 ]; then
+    [ "$observed" = source ] && observed=both || observed=stream
+  fi
+
+  printf 'planted_source=%s planted_stream=%s planted_malformed=%s planted_observed=%s planted_source_local=%s planted_source_stream=%s planted_stream_local=%s planted_emitted_source=%s planted_emitted_stream=%s planted_verdict=%s planted_reason=%s\n' \
+    "$s_src" "$s_str" "$(( s_bad + l_bad ))" "$observed" "$l_src" "$s_src" "$l_str" "$es" "$et" "$v" "$r"
 }
