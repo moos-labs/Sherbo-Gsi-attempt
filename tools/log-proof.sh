@@ -51,6 +51,11 @@ fi
 
 SEP=$(printf '\x01')
 EXTRA_FIELDS=""
+steps_uncovered=0
+steps_streamed=0
+steps_in_job=0
+steps_no_output=0
+uncovered_set=not-measured-local-capture
 now=$(date +%s%N)
 start=$(( now - 86400000000000 ))
 
@@ -106,7 +111,48 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   lines_joblog=$(wc -l < "$JOBLOG" | tr -d ' ')
   lines_section=$(wc -l < "$LOCAL" | tr -d ' ')
   outside=$(( lines_joblog - lines_section ))
-  EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside"
+
+  # Per-step coverage, gated. `outside` alone says how much was not compared but not what it
+  # was, so a green could carry 600 uncompared lines and still read as complete. Every shell
+  # step of the job is named by its own first line ("STEP <name>"), and each one must have
+  # output in the stream. The only named exception is the step that makes this measurement.
+  # A step that prints nothing has nothing to cover and is counted separately, never passed.
+  awk -v SEP="$SEP" '
+    FNR==1 { f++ }
+    f==1 { S[$0]++; next }
+    f==2 {
+      if (substr($0,1,13)=="##[group]Run ") { ns++; nm[ns]=substr($0,14); cur=ns; ing=1; next }
+      if (substr($0,1,12)=="##[endgroup]") { ing=0; next }
+      if (ing) next
+      if (cur>0) { cnt[cur]++; if ($0 in S) hit[cur]++ }
+      next
+    }
+    END {
+      for (i=1;i<=ns;i++) {
+        h=nm[i]
+        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", h, cnt[i]+0, hit[i]+0; continue }
+        name=h
+        if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
+        st = (cnt[i]==0) ? "no-output" : (hit[i]>0 ? "streamed" : "UNCOVERED")
+        printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
+      }
+    }
+  ' /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
+
+  steps_in_job=$(grep -vc '|action$' /tmp/proof-steps.txt || true)
+  steps_streamed=$(grep -c '|streamed$' /tmp/proof-steps.txt || true)
+  steps_no_output=$(grep -c '|no-output$' /tmp/proof-steps.txt || true)
+  steps_uncovered=$(grep -c '|UNCOVERED$' /tmp/proof-steps.txt || true)
+  # the measurement itself is the one exception, and it is named on the line rather than
+  # silently subtracted
+  if grep -q '^prove-stream-carries-job-log|.*|UNCOVERED$' /tmp/proof-steps.txt; then
+    steps_uncovered=$(( steps_uncovered - 1 ))
+  fi
+  uncovered_set=$(grep '|UNCOVERED$' /tmp/proof-steps.txt | cut -d'|' -f1 | grep -v '^prove-stream-carries-job-log$' | tr '\n' ',' | sed 's/,$//')
+  [ -n "$uncovered_set" ] || uncovered_set=none
+  EXCEPTED_SET=prove-stream-carries-job-log
+
+  EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside steps_in_job=$steps_in_job steps_streamed=$steps_streamed steps_no_output=$steps_no_output steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$EXCEPTED_SET"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -155,6 +201,11 @@ verdict=PASS
 [ "$interleaved" = "true" ] || verdict=FAIL
 [ "$uncovered" -eq 0 ] || verdict=FAIL
 [ "$malformed" -eq 0 ] || verdict=FAIL
+# a line in the stream that the job log does not contain is a line nobody's log explains
+[ "${extra:-0}" -eq 0 ] || verdict=FAIL
+# and a shell step of this job with output in the job log and none in the stream is a step
+# the stream does not carry: a silent subset, gated rather than named and forgiven
+[ "${steps_uncovered:-0}" -eq 0 ] || verdict=FAIL
 
 line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"

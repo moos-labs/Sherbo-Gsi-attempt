@@ -176,7 +176,7 @@ stream_age_ms() { # source -> ms since the newest producer line's mono, or empty
 # ---------------------------------------------------------------------------
 control_declared() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|canary) return 0 ;;
+    mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|canary|runner-log-lossy|runner-log-buffered) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -186,7 +186,7 @@ control_declared() {
 # a run that is not a control has no responder inside this workflow to fall back to.
 responder_present() {
   case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only|writer-spoof|canary) return 0 ;;
+    mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only|writer-spoof|canary|runner-log-lossy|runner-log-buffered) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -244,7 +244,15 @@ case "$ANSWER_SOURCE" in
   github) ;;
   loki)
     if ! responder_present; then
-      say "REJECT: ANSWER_SOURCE=loki but no control is declared (AUDIT_CONTROL='$AUDIT_CONTROL')"
+      # two different refusals, because they are two different faults: no control at all,
+      # and a control this path does not run for. Collapsing them made a missing list entry
+      # read as a policy refusal, and a run died looking like it had been told no on purpose.
+      if [ -z "${AUDIT_CONTROL:-}" ]; then
+        say "REJECT: ANSWER_SOURCE=loki but no control is declared (AUDIT_CONTROL is empty)"
+      else
+        say "REJECT: ANSWER_SOURCE=loki but control '$AUDIT_CONTROL' is not one the in-workflow responder runs for"
+        say "REJECT: it runs for mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only|writer-spoof|canary|runner-log-lossy|runner-log-buffered"
+      fi
       say "REJECT: reading the answer from the audit stream is a control-only path; a normal run reads it from GitHub, where this workflow cannot write as the responder"
       exit 1
     fi

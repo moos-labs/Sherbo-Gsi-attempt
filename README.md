@@ -161,6 +161,21 @@ against the section of the job log the stream covers. The section is found from 
 first and last streamed line), and the boundary is named in the line as
 `scope=streamed-section`, so the job log outside it is never quietly counted as checked.
 
+### Every step is streamed, and the proof gates on it
+`outside=` alone says how many job-log lines were not compared, not what they were, so a
+green could carry hundreds of uncompared lines and still read as complete. So every step of
+the job runs with its own tee (`{ ... } 2>&1 | tee -a /tmp/joblog.txt | tools/log-tee.sh`),
+and every process the run starts - the source writer, the responder - writes through a fifo
+into the same tee, so no producer's output goes to `/tmp` and stays there. Each step's body
+begins with `echo "STEP <name>"`, which is what names it in the job log.
+
+The proof reads the job log's groups, and for every shell step of the job it requires that
+step's output to be in the stream. `steps_in_job`, `steps_streamed`, `steps_no_output`,
+`steps_uncovered` and `uncovered_set` are all on the proof line, and **any uncovered step
+fails the verdict**. Exactly one step is excepted, by name: `prove-stream-carries-job-log`,
+because it is the measurement and streaming its own output would have it judging a stream it
+is still writing to. A step that printed nothing is counted as `no-output`, never as covered.
+
 Two controls exist to keep this check honest, both of which must go red:
 `runner-log-lossy` (the tee drops every third line -> `identical=false`) and
 `runner-log-buffered` (the tee writes everything at the end -> `interleaved=false` with
