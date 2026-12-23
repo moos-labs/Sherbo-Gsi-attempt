@@ -200,6 +200,26 @@ except under its own control; the audit job carries `timeout-minutes: 45` and th
 `timeout-minutes: 20`; the `diag-hang` control makes the step hang and must produce
 `PAGES SNAPSHOT FAILED reason=timed-out bound_s=20` inside the bound.
 
+**Ruled 2026-12-23 (Moos, on the audit of 69a6dd3): a bound is asserted by capability, never by
+step name.** The first version of `tools/test-workflow-bounds.sh` asserted one step by name - the
+pages-artifact step - which is the step that does not hang; the step that hung, "Ship the last
+streamed step's page", called `diag-tail.sh` with no `timeout(1)` and carried no `timeout-minutes`,
+so three runs sat `in_progress` until the platform killed them while the fixture reported every
+bound in the file. The fixture now reads the workflow and requires, for every step whose script
+calls `diag-tail.sh`, `pages-check.sh` or `pages-snapshot.sh`, its own `timeout-minutes` and, for
+every `diag-tail.sh` invocation, a `timeout(1)` wrapper - whatever the step is called. It found a
+fifth unbounded step on its first run: "Check the control produced the failure it was meant to
+produce", which calls `pages-snapshot.sh`. The bounds at the head that carries this paragraph: the
+audit job 45, the proof job 20, and steps at 15 (Prove the stream carries the job's own log), 40
+(Run the audit cycles, above the 900 s of item 29), 12 (Check the control produced the failure it
+was meant to produce), 6 (Keep the pages as an artifact) and 6 (Ship the last streamed step's page),
+with both `diag-tail.sh` invocations under `timeout 180`. It bites: the made-to-fail runs the ship
+step's own wrapper lines, taken out of the workflow file, against a stand-in that sleeps 60 with the
+bound at 2, and requires `DIAG TAIL FAILED reason=timed-out bound_s=2 step=check-control` inside the
+bound; and three mutations must each go red by name - the ship step's `timeout-minutes` removed, the
+audit-cycles step's removed, and the `timeout(1)` wrapper removed - while the unmutated file carries
+no MISS.
+
 ### 17. Made-to-fail controls
 Every claim has a control that makes it fail on purpose, and the red must be the one its name
 claims. A red that arrives from an unrelated earlier stop is a contract stop, reported as one, not
@@ -369,6 +389,25 @@ control - the script says so itself - so no run has yet shown a random interval,
 per-source coverage has not been asserted on a line.
 
 ### 27. The owner log agent: who it is, what it reads, where it answers
+
+**Ruled 2026-12-23 (Moos, on the builder's escalation that this is a design change and not a fix):
+the answer lands on the `log agent audit` stream, through a second owner credential scoped to write
+that stream only and no source stream.** The property the ruling preserves is not that the owner is
+read-only - it is that **the owner cannot write the evidence it reads**. A credential that may write
+`log agent audit` and no source stream keeps that property exactly and puts the answer where
+`AGENTS.md:29` says it goes, closing the divergence instead of relaxing the goal to fit the
+implementation. The rejected alternatives, with why: ruling that the `answers/<nonce>.json` branch
+satisfies G13 would relax the goal to fit the implementation; a separate publisher republishing the
+branch answer to the stream moves the answer's integrity into the audit's own path, so the answer
+would be vouched for by the machinery it is supposed to check. The conditions of the ruling are part
+of this item: (i) the owner prints its own policy scope and selector at startup, as it already
+prints the selector, so a check can assert the write scope is exactly `log agent audit` and that no
+source stream appears in it; (ii) a made-to-fail that widens the write scope to a source stream reds
+by name - that mutation is the thing the check exists to catch; (iii) the read scope prints beside
+it, so the narrowing is visible rather than claimed; (iv) this item records the ruling, the property
+and the mutation. If Muhammad prefers the branch answer, that is his ruling to make and this item
+records it as his. **Status of the ruling: recorded, not implemented.** The write credential, the
+scope print, the check and the mutation do not exist yet.
 **Goal:** G13, G16, G17, G18. The log agent belongs to the attempt owner, so the path between it
 and the runner is direct. It reads the logs live, line by line, moment by moment, and reports to its
 owner anything strange, erroneous or unexpected. It answers every last-5 challenge from the actual
