@@ -1,0 +1,9 @@
+version: 1
+reviews:
+  enabled: true
+  custom_instructions: >-
+    PLAN.md is the single-source plan; flag any deviation from it, any
+    false-green gate (a check that can pass without proving the thing),
+    any weakening of exact-line Grafana vs GitHub job-log identity,
+    interleaving, heartbeat/challenge/last-5 exact-match rules, and any
+    LLM call in the log fetch/prove path. One concern per PR.
