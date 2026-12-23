@@ -79,6 +79,11 @@ jobs:
           echo "AUDIT_CONTROL=$CONTROL" >> "$GITHUB_ENV"
           echo "ANSWER_SOURCE=$ANSWER_SRC" >> "$GITHUB_ENV"
           [ -n "$ANSWER_TOKEN" ] && echo "CONTROL_ANSWER_TOKEN=$ANSWER_TOKEN" >> "$GITHUB_ENV"
+          # a control flag that is only a shell variable in this step is not a control: the
+          # audit scripts run in later steps and would never see it. Every flag below is
+          # passed the same way as the ones above.
+          [ -n "$OWNER_DISPATCH_DISABLED" ] && echo "OWNER_DISPATCH_DISABLED=$OWNER_DISPATCH_DISABLED" >> "$GITHUB_ENV"
+          [ -n "$PRODUCER_WRITER_SPOOF" ] && echo "PRODUCER_WRITER_SPOOF=$PRODUCER_WRITER_SPOOF" >> "$GITHUB_ENV"
           true
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
@@ -247,10 +252,8 @@ jobs:
               need "window_s=60"
               neednt "AUDIT ANSWER received"
               ;;
-            none|none-no-answer)
-              # GREEN WITH THE OWNER. `none-no-answer` runs these same needs with the owner
-              # dispatch suppressed, as the made-to-fail for this check: it must go red on
-              # "AUDIT ANSWER received source=github", which is the evidence the green needs. control=none means this workflow has no responder of
+            none)
+              # GREEN WITH THE OWNER. control=none means this workflow has no responder of
               # its own: every answer must come from the owner workflow, which the audit
               # wakes at each challenge. A green here without an external answer would mean
               # the workflow answered for itself, which is the thing the seam prevents, so
@@ -263,6 +266,21 @@ jobs:
               need "result=PASS"
               neednt "stop_reason=timeout"
               ;;
+            none-no-answer)
+              # THE MADE-TO-FAIL FOR none, and it proves the check by SUCCEEDING as a control:
+              # the run shape is none with the owner dispatch suppressed, so the audit step
+              # fails by itself and this step must confirm the failure was the missing answer
+              # and nothing else. The two neednts are the whole point - if "AUDIT ANSWER
+              # received" or a PASS verdict ever appears here, the suppression did not hold
+              # and this control proves nothing. Every need of the none case above stays
+              # exactly as it is; only the dispatch and answer lines differ, because those
+              # are the two facts this control exists to show absent.
+              need "AUDIT RESPONDER kind=none"
+              need "AUDIT CHALLENGE written source='log agent audit'"
+              need "AUDIT OWNER DISPATCH SUPPRESSED"
+              neednt "AUDIT ANSWER received"
+              neednt "result=PASS"
+              ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
           if [ "$CONTROL" = "seam" ]; then
@@ -271,7 +289,7 @@ jobs:
             if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
             else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ "$CONTROL" != "writer-spoof" ] && [ -f /tmp/responder.log ]; then
+          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ "$CONTROL" != "writer-spoof" ] && [ "$CONTROL" != "none" ] && [ "$CONTROL" != "none-no-answer" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
             else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi

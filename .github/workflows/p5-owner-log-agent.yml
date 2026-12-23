@@ -15,11 +15,13 @@ name: p5-owner-log-agent
 # error so the first run after the token lands proves the token is what changed.
 
 on:
-  # TEMPORARY, FOR THE TEST ONLY, AND REMOVED IN THE COMMIT THAT LANDS. dispatch and schedule
-  # both require this workflow to exist on the default branch, so until it lands the only way
-  # to run it is a push to this branch. It is not intended to ship.
-  push:
-    branches: [p5-independence]
+  # NO push trigger. It was added on the belief that a workflow not yet on the default branch
+  # could not be dispatched; the runs say otherwise - 51202175585 and 51199700427 are both
+  # workflow_dispatch runs on this branch while the file is not on main. Worse, a
+  # push-triggered run answers the newest open challenge whoever woke it, so every push was
+  # itself an owner run, and that is precisely what made the first none-no-answer attempt
+  # unreadable: an owner run at 23:56 answered a challenge the audit had not dispatched. The
+  # owner is now woken by the audit and by nothing else.
   # schedule only fires from the default branch, so this is inert on a feature branch and
   # becomes the real trigger when this lands.
   schedule:
