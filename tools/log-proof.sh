@@ -234,7 +234,11 @@ interleave_hmax=$(printf '%s\n' "$step_measure" | sed -n 's/.*hmax=\([0-9]*\).*/
 # each step carries the last mono it claimed as well as tail, because tail is measured against
 # hmax: with both on the line, a tail that disagrees with the two timestamps is visible instead
 # of being an unexplained zero.
-step_interleave=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {printf "%s:%s(hb=%s/need=%s,tail=%s,n=%s,max_mono=%s),", $2, $3, $4, $5, $6, $7, $8}' | sed 's/,$//')
+# the row is: STEP <name> <ok> <hb> <need> <tail> <n> gap_max_ms=<n> max_mono=<n>, so the two
+# trailing fields are $8 and $9. Reading $8 printed gap_max_ms= where max_mono= was promised -
+# a field reporting a different fact than its own name, which is the defect class this workstream
+# is about.
+step_interleave=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {printf "%s:%s(hb=%s/need=%s,tail=%s,n=%s,%s,%s),", $2, $3, $4, $5, $6, $7, $8, $9}' | sed 's/,$//')
 [ -n "$step_interleave" ] || step_interleave=none
 worst=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print; exit}')
 interleaved_step=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print $2; exit}')

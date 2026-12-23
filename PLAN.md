@@ -765,5 +765,19 @@ expected: truncated first=500`, `MISS : and the chain verdict says ok with its f
 `REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not
 land`. Green after: `ok first=1 last=1200`, `gaps 499->501`, `truncated first=500`.
 
+**Third correction, same item (found by this head's own run, 51234290613, 2026-12-23 03:09):** the
+run proved the property - `interleaved=true`, `read-control:true(hb=15/need=1,tail=0,n=165)`,
+`hmax_mono=212220000`, no seq gap - and then failed on two defects of the head itself.
+1. The stop step exited 127: `wait "$PID"` on a producer that is not that step's child returns 127,
+   so a producer that exited 0 was reported as `exited 127`. The producer now writes its own status
+   (`( stream-writer ...; echo $? > /tmp/producer.exit ) &`) and the stop step reads that file,
+   with `PRODUCER STOP FAILED reason=no-exit-file` when it is missing.
+2. The proof line printed `max_mono=gap_max_ms=0`: the row carries `gap_max_ms=` and `max_mono=` as
+   its last two fields and the extraction read the first under the second's name. It now reads both
+   by position (`$8`, `$9`), so a field named max_mono carries a mono.
+Fixture cases for both: `max_mono on the proof line carries the mono, not the gap bound`,
+`and it does not print the gap bound under that name`, `the stop step reads the status the
+producer's own subshell wrote`, `and it does not wait on a pid that is not its child`.
+
 **State: implemented at this head.** `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by
 design and it is what surfaced the ordering defect.

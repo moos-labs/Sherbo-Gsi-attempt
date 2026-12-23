@@ -174,7 +174,11 @@ jobs:
           PRODUCER_BACKSTOP_S="${PRODUCER_BACKSTOP_S:-2400}"
           PRODUCER_STOP_FILE=/tmp/producer.stop
           export PRODUCER_STOP_FILE
-          bash tools/stream-writer.sh github-runner "$RUN_ID" "$PRODUCER_BACKSTOP_S" > /tmp/stream.log 2>&1 &
+          # the status is written by the producer's own subshell: the stop step is a different
+          # shell, and `wait` on a pid that is not its child returns 127 - which is how the first
+          # version of the stop step reported "exited 127" for a producer that had exited 0.
+          rm -f /tmp/producer.exit
+          ( bash tools/stream-writer.sh github-runner "$RUN_ID" "$PRODUCER_BACKSTOP_S" > /tmp/stream.log 2>&1; echo $? > /tmp/producer.exit ) &
           echo "$!" > /tmp/producer.pid
           echo "PRODUCER start pid=$(cat /tmp/producer.pid) step=read-control backstop_s=$PRODUCER_BACKSTOP_S stop_file=$PRODUCER_STOP_FILE"
           {
@@ -865,7 +869,10 @@ jobs:
             kill "$PID" 2>/dev/null || true
             wrc=1
           else
-            wait "$PID" 2>/dev/null; wrc=$?
+            # read the status the producer's own subshell wrote; `wait` here would return 127,
+            # because this step is not its parent
+            wrc=$(cat /tmp/producer.exit 2>/dev/null || echo missing)
+            case "$wrc" in ''|*[!0-9]*) echo "PRODUCER STOP FAILED reason=no-exit-file pid=$PID"; wrc=1 ;; esac
           fi
           echo "PRODUCER STOP exit=$wrc pid=$PID waited_s=$i"
           if [ "$wrc" -ne 0 ]; then

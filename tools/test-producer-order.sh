@@ -85,5 +85,24 @@ else
   miss "could not extract seq_gaps_of from stream-writer.sh"
 fi
 
+# ---- 5. the fields the proof line promises are the fields it prints ------------------------
+# The first version printed `max_mono=gap_max_ms=0`: the row carries `gap_max_ms=` and `max_mono=`
+# as its last two fields, and the extraction read the first of them under the second one's name.
+# This drives the SHIPPED awk program, extracted from log-proof.sh, over one synthetic row.
+prog=$(sed -n "s/.*awk '\(\$1==\"STEP\".*\)' | sed.*/\1/p" "$HERE/log-proof.sh")
+if [ -n "$prog" ]; then
+  row='STEP read-control true 15 1 0 165 gap_max_ms=0 max_mono=212220000'
+  got=$(printf '%s\n' "$row" | awk "$prog")
+  check "max_mono on the proof line carries the mono, not the gap bound" "1" "$(grep -c 'max_mono=212220000' <<<"$got")"
+  check "and it does not print the gap bound under that name" "0" "$(grep -c 'max_mono=gap_max_ms' <<<"$got")"
+  check "and n is the line count" "1" "$(grep -c 'n=165' <<<"$got")"
+else
+  miss "could not extract the step_interleave awk program from log-proof.sh"
+fi
+
+# the producer's exit status cannot be waited for from another step: `wait` on a non-child is 127
+check "the stop step reads the status the producer's own subshell wrote" "1" "$(grep -c 'cat /tmp/producer.exit' "$WF")"
+check "and it does not wait on a pid that is not its child" "0" "$(grep -c 'wait "\$PID"' "$WF")"
+
 if [ "$bad" -ne 0 ]; then echo "PRODUCER ORDER TEST: a case did not behave"; exit 1; fi
 echo "PRODUCER ORDER TEST: the producer starts before the first tee, one reset, a late start reds by name with hb/need, and a run larger than a query page has no gap"
