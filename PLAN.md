@@ -229,6 +229,14 @@ fail by their own name, for their own reason:
 
 Step and job timeouts are bounded and named in the workflow.
 
+Dispatch inputs are hardened (#42): `control` and owner `mode` are typed
+choice inputs (control options exactly the controls in the clean code),
+`duration_s` is a number input, and an in-workflow validation gate plus
+the audit entry itself reject an unknown control/mode or an out-of-range
+duration by name before any work — choice inputs cannot be dispatched
+invalid via the API, so the code gate is what an env/code path hits.
+Inputs reach shell only through env, never interpolation.
+
 ## Done means
 
 This step is complete when a runner does all of the above and runs
@@ -243,8 +251,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 New-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
-dispatch-input
-hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
+mutable PR-Agent ref (#43). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
 item is an open issue (#29, #30, #34-#43, #49). `AGENTS.md` points to

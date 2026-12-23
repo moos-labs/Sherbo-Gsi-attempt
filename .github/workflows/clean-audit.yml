@@ -4,8 +4,23 @@ on:
     branches: [clean-log-agent]
   workflow_dispatch:
     inputs:
-      control: {default: none}
-      duration_s: {default: '90'}
+      control:
+        type: choice
+        default: none
+        options:
+          - none
+          - plant-off
+          - lossy
+          - buffered
+          - diag-tail-broken
+          - diag-hang
+          - heartbeat-stale
+          - plant-source-direct
+          - plant-source-lost
+          - anomaly
+      duration_s:
+        type: number
+        default: 90
       attempt_config: {default: ''}
 concurrency:
   group: clean-audit-${{ github.ref }}
@@ -28,6 +43,9 @@ jobs:
       DURATION_S: ${{ inputs.duration_s || '90' }}
     steps:
       - uses: actions/checkout@v4
+      - name: validate dispatch inputs (#42)
+        timeout-minutes: 2
+        run: python3 clean/log_agent.py validate audit
       - name: seq reset
         run: |
           set -o pipefail

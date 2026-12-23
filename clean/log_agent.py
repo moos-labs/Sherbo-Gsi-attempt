@@ -80,6 +80,37 @@ def _validate_config(cfg):
     return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
+# #42: the exact dispatchable controls; clean-audit choice options must
+# equal this tuple (fixture-asserted), anything else rejects by name
+CONTROLS = ("none", "plant-off", "lossy", "buffered", "diag-tail-broken",
+            "diag-hang", "heartbeat-stale", "plant-source-direct",
+            "plant-source-lost", "anomaly")
+
+def _duration(v, lo, hi):
+    if not re.fullmatch(r"\d+", str(v)) or not lo <= int(v) <= hi:
+        raise RuntimeError(f"REJECT duration-invalid duration_s={v!r} allowed={lo}..{hi}")
+    return int(v)
+
+def validate_dispatch(kind, v):
+    """#42: typed choice/number inputs are the first gate; this is the
+    in-workflow/code gate behind them (choice inputs cannot be dispatched
+    invalid via API, env/code paths can). Rejects by name before any work.
+    Returns the validated duration_s."""
+    if kind == "audit":
+        if v.get("control") not in CONTROLS:
+            raise RuntimeError(f"REJECT unknown-control control={v.get('control')!r} allowed={','.join(CONTROLS)}")
+        return _duration(v.get("duration_s", "90"), 10, 1200)
+    if v.get("mode") not in ("answer", "watch"):
+        raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=answer,watch")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", v.get("run") or ""):
+        raise RuntimeError(f"REJECT run-invalid run={v.get('run')!r}")
+    if v["mode"] == "answer":
+        if not re.fullmatch(r"[0-9a-f]{8,32}", v.get("nonce") or ""):
+            raise RuntimeError(f"REJECT nonce-invalid nonce={v.get('nonce')!r}")
+        if not re.fullmatch(r"\d+", v.get("challenge_ts") or ""):
+            raise RuntimeError(f"REJECT challenge-ts-invalid challenge_ts={v.get('challenge_ts')!r}")
+    return _duration(v.get("duration_s", "600"), 1, 1500)
+
 CONTROL = "none"  # set by audit() only; fixtures importing this module
 # under a control dispatch must not arm control behaviour (#35)
 CONFIG = load_config()
@@ -579,12 +610,13 @@ def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
     return False
 
 def audit(wtoken, rtoken, control, dur):
+    validate_dispatch("audit", {"control": control, "duration_s": str(dur)})
     global CONTROL; CONTROL = control
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
     # #36: owner's log agent watches live for the whole attempt
-    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": str(dur + 240),
+    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": dur + 240,
                     "config": json.dumps(CONFIG)})
     print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
     if control == "anomaly":  # runtime control: planted error must be reported
@@ -1277,6 +1309,19 @@ def prove(rtoken, control, wtoken=""):
 
 if __name__ == "__main__":
     cmd = sys.argv[1]
+    if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
+        kind = sys.argv[2]
+        vals = ({"control": os.environ.get("CONTROL", "none"),
+                 "duration_s": os.environ.get("DURATION_S", "90")} if kind == "audit"
+                else {"mode": os.environ.get("MODE", "answer"),
+                      "nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),
+                      "challenge_ts": os.environ.get("CHALLENGE_TS", ""),
+                      "duration_s": os.environ.get("DURATION_S", "600")})
+        try:
+            dur = validate_dispatch(kind, vals)
+        except RuntimeError as e:
+            print(e, flush=True); sys.exit(1)
+        print(f"INPUTS OK kind={kind} duration_s={dur}", flush=True); sys.exit(0)
     w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")
     control = os.environ.get("CONTROL", "none")
     if cmd == "audit":
