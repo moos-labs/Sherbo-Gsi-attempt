@@ -300,6 +300,36 @@ def push(source, line, token):
             if a == 2: raise RuntimeError(f"push failed {e}")
         time.sleep(2)
 
+RESULT_PREFIX = "result@stream "
+
+def is_result(line):
+    """#39 named class: prove/control-check results pushed direct into the
+    source stream after the source ended. seq=0, never a heartbeat, and
+    excluded from accounting/interleaving/liveness/diag/anomaly proof so
+    a result can neither fake liveness nor corrupt its own proof."""
+    return line.startswith(RESULT_PREFIX)
+
+def stream_results(lines, wtoken, rtoken, attempts=7):
+    """Push result lines into the source stream and read them back exact.
+    A result that does not land is a named reject, never silent (#39)."""
+    if not wtoken or not rtoken:
+        raise RuntimeError("REJECT result-not-streamed reason=token-missing")
+    wrapped = []
+    for line in lines:
+        if not re.search(r" seq=0 run=\S+ mono=\d+$", line):
+            line = f"{line} seq=0 run={RUN} mono={int(time.monotonic()*1000)}"
+        wrapped.append(RESULT_PREFIX + line)
+    for line in wrapped:
+        push(SRC, line, wtoken)
+    for attempt in range(attempts):  # Loki ingestion lags; bounded poll
+        landed = {v[1] for v in query(SRC, rtoken, run=RUN)}
+        if all(l in landed for l in wrapped):
+            return wrapped
+        if attempt < attempts - 1:
+            time.sleep(5)
+    raise RuntimeError(f"REJECT result-not-streamed reason=readback-missing "
+                       f"want={len(wrapped)} source={SRC}")
+
 def trailer(raw, mono_ms):
     return f"{raw} seq={seq()} run={RUN} mono={mono_ms}"
 
@@ -473,6 +503,7 @@ def heartbeat_stats(vals, bound_s=15):
     Either over bound_s (15s pin), or no heartbeat at all, is stale:
     a source that died early still has last-5 lines, so existence
     alone proves nothing."""
+    vals = [v for v in vals if not is_result(v[1])]  # #39: not liveness
     monos = [int(m.group(1)) for _, l in vals if (m := re.search(r" mono=(\d+)$", l))]
     hb = [int(m.group(1)) for _, l in vals
           if is_heartbeat(l) and (m := re.search(r" mono=(\d+)$", l))]
@@ -759,6 +790,8 @@ ANOMALY_PATTERNS = [
 def anomaly_kind(line):
     """#36 immediate kinds: strange/erroneous/unexpected, named. Healthy
     work/heartbeat/challenge/exact-verdict lines match nothing."""
+    if is_result(line):  # #39: a streamed REJECT result is not an anomaly
+        return None
     for kind, pat in ANOMALY_PATTERNS:
         if pat.search(line):
             return kind
@@ -769,6 +802,7 @@ def scan_anomalies(vals, source):
     (a gap may still fill live, so this runs at watch end), heartbeat gap
     over the 15 s pin, malformed trailer (no mono= stamp)."""
     out = []
+    vals = [v for v in vals if not is_result(v[1])]  # #39 named class
     seqs = [n for _, l in vals if (n := trailer_seq(l))]
     if seqs:
         missing = sorted(set(range(min(seqs), max(seqs) + 1)) - set(seqs))
@@ -859,6 +893,10 @@ def plant_source_mismatch(joblog, streamlines):
             "lost": sum((log - stream).values())}
 
 def accounting(joblog, streamlines):
+    # #39: result@stream lines are their own counted class, absent from the
+    # audit job log by design; they never count as extra/uncovered
+    result_stream = sum(1 for l in streamlines if is_result(l))
+    streamlines = [l for l in streamlines if not is_result(l)]
     stream = Counter(streamlines)  # exact-line: no stripping either side
     c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
     for l in joblog:
@@ -896,6 +934,7 @@ def accounting(joblog, streamlines):
     classes["sum"] = sum(classes.values())
     classes["total"] = len(joblog)
     classes["extra_stream"] = sum(stream.values())
+    classes["result_stream"] = result_stream
     # ordered exact after defined strip only (runner timestamp prefix, above):
     # compared job-log lines in order must equal stream order minus planted@stream
     stream_seq = [l for l in streamlines if not l.startswith("planted@stream")]
@@ -918,6 +957,8 @@ def is_heartbeat(line):
 def interleave(vals):
     pts, hb_mono = [], []
     for ts, line in vals:
+        if is_result(line):  # #39: foreign mono, not interleaving evidence
+            continue
         m = re.search(r" mono=(\d+)$", line)
         if not m:
             continue
@@ -1058,7 +1099,8 @@ def diag_cross_check(page_lines, streamlines):
     tail (AUDIT done) must be present. Missing tail = diag-tail-broken;
     a mid-stream hole = diag-mismatch."""
     norm = {re.sub(r"^\S+Z ", "", l) for l in page_lines}
-    want = [l for l in streamlines if not l.startswith("planted@stream")]
+    want = [l for l in streamlines if not l.startswith("planted@stream")
+            and not is_result(l)]  # #39 results postdate the diag pages
     missing = [l for l in want if l not in norm]  # exact line only, no substring
     tail_ok = any("AUDIT done " in l for l in page_lines)
     if not tail_ok:
@@ -1188,21 +1230,38 @@ def named_red(prove_log, audit_log, control):
                    for l in audit_log.splitlines())
     return False
 
-def control_check(control):
-    """Red-by-name: prove job must have FAILED for the control's named reason."""
+def _emit_results(lines, wtoken, rtoken, control):
+    """#39: stream results into the source stream; failure is named and
+    fails the job, never a silent unstreamed result."""
+    try:
+        stream_results(lines, wtoken, rtoken)
+        return True
+    except Exception as e:
+        print(f"REJECT reason=result-not-streamed control={control} detail={e}")
+        return False
+
+def control_check(control, wtoken="", rtoken=""):
+    """Red-by-name: prove job must have FAILED for the control's named reason.
+    Its own result streams into the source stream (#39), no heartbeat."""
     gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
     jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
     by = {j["name"]: j for j in jobs}
     want = EXPECTED_RED.get(control)
     if not want:
-        print(f"CONTROL-CHECK FAIL control={control} reason=unknown-control"); return 1
+        line = f"CONTROL-CHECK FAIL control={control} reason=unknown-control"
+        print(line)
+        _emit_results([line], wtoken, rtoken, control)
+        return 1
     prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
     audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
     named = named_red(prove_log, audit_log, control)
     ok = by["prove"]["conclusion"] == "failure" and named
-    print(f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
+    line = (f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
           f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
           f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()}")
+    print(line)
+    if not _emit_results([line], wtoken, rtoken, control):
+        return 1
     return 0 if ok else 1
 
 
@@ -1289,7 +1348,7 @@ def prove(rtoken, control, wtoken=""):
           f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
-          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
+          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} result_stream={acc['result_stream']} "
           f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={inter['interleaved']} max_work_run_ms={inter.get('max_work_run_ms')} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
@@ -1305,10 +1364,17 @@ def prove(rtoken, control, wtoken=""):
     print(proof_line)
     if wtoken:  # verdict evidence on the audit stream, readable without job logs
         push(AUDIT_SRC, proof_line, wtoken)
+    result_lines = [proof_line]
     for r in reasons:
-        print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}")
+        line = f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}"
+        print(line); result_lines.append(line)
     if control != "none" and EXPECTED_RED.get(control) in reasons:
-        print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
+        line = f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}"
+        print(line); result_lines.append(line)
+    # #39: results land in the source stream as result@stream (seq=0, no
+    # heartbeat: the source has ended), read back exact or named red
+    if not _emit_results(result_lines, wtoken, rtoken, control):
+        return 1
     return 0 if ok else 1
 
 if __name__ == "__main__":
@@ -1352,6 +1418,6 @@ if __name__ == "__main__":
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
-        sys.exit(control_check(control))
+        sys.exit(control_check(control, w, r))
     if cmd == "prove":
         sys.exit(prove(r, control, w))

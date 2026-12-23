@@ -83,7 +83,16 @@ audit), taking the same lossy/buffered path as work lines and
 suppressed under `plant-off` so controls stay red for their reason;
 a heartbeat push failure fails the step by name. Jobs that run after
 the source ends (prove, control-check) do not heartbeat the source
-stream: that would fake liveness of a dead source.
+stream: that would fake liveness of a dead source. Their results
+still land in the source stream (#39): prove pushes its `PROOF` /
+`REJECT` / `CONTROL-EXPECTED-RED` lines and control-check its
+`CONTROL-CHECK` line as the named `result@stream` class (`seq=0`,
+no heartbeat), read back exact — a result that does not land fails
+by name (`result-not-streamed`). The class is counted in the proof
+(`result_stream=`) and excluded from exact-line accounting,
+interleaving, heartbeat liveness, diag cross-check and anomaly
+scanning, so a result can neither fake liveness nor corrupt its
+own proof on a re-run.
 
 Liveness is measured, not assumed (#9): heartbeat age over 15 s is a
 FAIL. The audit checks newest-heartbeat age per source before every
@@ -151,7 +160,9 @@ Proof, computed from the artefacts, never asserted:
   over one interval is `false` / `work-run-too-long`, so heartbeat
   density alone cannot carry a bare tail.
 - Whole-log accounting closes: total = compared + sum of named
-  classes + uncovered, remainder 0.
+  classes + uncovered, remainder 0. The `result@stream` class
+  (#39, prove/control-check results) is counted by name and is
+  never extra/uncovered.
 
 ## Challenges and the log agent
 
