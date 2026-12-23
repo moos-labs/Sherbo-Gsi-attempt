@@ -8,8 +8,12 @@
 # Credentials come from the environment and are never printed:
 #   LOKI_PUSH_URL, LOKI_USER_ID, LOKI_WRITE_TOKEN, LOKI_READ_TOKEN
 #
+# Every line is checked against tools/secret-guard.sh before it is pushed: a line that
+# carries a credential is refused here, so it never reaches the stream or the run log.
+#
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/secret-guard.sh"
 
 # loki_require_env -> REJECT each missing variable by name, return 1 if any is missing.
 loki_require_env() {
@@ -31,7 +35,13 @@ loki_query_url() {
 # can never mistake a rejected push for a written line.
 loki_push() {
   local source="$1" text="$2" out="${3:-/tmp/loki-push.out}"
-  local ts body code
+  local ts body code leak
+  # the guard runs before the line exists anywhere else: a leaked credential is a
+  # failure of the run, not a line with a note next to it
+  if leak=$(secret_leak "$text"); then
+    echo "REJECT: refusing to write a line that carries a credential ($leak) source=$source"
+    return 1
+  fi
   ts="$(date +%s%N)"
   body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$source" \
     '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')
