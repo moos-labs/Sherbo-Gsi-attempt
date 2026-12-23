@@ -36,18 +36,21 @@ def _req(url, token, data=None):
         "Content-Type": "application/json",
         "Authorization": "Basic " + base64.b64encode(f"{UID}:{token}".encode()).decode()})
 
-CRED_PATTERNS = [re.compile(p) for p in (
-    r"ghp_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"glpat-[A-Za-z0-9_-]{15,}",
+CRED_PATTERNS = [re.compile(p, re.I) for p in (
+    r"gh[opusr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}",
+    r"glpat-[A-Za-z0-9_-]{15,}", r"glc_[A-Za-z0-9+/=_-]{20,}",
     r"AKIA[0-9A-Z]{16}", r"xox[baprs]-[A-Za-z0-9-]{10,}",
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"Bearer\s+[A-Za-z0-9._~+/=-]{10,}")]
+    r"-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----",
+    r"Bearer\s+[A-Za-z0-9._~+/=-]{10,}")]
 SECRET_ENV = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH", re.I)
 
 def guard(line, token=None):
     """Refuse a credential before it exists in job log or stream (#15).
     Never echoes the value; fails by name."""
-    secrets = [v for k, v in os.environ.items()
-               if SECRET_ENV.search(k) and len(v) >= 8]
-    if token and len(token) >= 8:
+    # multiline secret: each fragment line is itself a credential
+    secrets = [frag for k, v in os.environ.items() if SECRET_ENV.search(k)
+               for frag in v.splitlines() if len(frag) >= 8]
+    if token:  # the push token itself, however short
         secrets.append(token)
     if any(s in line for s in secrets):
         raise RuntimeError("REJECT credential-in-line reason=secret-env-value")
@@ -113,7 +116,8 @@ def tee(token, control):
     collapses vs mono span). lossy drops every 3rd push."""
     n = pushed = 0; buf = []
     for raw in sys.stdin:
-        raw = raw.rstrip("\n"); guard(raw, token)  # before print: job log too
+        raw = raw.rstrip("\n")
+        guard(f"{raw} run={RUN}", token)  # trailer too, before print/seq
         mono = int(time.monotonic() * 1000)
         line = trailer(raw, mono)
         print(line, flush=True); n += 1  # suffix printed: job log line == stream line exact
