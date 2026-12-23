@@ -36,6 +36,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/loki.sh"
 . "$HERE/pins.sh"
+. "$HERE/interleave.sh"
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
@@ -119,6 +120,10 @@ if [ "$LOCAL" = "--github-job-log" ]; then
       if (substr($0,1,12)=="##[endgroup]") { ing=0; hdr++; next }
       if (ing) { echoed++; next }
       if (cur>0 && !excl[cur]) {
+        # the tee own event lines are printed to stdout and deliberately not streamed: they
+        # are the tee talking about itself, not log content. Counted as their own class rather
+        # than compared, so they cannot read as lines the stream lost.
+        if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
         cnt[cur]++
         if ($0 in S) hit[cur]++
         print $0 > "/tmp/proof-local-from-joblog.txt"
@@ -128,7 +133,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
       next
     }
     END {
-      printf "%d %d %d\n", excepted, echoed, hdr > "/tmp/proof-excepted.count"
+      printf "%d %d %d %d\n", excepted, echoed, hdr, tee_events > "/tmp/proof-excepted.count"
       for (i=1;i<=ns;i++) {
         h=nm[i]
         name=h
@@ -148,9 +153,9 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # outside is computed from the FINAL local side, after the awk has rebuilt it - not from
   # the old contiguous slice, which is what made the reconciliation stale.
   outside=$(( lines_joblog - lines_local_now ))
-  read -r excepted step_echo group_headers < /tmp/proof-excepted.count 2>/dev/null || true
-  excepted=${excepted:-0}; step_echo=${step_echo:-0}; group_headers=${group_headers:-0}
-  outside_unexplained=$(( outside - excepted - step_echo - group_headers ))
+  read -r excepted step_echo group_headers tee_events < /tmp/proof-excepted.count 2>/dev/null || true
+  excepted=${excepted:-0}; step_echo=${step_echo:-0}; group_headers=${group_headers:-0}; tee_events=${tee_events:-0}
+  outside_unexplained=$(( outside - excepted - step_echo - group_headers - tee_events ))
 
   steps_all=$(wc -l < /tmp/proof-steps.txt | tr -d ' ')
   steps_action=$(grep -c '|action$' /tmp/proof-steps.txt || true)
@@ -166,7 +171,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # counter it reconciles against. A hardcoded string that lists a class the counters do not
   # have is the silent-subset defect in miniature: it reads as named coverage while the
   # numbers beside it come from somewhere else.
-  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers)"
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events)"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -195,40 +200,27 @@ uncovered=$(awk '
 identical=false
 if [ "$lines_local" -eq "$lines_stream" ] && [ "$mismatched" -eq 0 ]; then identical=true; fi
 
-# Interleaving is measured per step, on that step's own lines. A median over the whole run
-# could be carried by another step's live lines while every line of the step under test landed
-# in one burst at the end - a shortcut that answers a different question. The step measured is
-# the one with the most LOG lines in this run, and it is named on the line.
-read -r interleaved interleaved_step hb_between max_burst_ms step_logs < <(awk -F"$SEP" -v run="$RUN_ID" -v cadence="$(( PIN_HEARTBEAT_S * 1000 ))" '
-  $1==run && $3=="LOG" { nl++; st=$2; cnt[st]++; key=st SUBSEP cnt[st]; lseq[key]=$4+0; lmono[key]=$5+0 }
-  $1==run && $3=="HB"  { nh++; hs[nh]=$2+0 }
-  END {
-    best=""; bn=0
-    for (st in cnt) if (cnt[st] > bn) { bn=cnt[st]; best=st }
-    if (best=="" || bn < 3 || nh < 2) { print "undecidable", (best==""?"none":best), 0, "n/a", (best==""?0:bn); exit }
-    # this step'"'"'s lines in seq order
-    n=0
-    for (i=1;i<=cnt[best];i++) { k=best SUBSEP i; n++; sq[n]=lseq[k]; mo[n]=lmono[k] }
-    for (i=1;i<=n;i++) for (j=i+1;j<=n;j++) if (sq[j]<sq[i]) { t=sq[i];sq[i]=sq[j];sq[j]=t; t=mo[i];mo[i]=mo[j];mo[j]=t }
-    # heartbeats strictly between two adjacent lines of this step
-    hb=0
-    for (h=1;h<=nh;h++) for (i=1;i<n;i++) if (hs[h] > sq[i] && hs[h] < sq[i+1]) { hb++; break }
-    # the longest heartbeat-free burst of this step'"'"'s lines, in mono ms
-    burst=0; runmin=mo[1]; runmax=mo[1]; hbptr=1
-    for (i=2;i<=n;i++) {
-      between=0
-      for (h=1;h<=nh;h++) if (hs[h] > sq[i-1] && hs[h] < sq[i]) { between=1; break }
-      if (between) {
-        span=(runmax-runmin)/1000; if (span>burst) burst=span
-        runmin=mo[i]; runmax=mo[i]
-      } else {
-        if (mo[i]<runmin) runmin=mo[i]; if (mo[i]>runmax) runmax=mo[i]
-      }
-    }
-    span=(runmax-runmin)/1000; if (span>burst) burst=span
-    printf "%s %s %d %.0f %d\n", ((hb>=1 && burst<cadence) ? "true" : "false"), best, hb, burst, n
-  }
-' /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt)
+# Interleaving is measured per step, by tools/interleave.sh, on every step with enough lines to
+# judge - not on the largest one, which would let a buffered step hide behind a bigger live one.
+# The verdict is the worst step's, and every step's result is on the line.
+step_measure=$(interleave_measure /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt "$RUN_ID" "$(( PIN_HEARTBEAT_S * 1000 ))")
+interleaved=$(printf '%s\n' "$step_measure" | sed -n 's/^VERDICT //p')
+step_interleave=$(printf '%s\n' "$step_measure" | sed -n 's/^STEP \([^ ]*\) \([^ ]*\).*/\1:\2/p' | tr '\n' ',' | sed 's/,$//')
+[ -n "$step_interleave" ] || step_interleave=none
+worst=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print; exit}')
+interleaved_step=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print $2; exit}')
+[ -n "$interleaved_step" ] || interleaved_step=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {print $2; exit}')
+[ -n "$interleaved_step" ] || interleaved_step=none
+hb_between=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {print $4; exit}'); hb_between=${hb_between:-0}
+expected_hb=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {print $5; exit}'); expected_hb=${expected_hb:-0}
+tail_after_hb=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {print $6; exit}'); tail_after_hb=${tail_after_hb:-0}
+step_logs=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {print $7; exit}'); step_logs=${step_logs:-0}
+if [ -n "$worst" ]; then
+  hb_between=$(printf '%s\n' "$worst" | awk '{print $4}')
+  expected_hb=$(printf '%s\n' "$worst" | awk '{print $5}')
+  tail_after_hb=$(printf '%s\n' "$worst" | awk '{print $6}')
+  step_logs=$(printf '%s\n' "$worst" | awk '{print $7}')
+fi
 
 verdict=PASS
 [ "$identical" = "true" ] || verdict=FAIL
@@ -255,7 +247,18 @@ else
   COVERAGE=unmeasured
 fi
 
-EXTRA_FIELDS=" interleaved_step=$interleaved_step hb_between=$hb_between max_burst_ms=$max_burst_ms burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) step_logs=$step_logs lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+EXTRA_FIELDS=" tee_events=$tee_events interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+
+# On a mismatch the missing lines are printed, not only counted: a reader who is given a count
+# has to take the author's word for what the lines are, and that word has been wrong before.
+if [ "$identical" != "true" ] && [ -f /tmp/proof-local-from-joblog.txt -o "$LOCAL" != "--github-job-log" ]; then
+  awk 'NR==FNR { a[FNR]=$0; next } FNR<=length(a) && $0 != a[FNR] { print "  " a[FNR]; n++ } END { }' "$LOCAL" /tmp/proof-stream.txt > /tmp/proof-missing.txt 2>/dev/null || true
+  miss_n=$(wc -l < /tmp/proof-missing.txt | tr -d ' ')
+  if [ "${miss_n:-0}" -gt 0 ]; then
+    echo "RUNNER LOG PROOF MISSING count=$miss_n (first 10, in order)"
+    head -10 /tmp/proof-missing.txt | sed 's/^/RUNNER LOG PROOF MISSING /'
+  fi
+fi
 
 line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"

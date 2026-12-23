@@ -108,6 +108,10 @@ jobs:
         run: |
           echo "STEP read-control"
           {
+          # the gate is tested before the run it gates: four synthetic shapes, no Loki, no
+          # round trip. A gate that can only be exercised by a 30 s control gets rewritten
+          # without evidence, which is what happened twice tonight.
+          bash tools/test-interleave.sh
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
