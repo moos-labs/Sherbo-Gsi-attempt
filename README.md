@@ -170,11 +170,26 @@ into the same tee, so no producer's output goes to `/tmp` and stays there. Each 
 begins with `echo "STEP <name>"`, which is what names it in the job log.
 
 The proof reads the job log's groups, and for every shell step of the job it requires that
-step's output to be in the stream. `steps_in_job`, `steps_streamed`, `steps_no_output`,
-`steps_uncovered` and `uncovered_set` are all on the proof line, and **any uncovered step
-fails the verdict**. Exactly one step is excepted, by name: `prove-stream-carries-job-log`,
+step's output to be in the stream. `steps_in_job`, `steps_streamed`, `steps_partial`, `steps_no_output`, `steps_excepted`,
+`steps_uncovered` and `uncovered_set` are all on the proof line, and **any uncovered or
+partly covered step fails the verdict**. The excluded set is enumerated, never subtracted:
+`excepted_set` names the classes - the measurement step, `actions/*`, the runner's preamble
+and its own groups, the post-job cleanup - and `outside` must equal `excepted + step_echo`
+exactly, with `outside_unexplained` on the line and any non-zero value failing the verdict. Exactly one step is excepted, by name: `prove-stream-carries-job-log`,
 because it is the measurement and streaming its own output would have it judging a stream it
 is still writing to. A step that printed nothing is counted as `no-output`, never as covered.
+
+### The two log-path controls are log-path controls
+`runner-log-lossy` and `runner-log-buffered` run the producer and the tee for thirty seconds,
+with no challenge and no responder, and then the proof. That shape is deliberate: as full
+audit runs their red depended on the 60 s challenge/answer round trip - the most fragile part
+of the system, and nothing to do with the log path - and three attempts died there without
+ever exercising the tee. What they test is unchanged: the armed drop must produce
+`identical=false` with the uncovered count matching what it removed, and the armed buffer must
+produce `identical=true interleaved=false`. The proof step is the one that goes red, and the
+check step names it as a string - `RUNNER LOG PROOF basis=local-capture scope=whole-capture
+control=runner-log-lossy` - rather than recognising a shape by eye. The full round trip is
+proven by `control=none`, which carries the same proof on `basis=github-job-log`.
 
 Two controls exist to keep this check honest, both of which must go red:
 `runner-log-lossy` (the tee drops every third line -> `identical=false`) and

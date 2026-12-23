@@ -52,6 +52,11 @@ fi
 SEP=$(printf '\x01')
 EXTRA_FIELDS=""
 steps_uncovered=0
+steps_partial=0
+steps_excepted=0
+excepted=0
+echoed=0
+outside_unexplained=0
 steps_streamed=0
 steps_in_job=0
 steps_no_output=0
@@ -112,47 +117,66 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   lines_section=$(wc -l < "$LOCAL" | tr -d ' ')
   outside=$(( lines_joblog - lines_section ))
 
-  # Per-step coverage, gated. `outside` alone says how much was not compared but not what it
-  # was, so a green could carry 600 uncompared lines and still read as complete. Every shell
-  # step of the job is named by its own first line ("STEP <name>"), and each one must have
-  # output in the stream. The only named exception is the step that makes this measurement.
-  # A step that prints nothing has nothing to cover and is counted separately, never passed.
+  # Per-step coverage, gated, and the excepted set reconciled rather than subtracted.
+  #
+  # The local side is not a contiguous slice of the job log any more: it is the output of
+  # every shell step of this job except the one that makes this measurement, in job-log
+  # order. A slice had to end somewhere, and a step that is not streamed sitting inside it
+  # made the comparison unfair by construction. Every line that is NOT in that set is
+  # counted into a named class, and `outside` must equal excepted + uncovered: an outside
+  # line that is neither is a line nobody's log explains, and it fails the verdict.
   awk -v SEP="$SEP" '
     FNR==1 { f++ }
     f==1 { S[$0]++; next }
     f==2 {
-      if (substr($0,1,13)=="##[group]Run ") { ns++; nm[ns]=substr($0,14); cur=ns; ing=1; next }
+      if (substr($0,1,13)=="##[group]Run ") {
+        ns++; nm[ns]=substr($0,14); cur=ns; ing=1
+        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/ || nm[ns] ~ /^actions\//)
+        next
+      }
+      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; next }
       if (substr($0,1,12)=="##[endgroup]") { ing=0; next }
-      if (ing) next
-      if (cur>0) { cnt[cur]++; if ($0 in S) hit[cur]++ }
+      if (ing) { echoed++; next }
+      if (cur>0 && !excl[cur]) {
+        cnt[cur]++
+        if ($0 in S) hit[cur]++
+        print $0 > "/tmp/proof-local-from-joblog.txt"
+        next
+      }
+      excepted++
       next
     }
     END {
+      printf "%d %d\n", excepted, echoed > "/tmp/proof-excepted.count"
       for (i=1;i<=ns;i++) {
         h=nm[i]
         if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", h, cnt[i]+0, hit[i]+0; continue }
         name=h
         if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
-        st = (cnt[i]==0) ? "no-output" : (hit[i]>0 ? "streamed" : "UNCOVERED")
+        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
+        st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
         printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
       }
     }
   ' /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
 
+  read -r excepted echoed < /tmp/proof-excepted.count 2>/dev/null || true
+  excepted=${excepted:-0}; echoed=${echoed:-0}
+  # every line that is not compared must be in one of the named classes, and the classes
+  # must add up to `outside` exactly. This is the reconciliation: `outside` printed beside
+  # the excepted set is not a check, `outside == excepted + echoed` is.
+  outside_unexplained=$(( outside - excepted - echoed ))
   steps_in_job=$(grep -vc '|action$' /tmp/proof-steps.txt || true)
   steps_streamed=$(grep -c '|streamed$' /tmp/proof-steps.txt || true)
+  steps_partial=$(grep -c '|PARTIAL$' /tmp/proof-steps.txt || true)
   steps_no_output=$(grep -c '|no-output$' /tmp/proof-steps.txt || true)
+  steps_excepted=$(grep -c '|excepted$' /tmp/proof-steps.txt || true)
   steps_uncovered=$(grep -c '|UNCOVERED$' /tmp/proof-steps.txt || true)
-  # the measurement itself is the one exception, and it is named on the line rather than
-  # silently subtracted
-  if grep -q '^prove-stream-carries-job-log|.*|UNCOVERED$' /tmp/proof-steps.txt; then
-    steps_uncovered=$(( steps_uncovered - 1 ))
-  fi
-  uncovered_set=$(grep '|UNCOVERED$' /tmp/proof-steps.txt | cut -d'|' -f1 | grep -v '^prove-stream-carries-job-log$' | tr '\n' ',' | sed 's/,$//')
+  uncovered_set=$(grep '|UNCOVERED$\||PARTIAL$' /tmp/proof-steps.txt | cut -d'|' -f1 | tr '\n' ',' | sed 's/,$//')
   [ -n "$uncovered_set" ] || uncovered_set=none
-  EXCEPTED_SET=prove-stream-carries-job-log
-
-  EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside steps_in_job=$steps_in_job steps_streamed=$steps_streamed steps_no_output=$steps_no_output steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$EXCEPTED_SET"
+  EXCEPTED_SET="prove-stream-carries-job-log,actions/*,runner-preamble,runner-groups,post-job"
+  LOCAL=/tmp/proof-local-from-joblog.txt
+  SCOPE=streamed-steps
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -206,8 +230,11 @@ verdict=PASS
 # and a shell step of this job with output in the job log and none in the stream is a step
 # the stream does not carry: a silent subset, gated rather than named and forgiven
 [ "${steps_uncovered:-0}" -eq 0 ] || verdict=FAIL
+[ "${steps_partial:-0}" -eq 0 ] || verdict=FAIL
+# and the excepted set must account for every line that was not compared
+[ "${outside_unexplained:-0}" -eq 0 ] || verdict=FAIL
 
-line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
+line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"
 
 # the proof is an artifact and a stream line, not only a print: a check that reads a print

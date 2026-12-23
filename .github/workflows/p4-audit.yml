@@ -125,8 +125,8 @@ jobs:
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
             canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
-            runner-log-lossy)    DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_DROP_EVERY=3 ;;
-            runner-log-buffered) DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_BUFFER=1 ;;
+            runner-log-lossy)    DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_DROP_EVERY=3 ;;
+            runner-log-buffered) DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_BUFFER=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
             *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|none|none-no-answer"
@@ -151,6 +151,7 @@ jobs:
           # the log tee's two made-to-fail inputs, passed the same way as every other control
           # flag: a flag that lives only in this step is not a control, because the tee runs
           # in a later step and would never see it
+          [ -n "${LOG_PATH_ONLY:-}" ] && echo "LOG_PATH_ONLY=$LOG_PATH_ONLY" >> "$GITHUB_ENV"
           [ -n "${LOG_TEE_DROP_EVERY:-}" ] && echo "LOG_TEE_DROP_EVERY=$LOG_TEE_DROP_EVERY" >> "$GITHUB_ENV"
           [ -n "${LOG_TEE_BUFFER:-}" ] && echo "LOG_TEE_BUFFER=$LOG_TEE_BUFFER" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
@@ -168,6 +169,11 @@ jobs:
         run: |
           echo "STEP run-audit-cycles"
           {
+          # the runner runs this step under bash -e. A body that aborts on the first non-zero
+          # exit never prints the responder log and never waits for the process tees, which is
+          # why three failing controls produced no evidence about why they failed. Every
+          # status below is captured explicitly instead.
+          set +e
           set -uo pipefail
           RUN_ID="${RUN_ID:-p4-${GITHUB_RUN_ID}}"
           export RUN_ID
@@ -182,6 +188,38 @@ jobs:
             echo "ANSWER_READ_TOKEN=control-deliberately-invalid (control=$CONTROL only)"
           fi
 
+          if [ "${LOG_PATH_ONLY:-0}" = "1" ]; then
+            # THE LOG-PATH CONTROL. It tests one thing: that the run's own log reaches the
+            # stream line for line, in the right relationship to the heartbeats. Running it
+            # as a full audit made its red depend on the 60 s challenge/answer round trip -
+            # the most fragile part of the system and nothing to do with the log path - and
+            # three attempts died there without ever exercising the tee. So: the producer and
+            # the tee, thirty seconds of this step's own log, and then the proof. The proof
+            # step is the one that must fail by name; the check step confirms that exact line.
+            echo "LOG PATH CONTROL control=$CONTROL duration_s=$DURATION drop_every=${LOG_TEE_DROP_EVERY:-0} buffered=${LOG_TEE_BUFFER:-0}"
+            rm -f /tmp/stream.fifo
+            mkfifo /tmp/stream.fifo
+            bash tools/stream-writer.sh github-runner "$RUN_ID" "$DURATION" > /tmp/stream.fifo 2>&1 &
+            WPID=$!
+            tee /tmp/stream.log < /tmp/stream.fifo &
+            WTEE=$!
+            i=0
+            while [ "$i" -lt 20 ]; do
+              i=$((i + 1))
+              echo "LOG PATH line=$i control=$CONTROL"
+              sleep 1
+            done
+            wait "$WPID"; wrc=$?
+            wait "$WTEE"; trc=$?
+            echo "LOG PATH PRODUCER exit=$wrc tee_exit=$trc"
+            rc=0
+            [ "$wrc" -eq 0 ] || rc=1
+            [ "$trc" -eq 0 ] || rc=1
+            echo "===== source writer log (tail) ====="
+            tail -20 /tmp/stream.log || true
+            exit "$rc"
+          fi
+
           # the source under test stays alive for the whole run: a challenge against a
           # dead source would prove nothing
           # every process this step starts streams its own output, live, through the same
@@ -192,12 +230,12 @@ jobs:
           mkfifo /tmp/stream.fifo /tmp/responder.fifo
           bash tools/stream-writer.sh github-runner "$RUN_ID" "$((DURATION + 20))" > /tmp/stream.fifo 2>&1 &
           WPID=$!
-          bash tools/log-tee.sh github-runner "$RUN_ID" < /tmp/stream.fifo > /tmp/stream.log 2>&1 &
+          tee /tmp/stream.log < /tmp/stream.fifo &
           WTEE=$!
           sleep 3
           bash tools/audit-responder.sh "$RESPONDER_MODE" > /tmp/responder.fifo 2>&1 &
           RPID=$!
-          bash tools/log-tee.sh github-runner "$RUN_ID" < /tmp/responder.fifo > /tmp/responder.log 2>&1 &
+          tee /tmp/responder.log < /tmp/responder.fifo &
           RTEE=$!
           sleep 2
 
@@ -266,6 +304,32 @@ jobs:
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID"
           exit ${PIPESTATUS[0]}
+      - name: Prove the stream carries the run's own log
+        # every control that streams its log is proved, including the two made-to-fail ones:
+        # the leak control runs three audits and no single job log, so it is named as the
+        # exception rather than silently skipped inside the script.
+        if: always() && env.CONTROL != 'leak'
+        env:
+          LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+          LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+          LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+          LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+        run: |
+          # NOT streamed through the tee, and named as the exception in the proof: this step
+          # is the measurement. Streaming its own output would put lines into the stream that
+          # the comparison it is about to make cannot contain, and it would then be judging a
+          # stream it is still writing to.
+          echo "STEP prove-stream-carries-job-log"
+          set -uo pipefail
+          # Loki ingests asynchronously. A proof that queries before the last line lands
+          # would prove the lag, not the capture, so it waits - and says that it waited.
+          sleep 10
+          echo "RUNNER LOG PROOF basis=local-capture wait_s=10"
+          bash tools/log-proof.sh github-runner "$RUN_ID" /tmp/joblog.txt local-capture 2>&1 | tee -a /tmp/audit.log
+          prc=${PIPESTATUS[0]}
+          echo "proof_exit=$prc" | tee -a /tmp/audit.log
+          exit "$prc"
+
       - name: Check the control produced the failure it was meant to produce
         if: always()
         run: |
@@ -273,6 +337,15 @@ jobs:
           {
           set -uo pipefail
           LOG=/tmp/audit.log
+          # the log-path controls print their evidence from the step and from the tee, and
+          # their proof line lands in the audit log. The check reads both, so a string is
+          # found where it is written instead of where the check happens to look.
+          case "$CONTROL" in
+            runner-log-lossy|runner-log-buffered)
+              cat /tmp/audit.log /tmp/joblog.txt > /tmp/check-input.log 2>/dev/null || true
+              LOG=/tmp/check-input.log
+              ;;
+          esac
           if [ ! -f "$LOG" ]; then echo "REJECT: no audit log was produced - nothing to check"; exit 1; fi
           bad=0
           need() { if grep -Fq -- "$1" "$LOG"; then echo "  ok   : $1"; else echo "  MISS : $1"; bad=1; fi; }
@@ -387,25 +460,28 @@ jobs:
               neednt "result=PASS"
               ;;
             runner-log-lossy)
-              # THE MADE-TO-FAIL FOR THE LOG TEE, losing lines: the tee drops every third
-              # line, so the stream carries fewer lines than the run printed and the proof
-              # must say so by name. The audit itself is unaffected - this is a control about
-              # the log path, not about the verdict - so the proof is the only thing that can
-              # catch it, which is why it has its own control.
-              need "LOG TEE DROPPED"
-              need "RUNNER LOG PROOF"
+              # THE MADE-TO-FAIL FOR THE LOG PATH, losing lines. The armed drop removes every
+              # third line the tee sees, so the stream carries fewer lines than the run
+              # printed. The proof step is the one that must go red, and it is named here as a
+              # string - basis, scope, control - not recognised by shape.
+              need "LOG PATH CONTROL control=runner-log-lossy"
+              need "LOG TEE DROPPED control=runner-log-lossy"
+              need "RUNNER LOG PROOF basis=local-capture scope=whole-capture control=runner-log-lossy"
               need "identical=false"
+              need "verdict=FAIL"
               need "proof_exit=1"
               neednt "identical=true"
               ;;
             runner-log-buffered)
-              # THE MADE-TO-FAIL FOR THE LOG TEE, holding lines back: the tee writes the right
+              # THE MADE-TO-FAIL FOR THE LOG PATH, holding lines back: the tee writes the right
               # lines in one burst after the run stopped, so identical stays true and only the
               # interleaving gives it away. A check that only compared text would pass this.
-              need "LOG TEE BUFFERED"
-              need "RUNNER LOG PROOF"
+              need "LOG PATH CONTROL control=runner-log-buffered"
+              need "LOG TEE BUFFERED control=runner-log-buffered"
+              need "RUNNER LOG PROOF basis=local-capture scope=whole-capture control=runner-log-buffered"
               need "identical=true"
               need "interleaved=false"
+              need "verdict=FAIL"
               need "proof_exit=1"
               neednt "interleaved=true"
               ;;
@@ -473,32 +549,6 @@ jobs:
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID"
           exit ${PIPESTATUS[0]}
-      - name: Prove the stream carries the run's own log
-        # every control that streams its log is proved, including the two made-to-fail ones:
-        # the leak control runs three audits and no single job log, so it is named as the
-        # exception rather than silently skipped inside the script.
-        if: always() && env.CONTROL != 'leak'
-        env:
-          LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
-          LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
-          LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
-          LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
-        run: |
-          # NOT streamed through the tee, and named as the exception in the proof: this step
-          # is the measurement. Streaming its own output would put lines into the stream that
-          # the comparison it is about to make cannot contain, and it would then be judging a
-          # stream it is still writing to.
-          echo "STEP prove-stream-carries-job-log"
-          set -uo pipefail
-          # Loki ingests asynchronously. A proof that queries before the last line lands
-          # would prove the lag, not the capture, so it waits - and says that it waited.
-          sleep 10
-          echo "RUNNER LOG PROOF basis=local-capture wait_s=10"
-          bash tools/log-proof.sh github-runner "$RUN_ID" /tmp/joblog.txt local-capture 2>&1 | tee -a /tmp/audit.log
-          prc=${PIPESTATUS[0]}
-          echo "proof_exit=$prc" | tee -a /tmp/audit.log
-          exit "$prc"
-
       - name: Upload the per-cycle verdict artifacts
         if: always()
         uses: actions/upload-artifact@v4
