@@ -242,7 +242,7 @@ def accounting(joblog, streamlines):
             c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
         if action_step:  # action step inputs+output: named class, not streamed (no shell)
             c["action_output"] += 1
-        elif in_echo and echo_n < 5:  # script echo is a few lines; excess is not echo
+        elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo
             echo_n += 1; c["step_echo"] += 1
         elif s.startswith("LOG TEE") and c["measurement"] < 4:
             c["measurement"] += 1
