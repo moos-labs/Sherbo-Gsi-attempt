@@ -111,6 +111,49 @@ def test_owner_bogus_nonce():
     finally:
         log_agent.query = orig
 
+def test_query_window_truncation_rejects():
+    # Full page reaching window start = older lines may be cut: named reject,
+    # never a silently truncated result. Made-to-fail: old code returned vals.
+    import io, json, urllib.parse
+    import log_agent
+    def fake_urlopen(req, timeout=30):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
+        start = int(q["start"][0])
+        page = [[str(start), "a seq=1 run=r mono=1"], [str(start + 1), "b seq=2 run=r mono=2"]]
+        return io.BytesIO(json.dumps({"data": {"result": [{"values": page}]}}).encode())
+    orig = log_agent.urllib.request.urlopen
+    log_agent.urllib.request.urlopen = fake_urlopen
+    try:
+        log_agent.query("github-runner", "tok", end_ns=10**18, limit=2)
+        raise AssertionError("silent truncation")
+    except RuntimeError as e:
+        assert "query-window-truncated" in str(e), e
+    finally:
+        log_agent.urllib.request.urlopen = orig
+
+def test_answers_matched_to_challenged_nonces():
+    # Same count, wrong nonce must NOT pass (old distinct-count check passed it).
+    from log_agent import challenged_nonces, answer_nonces
+    log = ("AUDIT cycle=1 nonce=aaa expected=5 received=5 exact=true\n"
+           "AUDIT cycle=2 nonce=bbb expected=5 received=5 exact=true\n"
+           "AUDIT cycle=3 nonce=ccc expected=5 received=4 exact=false\n")
+    assert challenged_nonces(log) == {"aaa", "bbb"}
+    assert answer_nonces(["ANSWER nonce=aaa lines=[]", "ANSWER nonce=zzz lines=[]"]) != challenged_nonces(log)
+    assert answer_nonces(["ANSWER nonce=bbb lines=[]", "ANSWER nonce=aaa lines=[]"]) == challenged_nonces(log)
+
+def test_named_red_exact_fields_only():
+    from log_agent import named_red
+    ts = "2026-01-01T00:00:00.0000000Z "
+    assert named_red(ts + "REJECT reason=uncovered-lines control=lossy uncovered=3", "", "lossy")
+    assert named_red(ts + "CONTROL-EXPECTED-RED control=buffered reason=not-interleaved", "", "buffered")
+    # substring traps the old check accepted:
+    assert not named_red(ts + "REJECT reason=uncovered-lines-extra control=lossy", "", "lossy")
+    assert not named_red(ts + "REJECT reason=uncovered-lines control=none", "", "lossy")
+    assert not named_red(ts + "note reason=uncovered-lines control=lossy", "", "lossy")
+    assert not named_red("", ts + "REJECT plant-off heartbeats=3 control=plant-off", "plant-off")
+    assert named_red("", ts + "REJECT plant-off heartbeats=0 control=plant-off", "plant-off")
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only()
     print("fixtures ok")
