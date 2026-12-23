@@ -157,7 +157,11 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   steps_uncovered=$(grep -c '|UNCOVERED$' /tmp/proof-steps.txt || true)
   uncovered_set=$(grep '|UNCOVERED$\||PARTIAL$' /tmp/proof-steps.txt | cut -d'|' -f1 | tr '\n' ',' | sed 's/,$//')
   [ -n "$uncovered_set" ] || uncovered_set=none
-  excepted_set="prove-stream-carries-job-log,actions/*,runner-preamble,runner-groups,post-job"
+  # The excepted set is DERIVED from the classes actually counted, and each entry names the
+  # counter it reconciles against. A hardcoded string that lists a class the counters do not
+  # have is the silent-subset defect in miniature: it reads as named coverage while the
+  # numbers beside it come from somewhere else.
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers)"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -220,9 +224,11 @@ if numeric "$steps_uncovered"; then
   [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
   COVERAGE=measured
 else
-  # n/a, not a pass and not a failure of this basis: coverage is measured against the job
-  # log, and this basis has no job log. The line says coverage=unmeasured so a reader cannot
-  # mistake it for coverage that was checked, and the merge evidence is the job-log basis.
+  # What the code does, stated as the code does it: on this basis coverage cannot be measured,
+  # every coverage field prints n/a, and the verdict is decided by identical, interleaved,
+  # uncovered, extra and malformed alone - so a local-capture PASS is possible and it closes
+  # nothing. The merge evidence is the whole run green, including the runner-log-proof job,
+  # whose line carries the measured coverage fields. coverage=unmeasured says so on the line.
   COVERAGE=unmeasured
 fi
 
