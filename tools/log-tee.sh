@@ -49,8 +49,22 @@ fi
 # has stopped, is the made-to-fail shape of this whole check: the stream would look fine
 # and carry the wrong thing. Both are refused unless the declared control is the one that
 # arms them, so a normal run cannot be made lossy or buffered by an environment variable.
-if [ -n "${LOG_TEE_DROP_EVERY:-}" ] && [ "${AUDIT_CONTROL:-}" != "runner-log-lossy" ]; then
-  echo "REJECT: LOG_TEE_DROP_EVERY is set but the declared control is '${AUDIT_CONTROL:-}'"
+# The declared control, from the env when a step has already written it, and otherwise from the
+# file that declares it. The first streamed step is the reason: it sets AUDIT_CONTROL for the
+# steps after it and cannot see its own write, so without this the lossy control never armed its
+# tee and the first step was never exercised by it.
+if [ -z "${AUDIT_CONTROL:-}" ] && [ -f p4/control ]; then
+  AUDIT_CONTROL="$(tr -d '[:space:]' < p4/control)"
+  export AUDIT_CONTROL
+fi
+# The modulus is a job-level parameter now, so its PRESENCE is not the signal - the declared
+# control is. It is armed only when the declaration says runner-log-lossy, and a value other than
+# the one this workflow declares is refused rather than ignored: a variable that silently does
+# nothing is how a control stops being one.
+DROP_EVERY=0
+if [ "${AUDIT_CONTROL:-}" = "runner-log-lossy" ]; then DROP_EVERY="${LOG_TEE_DROP_EVERY:-3}"; fi
+if [ -n "${LOG_TEE_DROP_EVERY:-}" ] && [ "${LOG_TEE_DROP_EVERY}" != "3" ]; then
+  echo "REJECT: LOG_TEE_DROP_EVERY is '${LOG_TEE_DROP_EVERY}', and the only modulus this workflow declares is 3"
   echo "REJECT: dropping streamed log lines is a control-only input, and only runner-log-lossy may arm it"
   exit 1
 fi
@@ -75,7 +89,7 @@ declare -a buffered=()
 stream_one() { # the local line, verbatim
   local l="$1" line
   lines_in=$((lines_in + 1))
-  if [ -n "${LOG_TEE_DROP_EVERY:-}" ] && [ $(( lines_in % LOG_TEE_DROP_EVERY )) -eq 0 ]; then
+  if [ "${DROP_EVERY:-0}" -gt 0 ] && [ $(( lines_in % DROP_EVERY )) -eq 0 ]; then
     # the lossy control: the line is in the local log and never reaches the stream
     dropped=$((dropped + 1))
     event "LOG TEE DROPPED control=$AUDIT_CONTROL line_no=$lines_in"

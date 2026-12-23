@@ -95,6 +95,12 @@ jobs:
       OWNER_DISPATCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # the responder is a stub and says so on every line it writes
       RESPONDER_KIND: stub
+      # the lossy control's parameter is job-level, not written to GITHUB_ENV by a step: a
+      # step does not see an env var it sets itself, so the first streamed step's tee ran with
+      # the drop unarmed and the control never exercised that step. Present for every step, and
+      # log-tee.sh arms it only when the declared control is runner-log-lossy - the same refusal
+      # as before, now applied to the first step as well.
+      LOG_TEE_DROP_EVERY: '3'
       # the run id is fixed for the whole job and known before the first step runs, so every
       # step can stream its own output from its first line. A run id invented in the middle
       # of the job leaves every step before it with nothing to stream under, and the coverage
@@ -154,7 +160,7 @@ jobs:
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
             canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
-            runner-log-lossy)    DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_DROP_EVERY=3 ;;
+            runner-log-lossy)    DURATION=30; MODE=answer; LOG_PATH_ONLY=1 ;;
             runner-log-buffered) DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_BUFFER=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
@@ -181,7 +187,6 @@ jobs:
           # flag: a flag that lives only in this step is not a control, because the tee runs
           # in a later step and would never see it
           [ -n "${LOG_PATH_ONLY:-}" ] && echo "LOG_PATH_ONLY=$LOG_PATH_ONLY" >> "$GITHUB_ENV"
-          [ -n "${LOG_TEE_DROP_EVERY:-}" ] && echo "LOG_TEE_DROP_EVERY=$LOG_TEE_DROP_EVERY" >> "$GITHUB_ENV"
           [ -n "${LOG_TEE_BUFFER:-}" ] && echo "LOG_TEE_BUFFER=$LOG_TEE_BUFFER" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
@@ -228,7 +233,7 @@ jobs:
             # three attempts died there without ever exercising the tee. So: the producer and
             # the tee, thirty seconds of this step's own log, and then the proof. The proof
             # step is the one that must fail by name; the check step confirms that exact line.
-            echo "LOG PATH CONTROL control=$CONTROL duration_s=$DURATION drop_every=${LOG_TEE_DROP_EVERY:-0} buffered=${LOG_TEE_BUFFER:-0}"
+            echo "LOG PATH CONTROL control=$CONTROL duration_s=$DURATION drop_armed=$([ "$CONTROL" = runner-log-lossy ] && echo yes || echo no) buffered=${LOG_TEE_BUFFER:-0}"
             rm -f /tmp/stream.fifo
             mkfifo /tmp/stream.fifo
             bash tools/stream-writer.sh github-runner "$RUN_ID" "$DURATION" > /tmp/stream.fifo 2>&1 &
