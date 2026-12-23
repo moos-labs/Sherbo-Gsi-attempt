@@ -20,6 +20,7 @@ jobs:
 
           # every path the runner env actually points at, plus the standard self-hosted ones
           for d in \
+              /home/runner/actions-runner/extracted/_diag \
               /home/runner/actions-runner/_diag \
               "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" \
               "${RUNNER_TEMP:-/nonexistent}/_diag" \
@@ -55,15 +56,31 @@ jobs:
           echo "PROBE full-depth find for _diag:"
           find / -type d -name '_diag' 2>/tmp/find-errors.txt | head -20
           echo "PROBE find errors (first 20):"
-          head -20 /tmp/find-errors.txt 2>/dev/null || true
+          if [ -f /tmp/find-errors.txt ]; then head -20 /tmp/find-errors.txt || true; fi
           echo "PROBE find error count: $(wc -l < /tmp/find-errors.txt 2>/dev/null || echo 0)"
+          # the path the full-depth find actually turned up on this image
+          D=/home/runner/actions-runner/extracted/_diag
+          if [ -d "$D" ]; then
+            echo "PROBE DISCOVERED dir=$D"
+            ls -la --time-style=full-iso "$D" 2>&1 | head -20
+            stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s mtime=%y' "$D" 2>&1 || true
+            if [ -d "$D/pages" ]; then
+              echo "PROBE DISCOVERED PAGES dir=$D/pages"
+              ls -la --time-style=full-iso "$D/pages" 2>&1 | head -20
+              for f in "$D/pages"/*; do
+                if [ -f "$f" ]; then stat -c 'PROBE page %n mode=%a owner=%U size=%s mtime=%y' "$f" 2>&1 || true; fi
+              done
+            else
+              echo "PROBE DISCOVERED no pages under $D"
+            fi
+          fi
           true
 
       - name: Emit lines slowly, snapshotting whatever exists as they are printed
         run: |
           set -uo pipefail
           D=""
-          for d in /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
+          for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
             if [ -d "$d/pages" ]; then D="$d/pages"; break; fi
           done
           echo "PROBE pages_dir=${D:-none}"
@@ -89,7 +106,7 @@ jobs:
         run: |
           set -uo pipefail
           echo "PROBE post-step at $(date -u +%H:%M:%S.%3N)"
-          for d in /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
+          for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
             if [ -d "$d" ]; then
               echo "PROBE POST EXISTS dir=$d"
               ls -la --time-style=full-iso "$d" 2>&1 | head -10
