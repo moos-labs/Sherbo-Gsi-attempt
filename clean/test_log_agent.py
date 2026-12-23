@@ -1735,6 +1735,8 @@ def test_new_runner_and_owner_selector_30():
         return 200, state2["p"]
     res = log_agent.ensure_owner_read_selector(srcs, "t", http_empty_alt)
     assert res["changed"] is True, res
+    assert state2["p"]["realms"][0]["labelPolicies"][0]["selector"] == \
+        '{source=~"github-runner|log agent audit"}', state2
     def http_post_500(method, url, token, body=None):
         if method == "GET":
             return 200, {"items": [policy('{source=~"log agent audit"}')]}
@@ -1770,6 +1772,14 @@ def test_new_runner_and_owner_selector_30():
     rejects(lambda: log_agent.generate_runner_workflow(
         "ok", cfg, template + "  push:\n    branches: [x]\n", []),
         "runner-generated-invalid")
+    # quoted YAML trigger keys are still triggers: a quoted push/schedule
+    # hiding beside workflow_dispatch must reject by name, not slip the scan
+    for quoted in ('  "push":\n    branches: [x]\n',
+                   "  'schedule':\n    - cron: '0 0 * * *'\n"):
+        rejects(lambda q=quoted: log_agent.generate_runner_workflow(
+            "ok", cfg, template.replace("  workflow_dispatch:\n",
+                                        "  workflow_dispatch:\n" + q), []),
+            "runner-generated-invalid")
     # default transport surfaces an HTTP error as (status, body), no raise
     import io, urllib.error
     def boom(req, timeout=None):
@@ -1782,6 +1792,12 @@ def test_new_runner_and_owner_selector_30():
 
     rejects(lambda: log_agent._cloud_http("GET", "file:///etc/passwd", "t"),
             "owner-selector-url")
+    # prefix lookalikes must not receive the bootstrap bearer token
+    for bad_url in ("https://grafana.com/api/v1/accesspolicies.evil",
+                    "https://grafana.com.evil/api/v1/accesspolicies",
+                    "https://grafana.com/api/v1/accesspoliciesX/1"):
+        rejects(lambda u=bad_url: log_agent._cloud_http("GET", u, "t"),
+                "owner-selector-url")
     # CLI: new-runner writes once, second run collides by name;
     # owner-selector without the bootstrap token rejects by name
     with tempfile.TemporaryDirectory() as td:

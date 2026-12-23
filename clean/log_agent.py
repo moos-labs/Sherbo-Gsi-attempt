@@ -177,12 +177,13 @@ def generate_runner_workflow(slug, cfg, template, existing):
     out = header + out.rstrip("\n") + "\n"
     triggers, in_on = [], False
     for line in out.splitlines():
-        if line == "on:":
+        if line.strip().strip("\"'") == "on:" and not line.startswith(" "):
             in_on = True; continue
         if in_on and line and not line.startswith(" "):
             break
-        if in_on and re.fullmatch(r"  [A-Za-z_]+:.*", line):
-            triggers.append(line.strip().split(":")[0])
+        m = in_on and re.fullmatch(r"  [\"']?([A-Za-z_]+)[\"']?:.*", line)
+        if m:  # quoted YAML keys are still trigger keys
+            triggers.append(m.group(1))
     if triggers != ["workflow_dispatch"] or "\n  push:" in out \
             or "inputs.attempt_config" in out \
             or f"name: runner-{slug}\n" not in out \
@@ -210,7 +211,10 @@ def owner_read_selector(sources):
         for n in sorted(set(names) | {AUDIT_SRC})) + '"}'
 
 def _cloud_http(method, url, token, body=None):
-    if not url.startswith("https://grafana.com/api/v1/accesspolicies"):
+    parts = urllib.parse.urlsplit(url)
+    base = "/api/v1/accesspolicies"
+    if parts.scheme != "https" or parts.netloc != "grafana.com" \
+            or not (parts.path == base or parts.path.startswith(base + "/")):
         raise RuntimeError(f"REJECT owner-selector-url url={url!r}")
     req = urllib.request.Request(url, method=method,
         data=json.dumps(body).encode() if body is not None else None,
