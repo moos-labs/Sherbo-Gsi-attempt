@@ -40,5 +40,16 @@ printf 'a\n\nb\n' > "$T/joblog"
 printf 'a\nb\n' > "$T/pages"
 check "an empty line the pages lost is uncovered, not skipped" "false 1 0 false 0 2 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
+# --- the words on the line -------------------------------------------------------------------
+# The pages are a check, not the realtime claim, and page-appear latency was never measured. A
+# later edit that drops either statement turns a narrow claim into a wider one silently, so both
+# are asserted here, from the shipped formatter.
+line=$(diag_line 51299999999 3 3 true true 0 0 0 1)
+check "the line says it is an independent check, not the realtime claim" "1" "$(grep -c 'check_kind=independent-check-not-the-realtime-claim' <<<"$line")"
+check "the line names the tee as the realtime claim" "1" "$(grep -c 'realtime_claim=the-tee-not-this-check' <<<"$line")"
+check "and says page-appear latency is unmeasured, with the reason" "1" "$(grep -c 'page_appear_latency=unmeasured page_appear_latency_reason=the-probe-follower' <<<"$line")"
+check "and states what the line does claim" "1" "$(grep -c 'claim_scope=this-line-says-the-two-captures-carry-the-same-lines-not-that-they-appear-at-the-same-time' <<<"$line")"
+
+
 if [ "$bad" -ne 0 ]; then echo "DIAG-PROOF TEST: a case did not behave"; exit 1; fi
 echo "DIAG-PROOF TEST: every case behaved"

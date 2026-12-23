@@ -66,7 +66,7 @@ diag_line() {
   local verdict=PASS
   [ "$identical" = "true" ] || verdict=FAIL
   [ "$order" = "true" ] || verdict=FAIL
-  echo "RUNNER LOG PROOF basis=diag-pages scope=streamed-steps run=$run source=$SOURCE lines_pages=$lp lines_joblog=$lj identical=$identical order=$order uncovered=$uncovered extra=$extra echo_excluded=$echo_excluded empty_line=${empty_n:-0} verdict=$verdict excepted_set=step-script-echo(counted in echo_excluded=$echo_excluded,reason=the-page-carries-the-echoed-script-and-the-job-log-marks-those-lines-as-echo) coverage=measured"
+  echo "RUNNER LOG PROOF basis=diag-pages scope=streamed-steps run=$run source=$SOURCE lines_pages=$lp lines_joblog=$lj identical=$identical order=$order uncovered=$uncovered extra=$extra echo_excluded=$echo_excluded empty_line=${empty_n:-0} verdict=$verdict excepted_set=step-script-echo(counted in echo_excluded=$echo_excluded,reason=the-page-carries-the-echoed-script-and-the-job-log-marks-those-lines-as-echo) coverage=measured coverage_meaning=every-coverage-field-on-this-line-was-computed-from-this-basis-not-assumed check_kind=independent-check-not-the-realtime-claim realtime_claim=the-tee-not-this-check page_appear_latency=unmeasured page_appear_latency_reason=the-probe-follower-attached-3ms-after-start-to-a-page-already-at-4096-bytes-so-creation-latency-is-below-its-resolution claim_scope=this-line-says-the-two-captures-carry-the-same-lines-not-that-they-appear-at-the-same-time"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
