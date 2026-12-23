@@ -15,33 +15,22 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Where the runner keeps its own files, and who can read them
+      - name: Which candidate _diag paths exist on this image
         run: |
-          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
-          # (find | head, grep with no match) would abort the step before it printed what it
-          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
-          # page and then died on a grep that matched nothing.
           set +e
           set -uo pipefail
-          echo "PROBE whoami=$(id -un) uid=$(id -u)"
-          echo "PROBE env RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset} HOME=${HOME:-unset}"
-          for d in \
-              /home/runner/actions-runner/extracted/_diag \
-              /home/runner/actions-runner/_diag \
-              "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" \
-              "${RUNNER_TEMP:-/nonexistent}/_diag" \
-              /opt/actions-runner/_diag \
-              /home/runner/_diag ; do
-            if [ -d "$d" ]; then
-              echo "PROBE EXISTS dir=$d"
-              stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s' "$d" 2>&1 || true
+          # no full-depth find here: it is what held the last head on this step for minutes, and
+          # the path it turns up is already known from 87e9efc. The identity question does not
+          # need the discovery, only the pages, so this step checks the candidates it has.
+          for d in /home/runner/actions-runner/extracted/_diag /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" "${RUNNER_TEMP:-/nonexistent}/_diag" /opt/actions-runner/_diag /home/runner/_diag; do
+            if [ -d "$d/pages" ]; then
+              echo "PROBE PAGES dir=$d/pages files=$(ls -1 "$d/pages" 2>/dev/null | wc -l)"
+            elif [ -d "$d" ]; then
+              echo "PROBE EXISTS no-pages dir=$d"
             else
               echo "PROBE ABSENT dir=$d"
             fi
           done
-          echo "PROBE full-depth find for _diag:"
-          find / -type d -name '_diag' 2>/tmp/find-errors.txt | head -20
-          echo "PROBE find error count: $(wc -l < /tmp/find-errors.txt 2>/dev/null || echo 0)"
           true
 
       - name: Emit known lines, and keep the exact list this step printed
