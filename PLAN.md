@@ -20,7 +20,7 @@ reading by an LLM-free controller. This is the seed of a template,
 built one piece at a time: every new attempt starts from this template.
 
 - Public repo `moos-labs/Sherbo-Gsi-attempt`.
-- Tokens with every possible permission, created up front.
+- Tokens: one full-permission bootstrap credential per service, created up front and used only to mint, rotate and revoke; day-to-day work uses scoped narrow tokens minted from it.
 - `AGENTS.md` points to this plan and explains the log agent in English.
 - First issue: log agents setup.
 - Grafana home is Moos's stack `pinkimpatiens2422` (`logs-prod-039`).
