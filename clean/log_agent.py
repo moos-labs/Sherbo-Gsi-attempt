@@ -1255,10 +1255,13 @@ def control_check(control, wtoken="", rtoken=""):
     prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
     audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
     named = named_red(prove_log, audit_log, control)
-    ok = by["prove"]["conclusion"] == "failure" and named
+    # #39: an expected red whose result never streamed is not a pass
+    result_streamed = "result-not-streamed" not in prove_log
+    ok = by["prove"]["conclusion"] == "failure" and named and result_streamed
     line = (f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
           f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
-          f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()}")
+          f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()} "
+          f"result_streamed={str(result_streamed).lower()}")
     print(line)
     if not _emit_results([line], wtoken, rtoken, control):
         return 1
@@ -1362,8 +1365,6 @@ def prove(rtoken, control, wtoken=""):
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"
           f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
     print(proof_line)
-    if wtoken:  # verdict evidence on the audit stream, readable without job logs
-        push(AUDIT_SRC, proof_line, wtoken)
     result_lines = [proof_line]
     for r in reasons:
         line = f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}"
@@ -1372,9 +1373,13 @@ def prove(rtoken, control, wtoken=""):
         line = f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}"
         print(line); result_lines.append(line)
     # #39: results land in the source stream as result@stream (seq=0, no
-    # heartbeat: the source has ended), read back exact or named red
+    # heartbeat: the source has ended), read back exact or named red.
+    # Source first: the audit stream must not record a proof whose
+    # source-stream result delivery failed.
     if not _emit_results(result_lines, wtoken, rtoken, control):
         return 1
+    if wtoken:  # verdict evidence on the audit stream, readable without job logs
+        push(AUDIT_SRC, proof_line, wtoken)
     return 0 if ok else 1
 
 if __name__ == "__main__":

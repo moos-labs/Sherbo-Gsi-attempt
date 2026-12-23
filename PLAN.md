@@ -135,7 +135,8 @@ How the mix works (measured, not assumed):
   Implemented (#34): the audit job's final step reads the runner's
   `_diag/pages` (bounded poll for the delayed tail, bounded read so a
   hung pages read is `diag-hang` by name), checks every streamed seq
-  line except the `planted@stream` class appears exact in the pages
+  line except the `planted@stream` and `result@stream` (#39, `seq=0`,
+  postdates the audit job) classes appears exact in the pages
   and the tail (`AUDIT done`) is present — a cut tail is
   `diag-tail-broken`, a mid-stream hole `diag-mismatch`, no pages
   `diag-absent` — and pushes the `DIAG` verdict to the audit stream;
@@ -148,7 +149,7 @@ Proof, computed from the artefacts, never asserted:
 
 - Exact-line comparison of the Grafana stream against the GitHub job
   log: `identical=true`, `uncovered=0`, extra stream lines only the
-  counted `planted@stream` class.
+  counted `planted@stream` and `result@stream` (#39) classes.
 - Interleaving: a live tee cannot let a step's lines run longer than
   one heartbeat interval without a heartbeat landing between them.
   `interleaved` is `true` / `false` / `undecidable`; the goal is

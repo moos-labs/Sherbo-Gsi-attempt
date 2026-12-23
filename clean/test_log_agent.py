@@ -1358,6 +1358,18 @@ def test_result_streaming_39():
         assert [l for _, l in store] == wrapped, store
         assert not any(log_agent.is_heartbeat(l) for l in wrapped), wrapped
         assert all(log_agent.trailer_seq(l) is None for l in wrapped), wrapped
+        import re as _re
+        assert all(_re.search(r" seq=0 run=\S+ mono=\d+$", l) for l in wrapped), wrapped
+        # exact readback: an altered line in Grafana is not a landed result
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **k: \
+            [["1", "result@stream PROOF verdict=ALTERED seq=0 run=r mono=1"]]
+        try:
+            log_agent.stream_results(["PROOF verdict=PASS altered-case"], "wtok", "rtok",
+                                     attempts=2)
+            raise AssertionError("altered readback accepted")
+        except RuntimeError as e:
+            assert "result-not-streamed" in str(e), e
+        log_agent.query = fake_query
         # made-to-fail: push that never lands -> named reject, not silent
         log_agent.push = lambda src, line, tok: None
         try:
@@ -1395,6 +1407,11 @@ def test_result_streaming_39():
         assert diag["missing"] == 0, diag
         assert log_agent.anomaly_kind(results[1]) is None
         kinds = [a["kind"] for a in log_agent.scan_anomalies(vals, "github-runner")]
+        assert "malformed-trailer" not in kinds, kinds
+        # a result line with no trailer at all is still the named class,
+        # not a malformed-trailer anomaly (scan exclusion itself checked)
+        bare = vals + [["9", "result@stream REJECT reason=x control=lossy"]]
+        kinds = [a["kind"] for a in log_agent.scan_anomalies(bare, "github-runner")]
         assert "malformed-trailer" not in kinds, kinds
         # prove() itself streams PROOF+REJECT results to the source stream;
         # control-check() streams its CONTROL-CHECK line the same way
@@ -1442,6 +1459,33 @@ def test_result_streaming_39():
         landed = [l for s, l in store if s == "github-runner"
                   and l.startswith("result@stream CONTROL-CHECK PASS")]
         assert landed, store
+        # control-check must not PASS over a prove whose result never
+        # streamed, even with the expected red line present
+        logs[8] = (ts + "REJECT reason=not-interleaved control=buffered\n"
+                   + ts + "REJECT reason=result-not-streamed control=buffered")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.control_check("buffered", "wtok", "rtok")
+        assert rc == 1 and "CONTROL-CHECK FAIL" in buf.getvalue(), buf.getvalue()
+        logs[8] = ts + "REJECT reason=not-interleaved control=buffered uncovered=0 interleaved=false"
+        # audit stream must not record a proof whose source-stream result
+        # delivery failed: source emit first, audit push only on success
+        store.clear()
+        store += [("github-runner", l) for l in stream]
+        store += [("log agent audit", l) for l in audit_stream]
+        real_push = log_agent.push
+        def source_down(src, line, tok):
+            if src == "github-runner":
+                raise RuntimeError("push http=500")
+            return real_push(src, line, tok)
+        log_agent.push = source_down
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "wtok")
+        log_agent.push = real_push
+        assert rc == 1 and "result-not-streamed" in buf.getvalue(), buf.getvalue()
+        assert not any(s == "log agent audit" and "PROOF control=" in l
+                       for s, l in store), store
         # prove without a write token cannot stream its result: named red
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
