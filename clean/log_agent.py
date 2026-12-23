@@ -575,6 +575,25 @@ def audit(wtoken, rtoken, control, dur):
     print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
     return 0
 
+def owner_tokens(env):
+    """Owner credentials are its own pair (#41): a dedicated logs:write
+    policy (clean-owner-write) for answers plus the label-scoped read
+    policy. Never the shared audit-writer token; missing rejects by name
+    instead of falling back. Grafana LBAC label selectors apply to reads
+    only (write policy with a selector is rejected by the API), so write
+    restriction is separate-token-per-sender plus owner_push below."""
+    w, r = env.get("LOKI_OWNER_WRITE_TOKEN", ""), env.get("LOKI_OWNER_READ_TOKEN", "")
+    if not w:
+        raise RuntimeError("REJECT owner-write-token-missing")
+    if not r:
+        raise RuntimeError("REJECT owner-read-token-missing")
+    return w, r
+
+def owner_push(source, line, token):
+    if source != AUDIT_SRC:
+        raise RuntimeError(f"REJECT owner-push-not-audit-stream source={source}")
+    return push(source, line, token)
+
 def owner(wtoken, rtoken, nonce, run, ts):
     # Verify the nonce was actually planted in the source stream for this run;
     # a bogus nonce gets no answer (named refusal, nonzero exit).
@@ -587,7 +606,7 @@ def owner(wtoken, rtoken, nonce, run, ts):
         print(f"REJECT owner-lines lines={payload_count(lines)} sources={len(SOURCES)} nonce={nonce}: expected 5 per source, no answer")
         return 1
     global RUN; RUN = run
-    push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
+    owner_push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
     for _ in range(12):  # readback: payload in Grafana must equal payload sent
         ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]
         if ans:
@@ -844,7 +863,8 @@ if __name__ == "__main__":
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
     if cmd == "owner":
-        sys.exit(owner(w, os.environ["LOKI_OWNER_READ_TOKEN"], sys.argv[2], sys.argv[3], sys.argv[4]))
+        ow, orr = owner_tokens(os.environ)
+        sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
     if cmd == "control-check":
         sys.exit(control_check(control))
     if cmd == "prove":

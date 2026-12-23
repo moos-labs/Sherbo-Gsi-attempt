@@ -766,8 +766,34 @@ def test_countdown_exact():
                 "AUDIT start control=none duration_s=240\n"):
         assert log_agent.countdown_inexact(bad) is True, bad
 
+def test_owner_write_token_scoped():
+    # #41: owner answers with its OWN write token, never the shared audit
+    # writer token; missing owner token rejects by name (no fallback), and
+    # the owner push path refuses any stream but the audit stream.
+    import log_agent
+    w, r = log_agent.owner_tokens({"LOKI_OWNER_WRITE_TOKEN": "ow",
+                                   "LOKI_OWNER_READ_TOKEN": "or",
+                                   "LOKI_WRITE_TOKEN": "shared"})
+    assert (w, r) == ("ow", "or")
+    for env, name in (({"LOKI_OWNER_READ_TOKEN": "or", "LOKI_WRITE_TOKEN": "shared"},
+                       "owner-write-token-missing"),
+                      ({"LOKI_OWNER_WRITE_TOKEN": "ow"}, "owner-read-token-missing")):
+        try:
+            log_agent.owner_tokens(env); assert False, env
+        except RuntimeError as e:
+            assert name in str(e), e
+    orig = log_agent.push; pushed = []
+    log_agent.push = lambda src, line, tok: pushed.append((src, tok))
+    try:
+        log_agent.owner_push("github-runner", "x", "ow"); assert False
+    except RuntimeError as e:
+        assert "owner-push-not-audit-stream" in str(e), e
+    finally:
+        log_agent.push = orig
+    assert pushed == []
+
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped()
     print("fixtures ok")
