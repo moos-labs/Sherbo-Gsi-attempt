@@ -14,8 +14,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          config.model: groq/llama-3.3-70b-versatile
-          config.fallback_models: '["groq/llama-3.1-8b-instant"]'
+          config.model: groq/openai/gpt-oss-120b
+          config.fallback_models: '["groq/openai/gpt-oss-20b"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
