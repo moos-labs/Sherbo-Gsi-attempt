@@ -17,6 +17,11 @@ jobs:
     steps:
       - name: Where the runner keeps its own files, and who can read them
         run: |
+          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
+          # (find | head, grep with no match) would abort the step before it printed what it
+          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
+          # page and then died on a grep that matched nothing.
+          set +e
           set -uo pipefail
           echo "PROBE whoami=$(id -un) uid=$(id -u)"
           echo "PROBE env RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset} HOME=${HOME:-unset}"
@@ -41,6 +46,11 @@ jobs:
 
       - name: Emit known lines, and keep the exact list this step printed
         run: |
+          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
+          # (find | head, grep with no match) would abort the step before it printed what it
+          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
+          # page and then died on a grep that matched nothing.
+          set +e
           set -uo pipefail
           # the content is fixed and carries no timestamp, so the same text can be looked for in
           # a page and in the job log without normalising anything away
@@ -56,6 +66,11 @@ jobs:
       - name: Diff EVERY page against the lines this job's steps printed
         if: always()
         run: |
+          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
+          # (find | head, grep with no match) would abort the step before it printed what it
+          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
+          # page and then died on a grep that matched nothing.
+          set +e
           set -uo pipefail
           D=""
           for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
