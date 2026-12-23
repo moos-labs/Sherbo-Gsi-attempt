@@ -432,7 +432,10 @@ def payload_ok(payload):
         return set(payload) == {s["name"] for s in SOURCES} and all(len(v) == 5 for v in payload.values())
     return len(payload) == 5
 
-def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
+RESPONSE_WINDOW_S = 180  # bounded window (PLAN: 3 minutes)
+
+def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
+                 window_s=RESPONSE_WINDOW_S, poll_s=5):
     nonce = random.randbytes(8).hex()
     for _ in range(3):  # lossy drops every 3rd push; nonce must survive in source
         plant(f"CHALLENGE nonce={nonce} cycle={cycle}", wtoken)
@@ -449,23 +452,45 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
         data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
+    dispatched = time.monotonic()  # response time: dispatch -> answer observed
     urllib.request.urlopen(req, timeout=30)
     print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
-    deadline = time.time() + 180
+    deadline = time.time() + window_s
     while time.time() < deadline:
         ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]
         if ans:
+            response_time_s = round(time.monotonic() - dispatched, 1)
             got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
             # Anchor: recompute expected at verdict time at same ts; lines pushed
             # with ts<=challenge_ts may ingest after the first read.
             expected = expected_last5(rtoken, ts, RUN)
             ok = got == expected and payload_ok(expected)
-            print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()}", flush=True)
-            if not ok:
-                print(f"REJECT answer-mismatch cycle={cycle} nonce={nonce} expected={expected} received={got}", flush=True)
-            return ok
-        time.sleep(5)
-    print(f"REJECT answer-timeout cycle={cycle} nonce={nonce}", flush=True)
+            print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s}", flush=True)
+            return {"ok": ok, "reason": "exact" if ok else "answer-mismatch",
+                    "nonce": nonce, "expected": expected, "received": got,
+                    "response_time_s": response_time_s}
+        time.sleep(poll_s)
+    print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received=0 exact=false reason=answer-timeout window_s={window_s}", flush=True)
+    return {"ok": False, "reason": "answer-timeout", "nonce": nonce,
+            "expected": expected, "received": None, "response_time_s": None}
+
+def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
+    """One challenge; on mismatch/overtime warn and retry another challenge
+    now (PLAN). Failing the retry stops explicit: stop reason, expected vs
+    received, response time — never when no answer was received."""
+    r = do_challenge(wtoken, rtoken, cycle, offset_s, gap_s, **kw)
+    if r["ok"]:
+        return True
+    rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""
+    print(f"AUDIT WARNING cycle={cycle} nonce={r['nonce']} reason={r['reason']}{rt} "
+          f"retrying another challenge now", flush=True)
+    r = do_challenge(wtoken, rtoken, cycle, offset_s, gap_s, **kw)
+    if r["ok"]:
+        return True
+    rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""
+    received = r["received"] if r["received"] is not None else "none"
+    print(f"REJECT challenge-failed stop_reason={r['reason']} cycle={cycle} nonce={r['nonce']} "
+          f"expected={r['expected']} received={received}{rt}", flush=True)
     return False
 
 def audit(wtoken, rtoken, control, dur):
@@ -503,7 +528,7 @@ def audit(wtoken, rtoken, control, dur):
             gap = off - prev if prev is not None else 0
             if not check_liveness(rtoken, control, 60, "cycle-start"):
                 return 1
-            if not do_challenge(wtoken, rtoken, cycle, off, gap):
+            if not challenge_with_retry(wtoken, rtoken, cycle, off, gap):
                 return 1
             if not check_liveness(rtoken, control, 15, "verdict"):
                 return 1
@@ -662,8 +687,17 @@ EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered"
                 "heartbeat-stale": "heartbeat-stale"}
 
 def challenged_nonces(log):
+    # exact cycles only, and only when the response time was streamed (#13)
     return {m.group(1) for m in re.finditer(
-        r"AUDIT cycle=\d+ nonce=(\S+) expected=(\d+) received=\2 exact=true", log)}
+        r"AUDIT cycle=\d+ nonce=(\S+) expected=(\d+) received=\2 exact=true response_time_s=[\d.]+", log)}
+
+def answers_match_challenges(log, answers):
+    """Every exact challenge answered; answers only for challenged nonces
+    (a failed first attempt's answer belongs, a stranger's does not; a
+    timed-out first attempt has no answer and that is not a mismatch)."""
+    all_nonces = {m.group(1) for m in re.finditer(
+        r"AUDIT cycle=\d+ nonce=(\S+) expected=\d+ received=\d+ exact=(?:true|false)", log)}
+    return challenged_nonces(log) <= answers <= all_nonces
 
 def answer_nonces(lines):
     return {m.group(1) for l in lines if (m := re.search(r"^ANSWER nonce=(\S+)", l))}
@@ -724,9 +758,8 @@ def prove(rtoken, control):
     dur = int(m_dur.group(1)) if m_dur else 0
     m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
     sched_n = int(m_sched.group(1)) if m_sched else 0
-    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true", log))
+    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", log))
     answers = answer_nonces([v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)])
-    challenged = challenged_nonces(log)
     want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
     run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
     reasons = []
@@ -735,7 +768,7 @@ def prove(rtoken, control):
     if not seq_continuous: reasons.append("seq-gap")
     if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
         reasons.append("challenge-count")
-    if control != "buffered" and answers != challenged:
+    if control != "buffered" and not answers_match_challenges(log, answers):
         reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if not inter["interleaved"]: reasons.append("not-interleaved")
