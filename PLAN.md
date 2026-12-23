@@ -257,7 +257,16 @@ that moment that no other run exists on it, and with the earlier run on a differ
 The in-workflow responder proves the machinery, not the independence the spec asks for. It says so
 on every line it appears on.
 **Verification:** `AUDIT RESPONDER kind=none` under `seam`; the stub refuses to start outside a
-control and records its refusal. Open item: an outside responder does not exist yet.
+control and records its refusal.
+**State: open, and narrower than it read.** The outside responder EXISTS and ANSWERS. Run 51223893586
+(job 158220366554) printed `AUDIT RESPONDER owner=TRUE independence=external workflow=p4-audit
+sources=github-runner`, `OWNER: answering nonce=53e1df078c82629f7d7601fd5d3f9b95
+run=p4-51223254508`, `owner answer write http=201 nonce=53e1df078c82629f7d7601fd5d3f9b95
+branch=answers` and `OWNER: answered nonce=53e1df078c82629f7d7601fd5d3f9b95`; run 51231467996 on
+head a800c12 completed/success as the `answer` job, so it answered again during the piece-2 head's
+audit run. What is unproven is independence on the FINAL head with the answers landing on the
+`log agent audit` stream - item 27's ruling, recorded there and not yet implemented. That sentence,
+not "does not exist", is what keeps this item open.
 
 ### 20. Retention
 Log retention is not proven by any check in this repository, and no check here can prove it: it is
@@ -398,10 +407,16 @@ branch/stream, for the last 5 lines of every source.
 challenge, the interval it waited, with the intervals shown to fall in [60, 600] and not to be a
 constant; and each challenge is on `source="log agent audit"` naming every source in the attempt's
 data file.
-**State: open.** The bounds are pinned in `tools/audit-cycle.sh` (the countdown computation) and
-the first-challenge offset is printed, but the 60-600 s wait cannot be exercised inside a short
-control - the script says so itself - so no run has yet shown a random interval, and the challenge's
-per-source coverage has not been asserted on a line.
+**State: open, and narrower than it read.** Random intervals HAVE been shown. Run 51189008857 (head
+4eb8979, `p4/control` = `none`, 22:41:10Z to 22:56:44Z, completed/success) printed six verdicts, all
+`result=PASS stop_reason=none expected_lines=5 received_lines=5 responder=stub`, and its pins line
+`AUDIT PINS first_s=1 min_s=60 max_s=600 window_s=60 last_n=5 verdict=exact-match` is log line 226.
+Its verdict timestamps are 22:41:28.2568635, 22:42:47.2222096, 22:44:22.0098929, 22:46:31.1013579,
+22:51:34.9803831 and 22:54:45.9623998, so consecutive cycles are 78.97, 94.79, 129.09, 303.88 and
+190.98 s apart; each cycle also waits up to 60 s for its answer, so the countdown itself is at most
+those numbers and all of them are inside the pinned [60, 600]. What remains open is that the interval
+is not a printed field on the FINAL head's proof line, and that per-source challenge coverage is not
+asserted on a line.
 
 ### 27. The owner log agent: who it is, what it reads, where it answers
 
@@ -462,9 +477,12 @@ the wrong answers received.
 **Verification:** a mismatch control stops the run with `stop_reason=` naming the class, and the
 error carries both the expected and the received lines; the same for an empty result and for the
 60 s window expiring. The verdict is per cycle, on a fresh read (item 13), never inherited.
-**State: open.** The comparison and the stop exist and the contract stops red by name (item 14),
-but no control has yet produced a last-5 mismatch with expected-versus-received on the error, which
-is the shape G15 names.
+**State: open.** The comparison and the stop exist and the contract stops red by name (item 14). The
+`mismatch` and `timeout` controls have arms at `.github/workflows/p4-audit.yml:207` and `:208` with
+check arms at `:545` and `:553`, so a named stop for them is reachable. What remains open is a last-5
+mismatch on the FINAL head whose error carries both the expected lines and the received lines, with
+that run's id. No earlier-phase run id producing that expected-versus-received error has been
+verified, and none is cited here unread.
 
 ### 29. The completion run: 900 s, and nothing else running
 **Goal:** G19, G20. The bar is a runner that achieves every element above and runs continuously for
@@ -475,11 +493,19 @@ of cycles, carrying the whole-run proof on the job-log basis:
 `basis=github-job-log identical=true interleaved=true uncovered=0`, with the uncovered set outside
 the named unavoidable classes (items 3 and 4) empty; and the same run's step inventory showing no
 work other than the Grafana writes, the heartbeats and the challenge cycles.
-**State: open.** No run in this attempt has lasted 900 s. The longest lived about two minutes before
-its control stopped it, and the three runs that reached the ship step sat there until the platform
-killed them (item 16). This item is the one the plan was missing most plainly: the completion bar is
-a duration, and a plan with no duration in it could report every item green while never having run
-for the length the goal asks for.
+**State: open, in two halves.** A 900 s `control=none` run EXISTS and completed: run 51189008857
+(head 4eb8979, `p4/control` = `none`, 22:41:10Z to 22:56:44Z = 934 s, completed/success, six verdicts
+all `result=PASS ... responder=stub`) and run 51198711099 (head 1bc3b2c, `p4/control` = `none`,
+23:33:13Z to 23:51:28Z = 1095 s, completed/success). Both heads were confirmed by reading `p4/control`
+at the head, not from memory. What has NEVER existed is that run on the FINAL head carrying
+`basis=github-job-log identical=true interleaved=true uncovered=0` with the uncovered set outside the
+named classes (items 3 and 4), with the OWNER answering from Grafana rather than the in-workflow stub
+- `responder=stub` on every verdict line above is exactly why those two runs are not the goal run.
+Two further conditions on the run that closes this item: it must be the ONLY run on its head (item
+18), and the ship step's capture must COMPLETE rather than red at its bound, because a run whose
+pages capture timed out is not a run whose evidence is complete. This item is the one the plan was
+missing most plainly: the completion bar is a duration, and a plan with no duration in it could
+report every item green while never having run for the length the goal asks for.
 
 ### 30. The roles, and the purpose that no simplification may delete
 **Goal:** G21. Moos owns intent and design; Ins executes and audits under the written spec and does
