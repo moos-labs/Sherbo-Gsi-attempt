@@ -9,7 +9,8 @@
 #   - heartbeat every 10 s, and a heartbeat older than 15 s is a dead capture.
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
-. "$(dirname "$0")/loki.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/loki.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pins.sh"
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
@@ -18,9 +19,8 @@ DURATION_S="${3:-25}"
 # later attempt can never inherit an earlier attempt's label. An empty one is refused.
 JOB_LABEL="${JOB_LABEL:-}"
 
-PIN_SOURCES="github-runner"
-PIN_HEARTBEAT_S=10
-PIN_HEARTBEAT_DEAD_S=15
+# PIN_SOURCES, PIN_HEARTBEAT_S and PIN_HEARTBEAT_DEAD_S come from tools/pins.sh, the one
+# place they are written, so the validator and this writer cannot disagree.
 
 fail=0
 say() { echo "$*"; }
@@ -158,7 +158,10 @@ done
 
 push_line "attempt end source=$SOURCE run=$RUN_ID" || exit 1
 
-# prove it landed, and prove the heartbeat is inside the dead threshold
+# Prove it landed, and prove the heartbeat is inside the dead threshold - MEASURED, not
+# counted. This block used to print "prove the heartbeat is inside the dead threshold" and
+# then only count that at least one heartbeat existed over the whole run, so a capture that
+# died at second three and one that lived to the end produced the same green line.
 sleep 2
 ENDNS=$(date +%s%N); STARTNS=$((ENDNS - 600000000000))
 curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
@@ -166,8 +169,43 @@ curl -sS -G "$QUERY_URL" -u "${LOKI_USER_ID}:${LOKI_READ_TOKEN}" \
   --data-urlencode "start=$STARTNS" --data-urlencode "end=$ENDNS" \
   --data-urlencode "limit=200" > /tmp/q.json
 n=$(jq -r '[.data.result[].values[]] | length' /tmp/q.json 2>/dev/null || echo 0)
-hb=$(jq -r '[.data.result[].values[][1] | select(startswith("HEARTBEAT"))] | length' /tmp/q.json 2>/dev/null || echo 0)
+hb=$(jq -r '[.data.result[].values[][1] | select(test("HEARTBEAT "))] | length' /tmp/q.json 2>/dev/null || echo 0)
 say "query lines=$n heartbeats=$hb labels=$(jq -c '[.data.result[].stream] | unique' /tmp/q.json)"
 if [ "${n:-0}" -lt 2 ]; then say "REJECT: fewer than 2 lines came back for this run"; exit 1; fi
 if [ "${hb:-0}" -lt 1 ]; then say "REJECT: no heartbeat came back for this run"; exit 1; fi
-say "OK: source '$SOURCE' wrote $n lines to its own stream, $hb heartbeat(s), run id inside the line"
+
+# 1. the seq numbers that came back must be consecutive: a gap is a dropped line.
+# The field is not first on the line - the producer's shape ends with
+# "seq=<n> off=<b> mono=<us> writer=producer" - so it is parsed wherever it appears.
+seqs=$(jq -r '.data.result[].values[][1]' /tmp/q.json | sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' | sort -n | uniq)
+if [ -z "$seqs" ]; then
+  say "REJECT: no line carried a seq= field - the per-line sequence is not on the stream"
+  exit 1
+fi
+gaps=$(printf '%s\n' "$seqs" | awk 'NR>1 && $1 != prev+1 {print prev"->"$1} {prev=$1}')
+if [ -n "$gaps" ]; then
+  say "REJECT: seq gap in the stream ($gaps) - lines were dropped between the writer and Grafana"
+  exit 1
+fi
+seq_last=$(printf '%s\n' "$seqs" | tail -1)
+if [ "$seq_last" != "$SEQ" ]; then
+  say "REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not land"
+  exit 1
+fi
+say "seq ok first=$(printf '%s\n' "$seqs" | head -1) last=$seq_last contiguous=true"
+
+# 2. the longest gap between two heartbeats, and the age of the newest one
+hb_gap_ms=$(jq -r '[.data.result[].values[] | select(.[1] | test("HEARTBEAT ")) | .[0] | tonumber] | sort | . as $t | if length < 2 then 0 else [range(1; length) as $i | (($t[$i] - $t[$i-1]) / 1000000 | floor)] | max end' /tmp/q.json 2>/dev/null || echo 0)
+hb_last_ns=$(jq -r '[.data.result[].values[] | select(.[1] | test("HEARTBEAT ")) | .[0] | tonumber] | max // empty' /tmp/q.json 2>/dev/null)
+hb_age_ms=0
+if [ -n "$hb_last_ns" ]; then hb_age_ms=$(( (ENDNS - hb_last_ns) / 1000000 )); fi
+say "heartbeat max_gap_ms=${hb_gap_ms:-0} newest_age_ms=$hb_age_ms dead_ms=$((PIN_HEARTBEAT_DEAD_S * 1000))"
+if [ "${hb_gap_ms:-0}" -gt $((PIN_HEARTBEAT_DEAD_S * 1000)) ]; then
+  say "REJECT: the longest gap between heartbeats was ${hb_gap_ms}ms, over the ${PIN_HEARTBEAT_DEAD_S}s dead threshold"
+  exit 1
+fi
+if [ "$hb_age_ms" -gt $((PIN_HEARTBEAT_DEAD_S * 1000)) ]; then
+  say "REJECT: the newest heartbeat is ${hb_age_ms}ms old, over the ${PIN_HEARTBEAT_DEAD_S}s dead threshold"
+  exit 1
+fi
+say "OK: source '$SOURCE' wrote $n lines to its own stream, seq 1..$seq_last with no gap, $hb heartbeat(s) with a longest gap of ${hb_gap_ms:-0}ms, run id inside the line"
