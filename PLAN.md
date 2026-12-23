@@ -210,7 +210,8 @@ dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
-item is an open issue (#29-#31, #34-#43, #49).
+item is an open issue (#29, #30, #34-#43, #49). `AGENTS.md` points to
+this plan and `README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage
 

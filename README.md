@@ -1,160 +1,103 @@
 # Sherbo-Gsi-attempt
-Clean GSI attempt template: live comprehensive logs in Grafana, llm-free control
 
-## What a run of `.github/workflows/p3-streams.yml` does
-1. Writes the source named in `p3/target-source` to Loki as its own stream, labelled
-   `job` and `source` only, with the run id inside the line, and a heartbeat every
-   10 s (15 s without one is a dead capture). The writer reads its own stream back
-   and fails unless the lines and a heartbeat came back.
-2. Creates this attempt's Grafana folder, named by the attempt, with the purpose-only
-   folder token, then reads the folder back by uid.
-3. Puts this attempt's dashboard, with its saved queries, inside that folder, then
-   reads the dashboard back by uid and checks the title, the folder and the saved query.
-4. Runs the saved query through the query-only token and fails unless the attempt's own
-   lines come back. The saved query is read out of the dashboard with the folder token;
-   the querying credential can only query.
-5. A missing credential is a `REJECT` naming the variable and `exit 1`. It is never a
-   warning that leaves the run green.
+Clean GSI attempt template: live comprehensive logs in Grafana,
+LLM-free control. **The plan is [`PLAN.md`](PLAN.md)** — the single
+plan source. [`AGENTS.md`](AGENTS.md) is the short operating summary.
 
-Grafana Cloud answers 502/503/504 when its gateway cannot reach the instance for a
-moment; `tools/http.sh` retries those a bounded four times, prints each attempt, and
-still fails on the last one, so an outage is never a green run.
+## The clean path
+
+Two workflows, one Python module (`clean/log_agent.py`, tests in
+`clean/test_log_agent.py`):
+
+- `.github/workflows/clean-audit.yml` — the runner/audit side.
+  Inputs: `control` (default `none`) and `duration_s` (default `90`;
+  the goal run is `control=none`, `duration_s=900`).
+- `.github/workflows/clean-owner.yml` — the attempt owner's log
+  agent: live watch plus challenge answers, with its own dedicated
+  read/write tokens.
+
+The older `p1`–`p5` workflows and `tools/*.sh` are the proven
+step-by-step history that led here; new work lands in `clean/`.
+
+### What a `clean-audit` run does
+
+1. **Template config.** `attempt.config.json` names the attempt, the
+   Grafana home (`pinkimpatiens2422`, `logs-prod-039`), the log
+   sources (`{name, plantable}`) and inspection gaps that may only
+   narrow the pinned 60–600 s countdown. Bad config is rejected by
+   name in the clean code and `tools/validate-config.sh`.
+2. **Attempt folder.** Ensures the attempt's own Grafana folder
+   (create-or-reuse by exact title; duplicate, wrong stack or missing
+   token rejected by name) with a dashboard inside it — one Loki
+   panel per source plus `log agent audit` — both read back exact.
+3. **Fixtures.** Build-time tests run in the workflow before the
+   audit step.
+4. **Audit.** The actual job log streams realtime, line by line,
+   through the tee forwarder into each source stream, mixed with
+   heartbeats (initial beat, then every 10 s), planted challenges
+   and verdicts. Heartbeat age over 15 s fails by name. Countdown:
+   first challenge at 1 s, then random 60–600 s gaps; each challenge
+   (in the source's own stream) asks for the last 5 lines of every
+   source. The owner's log agent answers on the `log agent audit`
+   stream only. Answers are checked exactly; the verdict streams the
+   response time. Mismatch or overtime (3-minute window) warns and
+   retries one challenge immediately; a failing retry stops the run
+   with stop reason, expected vs received, and response time.
+5. **Prove.** A separate job recomputes the proof from the artefacts:
+   exact-line identity against the GitHub job log (`identical=true`,
+   `uncovered=0`), interleaving, whole-log accounting, heartbeat
+   gaps, countdown exactness, challenge/response-time accounting and
+   the owner's watch report. Any failure is named on the `PROOF`
+   line.
+6. **Control-check** (control runs only). Asserts the run went red
+   for its own named reason — a control that fails for the wrong
+   reason, or passes, fails this job.
+
+### The owner's log agent (`clean-owner`)
+
+Dispatched by the audit at attempt start (watch mode) and woken per
+challenge. It polls every source stream live (2 s, deduped catch-up),
+reports error/reject/warning/mismatch lines plus structural faults
+(seq gap/duplicate, heartbeat gap, malformed trailer) to the
+`log agent audit` stream and its own job log as they appear, and
+answers each last-5 challenge from the actual Grafana streams with
+its own tokens — read selector-scoped, write dedicated to owner
+answers and code-guarded to the audit stream. Credential-like lines
+are reported redacted. A `control=none` run without its
+`WATCH-REPORT` fails the proof by name (`watch-absent`).
+
+### Controls — made to fail, red by name
+
+`control` input selects the defect; everything else is identical.
+
+| control | defect | must go red as |
+|---|---|---|
+| `none` | — (the passing run) | audit + prove green |
+| `plant-off` | planting armed off | `plant-off` |
+| `heartbeat-stale` | initial beat, then silence | `heartbeat-stale` |
+| `lossy` | tee drops lines | `uncovered-lines` |
+| `buffered` | tee holds output to EOF | `not-interleaved` |
+| `anomaly` | planted error line in the source | reported `error-line`; prove red only as a control (`control-cannot-be-goal`) |
+
+Further controls (diag pages, plant-source) are in PLAN.md and land
+with their issues; a control is only listed here once it runs.
 
 ## Credentials
-Never in this repo, never in a log line. Repository secrets:
-`LOKI_PUSH_URL`, `LOKI_USER_ID`, `LOKI_WRITE_TOKEN`, `LOKI_READ_TOKEN`,
-`GRAFANA_FOLDER_URL`, `GRAFANA_FOLDER_TOKEN`, `GRAFANA_QUERY_TOKEN`.
 
-- The folder token belongs to service account `p3-attempt-folder`, basic role None, one
-  fixed role `fixed:folders:writer`: folders and the dashboards inside them, read and
-  write. It cannot read datasources, write alert rules, manage users, read service
-  accounts or administer the org.
-- The query token belongs to service account `p3-attempt-query`, basic role None, one
-  fixed role `fixed:datasources:reader`: `datasources:query` and `datasources:read` on
-  data sources, and nothing else. It cannot create or change anything.
+Never in this repo, never in a log line. Repository secrets used by
+the clean path: `LOKI_PUSH_URL`, `LOKI_USER_ID`, `LOKI_WRITE_TOKEN`,
+`LOKI_READ_TOKEN`, `LOKI_OWNER_READ_TOKEN`, `LOKI_OWNER_WRITE_TOKEN`,
+`GRAFANA_FOLDER_URL`, `GRAFANA_FOLDER_TOKEN`. A missing credential is
+a `REJECT` naming the variable — never a warning that leaves the run
+green. Bootstrap credentials mint/rotate/revoke only; day-to-day work
+uses the scoped tokens above.
 
-## What a run of `.github/workflows/p4-audit.yml` does
-The per-cycle machinery: countdown, challenge, reply, verdict.
+## Tests
 
-1. **Countdown.** The first challenge fires 1 s after the run starts. After that the
-   interval is a random draw in [60, 600] s. The range is a pinned constant in
-   `tools/audit-cycle.sh`, not an attempt setting, and every draw is printed with the
-   value it drew and whether it was in range.
-2. **Challenge.** `tools/audit-cycle.sh` writes to the audit stream
-   (`source="log agent audit"`, the attempt's own `job` label) a challenge carrying a
-   128-bit nonce, the pinned `last_n` of 5, and the challenge instant.
-3. **Reply.** `tools/audit-responder.sh` answers on the same stream, carrying the nonce
-   and the last 5 lines of every source as Grafana holds them at that instant.
-4. **Verdict.** Exact match, source by source, line by line, order included. A wrong
-   line, a missing line, an empty result or no answer inside 60 s stops the run with
-   exit 1, naming the stop reason, the expected lines and the lines actually received.
-   The verdict is written to the run log and to the audit stream, and nowhere else.
-
-### The challenge instant
-The runner takes the newest line visible across every source, and both sides read the
-slice ending at that timestamp. Without it a correct responder could still differ by the
-lines that arrived in between, and the verdict would be measuring ingestion timing rather
-than whether the responder read Grafana honestly.
-
-### The responder is a stub, and independence is not proven
-`tools/audit-responder.sh` runs inside the same workflow as the runner. It proves the
-machinery. It is not the independent reader the spec describes, and it says so on every
-line it writes (`stub=TRUE`, `independence=NOT-PROVEN`) and in the PR body.
-**Open item: independence not proven.** Who answers the challenge in CI is Moos's call.
-
-### Controls
-`p4/control` selects the run. Each control is a separate run of the same workflow with
-that one file flipped, so the only difference between a failing run and the passing run
-is that input.
-
-| `p4/control` | what it flips | what the run must show |
-|---|---|---|
-| `mismatch` | the responder alters one line per source | `stop_reason=mismatch` with `AUDIT EXPECTED` and `AUDIT RECEIVED` printed line by line |
-| `timeout` | the responder never answers | `stop_reason=timeout window_s=60` on the deadline itself |
-| `leak` | `AUDIT_INTERVAL_S` unset, then fenced, then honoured under a declared control | `source=random in_range=true` with no override; an override refused by name when no control is declared; `source=override` when one is |
-| `none` | nothing - the passing run | 15 minutes of cycles, `result=PASS` each time, each answered by the **owner workflow** the audit wakes (`AUDIT OWNER DISPATCHED`, `AUDIT ANSWER received source=github`, `responder=owner-log-agent`) |
-
-### The interval override
-A 60-600 s wait cannot be exercised in a control without spending up to ten minutes, so
-the harness may set `AUDIT_INTERVAL_S`. It is honoured **only** when a control is
-declared: a normal run that has it set is refused by name instead of silently running at
-the override. The `leak` control proves all three states of that fence, including that the
-override path actually works - an override that is never exercised is dead code, not a
-feature.
-
-## P5: independence, and the failing producer
-
-Two things P4 could not show. Mismatch proved the audit catches a wrong *answer*; it did
-not prove it catches a wrong *line from the producer*, because the responder faithfully
-reports the corrupted stream and matches it. And the responder was a stub inside the same
-workflow, so nothing proved a run could be answered from outside.
-
-### The producer contract
-Every line in a source stream must be `attempt start`, `HEARTBEAT` or `attempt end`, each
-carrying `source=`, `run=` and a `seq=` that increases by exactly 1 within a run. The audit
-checks that chain at every challenge, before it takes the challenge instant. A line that
-does not continue it stops the run with `stop_reason=producer-contract`, printing the
-offending line verbatim and the seq it expected against the seq it saw.
-
-`seq` is not a new idea: "seq gap" is in the plan's §15.3 falsifier list. This is where the
-seq comes from and where the gap is checked.
-
-### The seam
-`tools/audit-responder.sh` is a control fixture and refuses to start outside a declared
-control. A run that is not a control therefore has no responder inside the workflow, and
-if nothing outside answers it fails at the deadline naming `responder=none`. There is no
-fallback because there is nothing to fall back to. `p5/RESPONDER-CONTRACT.md` is the whole
-plug-in contract: what to read, what to write, what is checked, and what is deliberately
-left open.
-
-Where the owner's log agent runs and how it authenticates is Moos's to decide, and is not
-decided here.
-
-### Controls
-
-| `p4/control` | what it flips | what the run must show |
-|---|---|---|
-| `producer` | the producer writes one extra line, shape-valid and seq-invalid | `stop_reason=producer-contract rule=seq` naming that line, not the stream |
-| `seam` | nothing - no responder exists for this control | the fixture refuses by name, then `stop_reason=timeout` with `responder=none` and no `AUDIT ANSWER` |
-| `writer-spoof` | the producer writes a shape-valid, seq-valid line carrying `writer=responder` | `stop_reason=producer-contract rule=writer` naming that line. Shape and sequence both pass, so only the writer rule can catch it - which is why it has its own control |
-
-`none` is green only when the owner workflow answers every cycle. A green there without
-`AUDIT ANSWER received source=github responder=owner-log-agent` would mean the workflow
-answered for itself, which is the thing the seam prevents, so the control requires the
-answer as evidence instead of merely tolerating it.
-
-### The answer path, and the owner log agent
-
-The answer does not travel over Loki. The responder runs as a **second workflow**,
-`.github/workflows/p5-owner-log-agent.yml`, separate from the audit workflow, because the
-reader that answers the challenge must not be the process producing the logs. It reads the
-newest still-open challenge from the audit stream, reads the last 5 lines of every source at
-the challenge instant, and commits `answers/<nonce>.json` to the `answers` branch. The audit
-reads that file with the workflow's own `contents:read` token.
-
-The responder's Loki credential is `logs:read` only, so it has no Loki write capability at
-all: "cannot write to the stream it answers from" is a property of the credential, not of a
-code path. Its only write is a GitHub token limited to this repository. Its label selector is
-`{source=~"github-runner|log agent audit"}`, which must include the audit stream - that is where the challenge is read
-from - and it is the read-only scope, not the selector, that prevents a write.
-
-A failed answer read is `stop_reason=answer-fetch`, never `timeout`, so a slow or rate-limited
-GitHub can never read as a dead capture. The `answer-fetch` control proves it.
-
-**The credential exists** - access policy `gsi-attempt-owner-read`, `logs:read` only, label
-selector `{source=~"github-runner|log agent audit"}`, no expiry. It is 188 characters and a
-vault login's password field caps at 128, so the vault entry keeps it in the **username**
-field: `tools vault fill --key username`. Without the secret the owner workflow still stops
-with `OWNER_CREDENTIAL_MISSING` naming `LOKI_OWNER_READ_TOKEN`, a distinct line from an auth
-error, so the first run after the token lands shows that the token is what changed.
-
-A 5-minute schedule cannot meet a 60-second window, so the audit **wakes** the owner at each
-challenge, carrying the nonce and the audit run id and nothing else. The owner still reads the
-challenge from the stream with its own credential, verifies the nonce against the stream and
-computes last-5 itself; a nonce that is not in the stream is refused by name. The trigger is
-the audit's, the answer is the owner's.
-
-The owner answers with exactly one of `OWNER: idle - no open challenge` (exit 0),
-`OWNER_MISSED_WINDOW nonce=<n> expired_s=<n>` (exit 1) or `OWNER: answered nonce=<n>` (exit 0),
-and the step echoes which one it was, so a green can never mean both "answered" and "had
-nothing to do".
+Two types, both necessary (PLAN.md): build-time tests first —
+failing test by name before code, made-to-fail fixtures, fake Loki /
+fixed clock, clean-code coverage target 90% ratcheted — and runtime
+tests: controls red by name, planted challenges/heartbeats,
+exact-line/interleaving/accounting proof, the 900 s run
+(15 minutes continuous, `control=none`; proven 2026-12-23, run
+51257752843, PR #22).
