@@ -14,6 +14,12 @@ def test_accounting():
     assert c["compared"] == 1 and c["pre_job"] == 2 and c["step_echo"] == 2, c
     assert c["measurement"] == 1 and c["uncovered"] == 1 and c["total"] == c["sum"] == 8, c
     assert c["extra_stream"] == 1 and c["ordered_identical"] is True, c
+    # every tee'd step ends with one LOG TEE measurement line (reset, folder,
+    # fixtures, audit, diag = 5); the class is the exact pattern, not a cap
+    log2 = log[:-1] + [f"2026-01-01T00:00:0{i}Z LOG TEE lines=1 pushed=1 control=none"
+                       for i in range(4, 8)]
+    c2 = accounting(log2, ["hello seq=1 run=r mono=1"])
+    assert c2["measurement"] == 5 and c2["uncovered"] == 0, c2
 
 def test_interleave_realtime_vs_buffered():
     def vals(arr):
@@ -851,7 +857,85 @@ def test_live_anomaly_watch():
     bad = log_agent.scan_anomalies([["1", "no trailer here"]], "github-runner")
     assert [a["kind"] for a in bad] == ["heartbeat-gap", "malformed-trailer"], bad
 
+def test_diag_pages_cross_check():
+    # #34: runner diag pages = complete coverage, delayed, final independent
+    # cross-check only. Every streamed seq line must be in the pages and the
+    # tail (AUDIT done) must be present; broken tail and hung read are red
+    # by their own names, never a silent pass.
+    import os, tempfile
+    import log_agent
+    stream = ["SEQ RESET run=r seq=1 run=r mono=0",
+              "planted@source HEARTBEAT run=r seq=2 run=r mono=1",
+              "planted@stream direct seq=3 run=r mono=2",
+              "AUDIT done control=none challenges=1 heartbeats=1 seq=4 run=r mono=3"]
+    pages = ["2026-01-01T00:00:00Z Current runner version: '2'",
+             "2026-01-01T00:00:01Z SEQ RESET run=r seq=1 run=r mono=0",
+             "2026-01-01T00:00:02Z planted@source HEARTBEAT run=r seq=2 run=r mono=1",
+             "2026-01-01T00:00:03Z AUDIT done control=none challenges=1 heartbeats=1 seq=4 run=r mono=3",
+             "2026-01-01T00:00:04Z Post job cleanup."]
+    ok = log_agent.diag_cross_check(pages, stream)
+    assert ok["verdict"] == "PASS" and ok["missing"] == 0 and ok["tail_ok"] is True, ok
+    assert ok["stream_lines"] == 3, ok  # planted@stream excluded by design
+    broken = log_agent.diag_cross_check(pages[:-2], stream)  # tail cut
+    assert broken["verdict"] == "FAIL" and broken["reason"] == "diag-tail-broken", broken
+    assert broken["tail_ok"] is False and broken["missing"] >= 1, broken
+    mid = log_agent.diag_cross_check([p for p in pages if "HEARTBEAT" not in p], stream)
+    assert mid["verdict"] == "FAIL" and mid["reason"] == "diag-mismatch", mid
+    near = log_agent.diag_cross_check(
+        [p + " EXTRA" if "HEARTBEAT" in p else p for p in pages], stream)
+    assert near["verdict"] == "FAIL" and near["reason"] == "diag-mismatch", near
+    with tempfile.TemporaryDirectory() as d:
+        pdir = os.path.join(d, "_diag", "pages"); os.makedirs(pdir)
+        with open(os.path.join(pdir, "a_1.log"), "w") as f: f.write("\n".join(pages[:3]) + "\n")
+        with open(os.path.join(pdir, "a_2.log"), "w") as f: f.write("\n".join(pages[3:]) + "\n")
+        assert log_agent.find_diag_pages({"DIAG_PAGES_DIR": pdir}) == pdir
+        assert log_agent.read_diag_pages(pdir) == pages
+        # controls: tail-broken drops the tail before the check, hang is
+        # bounded by the deadline and named, not waited out
+        cut = log_agent.read_diag_pages(pdir, control="diag-tail-broken")
+        assert log_agent.diag_cross_check(cut, stream)["reason"] == "diag-tail-broken"
+        try:
+            log_agent.read_diag_pages(pdir, control="diag-hang", deadline_s=0.2)
+            raise AssertionError("diag-hang read returned")
+        except log_agent.DiagHang:
+            pass
+    assert log_agent.find_diag_pages({"DIAG_PAGES_DIR": "/nonexistent-xyz",
+                                      "HOME": "/nonexistent-xyz"}) is None
+    # prove/control-check naming: each diag control red only for its reason
+    ts = "2026-01-01T00:00:00Z "
+    assert log_agent.named_red(ts + "REJECT reason=diag-tail-broken control=diag-tail-broken", "", "diag-tail-broken")
+    assert not log_agent.named_red(ts + "REJECT reason=diag-hang control=diag-tail-broken", "", "diag-tail-broken")
+    assert log_agent.named_red(ts + "REJECT reason=diag-hang control=diag-hang", "", "diag-hang")
+    assert log_agent.diag_reason(["DIAG pages=2 lines=5 missing=0 tail_ok=true verdict=PASS seq=0 run=r mono=1"], "none") is None
+    assert log_agent.diag_reason([], "none") == "diag-absent"
+    assert log_agent.diag_reason(["DIAG pages=1 lines=3 missing=1 tail_ok=false verdict=FAIL reason=diag-tail-broken seq=0 run=r mono=1"],
+                                 "diag-tail-broken") == "diag-tail-broken"
+    # diag() end to end on fakes: verdict pushed to audit stream, exit code
+    import io, contextlib
+    pushed = []
+    orig = (log_agent.find_diag_pages, log_agent.query, log_agent.push)
+    orig_seqf = log_agent.SEQF
+    fd, seqf = tempfile.mkstemp(); os.write(fd, b"4"); os.close(fd)
+    log_agent.SEQF = seqf
+    with tempfile.TemporaryDirectory() as d:
+        pdir = os.path.join(d, "pages"); os.makedirs(pdir)
+        with open(os.path.join(pdir, "a_1.log"), "w") as f: f.write("\n".join(pages) + "\n")
+        log_agent.find_diag_pages = lambda env=None: pdir
+        log_agent.query = lambda src, tok, run=None: [["1", l] for l in stream]
+        log_agent.push = lambda src, line, tok: pushed.append((src, line))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert log_agent.diag("w", "r", "none", wait_s=0) == 0
+                assert log_agent.diag("w", "r", "diag-tail-broken", wait_s=0) == 1
+                log_agent.find_diag_pages = lambda env=None: None
+                assert log_agent.diag("w", "r", "none", wait_s=0) == 1
+        finally:
+            log_agent.find_diag_pages, log_agent.query, log_agent.push = orig
+            log_agent.SEQF = orig_seqf; os.unlink(seqf)
+    assert pushed[0][0] == "log agent audit" and "verdict=PASS" in pushed[0][1], pushed
+    assert "reason=diag-tail-broken" in pushed[1][1] and "reason=diag-absent" in pushed[3][1], pushed
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check()
     print("fixtures ok")

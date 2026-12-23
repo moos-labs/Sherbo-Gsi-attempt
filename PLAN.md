@@ -106,6 +106,14 @@ How the mix works (measured, not assumed):
 - Tee gives realtime shell-step lines into the source stream.
 - Runner diag pages give complete coverage, delayed; they are a final
   independent cross-check only — not streamed, not a realtime claim.
+  Implemented (#34): the audit job's final step reads the runner's
+  `_diag/pages` (bounded poll for the delayed tail, bounded read so a
+  hung pages read is `diag-hang` by name), checks every streamed seq
+  line except the `planted@stream` class appears exact in the pages
+  and the tail (`AUDIT done`) is present — a cut tail is
+  `diag-tail-broken`, a mid-stream hole `diag-mismatch`, no pages
+  `diag-absent` — and pushes the `DIAG` verdict to the audit stream;
+  the proof job fails by that name unless the verdict is PASS.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
   sides sits in a named class with its own count and reason.
