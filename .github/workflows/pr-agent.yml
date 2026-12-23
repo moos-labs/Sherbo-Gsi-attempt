@@ -10,7 +10,7 @@ jobs:
   pr-agent:
     runs-on: ubuntu-latest
     steps:
-      - uses: codiumai/pr-agent@main
+      - uses: the-pr-agent/pr-agent@main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
