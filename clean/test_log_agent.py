@@ -934,6 +934,17 @@ def test_diag_pages_cross_check():
             log_agent.SEQF = orig_seqf; os.unlink(seqf)
     assert pushed[0][0] == "log agent audit" and "verdict=PASS" in pushed[0][1], pushed
     assert "reason=diag-tail-broken" in pushed[1][1] and "reason=diag-absent" in pushed[3][1], pushed
+    # the tee'd DIAG line carries its own seq=0 audit trailer before the tee
+    # trailer; seq extraction must read the tee trailer, or prove invents a
+    # seq-gap on a continuous stream (run 51403111523)
+    diag_line = ("DIAG pages=2 lines=260 verdict=PASS seq=0 run=r mono=9 "
+                 "seq=5 run=r mono=10")
+    assert log_agent.trailer_seq(diag_line) == 5
+    assert log_agent.trailer_seq("DIAG verdict=PASS seq=0 run=r mono=9") is None
+    vals = [["1", f"line {i} seq={i} run=r mono={i}"] for i in range(1, 5)]
+    vals.append(["2", diag_line])
+    kinds = [a["kind"] for a in log_agent.scan_anomalies(vals, "github-runner")]
+    assert "seq-gap" not in kinds and "seq-duplicate" not in kinds, kinds
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
