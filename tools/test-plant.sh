@@ -150,5 +150,24 @@ bad_arith=$(PLANT_FIELDS=$(plant_fields "$T/p-stream.txt" "$T/p-local.txt" "$T/r
 check "counts that do not reconcile are red by name" "1" "$(grep -c 'arithmetic=bad' <<<"$bad_arith")"
 check "and that red reaches the verdict" "1" "$(grep -c 'verdict=FAIL' <<<"$bad_arith")"
 
+# --- mutation cases ---------------------------------------------------------------------------
+# A fixture that cannot go red when the number is false is a comment with `ok` in front of it.
+# Each of these takes the good case, breaks exactly one thing, and requires the specific red.
+printf '%s\n' "$SRC" > "$T/m-local.txt"
+printf '%s\n' "$SRC" > "$T/m-stream-missing-branch.txt"
+out=$(plant_fields "$T/m-stream-missing-branch.txt" "$T/m-local.txt" "$T/rep-yes.txt")
+check "mutation: the branch line missing from the stream is RED as stream-path-not-observed" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=stream-path-not-observed' <<<"$out")"
+
+printf '%s\n%s\n' "$SRC" "$SRC" > "$T/m-stream-extra-source.txt"
+out=$(plant_fields "$T/m-stream-extra-source.txt" "$T/m-local.txt" "$T/rep-yes.txt")
+check "mutation: one source line too many in the stream is RED as source-not-in-job-log" "1" "$(grep -c 'planted_verdict=FAIL planted_reason=source-not-in-job-log' <<<"$out")"
+
+{ printf 'LOG-A\n'; cat "$T/p-stream.txt"; printf 'LOG-B\n'; } > "$T/m-s.txt"
+{ printf 'LOG-A\n'; cat "$T/p-local.txt"; printf 'LOG-B\n'; } > "$T/m-l.txt"
+grep -vE '^planted@' "$T/m-s.txt" > "$T/m-s.only"
+cp "$T/m-l.txt" "$T/m-l.untouched"
+check "mutation: removing the class from one side only does not compare equal" "1" "$(diff -q "$T/m-s.only" "$T/m-l.untouched" >/dev/null && echo 0 || echo 1)"
+
+
 if [ "$bad" -ne 0 ]; then echo "PLANT TEST: a case did not behave"; exit 1; fi
 echo "PLANT TEST: every case behaved"

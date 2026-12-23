@@ -251,6 +251,48 @@ cp /tmp/proof-actions.txt "$T/a8b.steps"
 echo "actions/checkout@v4|3|0|UNCOVERED" > "$T/e8b.steps"
 check "an action step the stream does not carry reads UNCOVERED, not excepted" "$T/e8b.steps" "$T/a8b.steps"
 
+# --- mutation cases for the counts --------------------------------------------------------------
+# cnt (lines the step printed), hit (lines the stream carries) and status. Each mutation breaks one
+# thing and requires the count to move: a count that cannot move is not a count.
+cat > "$T/mj.log" <<'E'
+##[group]Run {
+echo "STEP mut"
+##[endgroup]
+STEP mut
+m1
+m2
+m3
+E
+cat > "$T/ms.log" <<'E'
+STEP mut
+m1
+m2
+m3
+E
+run_case "$T/ms.log" "$T/mj.log"
+cp /tmp/proof-steps.txt "$T/m0.steps"
+echo "mut|4|4|streamed" > "$T/me0.steps"
+check "mutation baseline: all four lines carried" "$T/me0.steps" "$T/m0.steps"
+
+printf 'STEP mut\nm1\nm2\n' > "$T/ms2.log"
+run_case "$T/ms2.log" "$T/mj.log"
+cp /tmp/proof-steps.txt "$T/m1.steps"
+echo "mut|4|3|PARTIAL" > "$T/me1.steps"
+check "mutation: one line lost turns 4/4 streamed into 4/3 PARTIAL" "$T/me1.steps" "$T/m1.steps"
+
+: > "$T/ms3.log"
+run_case "$T/ms3.log" "$T/mj.log"
+cp /tmp/proof-steps.txt "$T/m2.steps"
+echo "mut|4|0|UNCOVERED" > "$T/me2.steps"
+check "mutation: the step missing entirely is 4/0 UNCOVERED" "$T/me2.steps" "$T/m2.steps"
+
+printf 'STEP mut\nm1\nm2\nm3\nm4\n' > "$T/ms4.log"
+run_case "$T/ms4.log" "$T/mj.log"
+cp /tmp/proof-steps.txt "$T/m3.steps"
+echo "mut|4|4|streamed" > "$T/me3.steps"
+check "mutation: an extra stream line does not inflate the step's own count" "$T/me3.steps" "$T/m3.steps"
+
+
 if [ "$bad" -ne 0 ]; then
   echo "LOG-CLASSIFY TEST: a case did not behave"
   exit 1
