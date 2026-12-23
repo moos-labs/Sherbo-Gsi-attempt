@@ -15,7 +15,8 @@ import os, re, sys, threading, types
 
 TARGET = os.path.abspath(os.path.join(os.path.dirname(__file__), "log_agent.py"))
 TESTS = os.path.join(os.path.dirname(__file__), "test_log_agent.py")
-THRESHOLD = 90.0
+THRESHOLD = 90.0  # plan floor
+RATCHET = 99.11  # measured on main after #49; never drops (PLAN.md)
 
 
 def denominator(path):
@@ -57,10 +58,16 @@ def main():
     covered = len(hit & denom)
     pct = 100.0 * covered / len(denom)
     print(f"COVERAGE clean/log_agent.py {covered}/{len(denom)} = {pct:.2f}% "
-          f"threshold={THRESHOLD:g}% tests={len(order) - 1}", flush=True)
+          f"threshold={THRESHOLD:g}% ratchet={RATCHET:g}% "
+          f"tests={len(order) - 1}", flush=True)
     if pct < THRESHOLD:
         print(f"REJECT coverage-below-90 covered={covered} "
               f"denominator={len(denom)} pct={pct:.2f}", flush=True)
+        return 1
+    if pct < RATCHET:
+        print(f"REJECT coverage-ratchet-drop covered={covered} "
+              f"denominator={len(denom)} pct={pct:.2f} ratchet={RATCHET:g}",
+              flush=True)
         return 1
     return 0
 

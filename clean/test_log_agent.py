@@ -1886,12 +1886,12 @@ def test_cli_dispatch():
         assert code == 1 and "REJECT unknown-command" in out, (code, out)
         # folder with no URL/token rejects by name before any network
         code, out = run(["folder"])
-        assert "REJECT folder-url-missing" in out, out
+        assert code is None and "REJECT folder-url-missing" in out, (code, out)
         # owner/watch without their own tokens reject, never fall back
         for argv in (["owner", "abcd1234", "r1", "1000000000000000"],
                      ["watch", "r1", "10"]):
             code, out = run(argv)
-            assert "REJECT owner-write-token-missing" in out, (argv, out)
+            assert code is None and "REJECT owner-write-token-missing" in out, (argv, out)
         # tee plant-off on empty stdin: no heartbeat, no push, clean exit
         code, out = run(["tee"], {"CONTROL": "plant-off"})
         assert code == 0 and "LOG TEE lines=0 pushed=0" in out, out

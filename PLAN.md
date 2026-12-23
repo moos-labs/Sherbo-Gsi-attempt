@@ -323,7 +323,10 @@ and `README.md` describes the clean path (#31).
    excluded from the denominator and no code is deleted or weakened to
    buy coverage; tests assert behaviour (made-to-fail where a gate),
    not mere execution. `clean/coverage_gate.py` measures exactly this
-   and rejects by name (`REJECT coverage-below-90`) below 90%; it runs
+   and rejects by name below the 90% floor (`REJECT
+   coverage-below-90`) and below the ratchet value measured on main
+   after #49, 99.11% (`REJECT coverage-ratchet-drop`) — a drop that
+   stays above 90% still goes red; it runs
    in the clean-audit fixtures step (a ~25 s re-run under trace,
    inside the step timeout), so the ratchet is mechanical, not a
    claim. Earlier figures (42.1% at the first baseline, 88.2% later)
