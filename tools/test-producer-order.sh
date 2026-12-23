@@ -30,8 +30,8 @@ else
 fi
 n_starts=$(grep -c 'bash tools/stream-writer.sh github-runner' "$WF")
 check "exactly one producer start in the whole workflow, so the counter is reset once and first" "1" "$n_starts"
-check "the stop step exists and writes the stop file" "1" "$(grep -c 'PRODUCER STOP requested' "$WF")"
-check "the stop step reds by name when the writer exited non-zero" "1" "$(grep -c 'REJECT: the source writer exited \$wrc' "$WF")"
+check "the stop step exists and writes the stop file" "1" "$(grep -c 'PRODUCER STOP requested' "$HERE/producer-stop.sh")"
+check "the stop step reds by name when the writer exited non-zero" "1" "$(grep -c 'REJECT: the source writer exited \$wrc' "$HERE/producer-stop.sh")"
 
 # ---- 2. a run where the producer is alive from the first line judges every step true -------
 # log fields: run SEP step SEP LOG SEP seq SEP mono SEP text ; hb fields: run SEP seq SEP HB SEP mono
@@ -102,7 +102,7 @@ else
 fi
 
 # the producer's exit status cannot be waited for from another step: `wait` on a non-child is 127
-check "the stop step reads the status the producer's own subshell wrote" "1" "$(grep -c 'cat /tmp/producer.exit' "$WF")"
+check "the stop step reads the status the producer's own subshell wrote" "1" "$(grep -c 'cat "$EXIT_FILE"' "$HERE/producer-stop.sh")"
 check "and it does not wait on a pid that is not its child" "0" "$(grep -c 'wait "\$PID"' "$WF")"
 
 # ---- 6. THE QUERY WINDOW IS ANCHORED TO THE RUN, NOT TO A FIXED LOOKBACK -------------------
@@ -128,6 +128,71 @@ fi
 check "a paging loop that gives up names page-cap" "1" "$(grep -c 'reason=page-cap' "$HERE/stream-writer.sh")"
 check "and an unusable cursor names page-cursor" "1" "$(grep -c 'reason=page-cursor' "$HERE/stream-writer.sh")"
 check "and a page boundary cannot double-count a line" "1" "$(grep -c "awk '!seen\[\$0\]++'" "$HERE/stream-writer.sh")"
+
+# ---- 7. THE PRODUCER'S EXIT STATUS IS ALWAYS WRITTEN, AND ITS OWN WORDS ARE PRINTED --------
+# Run 51235086354's stop step found no exit file at all, because the runner runs steps under
+# `bash -e` and the subshell inherited it: a producer that exits non-zero killed the subshell at
+# that command, before the status was written. Both patterns are driven here for real.
+T2=$(mktemp -d)
+bash -e -c '( set +e; false; rc=$?; echo "$rc" > "'"$T2"'/with_plus_e"; exit 0 ) & wait' 2>/dev/null
+check "with set +e inside the subshell the failing status is written" "1" "$(cat "$T2/with_plus_e" 2>/dev/null || echo missing)"
+bash -e -c '( false; echo $? > "'"$T2"'/without_plus_e" ) & wait' 2>/dev/null
+check "and without it the write never happens - the defect, reproduced" "missing" "$(cat "$T2/without_plus_e" 2>/dev/null || echo missing)"
+rm -rf "$T2"
+# the race itself, driven against the shipped tools/producer-stop.sh
+PS="$HERE/producer-stop.sh"
+D=$(mktemp -d)
+# 1. A DELIBERATELY FAILING WRITER STILL LEAVES ITS NUMBER. This is the exact subshell the
+#    workflow starts, with a writer that exits 3 instead of stream-writer.sh.
+cat > "$D/fail-writer.sh" <<'FW'
+#!/usr/bin/env bash
+echo "REJECT: seq gap in the stream (3->5) - a deliberate failure for the fixture"
+exit 3
+FW
+chmod +x "$D/fail-writer.sh"
+bash -e -c '( set +e; bash "'"$D"'/fail-writer.sh" > "'"$D"'/stream.log" 2>&1; rc=$?; echo "$rc" > "'"$D"'/exit.fail"; exit 0 ) & wait'
+check "a writer that fails under bash -e still leaves its number" "3" "$(cat "$D/exit.fail" 2>/dev/null || echo missing)"
+sleep 0 & P=$!
+echo "$P" > "$D/pid.fail"
+out=$(bash "$PS" "$D/pid.fail" "$D/exit.fail" "$D/stop.fail" 5 2>&1); rc=$?
+check "and the stop step carries that number through" "1" "$(grep -c 'PRODUCER STOP exit=3' <<<"$out")"
+
+# 1b. THE PRODUCER'S OWN WORDS REACH THE STEP LOG. The workflow prints the tail of the writer's
+#     log when the stop step reds; this drives that branch with the fixture writer's log in place.
+out=$(PRODUCER_LOG="$D/stream.log" bash -c '
+  if ! bash "'"$PS"'" "'"$D"'/pid.fail" "'"$D"'/exit.fail" "'"$D"'/stop.fail" 5; then
+    echo "PRODUCER LOG TAIL (last 20 lines, the writer own words):"
+    tail -n 20 "$PRODUCER_LOG" 2>/dev/null | sed "s/^/PRODUCER LOG /" || true
+    exit 1
+  fi' 2>&1); rc=$?
+check "a failing producer reds the step" "1" "$rc"
+check "and the writer's own REJECT line appears in the step log" "1" "$(grep -c 'PRODUCER LOG REJECT: seq gap in the stream' <<<"$out")"
+# 2. the file never appears: must red by name
+sleep 0 & P=$!
+echo "$P" > "$D/pid.none"
+out=$(bash "$PS" "$D/pid.none" "$D/exit.none" "$D/stop.none" 5 2 2>&1); rc=$?
+check "a status file that never appears reds" "1" "$rc"
+check "by name, with no-exit-file" "1" "$(grep -c 'PRODUCER STOP FAILED reason=no-exit-file' <<<"$out")"
+# 3. a producer that will not stop: named, and killed
+sleep 30 & P=$!
+echo "$P" > "$D/pid.alive"
+out=$(bash "$PS" "$D/pid.alive" "$D/exit.alive" "$D/stop.alive" 1 1 2>&1); rc=$?
+check "a producer that is still alive reds" "1" "$rc"
+check "by name, with still-alive" "1" "$(grep -c 'PRODUCER STOP FAILED reason=still-alive-after-1s' <<<"$out")"
+kill "$P" 2>/dev/null || true
+# 4. a non-zero status is carried through, not flattened
+sleep 0 & P=$!
+echo 3 > "$D/exit.nonzero"; echo "$P" > "$D/pid.nonzero"
+out=$(bash "$PS" "$D/pid.nonzero" "$D/exit.nonzero" "$D/stop.nonzero" 5 5 2>&1); rc=$?
+check "a non-zero status reds" "1" "$rc"
+check "and names the value the producer wrote" "1" "$(grep -c 'PRODUCER STOP exit=3' <<<"$out")"
+check "and says what it means" "1" "$(grep -c 'REJECT: the source writer exited 3' <<<"$out")"
+rm -rf "$D"
+check "the stop step calls the shipped script" "1" "$(grep -c 'bash tools/producer-stop.sh' "$WF")"
+check "and prints the producer's own tail when it reds" "1" "$(grep -c 'PRODUCER LOG TAIL' "$WF")"
+
+check "the workflow's producer subshell sets +e before it runs" "1" "$(grep -c '( set +e; bash tools/stream-writer.sh' "$WF")"
+check "the stop step prints the producer's own tail when it exits non-zero" "1" "$(grep -c 'PRODUCER LOG TAIL' "$WF")"
 
 if [ "$bad" -ne 0 ]; then echo "PRODUCER ORDER TEST: a case did not behave"; exit 1; fi
 echo "PRODUCER ORDER TEST: the producer starts before the first tee, one reset, a late start reds by name with hb/need, and a run larger than a query page has no gap"

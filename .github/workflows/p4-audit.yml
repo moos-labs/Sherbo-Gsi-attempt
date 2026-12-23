@@ -178,7 +178,12 @@ jobs:
           # shell, and `wait` on a pid that is not its child returns 127 - which is how the first
           # version of the stop step reported "exited 127" for a producer that had exited 0.
           rm -f /tmp/producer.exit
-          ( bash tools/stream-writer.sh github-runner "$RUN_ID" "$PRODUCER_BACKSTOP_S" > /tmp/stream.log 2>&1; echo $? > /tmp/producer.exit ) &
+          # `set +e` INSIDE the subshell is load-bearing: the runner runs this step under `bash -e`,
+          # the subshell inherits it, and a producer that exits non-zero would make the subshell
+          # exit AT THAT COMMAND - before the status is written. That is how run 51235086354's stop
+          # step found no exit file at all and could not tell a failed producer from a missing
+          # write. With +e the status is always written, and the subshell always exits 0 itself.
+          ( set +e; bash tools/stream-writer.sh github-runner "$RUN_ID" "$PRODUCER_BACKSTOP_S" > /tmp/stream.log 2>&1; rc=$?; echo "$rc" > /tmp/producer.exit; exit 0 ) &
           echo "$!" > /tmp/producer.pid
           echo "PRODUCER start pid=$(cat /tmp/producer.pid) step=read-control backstop_s=$PRODUCER_BACKSTOP_S stop_file=$PRODUCER_STOP_FILE"
           {
@@ -851,34 +856,16 @@ jobs:
 
       - name: Stop the producer, and read its exit status
         if: always()
-        # The producer now lives for the whole job, so something has to end it: the stop file is
-        # what turns "the source was alive for the whole run" from a duration guess into a fact.
-        # This step writes it, waits for the producer, and reds by name if the writer exited
-        # non-zero - the check that used to sit inside the audit step, where the producer died
-        # two steps early and every later step streamed into a dead source.
+        # The producer lives for the whole job, so something has to end it: the stop file turns
+        # "the source was alive for the whole run" from a duration guess into a fact. The waiting
+        # and the status read live in tools/producer-stop.sh so they can be driven by a fixture -
+        # this step lost two different races when the logic was inline.
         run: |
-          PID=$(cat /tmp/producer.pid 2>/dev/null || echo 0)
-          if [ "$PID" = "0" ]; then echo "PRODUCER STOP FAILED reason=no-pid-file"; exit 1; fi
-          echo "PRODUCER STOP requested pid=$PID"
-          : > /tmp/producer.stop
-          i=0
-          while [ "$i" -lt 60 ] && kill -0 "$PID" 2>/dev/null; do i=$((i + 1)); sleep 1; done
-          wrc=0
-          if kill -0 "$PID" 2>/dev/null; then
-            echo "PRODUCER STOP FAILED reason=still-alive-after-60s pid=$PID"
-            kill "$PID" 2>/dev/null || true
-            wrc=1
-          else
-            # read the status the producer's own subshell wrote; `wait` here would return 127,
-            # because this step is not its parent
-            wrc=$(cat /tmp/producer.exit 2>/dev/null || echo missing)
-            case "$wrc" in ''|*[!0-9]*) echo "PRODUCER STOP FAILED reason=no-exit-file pid=$PID"; wrc=1 ;; esac
-          fi
-          echo "PRODUCER STOP exit=$wrc pid=$PID waited_s=$i"
-          if [ "$wrc" -ne 0 ]; then
-            echo "REJECT: the source writer exited $wrc - the source was not alive for the whole run"
+          bash tools/producer-stop.sh /tmp/producer.pid /tmp/producer.exit /tmp/producer.stop 60 5 || {
+            echo "PRODUCER LOG TAIL (last 20 lines of /tmp/stream.log, the writer's own words):"
+            tail -n 20 /tmp/stream.log 2>/dev/null | sed 's/^/PRODUCER LOG /' || true
             exit 1
-          fi
+          }
 
       - name: Keep the pages as an artifact
         if: always()

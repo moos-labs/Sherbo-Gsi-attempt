@@ -512,6 +512,15 @@ pages capture timed out is not a run whose evidence is complete. This item is th
 missing most plainly: the completion bar is a duration, and a plan with no duration in it could
 report every item green while never having run for the length the goal asks for.
 
+**First green audit cycle on this chain (evidence for the completion run).** Run 51235086354 on
+`c67f403`, 2026-12-23 03:13:46.0376825Z:
+`AUDIT VERDICT run=p4-51235086354 cycle=1 nonce=f136fe83295bddd6d684965aacfa3135 result=PASS
+stop_reason=none expected_lines=5 received_lines=5 responder=stub` - the audit cycles step returned
+success for the first time, with `AUDIT PRODUCER OK source=github-runner last_n=5
+seq_chain=continuous`, no seq gap, and no canary red. It was also the only audit run live, which is
+why the concurrency head makes this reproducible rather than lucky. It is not the completion run:
+the prove step still reds on `coverage=unmeasured` (the local-capture basis), and step 8 failed.
+
 ### 30. The roles, and the purpose that no simplification may delete
 **Goal:** G21. Moos owns intent and design; Ins executes and audits under the written spec and does
 not redefine the goal; the log agent's reading and reporting purpose stays, and a proof
@@ -758,13 +767,19 @@ Green after: `a 90s run gets a window of at least 90s + margin (window=150s)`,
 `and no fixed 600 s lookback remains in the shipped script`; and the interleave measurement now prints what it judged against -
 `hmax=<mono>` on the verdict line and `max_mono=<mono>` per step - because `tail=0` on a step that
 streamed 25 s after the producer's `attempt end` was a number nobody could account for.
-**Verification:** `tools/test-producer-order.sh`, 28 checks at this head: the producer starts before the first tee
+**Verification:** `tools/test-producer-order.sh`, 45 checks at this head: the producer starts before the first tee
 (`producer :177, first tee :328`); exactly one producer start; the stop step exists and reds by name
 when the writer exited non-zero; a step inside the producer's life is `interleaved=true` with
 `max_mono=` on its row and `hmax=110000` on the verdict; the mutation - the same step's lines before
 the producer starts - prints `STEP read-control false 0 1` (hb then need) and `VERDICT false`; and
 `seq_gaps_of`, extracted from the script itself, reports no gap over 1200 lines (six times the old
 window) while still naming `499->501` when one is removed.
+**What still reds step 5, and what it is not.** On the local-capture basis the proof line's only red
+is `coverage=unmeasured` (`coverage_meaning=this-basis-cannot-compute-step-coverage-so-the-gate-fails-instead-of-passing`):
+a job cannot fetch its own complete log while it runs, so that basis cannot compute step coverage.
+That is the streaming piece's business, not the producer's: when the 900 s run's step 5 reds on this
+field, it is not a producer regression and must not be read as one.
+
 **Second correction, same item (Moos, 2026-12-23 05:07): the check still could not tell truncation
 from loss, and its last-seq test assumed a private chain.** Two changes: `seq_chain_verdict` now
 returns one of `empty`, `truncated first=<n>`, `gaps <a->b ...>`, `ok first=<n> last=<n>`, and the
@@ -780,13 +795,24 @@ expected: truncated first=500`, `MISS : and the chain verdict says ok with its f
 `REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not
 land`. Green after: `ok first=1 last=1200`, `gaps 499->501`, `truncated first=500`.
 
+**The `tail=0` question is CLOSED, and it was a reporting defect, not a measurement one.** For two
+runs the proof line printed `tail=0` on a step that had streamed after the producer's `attempt end`,
+and it could not be reconciled with the arithmetic. Run 51235086354's line shows why:
+`step_interleave=read-control:true(hb=13/need=1,tail=0,n=165,gap_max_ms=0,max_mono=31493)` against
+`hmax_mono=284040000` - read-control's last line was claimed at mono 31.5 s and the last heartbeat
+sits at 284 s, so `tail=0` was correct every time. The field that could not be accounted for was
+`max_mono` printing `gap_max_ms` where `max_mono` belonged (fixed in the same head). There was never
+an anomaly in the check; there was a field named one thing carrying another.
+
 **Third correction, same item (found by this head's own run, 51234290613, 2026-12-23 03:09):** the
 run proved the property - `interleaved=true`, `read-control:true(hb=15/need=1,tail=0,n=165)`,
 `hmax_mono=212220000`, no seq gap - and then failed on two defects of the head itself.
 1. The stop step exited 127: `wait "$PID"` on a producer that is not that step's child returns 127,
-   so a producer that exited 0 was reported as `exited 127`. The producer now writes its own status
-   (`( stream-writer ...; echo $? > /tmp/producer.exit ) &`) and the stop step reads that file,
-   with `PRODUCER STOP FAILED reason=no-exit-file` when it is missing.
+   so a producer that exited 0 was reported as `exited 127`. The producer was given its own status
+   write and the stop step was pointed at that file. **That first form was wrong and is corrected in
+   the fourth correction below:** as written it wrote the status from a subshell that inherits the
+   runner's `bash -e`, so a non-zero exit could never produce the file at all, and `no-exit-file`
+   was not the "missing" case it reads as here but the only case a failed producer could produce.
 2. The proof line printed `max_mono=gap_max_ms=0`: the row carries `gap_max_ms=` and `max_mono=` as
    its last two fields and the extraction read the first under the second's name. It now reads both
    by position (`$8`, `$9`), so a field named max_mono carries a mono.
@@ -794,5 +820,33 @@ Fixture cases for both: `max_mono on the proof line carries the mono, not the ga
 `and it does not print the gap bound under that name`, `the stop step reads the status the
 producer's own subshell wrote`, `and it does not wait on a pid that is not its child`.
 
-**State: implemented at this head.** `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by
-design and it is what surfaced the ordering defect.
+**Fourth correction, same item (run 51235086354, 2026-12-23 03:15): the stop step could not see a
+failed producer, and did not print what it said.** `PRODUCER STOP requested pid=2303` at
+03:15:34.0119562Z, `PRODUCER STOP FAILED reason=no-exit-file pid=2303` at 03:15:39.0330317Z,
+`PRODUCER STOP exit=1 ... waited_s=5`. The cause is not a slow write and not a race: the runner runs
+steps under `bash -e`, the producer's subshell inherited it, and a writer that exits non-zero kills
+the subshell at that command, before `echo $? > /tmp/producer.exit` ever runs. A zero exit writes the
+file; a non-zero exit cannot. Two fixes, both in this head: the subshell runs `set +e` and writes its
+status unconditionally (`.github/workflows/p4-audit.yml:195`), and when the status is non-zero the
+step prints the tail of `/tmp/stream.log` prefixed `PRODUCER LOG ` so the writer's own REJECT line
+reaches the job log - the same invisibility the tee sites had. The waiting and the read live in
+`tools/producer-stop.sh` so a fixture can drive them.
+Verification, `tools/test-producer-order.sh`: `with set +e inside the subshell the failing status is
+written` (contains 1) and `and without it the write never happens - the defect, reproduced`
+(contains missing); `a writer that fails under bash -e still leaves its number` (3);
+`and the stop step carries that number through` (`PRODUCER STOP exit=3`);
+`and the writer's own REJECT line appears in the step log`
+(`PRODUCER LOG REJECT: seq gap in the stream`); `a status file that never appears reds` with
+`reason=no-exit-file`; `a producer that is still alive reds` with `still-alive-after-1s`. Red before
+the fix: at `1f16cd4` the workflow has no `PRODUCER LOG TAIL` (count 0) and its subshell is
+`( bash tools/stream-writer.sh ...; echo $? > /tmp/producer.exit ) &` with no `set +e`, which the
+fixture reproduces as a missing file.
+
+**State at `2825980`: implemented, and NOT yet proven by a run.** The producer's status write and the
+tail print are in the tree at `.github/workflows/p4-audit.yml:195` and `tools/producer-stop.sh`, and
+the fixture is green at that head (45 checks). The mechanism was not proven by any run when this was
+written: the last run on the head before it, 51235086354, failed at step 8 with
+`PRODUCER STOP FAILED reason=no-exit-file pid=2303` (2026-12-23 03:15:39.0330317Z), and the run that
+proves it has not happened yet. No sentence in this item claims a run proved it.
+`interleave.sh`'s `need>=1` clamp is unchanged: it is strict by design and it is what surfaced the
+ordering defect.
