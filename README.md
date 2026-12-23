@@ -145,8 +145,13 @@ RUNNER LOG PROOF basis=local-capture run=<id> source=<s> lines_local=<n> lines_s
 
 `interleaved` is the field that catches a tee which holds its lines back and writes them in
 one burst at the end: the right lines, in the right order, in the wrong relationship to the
-heartbeats written while they were being held. It is true when at least one of the
-producer's `HEARTBEAT` seqs falls between two adjacent `LOG` seqs. `uncovered` is the count
+heartbeats written while they were being held. It is judged on the lines' own `mono=` field -
+when the counter was claimed - not on `seq` alone: the median `LOG` line must sit between the
+first and the last heartbeat's `mono`. A live tee's median sits in the middle of the run; a
+buffering tee claims every line in one burst at the end, so its median sits after the last
+heartbeat. Judging on `seq` was not enough: the first step's lines are claimed before the
+producer starts, so they always sit below every heartbeat, and a buffered run read as
+interleaved because of them. `uncovered` is the count
 of lines the run printed that the stream does not carry, and it must be zero. `basis` names
 what the local side actually is, inside the line, so a proof made against a weaker local
 capture can never pass itself off as the GitHub job log.

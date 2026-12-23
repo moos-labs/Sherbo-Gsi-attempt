@@ -72,12 +72,12 @@ jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' /tmp/proof-q.json 
 # line that carries seq=/run= fields of its own. A greedy parse would read a field out of
 # the text and judge the line by what it quoted.
 log_total=$(grep -c '^LOG ' /tmp/proof-lines.txt || true)
-sed -nE 's/^LOG source=[^ ]+ run=([^ ]+) seq=([0-9]+) off=([0-9]+) mono=([0-9]+) writer=producer text=(.*)$/\1\x01\2\x01LOG\x01\5/p' \
+sed -nE 's/^LOG source=[^ ]+ run=([^ ]+) seq=([0-9]+) off=([0-9]+) mono=([0-9]+) writer=producer text=(.*)$/\1\x01\2\x01LOG\x01\4\x01\5/p' \
   /tmp/proof-lines.txt > /tmp/proof-log-fields.txt
 log_parsed=$(wc -l < /tmp/proof-log-fields.txt | tr -d ' ')
 malformed=$(( log_total - log_parsed ))
 
-awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $4}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
+awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $5}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
 
 # The GitHub job log, when that is the basis. The stream is the subset that was teed, so the
 # comparison is made against the section of the job log that the stream covers, and the
@@ -166,7 +166,7 @@ fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
 # chain's own order rather than on ingestion timestamps
-sed -nE 's/^HEARTBEAT source=[^ ]+ run=([^ ]+) age_s=[^ ]+ seq=([0-9]+) .*/\1\x01\2\x01HB/p' \
+sed -nE 's/^HEARTBEAT source=[^ ]+ run=([^ ]+) age_s=[^ ]+ seq=([0-9]+) off=[0-9]+ mono=([0-9]+) .*/\1\x01\2\x01HB\x01\3/p' \
   /tmp/proof-lines.txt > /tmp/proof-hb-fields.txt
 
 lines_local=$(wc -l < "$LOCAL" | tr -d ' ')
@@ -190,18 +190,20 @@ uncovered=$(awk '
 identical=false
 if [ "$lines_local" -eq "$lines_stream" ] && [ "$mismatched" -eq 0 ]; then identical=true; fi
 
+# interleaved is judged on the lines' own mono= (when the counter was claimed), not on the
+# seq numbers alone. A tee that holds its lines back claims every one of them in a burst at the
+# end, so the median LOG line sits after the last heartbeat - while a live tee's median sits in
+# the middle of the heartbeat range. Judging on seq alone was not enough: the first step's log
+# lines are claimed before the producer starts, so they always sit below every heartbeat and
+# made a buffered run read as interleaved.
 interleaved=$(awk -F"$SEP" -v run="$RUN_ID" '
-  $1==run && $3=="LOG" { nl++; ls[nl]=$2+0 }
-  $1==run && $3=="HB"  { nh++; hs[nh]=$2+0 }
+  $1==run && $3=="LOG" { nl++; lm[nl]=$4+0 }
+  $1==run && $3=="HB"  { nh++; if (hmin==0 || $4+0<hmin) hmin=$4+0; if ($4+0>hmax) hmax=$4+0 }
   END {
     if (nl < 2 || nh < 1) { print "false"; exit }
-    for (i=1;i<=nh;i++) {
-      h=hs[i]; lo=0; hi=0
-      for (j=1;j<=nl;j++) { if (ls[j] < h) lo=ls[j]; }
-      for (j=1;j<=nl;j++) { if (ls[j] > h && (hi==0 || ls[j]<hi)) hi=ls[j]; }
-      if (lo > 0 && hi > 0) { print "true"; exit }
-    }
-    print "false"
+    for (i=1;i<=nl;i++) for (j=i+1;j<=nl;j++) if (lm[j]<lm[i]) { t=lm[i]; lm[i]=lm[j]; lm[j]=t }
+    med = (nl%2) ? lm[(nl+1)/2] : int((lm[nl/2]+lm[nl/2+1])/2)
+    if (med > hmin && med < hmax) { print "true" } else { print "false" }
   }
 ' /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt)
 
