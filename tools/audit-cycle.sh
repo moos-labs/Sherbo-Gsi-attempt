@@ -36,7 +36,10 @@ VERDICT_DIR="${VERDICT_DIR:-/tmp/audit-verdicts}"
 # two invocations write verdict-1.json into the same directory and lose one silently: three
 # verdict lines, two files. The name is the fix; a per-invocation directory is only a
 # workaround for it.
-INVOCATION_ID="${INVOCATION_ID:-$(date +%s)}"
+# Derived unconditionally, never inherited: the leak control runs this script three times
+# in one step, and an inherited id made two invocations share a name (run 51210819003:
+# three verdict lines, two files, the second invocation overwriting the first).
+INVOCATION_ID="$(date +%s%N)-$$"
 
 # The responder is a stub in this step. It is labelled as one on every line it appears
 # on, and independence is NOT proven - the stub runs inside this same workflow, so it is
