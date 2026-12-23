@@ -59,7 +59,7 @@ SEP=$(printf '\x01')
 # Every field the line carries is initialised here, to n/a, so a basis that cannot compute
 # one prints n/a rather than leaving it out. Absence reads as both "not applicable" and "not
 # implemented", and a field that is silently missing is a field nobody can audit.
-lines_joblog=n/a; outside=n/a; excepted=n/a; step_echo=n/a; group_headers=n/a
+lines_joblog=n/a; outside=n/a; excepted=n/a; step_echo=n/a; group_headers=n/a; tee_events=n/a
 outside_unexplained=n/a; steps_all=n/a; steps_action=n/a; steps_shell=n/a
 steps_streamed=n/a; steps_partial=n/a; steps_no_output=n/a; steps_excepted=n/a
 steps_uncovered=n/a; uncovered_set=n/a; excepted_set=n/a
@@ -205,7 +205,7 @@ if [ "$lines_local" -eq "$lines_stream" ] && [ "$mismatched" -eq 0 ]; then ident
 # The verdict is the worst step's, and every step's result is on the line.
 step_measure=$(interleave_measure /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt "$RUN_ID" "$(( PIN_HEARTBEAT_S * 1000 ))")
 interleaved=$(printf '%s\n' "$step_measure" | sed -n 's/^VERDICT //p')
-step_interleave=$(printf '%s\n' "$step_measure" | sed -n 's/^STEP \([^ ]*\) \([^ ]*\).*/\1:\2/p' | tr '\n' ',' | sed 's/,$//')
+step_interleave=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" {printf "%s:%s(hb=%s/need=%s,tail=%s,n=%s),", $2, $3, $4, $5, $6, $7}' | sed 's/,$//')
 [ -n "$step_interleave" ] || step_interleave=none
 worst=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print; exit}')
 interleaved_step=$(printf '%s\n' "$step_measure" | awk '$1=="STEP" && $3=="false" {print $2; exit}')

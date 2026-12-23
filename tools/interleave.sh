@@ -46,10 +46,11 @@ interleave_measure() { # log-fields hb-fields run-id cadence-ms
         for (h=1;h<=nh;h++) for (i=1;i<n;i++) if (hs[h] > sq[i] && hs[h] < sq[i+1]) { hb++; break }
         span=(mo[n]-mo[1])/1000
         expected=int(span/cadence); if (expected < 1) expected=1
+        need=expected; if (need < 1) need=1
         tail=0
         for (i=1;i<=n;i++) if (mo[i] > hmax) tail++
         ok="false"
-        if (hb >= expected-1 && tail == 0) ok="true"
+        if (hb >= need && tail == 0) ok="true"
         printf "STEP %s %s %d %d %d %d\n", st, ok, hb, expected, tail, n
         if (ok=="false") verdict="false"
       }
