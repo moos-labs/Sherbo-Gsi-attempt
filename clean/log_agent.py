@@ -840,9 +840,12 @@ def interleave(vals):
                 hb_mono.append(int(m.group(1)))
             continue
         pts.append((int(ts) // 10**6, int(m.group(1)), line))
-    if len(pts) < 2 or len(pts) + len(hb_mono) < 3:
-        return {"interleaved": False, "reason": "too-few", "n": len(pts)}
-    mono_span = max(p[1] for p in pts) - min(p[1] for p in pts)
+    # #37: tri-state. Too few points, or a span shorter than one heartbeat
+    # interval, cannot decide interleaving: undecidable, never false/true.
+    mono_span = (max(p[1] for p in pts) - min(p[1] for p in pts)) if pts else 0
+    if len(pts) < 2 or len(pts) + len(hb_mono) < 3 or mono_span < 10000:
+        return {"interleaved": "undecidable", "reason": "too-few", "n": len(pts),
+                "mono_span_ms": mono_span, "max_work_run_ms": None}
     arr_span = max(p[0] for p in pts) - min(p[0] for p in pts)
     offsets = sorted(p[0] - p[1] for p in pts)  # realtime: ~constant; buffered/two-burst: spread ~span
     spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]
@@ -851,10 +854,24 @@ def interleave(vals):
     hb_between = sum(1 for h in hb if work and min(work) < h < max(work))
     hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density
     ratio = (arr_span / mono_span) if mono_span else 0
-    ok = (mono_span >= 10000 and ratio >= 0.8 and hb_between >= hb_need
-          and spread <= 15000)
-    return {"interleaved": ok, "mono_span_ms": mono_span, "arrival_span_ms": arr_span,
+    # #37 max-gap: a step's work lines cannot run longer than one heartbeat
+    # interval (10 s) without a heartbeat landing between them. Measure the
+    # longest first-to-last work run inside any heartbeat-free segment
+    # (edges included); density alone can pass while a tail runs bare.
+    max_work_run = 0; seg = []
+    for mono, is_hb in sorted([(m, True) for m in hb] + [(m, False) for m in work]):
+        if is_hb:
+            if seg: max_work_run = max(max_work_run, seg[-1] - seg[0]); seg = []
+        else:
+            seg.append(mono)
+    if seg: max_work_run = max(max_work_run, seg[-1] - seg[0])
+    ok = (ratio >= 0.8 and hb_between >= hb_need and spread <= 15000
+          and max_work_run <= 10000)
+    reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"
+    return {"interleaved": "true" if ok else "false", "reason": reason,
+            "mono_span_ms": mono_span, "arrival_span_ms": arr_span,
             "ratio": round(ratio, 3), "offset_spread_ms": spread,
+            "max_work_run_ms": max_work_run,
             "hb_between": hb_between, "hb_need": hb_need, "heartbeats": len(hb), "n": len(pts)}
 
 def gh_get(path, token):
@@ -1148,7 +1165,8 @@ def prove(rtoken, control, wtoken=""):
     if control != "buffered" and not answers_match_challenges(log, answers):
         reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
-    if not inter["interleaved"]: reasons.append("not-interleaved")
+    if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
+    elif inter["interleaved"] != "true": reasons.append("not-interleaved")
     if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")
     sec_hb = secondary_heartbeats(rtoken)
     if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")
@@ -1176,7 +1194,7 @@ def prove(rtoken, control, wtoken=""):
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
           f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
-          f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
+          f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={inter['interleaved']} max_work_run_ms={inter.get('max_work_run_ms')} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
@@ -1192,7 +1210,7 @@ def prove(rtoken, control, wtoken=""):
     if wtoken:  # verdict evidence on the audit stream, readable without job logs
         push(AUDIT_SRC, proof_line, wtoken)
     for r in reasons:
-        print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
+        print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}")
     if control != "none" and EXPECTED_RED.get(control) in reasons:
         print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
     return 0 if ok else 1
