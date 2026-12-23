@@ -1072,15 +1072,15 @@ def accounting(joblog, streamlines):
     result_stream = sum(1 for l in streamlines if is_result(l))
     streamlines = [l for l in streamlines if not is_result(l)]
     stream = Counter(streamlines)  # exact-line: no stripping either side
-    c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
+    c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
     for l in joblog:
         s = re.sub(r"^\S+Z ", "", l)
         if s.startswith("##[group]Run "):
-            seen_run, in_echo, echo_n = True, True, 0
+            seen_run, in_echo, in_env, echo_n = True, True, False, 0
             action_step = s.startswith("##[group]Run actions/")
             c["action_output" if action_step else "step_echo"] += 1; continue
         if s.startswith("##[endgroup]"):
-            in_echo = False; c["group_headers"] += 1; continue
+            in_echo = in_env = False; c["group_headers"] += 1; continue
         if s.startswith("##[group]"):
             c["group_headers"] += 1; continue
         if s.startswith("##[error]Process completed"):
@@ -1093,6 +1093,10 @@ def accounting(joblog, streamlines):
             c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
         if action_step:  # action step inputs+output: named class, not streamed (no shell)
             c["action_output"] += 1
+        elif in_echo and s.strip() == "env:":  # runner env echo block (#49)
+            in_env = True; c["step_echo"] += 1
+        elif in_env and re.fullmatch(r"\s+[A-Z][A-Z0-9_]*: .*", s):
+            c["step_echo"] += 1  # env vars: runner-generated, inside echo only
         elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo
             echo_n += 1; c["step_echo"] += 1
         elif re.fullmatch(r"LOG TEE lines=\d+ pushed=\d+ control=\S+", s):

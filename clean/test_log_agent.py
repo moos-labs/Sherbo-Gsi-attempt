@@ -27,6 +27,21 @@ def test_accounting():
                        for i in range(4, 8)]
     c2 = accounting(log2, ["hello seq=1 run=r mono=1"])
     assert c2["measurement"] == 5 and c2["uncovered"] == 0, c2
+    # runner env echo inside the echo block is step_echo however long the
+    # script+env echo is (#49 gate lines pushed fixtures past the echo cap;
+    # uncovered_sample was the last env vars). Env-shaped work output after
+    # ##[endgroup] is NOT echo: it stays uncovered unless streamed.
+    env_log = (["2026-01-01T00:00:01Z ##[group]Run python3 x"]
+               + [f"2026-01-01T00:00:01Z script line {i}" for i in range(12)]
+               + ["2026-01-01T00:00:01Z   shell: /usr/bin/bash -e {0}",
+                  "2026-01-01T00:00:01Z   env:"]
+               + [f"2026-01-01T00:00:01Z     VAR_{i}: value{i}" for i in range(8)]
+               + ["2026-01-01T00:00:01Z ##[endgroup]",
+                  "2026-01-01T00:00:02Z hello seq=1 run=r mono=1",
+                  "2026-01-01T00:00:03Z     FAKE_ENV: not-echo"])
+    c3 = accounting(env_log, ["hello seq=1 run=r mono=1"])
+    assert c3["uncovered"] == 1 and c3["uncovered_sample"] == ["    FAKE_ENV: not-echo"], c3
+    assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
 
 def test_interleave_realtime_vs_buffered():
     def vals(arr):

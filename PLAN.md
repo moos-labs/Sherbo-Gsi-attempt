@@ -332,8 +332,8 @@ and `README.md` describes the clean path (#31).
    claim. Earlier figures (42.1% at the first baseline, 88.2% later)
    used different denominators and are superseded by this definition:
    on main `50cadc16` it measured 1062/1349 = 78.72% before #49 and
-   1342/1354 = 99.11% after (the denominator grew by the
-   unknown-command reject); the uncovered remainder is the live
+   1346/1358 = 99.12% after (the denominator grew by the
+   unknown-command reject and the runner env-echo accounting class); the uncovered remainder is the live
    command exits (audit/owner/watch/diag/prove/control-check/folder/
    reset-seq success paths) and one heartbeat-error race line, all
    exercised by the runtime tests instead. An unknown or missing CLI
