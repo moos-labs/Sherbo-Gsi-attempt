@@ -49,6 +49,33 @@ def test_seq_lock():
 def _claim(_):
     import log_agent; return log_agent.seq()
 
+
+def test_interleave_two_burst_and_schedule():
+    import random
+    from log_agent import challenge_schedule
+    # two-burst: arrivals at start+end, mono uniform -> ratio~1 but offset spread huge
+    lines = [f"work line {i}" for i in range(20)]
+    monos = [i * 10000 for i in range(20)]
+    arr = [0] * 10 + [190000] * 10
+    vals = [[str(a * 10**6), f"{l} seq={i} run=r mono={m}"] for i, (a, l, m) in enumerate(zip(arr, lines, monos))]
+    vals[5][1] = vals[5][1].replace("work line 5", "planted@source HEARTBEAT run=r")
+    assert interleave(vals)["interleaved"] is False, interleave(vals)
+    for dur, want in [(900, 3), (240, 2), (90, 1)]:
+        for seed in range(20):
+            t = challenge_schedule(dur, random.Random(seed))
+            assert len(t) == want, (dur, t)
+            gaps = [b - a for a, b in zip(t, t[1:])]
+            assert all(60 <= g <= 600 for g in gaps), (dur, t)
+
+def test_owner_bogus_nonce():
+    import log_agent
+    orig = log_agent.query
+    log_agent.query = lambda *a, **k: [[ "1", "work seq=1 run=r mono=1"]]
+    try:
+        assert log_agent.owner("w", "r", "deadbeef", "r", "123") == 1
+    finally:
+        log_agent.query = orig
+
 if __name__ == "__main__":
-    test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock()
+    test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     print("fixtures ok")

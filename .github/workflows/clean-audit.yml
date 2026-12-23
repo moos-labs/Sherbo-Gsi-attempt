@@ -27,13 +27,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: seq reset
-        run: python3 clean/log_agent.py reset-seq
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py reset-seq 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
-        run: python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
+        run: |
+          set -o pipefail
+          python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
   prove:
     needs: audit
     if: always()
@@ -50,3 +56,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: whole-log accounting and interleaving proof
         run: python3 clean/log_agent.py prove
+  control-check:
+    needs: [audit, prove]
+    if: always() && inputs.control != 'none' && inputs.control != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CONTROL: ${{ inputs.control }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: control red by name
+        run: python3 clean/log_agent.py control-check
