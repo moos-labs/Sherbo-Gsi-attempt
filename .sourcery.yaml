@@ -1,0 +1,7 @@
+version: '1'
+review:
+  summary: true
+  guidelines:
+    - PLAN.md is the single-source plan; flag contradictions with it.
+    - Flag any false-green gate or check that can pass on the wrong evidence.
+    - Fetch/prove paths must stay deterministic and LLM-free.
