@@ -67,6 +67,8 @@ jobs:
             echo "RUNNER LOG PROOF SKIPPED control=leak reason=three-audits-no-single-job-log"
             exit 0
           fi
+          export AUDIT_CONTROL="$(tr -d '[:space:]' < p4/control)"
+          set +e
           bash tools/job-log-proof.sh github-runner 2>&1 | tee -a /tmp/joblog-proof.log
           prc=${PIPESTATUS[0]}
           exit "$prc"
@@ -320,6 +322,10 @@ jobs:
           # the comparison it is about to make cannot contain, and it would then be judging a
           # stream it is still writing to.
           echo "STEP prove-stream-carries-job-log"
+          # same hole as the audit step had: under the runner's bash -e, a non-zero proof
+          # exit killed the step before it could record proof_exit, so the check step that
+          # reads that line found nothing. The status is captured explicitly here too.
+          set +e
           set -uo pipefail
           # Loki ingests asynchronously. A proof that queries before the last line lands
           # would prove the lag, not the capture, so it waits - and says that it waited.
