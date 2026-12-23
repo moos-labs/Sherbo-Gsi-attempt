@@ -40,7 +40,11 @@ def test_controls_real():
         log_agent.sys.stdin = io.StringIO("".join(f"line {i}\n" for i in range(9)))
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "lossy")
-        assert len(pushed) == 6, pushed  # every 3rd dropped
+        # initial heartbeat + 9 lines = 10 emitted, every 3rd dropped:
+        # n=3,6,9 are line 1, line 4, line 7 exactly (#32)
+        assert len(pushed) == 7 and "HEARTBEAT" in pushed[0], pushed
+        assert [l.split(" seq=")[0] for l in pushed[1:]] == \
+            [f"line {i}" for i in (0, 2, 3, 5, 6, 8)], pushed
         pushed.clear()
         mid = []
         def gen():
@@ -49,18 +53,10 @@ def test_controls_real():
         log_agent.sys.stdin = gen()
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "buffered")
-        assert mid == [0, 0, 0, 0] and len(pushed) == 4, (mid, pushed)
+        # heartbeat held with work lines to EOF: nothing pushed mid-stream
+        assert mid == [0, 0, 0, 0] and len(pushed) == 5, (mid, pushed)
     finally:
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
-    orig_sources = log_agent.SOURCES
-    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
-    for control, want in [("plant-off", False), ("none", True)]:
-        buf = io.StringIO(); stop = threading.Event()
-        with contextlib.redirect_stdout(buf):
-            t = threading.Thread(target=log_agent.producer, args=(control, stop)); t.start()
-            time.sleep(0.3); stop.set(); t.join(2)
-        assert ("HEARTBEAT" in buf.getvalue()) is want, (control, buf.getvalue())
-    log_agent.SOURCES = orig_sources
 
 def test_seq_lock():
     # cross-process: concurrent claimants get unique seqs (flock in seq())
@@ -249,7 +245,8 @@ def test_credential_guard():
             assert "credential-in-line" in str(e)
         finally:
             log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
-        assert "s3cr3t" not in buf.getvalue() and len(pushed) == 1, (buf.getvalue(), pushed)
+        # initial heartbeat + ok line pushed; credential line never (#32)
+        assert "s3cr3t" not in buf.getvalue() and len(pushed) == 2, (buf.getvalue(), pushed)
         # push refuses without touching network
         try:
             log_agent.push("s", "ghp_" + "A" * 36, "tok"); raise AssertionError("push passed")
@@ -457,10 +454,15 @@ def test_direct_plant_fallback():
     try:
         log_agent.SOURCES = [{"name": "github-runner", "plantable": False},
                              {"name": "ext-log", "plantable": False}]
-        buf = io.StringIO(); stop = threading.Event()
-        with contextlib.redirect_stdout(buf):
-            t = threading.Thread(target=log_agent.producer, args=("none", stop, "tok")); t.start()
-            time.sleep(0.3); stop.set(); t.join(2)
+        log_agent.SEQF = "/tmp/clean-seq-fixture"
+        orig_stdin = log_agent.sys.stdin
+        log_agent.sys.stdin = io.StringIO("")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                log_agent.tee("tok", "none")  # initial heartbeat, every source
+        finally:
+            log_agent.sys.stdin = orig_stdin
         assert "HEARTBEAT" not in buf.getvalue(), buf.getvalue()
         hb = [(s, l) for s, l in pushed if "HEARTBEAT" in l]
         assert {s for s, _ in hb} == {"github-runner", "ext-log"}, hb
@@ -530,7 +532,75 @@ def test_direct_plant_fallback():
         log_agent.urllib.request.urlopen = orig_urlopen
 
 
+def test_tee_heartbeats_every_streamed_step():
+    # #32: the tee forwarder heartbeats every source while any streamed
+    # step runs (not only audit): initial + every interval, printed line ==
+    # pushed line exact, seq continuous; plant-off emits none; a heartbeat
+    # push failure fails tee by name, never silent thread death.
+    import io, contextlib, re, time
+    import log_agent
+    log_agent.SEQF = "/tmp/clean-seq-fixture"
+    orig_push, orig_stdin, orig_sources = log_agent.push, log_agent.sys.stdin, log_agent.SOURCES
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                         {"name": "ext-log", "plantable": False}]
+    pushed = []
+    log_agent.push = lambda src, line, tok: pushed.append((src, line))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        def slow():
+            yield "step line 0\n"; time.sleep(0.23); yield "step line 1\n"
+        log_agent.sys.stdin = slow()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "none", heartbeat_s=0.05)
+        out = buf.getvalue().splitlines()
+        hb_out = [l for l in out if "planted@source HEARTBEAT" in l]
+        hb_push = [l for s, l in pushed if s == "github-runner" and "HEARTBEAT" in l]
+        assert len(hb_out) >= 3, out  # initial + interval beats during silence
+        assert hb_out == hb_push, (hb_out, hb_push)  # job log line == stream line
+        ext_hb = [l for s, l in pushed if s == "ext-log" and "HEARTBEAT" in l]
+        assert len(ext_hb) >= 3, pushed  # secondary beats repeatedly too
+        seqs = [int(re.search(r" seq=(\d+) run=", l).group(1))
+                for l in out if " seq=" in l]
+        assert seqs == list(range(1, len(seqs) + 1)), seqs
+        work = [l for l in out if l.startswith("step line")]
+        assert len(work) == 2 and all(" seq=" in l for l in work), out
+        # reset mode: seq claimed inside tee, exactly SEQ RESET + heartbeat,
+        # both trailered/pushed (no bare duplicate line to go uncovered)
+        pushed.clear()
+        log_agent.sys.stdin = io.StringIO("")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "none", reset=True)
+        out = [l for l in buf.getvalue().splitlines() if " seq=" in l]
+        assert len(out) == 2 and out[0].startswith("SEQ RESET") \
+            and "HEARTBEAT" in out[1], buf.getvalue()
+        assert [l for s, l in pushed if s == "github-runner"] == out, pushed
+        # plant-off: no heartbeat from tee either (control stays red)
+        pushed.clear()
+        log_agent.sys.stdin = io.StringIO("only line\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "plant-off", heartbeat_s=0.01)
+        assert "HEARTBEAT" not in buf.getvalue(), buf.getvalue()
+        assert not any("HEARTBEAT" in l for _, l in pushed), pushed
+        # heartbeat push failure is named, not a silently dead thread
+        def boom(src, line, tok):
+            if "HEARTBEAT" in line: raise RuntimeError("push http=500")
+            pushed.append((src, line))
+        log_agent.push = boom
+        log_agent.sys.stdin = io.StringIO("only line\n")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "none", heartbeat_s=0.01)
+            raise AssertionError("tee swallowed heartbeat failure")
+        except RuntimeError as e:
+            assert "heartbeat-failed" in str(e), e
+    finally:
+        log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig_push, orig_stdin, orig_sources
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step()
     print("fixtures ok")

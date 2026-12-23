@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, hashlib, json, os, random, re, sys, threading, time
+import base64, fcntl, hashlib, json, os, queue, random, re, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -163,7 +163,6 @@ def seq_reset():
     with open(SEQF + ".lock", "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         open(SEQF, "w").write("0")
-    print(f"SEQ RESET run={RUN}", flush=True)
 
 def seq():
     with open(SEQF + ".lock", "a+") as lk:
@@ -257,25 +256,90 @@ def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
 def last5(source, token, end_ns, run):
     return [v[1] for v in query(source, token, end_ns, run)[-5:]]
 
-def tee(token, control):
+def tee(token, control, heartbeat_s=10, reset=False):
     """Print every stdin line (job log) and push it realtime, same stream.
     mono stamped at receipt. buffered holds pushes to EOF (arrival span
-    collapses vs mono span). lossy drops every 3rd push."""
-    n = pushed = 0; buf = []
-    for raw in sys.stdin:
-        raw = raw.rstrip("\n")
-        guard(f"{raw} run={RUN}", token)  # trailer too, before print/seq
-        mono = int(time.monotonic() * 1000)
-        line = trailer(raw, mono)
-        print(line, flush=True); n += 1  # suffix printed: job log line == stream line exact
-        if control == "lossy" and n % 3 == 0:
-            continue
-        if control == "buffered":
-            buf.append(line)
-        else:
-            push(SRC, line, token); pushed += 1
+    collapses vs mono span). lossy drops every 3rd push.
+    #32: the forwarder itself heartbeats every source (initial + every
+    heartbeat_s) for as long as this streamed step runs, so silence in
+    any step is distinguishable from failure — not only inside audit.
+    Heartbeats take the same lossy/buffered path as work lines, and
+    plant-off suppresses them, so controls stay red for their reason.
+    reset=True claims seq state inside tee before the first heartbeat,
+    so the seq-reset step cannot race its own heartbeat."""
+    n = pushed = 0; buf = []; lock = threading.Lock()
+    stop = threading.Event(); hb_error = []
+    def emit(raw):
+        nonlocal n, pushed
+        with lock:
+            guard(f"{raw} run={RUN}", token)  # trailer too, before print/seq
+            line = trailer(raw, int(time.monotonic() * 1000))
+            print(line, flush=True); n += 1  # job log line == stream line exact
+            if control == "lossy" and n % 3 == 0:
+                return
+            if control == "buffered":
+                buf.append(line)
+            else:
+                push(SRC, line, token); pushed += 1
+    def beat_once():
+        if control == "plant-off":
+            return
+        if SOURCES[0]["plantable"]:
+            emit(f"planted@source HEARTBEAT run={RUN}")
+        else:  # direct into its stream, never printed (#33)
+            plant("HEARTBEAT", token, SOURCES[0])
+        for src in SOURCES[1:]:
+            plant("HEARTBEAT", token, src)
+    def heartbeat():
+        # fixed monotonic deadlines: a slow push does not stretch cadence
+        deadline = time.monotonic() + heartbeat_s
+        while not stop.wait(max(0, deadline - time.monotonic())):
+            deadline += heartbeat_s
+            try:
+                beat_once()
+            except Exception as e:  # never a silently dead heartbeat thread
+                hb_error.append(e); stop.set(); return
+    if reset:
+        seq_reset()
+        emit(f"SEQ RESET run={RUN}")
+    try:
+        beat_once()  # initial beat synchronous: short steps cannot race EOF
+    except Exception as e:
+        raise RuntimeError(f"REJECT heartbeat-failed: {e}")
+    beat = threading.Thread(target=heartbeat, daemon=True); beat.start()
+    lines = queue.Queue()
+    def reader():
+        try:
+            for raw in sys.stdin:
+                lines.put(raw)
+        except Exception as e:
+            lines.put(e)
+        lines.put(None)
+    threading.Thread(target=reader, daemon=True).start()
+    try:
+        while True:
+            if hb_error:  # prompt even while stdin stays silent
+                raise RuntimeError(f"REJECT heartbeat-failed: {hb_error[0]}")
+            try:
+                raw = lines.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if raw is None:
+                break
+            if isinstance(raw, Exception):
+                raise raw
+            emit(raw.rstrip("\n"))
+    finally:
+        stop.set(); beat.join()
+    if hb_error:
+        raise RuntimeError(f"REJECT heartbeat-failed: {hb_error[0]}")
     for line in buf:
-        push(SRC, line, token); pushed += 1
+        try:
+            push(SRC, line, token); pushed += 1
+        except Exception as e:
+            if "HEARTBEAT" in line:
+                raise RuntimeError(f"REJECT heartbeat-failed: {e}")
+            raise
     print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
 
 def plant(body, wtoken, source=None):
@@ -301,13 +365,6 @@ def plant_canaries(wtoken):
 def secondary_heartbeats(rtoken):
     return {src["name"]: sum(1 for v in query(src["name"], rtoken, run=RUN)
             if "HEARTBEAT" in v[1]) for src in SOURCES[1:]}
-
-def producer(control, stop, wtoken=""):
-    while not stop.is_set():
-        if control != "plant-off":
-            for src in SOURCES:  # heartbeat per source, planted per its rule
-                plant("HEARTBEAT", wtoken, src)
-        stop.wait(10)
 
 def challenge_schedule(dur, rng=random):
     """First challenge ~1s, then random gaps in [60,600] capped only so the
@@ -375,8 +432,7 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
     return False
 
 def audit(wtoken, rtoken, control, dur):
-    stop = threading.Event()
-    threading.Thread(target=producer, args=(control, stop, wtoken), daemon=True).start()
+    # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
     push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
@@ -386,20 +442,20 @@ def audit(wtoken, rtoken, control, dur):
     time.sleep(2)
     vals = query(SRC, rtoken, run=RUN)
     if control != "buffered" and not any("CANARY" in v[1] for v in vals[-5:]):
-        print("REJECT canary-absent-in-expected", flush=True); stop.set(); return 1
+        print("REJECT canary-absent-in-expected", flush=True); return 1
     if control != "buffered":
         for src in SOURCES[1:]:
             if not src["plantable"] and not any(
                     "CANARY" in v[1] for v in query(src["name"], rtoken, run=RUN)):
                 print(f"REJECT canary-absent source={src['name']}", flush=True)
-                stop.set(); return 1
+                return 1
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
     sched = challenge_schedule(dur)
     want = 3 if dur >= 600 else 2 if dur >= 180 else 1
     if control != "buffered" and len(sched) < want:
         print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)
-        stop.set(); return 1
+        return 1
     print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)
     i = 0; prev = None
     for cycle, off in enumerate(sched, 1):
@@ -409,7 +465,7 @@ def audit(wtoken, rtoken, control, dur):
         if control != "buffered":
             gap = off - prev if prev is not None else 0
             if not do_challenge(wtoken, rtoken, cycle, off, gap):
-                stop.set(); return 1
+                return 1
         prev = off
     deadline = t0 + dur
     while time.time() < deadline:
@@ -418,7 +474,6 @@ def audit(wtoken, rtoken, control, dur):
     time.sleep(2)
     vals = query(SRC, rtoken, run=RUN)
     hb = [v for v in vals if "HEARTBEAT" in v[1]]
-    stop.set()
     if control != "buffered" and not hb:
         print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1
     print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
@@ -672,9 +727,9 @@ if __name__ == "__main__":
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
                               CONFIG["attempt"], SOURCES, CONFIG["datasource_uid"])
     elif cmd == "reset-seq":
-        seq_reset()
+        seq_reset(); print(f"SEQ RESET run={RUN}", flush=True)
     if cmd == "tee":
-        tee(w, control)
+        tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
     if cmd == "owner":
         sys.exit(owner(w, os.environ["LOKI_OWNER_READ_TOKEN"], sys.argv[2], sys.argv[3], sys.argv[4]))
     if cmd == "control-check":
