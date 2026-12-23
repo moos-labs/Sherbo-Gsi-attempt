@@ -31,7 +31,7 @@ jobs:
       - name: seq reset
         run: |
           set -o pipefail
-          python3 clean/log_agent.py reset-seq 2>&1 | python3 clean/log_agent.py tee
+          python3 clean/log_agent.py tee reset < /dev/null
       - name: attempt folder
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
@@ -40,11 +40,11 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py folder 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
-        env:
-          ATTEMPT_CONFIG_JSON: ''  # fixtures assert template defaults, not dispatch config
         run: |
           set -o pipefail
-          python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
+          # fixtures assert template defaults; tee keeps dispatch config
+          # so its heartbeats go to the attempt's real sources (#32)
+          ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

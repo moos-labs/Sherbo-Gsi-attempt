@@ -59,7 +59,14 @@ plus one special stream named `log agent audit`.
 ## Heartbeats and planted lines
 
 Every source stream carries fixed heartbeats, so silence is
-distinguishable from failure.
+distinguishable from failure. Implemented (#32): the tee forwarder
+itself heartbeats every source — initial beat plus every 10 s — for
+as long as any streamed step runs (seq-reset, folder, fixtures,
+audit), taking the same lossy/buffered path as work lines and
+suppressed under `plant-off` so controls stay red for their reason;
+a heartbeat push failure fails the step by name. Jobs that run after
+the source ends (prove, control-check) do not heartbeat the source
+stream: that would fake liveness of a dead source.
 
 Challenges and heartbeats are planted in the log source itself, so
 silence can be told apart. If a log cannot accept planting in its
