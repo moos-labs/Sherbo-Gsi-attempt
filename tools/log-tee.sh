@@ -74,6 +74,18 @@ if [ -n "${LOG_TEE_BUFFER:-}" ] && [ "${AUDIT_CONTROL:-}" != "runner-log-buffere
   exit 1
 fi
 
+# The planted source line's tee-loss control: the tee drops lines labelled planted@source, so the
+# line is in the job log and NOT in the stream. That is the red the planted traversal assertion
+# exists for, and only a tee that loses it can produce it - the fixture proves the assertion, this
+# proves the pipeline.
+PLANT_DROP=0
+if [ "${AUDIT_CONTROL:-}" = "plant-source-lost" ]; then PLANT_DROP=1; fi
+if [ -n "${LOG_TEE_DROP_PLANTED:-}" ] && [ "${AUDIT_CONTROL:-}" != "plant-source-lost" ]; then
+  echo "REJECT: LOG_TEE_DROP_PLANTED is set but the declared control is '${AUDIT_CONTROL:-}'"
+  echo "REJECT: dropping the planted source line is a control-only input, and only plant-source-lost may arm it"
+  exit 1
+fi
+
 # The tee's own events go to a file as well as to the screen. They are not stream content
 # (they are the tee talking about itself), so they must not go into the local capture the
 # proof compares - but a check that reads the run's evidence has to be able to find them, and
@@ -89,6 +101,13 @@ declare -a buffered=()
 stream_one() { # the local line, verbatim
   local l="$1" line
   lines_in=$((lines_in + 1))
+  if [ "${PLANT_DROP:-0}" = "1" ] && [ "${l#planted@source }" != "$l" ]; then
+    # the planted source line, in the local log and never in the stream: the traversal assertion
+    # must read source-not-in-stream by name
+    dropped=$((dropped + 1))
+    event "LOG TEE DROPPED PLANTED control=$AUDIT_CONTROL line_no=$lines_in"
+    return 0
+  fi
   if [ "${DROP_EVERY:-0}" -gt 0 ] && [ $(( lines_in % DROP_EVERY )) -eq 0 ]; then
     # the lossy control: the line is in the local log and never reaches the stream
     dropped=$((dropped + 1))

@@ -618,6 +618,25 @@ plant_cycle() { # <cycle>
     return 0
   fi
 
+  # plant-source-direct: the source line is pushed instead of printed, so it is in the stream and
+  # NOT in the job log. That is the regression the planted traversal assertion exists to catch,
+  # produced on purpose, and it is a control-only input.
+  local source_mode="${AUDIT_PLANT_SOURCE_MODE:-print}"
+  if [ "$source_mode" != "print" ] && [ "$AUDIT_CONTROL" != "plant-source-direct" ]; then
+    say "REJECT: AUDIT_PLANT_SOURCE_MODE is set to '$source_mode' but the declared control is '$AUDIT_CONTROL'"
+    say "REJECT: routing the source line around the job log is a control-only input, and only plant-source-direct may arm it"
+    return 1
+  fi
+  if [ "$source_mode" = "direct" ]; then
+    if ! out=$(plant_branch "$RUN_ID" "cycle=$c step=run-audit-cycles label=planted@source" 2>&1); then
+      say "AUDIT PLANTED FAILED cycle=$c path=source-direct detail=$out"
+      return 1
+    fi
+    PLANT_EMITTED_SOURCE=$((PLANT_EMITTED_SOURCE + 1))
+    say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner control=${AUDIT_CONTROL:-none} source_mode=direct"
+    return 0
+  fi
+
   # SOURCE PATH: printed to stdout, and pushed nowhere by this script. It lands in the job log
   # because the step prints it, and in the stream because the tee carries it. That is the path
   # being tested, and the line exists on BOTH sides when it works.
@@ -636,7 +655,7 @@ plant_cycle() { # <cycle>
   fi
   PLANT_EMITTED_STREAM=$((PLANT_EMITTED_STREAM + 1))
 
-  say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner control=${AUDIT_CONTROL:-none}"
+  say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner control=${AUDIT_CONTROL:-none} source_mode=print"
   return 0
 }
 

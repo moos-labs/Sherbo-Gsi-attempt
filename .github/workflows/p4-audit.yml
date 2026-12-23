@@ -18,6 +18,10 @@ name: p4-audit
 #             assertion by name (planted_verdict=FAIL reason=planting-armed-off). Without this
 #             control, planted_observed=none could print beside verdict=PASS and the field
 #             would be decoration.
+#   plant-source-direct  the planted source line is pushed instead of printed: it reaches the
+#             stream and never the job log, and the proof must read source-not-in-job-log.
+#   plant-source-lost    the tee drops the planted source line: it reaches the job log and never
+#             the stream, and the proof must read source-not-in-stream.
 #   none      a full-length run. It FAILS until a responder outside this workflow exists,
 #             because the in-workflow stub refuses to start outside a control. That is
 #             the design, not a regression.
@@ -197,9 +201,11 @@ jobs:
             # the planted paths armed off. The proof must read red on the planted assertion
             # itself, not on a neighbouring field, or the field is decoration.
             plant-off) DURATION=90; MODE=answer; ANSWER_SRC=loki; AUDIT_PLANT_ARMED=0 ;;
+            plant-source-direct) DURATION=90; MODE=answer; ANSWER_SRC=loki; AUDIT_PLANT_SOURCE_MODE=direct ;;
+            plant-source-lost)   DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_DROP_PLANTED=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|none|none-no-answer"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|plant-source-direct|plant-source-lost|none|none-no-answer"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
@@ -226,6 +232,8 @@ jobs:
           [ -n "${DIAG_TAIL_BROKEN:-}" ] && echo "DIAG_TAIL_BROKEN=$DIAG_TAIL_BROKEN" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
           [ -n "${AUDIT_PLANT_ARMED:-}" ] && echo "AUDIT_PLANT_ARMED=$AUDIT_PLANT_ARMED" >> "$GITHUB_ENV"
+          [ -n "${AUDIT_PLANT_SOURCE_MODE:-}" ] && echo "AUDIT_PLANT_SOURCE_MODE=$AUDIT_PLANT_SOURCE_MODE" >> "$GITHUB_ENV"
+          [ -n "${LOG_TEE_DROP_PLANTED:-}" ] && echo "LOG_TEE_DROP_PLANTED=$LOG_TEE_DROP_PLANTED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -607,6 +615,22 @@ jobs:
               need "AUDIT PLANTED cycle=1 armed=no control=plant-off"
               need "reason=planting-was-armed-off"
               neednt "armed=yes"
+              ;;
+            plant-source-direct)
+              # THE MADE-TO-FAIL FOR THE SOURCE PATH GOING AROUND THE JOB LOG. This job's half is
+              # that the run says it routed the line direct; the red half is the proof job's line,
+              # which must read planted_verdict=FAIL planted_reason=source-not-in-job-log.
+              need "AUDIT PLANTED cycle=1 armed=yes"
+              need "source_mode=direct"
+              neednt "source_mode=print"
+              ;;
+            plant-source-lost)
+              # THE MADE-TO-FAIL FOR THE TEE LOSING THE SOURCE LINE. The tee's event names the
+              # line it dropped; the red half is the proof job's planted_verdict=FAIL
+              # planted_reason=source-not-in-stream.
+              cat /tmp/audit.log /tmp/joblog.txt /tmp/log-tee-events.log > /tmp/check-input.log 2>/dev/null || true
+              LOG=/tmp/check-input.log
+              need "LOG TEE DROPPED PLANTED control=plant-source-lost"
               ;;
             canary)
               # THE MADE-TO-FAIL FOR THE CANARY SHAPE. The verifier writes its canary with a
