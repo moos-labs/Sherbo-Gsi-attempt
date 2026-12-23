@@ -442,3 +442,5 @@ if __name__ == "__main__":
         sys.exit(control_check(control))
     if cmd == "prove":
         sys.exit(prove(r, control))
+
+# deepsource activation probe
