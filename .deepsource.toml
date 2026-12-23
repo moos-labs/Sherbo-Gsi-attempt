@@ -12,3 +12,4 @@ enabled = true
 name = "secrets"
 enabled = true
 # DeepSource activation probe 2026-12-23 - do not merge
+# DeepSource retrigger after analyzer enable 2026-12-23 15:18 EET
