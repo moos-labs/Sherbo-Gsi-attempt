@@ -133,8 +133,8 @@ def test_query_window_truncation_rejects():
 def test_answers_matched_to_challenged_nonces():
     # Same count, wrong nonce must NOT pass (old distinct-count check passed it).
     from log_agent import challenged_nonces, answer_nonces
-    log = ("AUDIT cycle=1 nonce=aaa expected=5 received=5 exact=true\n"
-           "AUDIT cycle=2 nonce=bbb expected=5 received=5 exact=true\n"
+    log = ("AUDIT cycle=1 nonce=aaa expected=5 received=5 exact=true response_time_s=1.0\n"
+           "AUDIT cycle=2 nonce=bbb expected=5 received=5 exact=true response_time_s=1.0\n"
            "AUDIT cycle=3 nonce=ccc expected=5 received=4 exact=false\n")
     assert challenged_nonces(log) == {"aaa", "bbb"}
     assert answer_nonces(["ANSWER nonce=aaa lines=[]", "ANSWER nonce=zzz lines=[]"]) != challenged_nonces(log)
@@ -329,9 +329,9 @@ def test_config_review_round():
     finally:
         del os.environ["ATTEMPT_CONFIG_JSON"]
     # proof gate recognises multi-source exact verdicts, rejects inexact
-    log = ("AUDIT cycle=1 nonce=n1 expected=10 received=10 exact=true\n"
+    log = ("AUDIT cycle=1 nonce=n1 expected=10 received=10 exact=true response_time_s=1.0\n"
            "AUDIT cycle=2 nonce=n2 expected=10 received=9 exact=false\n"
-           "AUDIT cycle=3 nonce=n3 expected=5 received=5 exact=true\n")
+           "AUDIT cycle=3 nonce=n3 expected=5 received=5 exact=true response_time_s=1.0\n")
     assert log_agent.challenged_nonces(log) == {"n1", "n3"}, log_agent.challenged_nonces(log)
     # multi-source first challenge waits for per-source heartbeats to reach 5
     orig = log_agent.SOURCES
@@ -514,7 +514,7 @@ def test_direct_plant_fallback():
     try:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            assert log_agent.do_challenge("w", "r", 1, 1, 0) is True
+            assert log_agent.do_challenge("w", "r", 1, 1, 0)["ok"] is True
         assert "planted@source CHALLENGE" not in buf.getvalue(), buf.getvalue()
         assert any(l.startswith("planted@stream CHALLENGE") for _, l in pushed2), pushed2
         # canary planted per source; secondary heartbeats counted for prove
@@ -658,7 +658,82 @@ def test_heartbeat_age_fail():
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
 
 
+def test_response_time_and_retry():
+    # #13: response time measured+streamed per challenge; mismatch/overtime
+    # warns and retries one challenge now; failing retry stops explicit with
+    # stop_reason, expected vs received, response time (never if no answer).
+    import io, contextlib, json, os, re
+    import log_agent
+    lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
+    wrong = ["wrong"] * 5
+    orig = (log_agent.SOURCES, log_agent.query, log_agent.push,
+            log_agent.urllib.request.urlopen)
+    os.environ["GITHUB_TOKEN"] = "t"; os.environ["GITHUB_REPOSITORY"] = "o/r"
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    state = {}
+    def run_case(script):
+        # script: answer payload per dispatched challenge, None = no answer
+        state.update(dispatches=0, nonces=[])
+        def fake_query(source, token, end_ns=None, run=None, **k):
+            if source == log_agent.AUDIT_SRC:
+                i = state["dispatches"] - 1
+                if i < 0 or i >= len(script) or script[i] is None:
+                    return []
+                return [["9", f"ANSWER nonce={state['nonces'][i]} "
+                              f"lines={json.dumps(script[i])} seq=0 run=r mono=9"]]
+            return [[str(i), l] for i, l in enumerate(lines5)]
+        def fake_open(req, timeout=30):
+            body = json.loads(req.data)
+            state["nonces"].append(body["inputs"]["nonce"])
+            state["dispatches"] += 1
+        log_agent.query, log_agent.push = fake_query, lambda *a: None
+        log_agent.urllib.request.urlopen = fake_open
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0,
+                                                window_s=0.3, poll_s=0.05)
+        return ok, buf.getvalue()
+    try:
+        ok, out = run_case([lines5])  # exact first try: timed, no retry
+        assert ok is True and state["dispatches"] == 1, out
+        assert re.search(r"AUDIT cycle=1 .*exact=true response_time_s=\d", out), out
+        assert "WARNING" not in out, out
+        ok, out = run_case([wrong, lines5])  # mismatch: warn + retry, then exact
+        assert ok is True and state["dispatches"] == 2, out
+        assert "WARNING" in out and "reason=answer-mismatch" in out, out
+        assert "retrying" in out and "response_time_s=" in out, out
+        ok, out = run_case([wrong, wrong])  # failing retry stops explicit
+        assert ok is False and state["dispatches"] == 2, out
+        stop = [l for l in out.splitlines() if l.startswith("REJECT challenge-failed")]
+        assert stop and "stop_reason=answer-mismatch" in stop[0], out
+        assert "expected=" in stop[0] and "received=" in stop[0], stop
+        assert "response_time_s=" in stop[0], stop
+        ok, out = run_case([None, lines5])  # overtime: warn + retry, then exact
+        assert ok is True and state["dispatches"] == 2, out
+        assert "WARNING" in out and "reason=answer-timeout" in out, out
+        ok, out = run_case([None, None])  # no answer ever: stop, no response time
+        assert ok is False and state["dispatches"] == 2, out
+        stop = [l for l in out.splitlines() if l.startswith("REJECT challenge-failed")]
+        assert stop and "stop_reason=answer-timeout" in stop[0], out
+        assert "expected=" in stop[0] and "received=none" in stop[0], stop
+        assert "response_time_s" not in stop[0], stop
+        # prove accounting: failed-attempt answer + retry answer both belong
+        # to challenged nonces; exact nonce must be answered, strangers fail
+        log = ("AUDIT cycle=1 nonce=a expected=5 received=5 exact=false response_time_s=1.0\n"
+               "AUDIT cycle=1 nonce=b expected=5 received=5 exact=true response_time_s=2.0\n")
+        assert log_agent.answers_match_challenges(log, {"a", "b"}) is True
+        assert log_agent.answers_match_challenges(log, {"b"}) is True  # timeout retry
+        assert log_agent.answers_match_challenges(log, {"a"}) is False  # exact unanswered
+        assert log_agent.answers_match_challenges(log, {"b", "zzz"}) is False
+        # exact line without response_time_s does not count as challenged-exact
+        bare = "AUDIT cycle=1 nonce=b expected=5 received=5 exact=true\n"
+        assert log_agent.challenged_nonces(bare) == set()
+    finally:
+        (log_agent.SOURCES, log_agent.query, log_agent.push,
+         log_agent.urllib.request.urlopen) = orig
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry()
     print("fixtures ok")

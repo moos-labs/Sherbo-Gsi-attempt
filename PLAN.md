@@ -139,6 +139,13 @@ Proof, computed from the artefacts, never asserted:
   bounded window (3 minutes).
 - On mismatch or response time longer than the window, the runner shows the failed result with a warning that it will retry another challenge now. failing a retry makes the runner stops immediately with an explicit error:
   the stop reason (wrong answers or exceeding window), the expected answers, and the received answers, response time (never if no answers were received).
+  Implemented (#13): every challenge streams its measured response time
+  (dispatch to answer observed) on the verdict line; mismatch or overtime
+  prints a warning and retries one challenge immediately; a failing retry
+  stops with `stop_reason`, expected vs received and the response time,
+  omitted when no answer was received. The proof only counts an exact
+  cycle that carries its response time, and answers must belong to
+  challenged nonces (failed-attempt answers included, strangers rejected).
 
 ## Controls — made to fail, red by name
 
@@ -174,7 +181,7 @@ owner shared write token (#41), dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
-item is an open issue (#9, #13, #15, #29-#43, #49).
+item is an open issue (#29-#31, #34-#43, #49).
 
 ## Tests — two types, both necessary, 90% coverage
 
