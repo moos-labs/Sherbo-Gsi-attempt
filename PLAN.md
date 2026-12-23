@@ -666,10 +666,23 @@ and a 5 s connect deadline on a cold runner made a slow first handshake fatal wi
 **Ruling applied (parent, 2026-12-23 04:53): name the deadline, make the cause visible, and survive a
 cold start.** The choice of mechanism is a bounded retry with a named reason on final failure, not a
 longer deadline alone.
-**Implemented:** `tools/loki.sh:49-84` `loki_post` is the one POST for both push functions; the two
-deadlines are separate and each timeout names itself with its own value -
-`reason=connect-timed-out connect_s=<n> elapsed_s=<n>` versus
-`reason=request-timed-out max_time_s=<n> elapsed_s=<n>`; retries are bounded at
+**Implemented:** `tools/loki.sh:49-96` `loki_post` is the one POST for both push functions; the two
+deadlines are separate and each timeout names itself with its own value. The deadline is named from
+**curl's own phase timing, not from elapsed**: the write-out carries
+`http_code time_connect time_appconnect time_total`, and a timeout is `connect-timed-out
+connect_s=<n> time_connect=<s> time_total=<s>` only when the connect phase is incomplete -
+`time_connect` 0, or an `https://` URL whose TLS handshake never completed (`time_appconnect` 0).
+A timeout with connect complete is `request-timed-out max_time_s=<n> time_connect=<s>
+time_total=<s>` and carries **no** `connect_s=`, because connect was never the problem.
+That mechanism replaced an elapsed heuristic (elapsed >= max_s means request, else connect) which
+called a stall that began after connect completed a connect timeout whenever it lasted less than
+`max_s` - the wrong bound, which is the defect this item exists to remove. Red before the fix, from
+`tools/test-loki-push.sh` run against `loki.sh` at `ec88f44`:
+`MISS : a stall after connect is request-timed-out, not connect-timed-out / expected: 1 / actual: 0`,
+`MISS : and it carries no connect_s= ... expected: 0 / actual: 1`, `MISS : and the same run does not
+call it a connect timeout anywhere`. Green after, 17 checks. The stub reports the phase it reached
+only when the caller's write-out asks for it, so the same fixture drives both versions and the red is
+about the naming, not the format. Retries are bounded at
 `LOKI_PUSH_ATTEMPTS` 3 with `LOKI_PUSH_RETRY_SLEEP_S` 2, retryable = timeout / 5xx / 429, permanent =
 any other http (not retried); final failure prints
 `REJECT: push failed source=<s> attempts=<n> reason=<reason> body=<300 bytes>` and a saved retry is

@@ -55,17 +55,29 @@ loki_post() {
   while [ "$attempt" -le "${LOKI_PUSH_ATTEMPTS:-3}" ]; do
     LOKI_ATTEMPTS=$attempt
     rc=0
-    started=$(date +%s)
-    code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "$connect_s" --max-time "$max_s" \
+    # THE DEADLINE IS NAMED FROM CURL'S OWN TIMING, NOT FROM ELAPSED. The first version compared
+    # elapsed against max_s: a stall that began AFTER connect completed and lasted less than
+    # max_s was then reported as connect-timed-out, which is the wrong bound and the same defect
+    # item 35 was opened to remove. curl reports which phase it reached:
+    #   time_connect     > 0 once the TCP connection is up
+    #   time_appconnect  > 0 once the TLS handshake is done (0 for a plain-http URL)
+    # A timeout with the connect phase incomplete is connect-timed-out and says connect_s; a
+    # timeout with connect complete is request-timed-out, says max_time_s, and carries no
+    # connect_s= because connect was never the problem.
+    curl -sS -o "$out" -w '%{http_code} %{time_connect} %{time_appconnect} %{time_total}' \
+      --connect-timeout "$connect_s" --max-time "$max_s" \
       -X POST "$LOKI_PUSH_URL" \
-      -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
-    elapsed=$(( $(date +%s) - started ))
+      -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body" \
+      > "$out.w" 2>>"$out.err"
+    rc=$?
+    read -r code t_conn t_app t_total < "$out.w" 2>/dev/null || true
     LOKI_CODE="$code"
     if [ "$rc" -eq 28 ]; then
-      if [ "$elapsed" -ge "$max_s" ]; then
-        LOKI_ATTEMPT_REASON="request-timed-out max_time_s=$max_s elapsed_s=$elapsed"
+      case "$LOKI_PUSH_URL" in https://*) tls=yes ;; *) tls=no ;; esac
+      if awk -v c="${t_conn:-0}" -v a="${t_app:-0}" -v tls="$tls" 'BEGIN { exit !((c+0) > 0 && (tls == "no" || (a+0) > 0)) }'; then
+        LOKI_ATTEMPT_REASON="request-timed-out max_time_s=$max_s time_connect=$t_conn time_total=$t_total"
       else
-        LOKI_ATTEMPT_REASON="connect-timed-out connect_s=$connect_s elapsed_s=$elapsed"
+        LOKI_ATTEMPT_REASON="connect-timed-out connect_s=$connect_s time_connect=$t_conn time_total=$t_total"
       fi
     elif [ "$rc" -ne 0 ]; then
       LOKI_ATTEMPT_REASON="curl-error rc=$rc"

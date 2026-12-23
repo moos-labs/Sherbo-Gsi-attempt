@@ -24,11 +24,12 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else miss "$1"; echo "         expec
 mkdir -p "$T/bin"
 cat > "$T/bin/curl" <<'CURL'
 #!/usr/bin/env bash
-out=""; url=""
+out=""; url=""; fmt=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
-    -w|--data-urlencode|--data-binary|-u|-H|--connect-timeout|--max-time|-X) shift 2 ;;
+    -w) fmt="$2"; shift 2 ;;
+    --data-urlencode|--data-binary|-u|-H|--connect-timeout|--max-time|-X) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
@@ -36,10 +37,21 @@ done
 n=$(cat "$PLAN_COUNTER" 2>/dev/null || echo 0); n=$((n + 1)); printf '%s' "$n" > "$PLAN_COUNTER"
 line=$(sed -n "${n}p" "$PLAN_FILE")
 [ -n "$line" ] || line="code:204"
+# the write-out the caller reads: http_code time_connect time_appconnect time_total. The stub
+# reports the PHASE it reached, because that is what the code must name, not how long it took:
+#   timeout:<s>      nothing connected            time_connect 0
+#   stall:<s>        TCP up, TLS never finished   time_connect >0, time_appconnect 0
+#   stall-after:<s>  connected, no response       time_connect >0, time_appconnect >0
+# the phase fields are printed only when the caller asked for them, so this same stub can drive
+# the version of the code that had no phase timing - that is what makes the red-before-the-fix
+# run a test of the deadline naming and not of the write-out format
+phases() { case "$fmt" in *time_connect*) printf ' %s' "$@" ;; esac; }
 case "$line" in
-  timeout:*) sleep "${line#timeout:}"; printf '000'; exit 28 ;;
-  code:*)    [ -n "$out" ] && printf '{}' > "$out"; printf '%s' "${line#code:}"; exit 0 ;;
-  *)         printf '204'; exit 0 ;;
+  timeout:*)     sleep "${line#timeout:}";     printf '000'; phases 0.000000 0.000000 "${line#timeout:}"; exit 28 ;;
+  stall:*)       sleep "${line#stall:}";       printf '000'; phases 0.003000 0.000000 "${line#stall:}"; exit 28 ;;
+  stall-after:*) sleep "${line#stall-after:}"; printf '000'; phases 0.003000 0.008000 "${line#stall-after:}"; exit 28 ;;
+  code:*)        [ -n "$out" ] && printf '{}' > "$out"; printf '%s' "${line#code:}"; phases 0.003000 0.008000 0.010000; exit 0 ;;
+  *)             printf '204'; phases 0.003000 0.008000 0.010000; exit 0 ;;
 esac
 CURL
 chmod +x "$T/bin/curl"
@@ -51,7 +63,7 @@ run_push() { # <plan lines...> ; prints loki_push's output, returns its status
   printf '%s\n' "$@" > "$plan"
   : > "$ctr"
   PLAN_FILE="$plan" PLAN_COUNTER="$ctr" \
-  PATH="$T/bin:$PATH" JOB_LABEL=fixture LOKI_PUSH_URL="http://shim.invalid/loki/api/v1/push" \
+  PATH="$T/bin:$PATH" JOB_LABEL=fixture LOKI_PUSH_URL="${PUSH_URL:-http://shim.invalid/loki/api/v1/push}" \
   LOKI_USER_ID=user_7d21 LOKI_WRITE_TOKEN=tokw_4f81ba LOKI_READ_TOKEN=tokr_9c02de \
   LOKI_CONNECT_TIMEOUT_S="${CONNECT_S:-20}" LOKI_PUSH_MAX_TIME_S="${MAX_S:-30}" \
   LOKI_PUSH_ATTEMPTS="${ATTEMPTS:-3}" LOKI_PUSH_RETRY_SLEEP_S=0 \
@@ -80,8 +92,27 @@ check "and does not print the max-time value, which is the wrong bound" "0" "$(g
 # 4. a max-time deadline names itself and its value - the distinction the old message got wrong,
 #    where a connect failure printed the max-time number
 CONNECT_S=1 MAX_S=1 CONNECT_S=1 MAX_S=1
-out=$(run_push timeout:2 timeout:2 timeout:2); rc=$?
+out=$(run_push stall-after:2 stall-after:2 stall-after:2); rc=$?
 check "a max-time timeout says max-time and its value" "1" "$(grep -c 'request-timed-out max_time_s=1' <<<"$out")"
+
+# 4b. STALL AFTER CONNECT. The socket is up and TLS is done, so the connect deadline was never
+#     the one that fired; the request just never answered. It takes 0 s of a 30 s max-time, so
+#     any rule that guesses the deadline from how long the attempt took calls this a connect
+#     timeout - which is what the first version of this code did, and what this case exists to
+#     catch. It must red on that version.
+CONNECT_S=1 MAX_S=30
+out=$(run_push stall-after:0.1 stall-after:0.1 stall-after:0.1); rc=$?
+check "a stall after connect is request-timed-out, not connect-timed-out" "1" "$(grep -c 'request-timed-out max_time_s=30' <<<"$out")"
+check "and it carries no connect_s=, because connect was never the problem" "0" "$(grep -c 'connect_s=' <<<"$out")"
+check "and the same run does not call it a connect timeout anywhere" "0" "$(grep -c 'reason=connect-timed-out' <<<"$out")"
+
+# 4c. a TLS stall is a CONNECT-phase stall even though the socket is up: time_connect > 0 and
+#     time_appconnect 0. Named connect, because that is the deadline that fired.
+CONNECT_S=9 MAX_S=30
+PUSH_URL=https://shim.invalid/loki/api/v1/push
+out=$(run_push stall:0.1 stall:0.1 stall:0.1); rc=$?
+PUSH_URL=http://shim.invalid/loki/api/v1/push
+check "a TLS stall names the connect deadline and its value" "1" "$(grep -c 'connect-timed-out connect_s=9' <<<"$out")"
 
 # 5. exhausting the attempts reds by name, with the attempt count and the reason
 CONNECT_S=20 MAX_S=30
