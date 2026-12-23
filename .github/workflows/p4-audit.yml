@@ -51,6 +51,7 @@ jobs:
     needs: audit-cycles
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -218,9 +219,10 @@ jobs:
             plant-off) DURATION=90; MODE=answer; ANSWER_SRC=loki; AUDIT_PLANT_ARMED=0 ;;
             plant-source-direct) DURATION=90; MODE=answer; ANSWER_SRC=loki; AUDIT_PLANT_SOURCE_MODE=direct ;;
             plant-source-lost)   DURATION=90; MODE=answer; ANSWER_SRC=loki; LOG_TEE_DROP_PLANTED=1 ;;
+            diag-hang)           DURATION=30; MODE=answer; ANSWER_SRC=loki; PAGES_HANG=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|plant-source-direct|plant-source-lost|none|none-no-answer"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|plant-source-direct|plant-source-lost|diag-hang|none|none-no-answer"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
@@ -249,6 +251,7 @@ jobs:
           [ -n "${AUDIT_PLANT_ARMED:-}" ] && echo "AUDIT_PLANT_ARMED=$AUDIT_PLANT_ARMED" >> "$GITHUB_ENV"
           [ -n "${AUDIT_PLANT_SOURCE_MODE:-}" ] && echo "AUDIT_PLANT_SOURCE_MODE=$AUDIT_PLANT_SOURCE_MODE" >> "$GITHUB_ENV"
           [ -n "${LOG_TEE_DROP_PLANTED:-}" ] && echo "LOG_TEE_DROP_PLANTED=$LOG_TEE_DROP_PLANTED" >> "$GITHUB_ENV"
+          [ -n "${PAGES_HANG:-}" ] && echo "PAGES_HANG=$PAGES_HANG" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -470,17 +473,19 @@ jobs:
           # would duplicate lines the tee already carries. They are snapshotted here and uploaded
           # as an artifact; the proof job downloads them and cross-checks them against the job log.
           PAGES_DIR="$(for d in /home/runner/actions-runner/extracted/_diag/pages /opt/actions-runner/_diag/pages; do [ -d "$d" ] && { printf '%s' "$d"; break; }; done)"
-          echo "PAGES SNAPSHOT dir=${PAGES_DIR:-none}"
-          : > /tmp/pages-snapshot.txt
-          if [ -n "$PAGES_DIR" ]; then
-            mkdir -p /tmp/pages-artifact
-            cp -a "$PAGES_DIR"/. /tmp/pages-artifact/ 2>/dev/null || true
-            for f in "$PAGES_DIR"/*_1.log; do
-              [ -f "$f" ] || continue
-              printf '%s bytes=%s lines=%s\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')" "$(wc -l < "$f" | tr -d ' ')" >> /tmp/pages-snapshot.txt
-            done
+          # BOUNDED. A hang here used to sit in_progress until the platform killed the job with no
+          # verdict (51223346350, 51223254508). The bound is short under its own control so the
+          # made-to-fail is cheap, and the job carries timeout-minutes as the backstop.
+          BOUND=300
+          [ "${AUDIT_CONTROL:-}" = "diag-hang" ] && BOUND=20
+          if ! timeout "$BOUND" bash tools/pages-snapshot.sh "${PAGES_DIR:-/nonexistent}" /tmp/pages-artifact /tmp/pages-snapshot.txt; then
+            rc=$?
+            if [ "$rc" -eq 124 ]; then
+              echo "PAGES SNAPSHOT FAILED reason=timed-out bound_s=$BOUND" | tee -a /tmp/pages-snapshot-status
+            else
+              echo "PAGES SNAPSHOT FAILED reason=snapshot-error rc=$rc" | tee -a /tmp/pages-snapshot-status
+            fi
           fi
-          echo "PAGES SNAPSHOT pages=$(wc -l < /tmp/pages-snapshot.txt | tr -d ' ')"
           set -uo pipefail
           LOG=/tmp/audit.log
           # the log-path controls print their evidence from the step and from the tee, and
@@ -654,6 +659,13 @@ jobs:
               need "AUDIT PLANTED cycle=1 armed=no control=plant-off"
               need "reason=planting-was-armed-off"
               neednt "armed=yes"
+              ;;
+            diag-hang)
+              # THE MADE-TO-FAIL FOR A PROOF STEP THAT HANGS. The bound fires and the run goes red
+              # by name inside it, instead of being killed by the platform with no verdict at all.
+              cat /tmp/audit.log /tmp/pages-snapshot-status > /tmp/check-input.log 2>/dev/null || true
+              LOG=/tmp/check-input.log
+              need "PAGES SNAPSHOT FAILED reason=timed-out bound_s=20"
               ;;
             plant-source-direct)
               # THE MADE-TO-FAIL FOR THE SOURCE PATH GOING AROUND THE JOB LOG. This job's half is

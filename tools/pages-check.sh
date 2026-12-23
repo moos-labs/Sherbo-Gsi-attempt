@@ -84,13 +84,17 @@ pages_check() { # <pages-dir> <job-log> [snapshot]
     while read -r v; do
       [ -n "$v" ] || continue
       vanished=$((vanished + 1))
-      echo "PAGES CHECK page-vanished page=$v"
+      echo "PAGES CHECK page-gone-during-run page=$v (counted, not a verdict)"
     done < <(pages_vanished "$snap" "$dir")
   fi
   local verdict=PASS
+  # ONLY the final page set is a verdict. A page that was present during the run and gone at the
+  # end is COUNTED and reported, never a verdict: the probes measured replacement during the run
+  # to be normal (51224665108, 51225158466), so making it red would false-red a correct run and
+  # make the goal unprovable. The count sits beside the coverage so a reader can see how much the
+  # cross-check could not reach, instead of assuming nothing was lost.
   [ "$not_in" -eq 0 ] || verdict=FAIL
-  [ "$vanished" -eq 0 ] || verdict=FAIL
-  echo "PAGES CHECK basis=pages pages=$pages contiguous=$contig not_in_job_log=$not_in empty=$empty vanished=$vanished verdict=$verdict scope=whole-job-log check_kind=cross-check-not-a-stream shape=overlapping-windows-over-the-job-log-replaced-during-the-run attribution=content-never-filename-or-banner"
+  echo "PAGES CHECK basis=pages pages=$pages contiguous=$contig not_in_job_log=$not_in empty=$empty pages_gone_during_run=$vanished pages_gone_is_a_count_not_a_verdict=yes verdict=$verdict scope=whole-job-log check_kind=cross-check-not-a-stream shape=overlapping-windows-over-the-job-log-replaced-during-the-run attribution=content-never-filename-or-banner"
   rm -f "$stripped"
   [ "$verdict" = "PASS" ]
 }
@@ -100,7 +104,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   if [ -z "$DIR" ] || [ -z "$LOG" ]; then
     echo "REJECT: usage: pages-check.sh <pages-dir> <job-log-clean> [snapshot]"; exit 2
   fi
-  if [ ! -d "$DIR" ]; then echo "PAGES CHECK basis=pages pages=0 contiguous=0 not_in_job_log=0 empty=0 vanished=0 verdict=FAIL reason=no-pages-dir"; exit 1; fi
-  if [ ! -f "$LOG" ]; then echo "PAGES CHECK basis=pages pages=0 contiguous=0 not_in_job_log=0 empty=0 vanished=0 verdict=FAIL reason=no-job-log"; exit 1; fi
+  if [ ! -d "$DIR" ]; then echo "PAGES CHECK basis=pages pages=0 contiguous=0 not_in_job_log=0 empty=0 pages_gone_during_run=0 verdict=FAIL reason=artifact-missing"; exit 1; fi
+  if [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then echo "PAGES CHECK basis=pages pages=0 contiguous=0 not_in_job_log=0 empty=0 pages_gone_during_run=0 verdict=FAIL reason=artifact-empty"; exit 1; fi
+  if [ ! -f "$LOG" ]; then echo "PAGES CHECK basis=pages pages=0 contiguous=0 not_in_job_log=0 empty=0 pages_gone_during_run=0 verdict=FAIL reason=no-job-log"; exit 1; fi
   pages_check "$DIR" "$LOG" "$SNAP"
 fi
