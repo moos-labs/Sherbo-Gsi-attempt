@@ -6,6 +6,9 @@ executed 04:30), rebuilt from his original 22:57 instructions plus his
 updates folded into the items themselves. No amendments list. Updates
 edit the item they belong to, in place. This file is the single plan
 source; inspection audits against it; memory alone is not a source.
+Every gap that gets fixed is folded into this plan at its proper
+place in the same motion, since it is no longer a gap: the item it
+belongs to is updated in place and it leaves Known gaps.
 
 ## Who builds
 
