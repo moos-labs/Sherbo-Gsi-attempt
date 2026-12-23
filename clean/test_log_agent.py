@@ -1325,7 +1325,197 @@ def test_workflow_hardening_42_43_38():
                                  if re.match(r"  \S", l)), len(block))]
             assert any("timeout-minutes:" in l for l in block), (f, lines[i])
 
+def test_result_streaming_39():
+    # #39: prove/control-check run after the source ends: their results must
+    # land in the source stream as the named result@stream class (seq=0, no
+    # heartbeat, no fake liveness), read back exact, and must not corrupt
+    # prove's exact-line accounting / interleaving / liveness on a re-run.
+    # A result that cannot be streamed fails by name, never silently.
+    import io, contextlib, os
+    import log_agent
+    orig = (log_agent.push, log_agent.query, log_agent.gh_get,
+            log_agent.fetch_job_log, log_agent.SOURCES, log_agent.time.sleep)
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    log_agent.time.sleep = lambda s: None
+    store = []  # (source, line) actually in Grafana
+    def fake_push(src, line, tok):
+        assert tok, "push without token"
+        store.append((src, line))
+    def fake_query(src, tok, end_ns=None, run=None, **k):
+        return [[str(10**18 + i), l] for i, (s, l) in enumerate(store) if s == src]
+    log_agent.push, log_agent.query = fake_push, fake_query
+    try:
+        # stream_results wraps, pushes to source, readback-verifies exact
+        wrapped = log_agent.stream_results(
+            ["PROOF verdict=PASS seq=0 run=r mono=1",
+             "REJECT reason=x control=none"], "wtok", "rtok")
+        assert len(wrapped) == 2 and all(
+            l.startswith("result@stream ") for l in wrapped), wrapped
+        assert all(s == "github-runner" for s, _ in store), store
+        assert [l for _, l in store] == wrapped, store
+        assert not any(log_agent.is_heartbeat(l) for l in wrapped), wrapped
+        assert all(log_agent.trailer_seq(l) is None for l in wrapped), wrapped
+        import re as _re
+        assert all(_re.search(r" seq=0 run=\S+ mono=\d+$", l) for l in wrapped), wrapped
+        # exact readback: an altered line in Grafana is not a landed result
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **k: \
+            [["1", "result@stream PROOF verdict=ALTERED seq=0 run=r mono=1"]]
+        try:
+            log_agent.stream_results(["PROOF verdict=PASS altered-case"], "wtok", "rtok",
+                                     attempts=2)
+            raise AssertionError("altered readback accepted")
+        except RuntimeError as e:
+            assert "result-not-streamed" in str(e), e
+        log_agent.query = fake_query
+        # made-to-fail: push that never lands -> named reject, not silent
+        log_agent.push = lambda src, line, tok: None
+        try:
+            log_agent.stream_results(["PROOF verdict=PASS"], "wtok", "rtok",
+                                     attempts=2)
+            raise AssertionError("unlanded result accepted")
+        except RuntimeError as e:
+            assert "result-not-streamed" in str(e), e
+        # made-to-fail: missing token -> named reject before any push
+        try:
+            log_agent.stream_results(["PROOF verdict=PASS"], "", "rtok")
+            raise AssertionError("tokenless result accepted")
+        except RuntimeError as e:
+            assert "result-not-streamed" in str(e), e
+        log_agent.push = fake_push
+        # named class is excluded from every proof consumer: a stream that
+        # already carries results (prove re-run) still accounts exact, its
+        # foreign mono cannot fake/break liveness or interleaving, diag and
+        # anomaly scan ignore it (REJECT inside a result is not an anomaly)
+        work = [f"work line {i} seq={i+1} run=r mono={i*10000}" for i in range(3)]
+        work[1] = "planted@source HEARTBEAT run=r seq=2 run=r mono=10000"
+        results = ["result@stream PROOF verdict=FAIL seq=0 run=r mono=999999999",
+                   "result@stream REJECT reason=uncovered-lines control=lossy seq=0 run=r mono=999999999"]
+        acc = log_agent.accounting(
+            ["2026-01-01T00:00:00Z " + l for l in work], work + results)
+        assert acc["uncovered"] == 0 and acc["extra_stream"] == 0, acc
+        assert acc["result_stream"] == 2 and acc["ordered_identical"] is True, acc
+        vals = [[str(i * 10**10), l] for i, l in enumerate(work + results)]
+        assert log_agent.interleave(vals)["interleaved"] == "true", log_agent.interleave(vals)
+        stats = log_agent.heartbeat_stats(vals)
+        assert stats["stale"] is False and stats["tail_gap_s"] == 10.0, stats
+        diag = log_agent.diag_cross_check(
+            ["2026-01-01T00:00:00Z " + l for l in work]
+            + ["2026-01-01T00:00:01Z AUDIT done control=none"], work + results)
+        assert diag["missing"] == 0, diag
+        assert log_agent.anomaly_kind(results[1]) is None
+        kinds = [a["kind"] for a in log_agent.scan_anomalies(vals, "github-runner")]
+        assert "malformed-trailer" not in kinds, kinds
+        # a result line with no trailer at all is still the named class,
+        # not a malformed-trailer anomaly (scan exclusion itself checked)
+        bare = vals + [["9", "result@stream REJECT reason=x control=lossy"]]
+        kinds = [a["kind"] for a in log_agent.scan_anomalies(bare, "github-runner")]
+        assert "malformed-trailer" not in kinds, kinds
+        # prove() itself streams PROOF+REJECT results to the source stream;
+        # control-check() streams its CONTROL-CHECK line the same way
+        os.environ.update(GITHUB_TOKEN="t", GITHUB_REPOSITORY="o/r",
+                          GITHUB_RUN_ID="1")
+        ts = "2026-01-01T00:00:00Z "
+        audit_log = "\n".join([
+            ts + "AUDIT start control=buffered duration_s=90",
+            ts + "AUDIT schedule challenges=1 offsets=[1]",
+            ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1.0",
+            ts + "work seq=1 run=r mono=0",
+            ts + "planted@source HEARTBEAT run=r seq=2 run=r mono=10000",
+            ts + "planted@source CANARY run=r seq=3 run=r mono=20000",
+            ts + "work seq=4 run=r mono=30000"])
+        stream = ["work seq=1 run=r mono=0",
+                  "planted@source HEARTBEAT run=r seq=2 run=r mono=10000",
+                  "planted@source CANARY run=r seq=3 run=r mono=20000",
+                  "work seq=4 run=r mono=30000"]  # arrivals collapsed: buffered
+        audit_stream = ["ANSWER nonce=abc lines=[] seq=0 run=r mono=1",
+                        "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=2",
+                        "DIAG pages=1 lines=3 verdict=PASS seq=0 run=r mono=3"]
+        store.clear()
+        store += [("github-runner", l) for l in stream]
+        store += [("log agent audit", l) for l in audit_stream]
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 7, "conclusion": "success"},
+            {"name": "prove", "id": 8, "conclusion": "failure"}]}
+        logs = {7: audit_log,
+                8: ts + "REJECT reason=not-interleaved control=buffered uncovered=0 interleaved=false"}
+        log_agent.fetch_job_log = lambda repo, tok, jid: logs[jid]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "wtok")
+        assert rc == 1, buf.getvalue()  # buffered stays red for its reason
+        landed = [l for s, l in store if s == "github-runner"
+                  and l.startswith("result@stream ")]
+        assert any("PROOF control=buffered" in l for l in landed), landed
+        assert any("REJECT reason=" in l for l in landed), landed
+        assert any(l.startswith("result@stream CONTROL-EXPECTED-RED")
+                   or "CONTROL-EXPECTED-RED" in l for l in landed), landed
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.control_check("buffered", "wtok", "rtok")
+        assert rc == 0, buf.getvalue()
+        landed = [l for s, l in store if s == "github-runner"
+                  and l.startswith("result@stream CONTROL-CHECK PASS")]
+        assert landed, store
+        # control-check must not PASS over a prove whose result never
+        # streamed, even with the expected red line present
+        logs[8] = (ts + "REJECT reason=not-interleaved control=buffered\n"
+                   + ts + "REJECT reason=result-not-streamed control=buffered")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.control_check("buffered", "wtok", "rtok")
+        assert rc == 1 and "CONTROL-CHECK FAIL" in buf.getvalue(), buf.getvalue()
+        logs[8] = ts + "REJECT reason=not-interleaved control=buffered uncovered=0 interleaved=false"
+        # audit stream must not record a proof whose source-stream result
+        # delivery failed: source emit first, audit push only on success
+        store.clear()
+        store += [("github-runner", l) for l in stream]
+        store += [("log agent audit", l) for l in audit_stream]
+        real_push = log_agent.push
+        def source_down(src, line, tok):
+            if src == "github-runner":
+                raise RuntimeError("push http=500")
+            return real_push(src, line, tok)
+        log_agent.push = source_down
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "wtok")
+        log_agent.push = real_push
+        assert rc == 1 and "result-not-streamed" in buf.getvalue(), buf.getvalue()
+        assert not any(s == "log agent audit" and "PROOF control=" in l
+                       for s, l in store), store
+        # audit-stream push failure after the source result landed is its
+        # own named red, and control-check must not PASS over it either
+        store.clear()
+        store += [("github-runner", l) for l in stream]
+        store += [("log agent audit", l) for l in audit_stream]
+        def audit_down(src, line, tok):
+            if src == "log agent audit":
+                raise RuntimeError("push http=500")
+            return real_push(src, line, tok)
+        log_agent.push = audit_down
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "wtok")
+        log_agent.push = real_push
+        assert rc == 1 and "audit-result-not-streamed" in buf.getvalue(), buf.getvalue()
+        logs[8] = (ts + "REJECT reason=not-interleaved control=buffered\n"
+                   + ts + "REJECT reason=audit-result-not-streamed control=buffered")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.control_check("buffered", "wtok", "rtok")
+        assert rc == 1 and "result_streamed=false" in buf.getvalue(), buf.getvalue()
+        logs[8] = ts + "REJECT reason=not-interleaved control=buffered uncovered=0 interleaved=false"
+        # prove without a write token cannot stream its result: named red
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "")
+        assert rc == 1 and "result-not-streamed" in buf.getvalue(), buf.getvalue()
+    finally:
+        (log_agent.push, log_agent.query, log_agent.gh_get,
+         log_agent.fetch_job_log, log_agent.SOURCES,
+         log_agent.time.sleep) = orig
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39()
     print("fixtures ok")
