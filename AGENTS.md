@@ -7,7 +7,7 @@ Rules: https://github.com/moos-labs/gsi-boot-review/blob/main/RULES.md
 Clean public template repo in moos-labs. Moos builds and owns this project.
 Ins has no role in it at all, not even review (Muhammad, 2026-12-23). The log
 home is Moos's Grafana stack `pinkimpatiens2422` on host `logs-prod-039`.
-Create tokens with every permission needed immediately; no postponement, no shortcuts.
+Create credentials up front, no postponement, no shortcuts: one full-permission bootstrap credential per service, used only to mint, rotate and revoke; day-to-day work uses scoped narrow tokens minted from it.
 
 Focus ONLY on live, comprehensive management, writing and reading from Grafana:
 an LLM-free controller with full control of Grafana. This is the seed template,
