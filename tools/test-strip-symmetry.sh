@@ -8,6 +8,18 @@
 # tools/diag-proof.sh), applies both to the same lines, and requires identical output. It then
 # proves it can fail, by running a deliberately different stripper through the same check.
 #
+# WHAT THE PATTERNS ARE, exactly, and nothing more. Both sides remove:
+#   1. a leading runner timestamp of the form YYYY-MM-DDTHH:MM:SS[.fraction]Z and the space
+#      after it - `s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//`
+#   2. ANSI SGR colour sequences - `s/\x1b\[[0-9;]*m//g`
+# and nothing else. No whitespace collapsing, no case folding, no trimming of the tail.
+#
+# THE LIMIT, stated because a green here is easy to over-read: symmetry is necessary and not
+# sufficient. This proves both sides strip IDENTICALLY. It does not prove the strip is LOSSLESS:
+# if the rule eats a byte that matters, both sides eat it together and this fixture stays green.
+# So the claim this fixture supports is "both sides strip identically under the named patterns",
+# never "the comparison is lossless".
+#
 # usage: tools/test-strip-symmetry.sh   (exit 0 = both sides strip identically)
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
