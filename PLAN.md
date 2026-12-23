@@ -88,19 +88,18 @@ Proof, computed from the artefacts, never asserted:
 - Countdown: first after 1 second, then random 60–600 seconds.
 - When the countdown hits zero, the runner sends a challenge into the
   log source's own stream, asking for the last 5 lines of every
-  source.
+  source to be put in the audit branch by the log agent.
 - The log agent belongs to the attempt owner — no other-party agent;
-  communication between runner and agent is direct and guaranteed.
-- The agent reads the logs live, line by line, moment by moment, and
+  communication between owner agent and his log subagent is direct and guaranteed.
+- The log agent reads the logs live, line by line, moment by moment, and
   reports anything strange, erroneous or unexpected to its owner.
-- The agent puts its answers on the `log agent audit` stream. Only
+- The log agent puts its answers on the `log agent audit` stream. Only
   the answers go there; challenges never do.
 - The runner checks every answer against each source stream of its
-  attempt. It keeps running while all answers match exactly within a
+  attempt and streams the results in the source log (or directly to stream if planting to source is not possible) including response time of the log agent between receiving the challenge and answering it. It keeps running while all answers match exactly within a
   bounded window (3 minutes).
-- On mismatch the runner stops immediately with an explicit error:
-  the stop reason, the expected answers, and the wrong answers that
-  caused the stop.
+- On mismatch or response time longer than the window, the runner shows the failed result with a warning that it will retry another challenge now. failing a retry makes the runner stops immediately with an explicit error:
+  the stop reason (wrong answers or exceeding window), the expected answers, and the received answers, response time (never if no answers were received).
 
 ## Controls — made to fail, red by name
 
@@ -120,10 +119,7 @@ Step and job timeouts are bounded and named in the workflow.
 ## Done means
 
 This step is complete when a runner does all of the above and runs
-continuously for at least 15 minutes (900 s, `control=none`), running
-nothing but Grafana, heartbeats and the random tests — with the
-exact-line, interleaving and accounting proof green on that same run,
-and the controls red by name on the same head before it.
+continuously for at least 15 minutes (900 s, `control=none`), running nothing but Grafana, heartbeats and the random tests — with the exact-line, interleaving and accounting proof green on that same run, and the controls red by name on the same head before it.
 
 Proven 2026-12-23: controls red by name (runs 51255141164,
 51255997260, 51256725790), 900 s run 51257752843 PASS — 3/3
@@ -132,8 +128,6 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps, not yet authorised
 
-Folder per attempt, anomaly reporting, multi-source config, owner
-shared write token (answer push still uses a shared write token until
-a scoped audit-stream credential exists), dispatch-input hardening,
-mutable PR-Agent ref. Open issues #9–#21 carry the measured gaps.
+Folder per attempt, anomaly reporting, multi-source config, owner shared write token (answer push still uses a shared write token until a scoped audit-stream credential exists), dispatch-input hardening, mutable PR-Agent ref. Open issues #9–#21 carry the measured gaps.
+
 Nothing here starts without Muhammad's word.
