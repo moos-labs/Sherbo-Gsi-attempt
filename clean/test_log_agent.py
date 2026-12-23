@@ -352,7 +352,7 @@ def test_config_review_round():
     # shell validator accepts the shipped template, rejects bad gaps/dup objects
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ok = subprocess.run(["bash", "tools/validate-config.sh", "attempt.config.json"],
-                        cwd=root, capture_output=True, text=True)
+                        cwd=root, capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     for mutate in (lambda c: c.update(inspection={"challenge_gap_min_s": 30}),
@@ -362,7 +362,7 @@ def test_config_review_round():
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(cfg, f); path = f.name
         r = subprocess.run(["bash", "tools/validate-config.sh", path],
-                           cwd=root, capture_output=True, text=True)
+                           cwd=root, capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "REJECT" in r.stdout, (cfg, r.stdout)
 
 
@@ -1523,7 +1523,7 @@ def test_new_runner_and_owner_selector_30():
     # bootstrap-only ensure: exact selector, policy identity/scopes/realm
     # verified, update only when narrower, read back exact, widened or
     # wrong policy rejected by name, never a fallback token.
-    import json, os, re, subprocess, sys, tempfile
+    import json, os, re, subprocess, tempfile
     import log_agent
 
     def rejects(fn, name):
@@ -1726,7 +1726,8 @@ def test_new_runner_and_owner_selector_30():
         status = 200
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def read(self): return json.dumps({"items": [policy()]}).encode()
+        @staticmethod
+        def read(): return json.dumps({"items": [policy()]}).encode()
     urllib.request.urlopen = lambda req, timeout=None: (
         seen_req.append(req), Resp())[1]
     try:
@@ -1747,10 +1748,12 @@ def test_new_runner_and_owner_selector_30():
         raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"denied"))
     urllib.request.urlopen = boom
     try:
-        assert log_agent._cloud_http("GET", "https://example.invalid", "t") == (403, "denied")
+        assert log_agent._cloud_http("GET", "https://grafana.com/api/v1/accesspolicies?region=x", "t") == (403, "denied")
     finally:
         urllib.request.urlopen = orig_open
 
+    rejects(lambda: log_agent._cloud_http("GET", "file:///etc/passwd", "t"),
+            "owner-selector-url")
     # CLI: new-runner writes once, second run collides by name;
     # owner-selector without the bootstrap token rejects by name
     with tempfile.TemporaryDirectory() as td:
@@ -1763,17 +1766,17 @@ def test_new_runner_and_owner_selector_30():
         agent = os.path.abspath("clean/log_agent.py")
         r = subprocess.run([sys.executable, agent, "new-runner", "my-runner",
                             "cfg.json"], cwd=td, env=env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         assert r.returncode == 0 and "RUNNER generated" in r.stdout, r
         written = open(f"{td}/.github/workflows/runner-my-runner.yml").read()
         assert written == log_agent.generate_runner_workflow(
             "my-runner", cfg, real, ["clean-audit.yml"])
         r = subprocess.run([sys.executable, agent, "new-runner", "my-runner",
                             "cfg.json"], cwd=td, env=env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "runner-slug-collision" in r.stdout, r
         r = subprocess.run([sys.executable, agent, "owner-selector", "cfg.json"],
-                           cwd=td, env=env, capture_output=True, text=True)
+                           cwd=td, env=env, capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "owner-selector-token-missing" in r.stdout, r
 
 

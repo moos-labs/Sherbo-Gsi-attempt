@@ -193,10 +193,13 @@ def owner_read_selector(sources):
         names.append(name)
     if not names:
         raise RuntimeError("REJECT owner-selector-sources-empty")
-    esc = lambda v: re.sub(r"([\\.+*?()|\[\]{}^$\"])", r"\\\1", v)
-    return '{source=~"' + "|".join(esc(n) for n in sorted(set(names) | {AUDIT_SRC})) + '"}'
+    return '{source=~"' + "|".join(
+        re.sub(r"([\\.+*?()|\[\]{}^$\"])", r"\\\1", n)
+        for n in sorted(set(names) | {AUDIT_SRC})) + '"}'
 
 def _cloud_http(method, url, token, body=None):
+    if not url.startswith("https://grafana.com/api/v1/accesspolicies"):
+        raise RuntimeError(f"REJECT owner-selector-url url={url!r}")
     req = urllib.request.Request(url, method=method,
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}",
@@ -1560,7 +1563,8 @@ if __name__ == "__main__":
                 slug = sys.argv[2]
                 cfg = load_config(sys.argv[3] if len(sys.argv) > 3 else None)
                 wfdir = ".github/workflows"
-                template = open(f"{wfdir}/clean-audit.yml").read()
+                with open(f"{wfdir}/clean-audit.yml") as tf:
+                    template = tf.read()
                 out = generate_runner_workflow(slug, cfg, template,
                                                sorted(os.listdir(wfdir)))
                 path = f"{wfdir}/runner-{slug}.yml"
