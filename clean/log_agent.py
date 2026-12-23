@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, hashlib, json, os, queue, random, re, sys, threading, time
+import base64, fcntl, glob, hashlib, json, os, queue, random, re, signal, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -222,6 +222,14 @@ def push(source, line, token):
 
 def trailer(raw, mono_ms):
     return f"{raw} seq={seq()} run={RUN} mono={mono_ms}"
+
+def trailer_seq(line):
+    """Seq of a streamed line = its tee trailer, anchored at end of line.
+    A body may carry its own seq=0 audit trailer (the tee'd DIAG line);
+    reading the first seq= invents a seq-gap on a continuous stream."""
+    m = re.search(r" seq=(\d+) run=\S+ mono=\d+$", line)
+    n = int(m.group(1)) if m else 0
+    return n or None
 
 def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
     # 6h window covers a 900s run + long prove delay; a full page reaching the
@@ -667,7 +675,7 @@ def scan_anomalies(vals, source):
     (a gap may still fill live, so this runs at watch end), heartbeat gap
     over the 15 s pin, malformed trailer (no mono= stamp)."""
     out = []
-    seqs = [int(m.group(1)) for _, l in vals if (m := re.search(r" seq=(\d+) run=", l))]
+    seqs = [n for _, l in vals if (n := trailer_seq(l))]
     if seqs:
         missing = sorted(set(range(min(seqs), max(seqs) + 1)) - set(seqs))
         if missing:
@@ -770,8 +778,8 @@ def accounting(joblog, streamlines):
             c["action_output"] += 1
         elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo
             echo_n += 1; c["step_echo"] += 1
-        elif s.startswith("LOG TEE") and c["measurement"] < 4:
-            c["measurement"] += 1
+        elif re.fullmatch(r"LOG TEE lines=\d+ pushed=\d+ control=\S+", s):
+            c["measurement"] += 1  # one per tee'd step, exact pattern only
         elif not seen_run:
             c["pre_job"] += 1
         elif post:
@@ -849,7 +857,161 @@ def fetch_job_log(repo, token, job_id):
                 time.sleep(10); continue
             raise
 
+class DiagHang(Exception):
+    pass
+
+def find_diag_pages(env=None):
+    """Runner diag pages dir (_diag/pages): complete job-log coverage,
+    delayed. Search env override, runner roots and ancestors of the
+    workspace/temp dirs; a dir only counts if it holds page files."""
+    env = os.environ if env is None else env
+    cands = []
+    if env.get("DIAG_PAGES_DIR"):
+        cands.append(env["DIAG_PAGES_DIR"])
+    for base in [env.get("HOME", "") or "/home/runner"]:
+        if base:
+            cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))
+            # hosted runner layout measured 2026-12-23: extracted/_diag
+            cands.append(os.path.join(base, "actions-runner", "extracted", "_diag", "pages"))
+            cands.append(os.path.join(base, "actions-runner", "_diag", "pages"))
+    for start in [env.get("RUNNER_TEMP", ""), env.get("GITHUB_WORKSPACE", "")]:
+        d = start
+        for _ in range(5):
+            if not d:
+                break
+            cands.append(os.path.join(d, "_diag", "pages"))
+            cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))
+            d = os.path.dirname(d)
+    for c in cands:
+        if os.path.isdir(c) and glob.glob(os.path.join(c, "*.log")):
+            return c
+    return None
+
+def read_diag_pages(pdir, control="none", deadline_s=60):
+    """Read all pages in name order, bounded: a hung read is DiagHang by
+    name, never waited out. diag-tail-broken drops the tail page/lines
+    before the check (the defect the cross-check must catch)."""
+    def _read():
+        if control == "diag-hang":  # simulated hung pages read
+            while True:
+                time.sleep(3600)
+        lines = []
+        for f in sorted(glob.glob(os.path.join(pdir, "*.log"))):
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                lines += fh.read().splitlines()
+        if control == "diag-tail-broken":
+            cut = [i for i, l in enumerate(lines) if "AUDIT done " in l]
+            lines = lines[:cut[0]] if cut else lines[:max(0, len(lines) - 50)]
+        return lines
+    if threading.current_thread() is threading.main_thread():
+        def _alarm(sig, frm):
+            raise DiagHang(f"diag pages read exceeded {deadline_s}s")
+        old = signal.signal(signal.SIGALRM, _alarm)
+        signal.setitimer(signal.ITIMER_REAL, deadline_s)
+        try:
+            return _read()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+    return _read()
+
+def diag_cross_check(page_lines, streamlines):
+    """Final independent cross-check (#34): every streamed seq line except
+    the planted@stream class must appear exact in the diag pages, and the
+    tail (AUDIT done) must be present. Missing tail = diag-tail-broken;
+    a mid-stream hole = diag-mismatch."""
+    norm = {re.sub(r"^\S+Z ", "", l) for l in page_lines}
+    want = [l for l in streamlines if not l.startswith("planted@stream")]
+    missing = [l for l in want if l not in norm]  # exact line only, no substring
+    tail_ok = any("AUDIT done " in l for l in page_lines)
+    if not tail_ok:
+        reason = "diag-tail-broken"
+    elif missing:
+        reason = "diag-mismatch"
+    else:
+        reason = None
+    return {"verdict": "PASS" if reason is None else "FAIL", "reason": reason,
+            "lines": len(page_lines), "stream_lines": len(want),
+            "missing": len(missing), "missing_sample": missing[:3], "tail_ok": tail_ok}
+
+def diag_reason(audit_stream, control):
+    """Prove-side gate: the DIAG verdict line the audit job pushed to the
+    audit stream. None only on an explicit PASS; absent is its own red."""
+    diag = [l for l in audit_stream if l.startswith("DIAG ")]
+    if not diag:
+        return "diag-absent"
+    f = dict(re.findall(r"(\w+)=(\S+)", diag[-1]))
+    if f.get("verdict") == "PASS":
+        return None
+    return f.get("reason", "diag-mismatch")
+
+def diag(wtoken, rtoken, control, wait_s=240):
+    """Audit-job final step: cross-check diag pages against the stream.
+    Pages and Loki are both delayed, so poll bounded until the queried
+    stream covers every seq issued before this step and the pages carry
+    the tail; a PASS on a partial stream would be false assurance. The
+    verdict line is pushed to the audit stream for the prove job."""
+    pdir = find_diag_pages()
+    streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
+    if pdir is None:
+        result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,
+                  "stream_lines": len(streamlines), "missing": len(streamlines),
+                  "missing_sample": [], "tail_ok": False}
+        pages = 0
+    else:
+        pages = len(glob.glob(os.path.join(pdir, "*.log")))
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                page_lines = read_diag_pages(pdir, control,
+                                             deadline_s=10 if control == "diag-hang" else 60)
+            except DiagHang:
+                result = {"verdict": "FAIL", "reason": "diag-hang", "lines": 0,
+                          "stream_lines": len(streamlines), "missing": 0,
+                          "missing_sample": [], "tail_ok": False}
+                break
+            result = diag_cross_check(page_lines, streamlines)
+            seqs = {n for l in streamlines if (n := trailer_seq(l))}
+            # complete stream: seq continuous from 1 and AUDIT done in it;
+            # diag-step tee heartbeats after that are outside the cutoff
+            done_seq = [n for l in streamlines
+                        if l.startswith("AUDIT done ") and (n := trailer_seq(l))]
+            expected_seq = done_seq[-1] if done_seq else 0
+            complete = bool(done_seq) and set(range(1, expected_seq + 1)) <= seqs
+            if complete:  # cross-check only up to the AUDIT done cutoff
+                result = diag_cross_check(
+                    page_lines,
+                    [l for l in streamlines
+                     if (n := trailer_seq(l)) and n <= expected_seq])
+            result["expected_seq"] = expected_seq
+            result["stream_complete"] = complete
+            if not complete and result["reason"] is None:
+                result["verdict"], result["reason"] = "FAIL", "diag-stream-incomplete"
+            # delayed pages/stream: lag may heal; controls stay red by name
+            if control in ("diag-tail-broken", "diag-hang") \
+                    or (complete and result["reason"] != "diag-tail-broken") \
+                    or time.monotonic() >= deadline:
+                break
+            time.sleep(2)
+            streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
+    line = (f"DIAG pages={pages} lines={result['lines']} stream_lines={result['stream_lines']} "
+            f"expected_seq={result.get('expected_seq', 0)} "
+            f"stream_complete={str(result.get('stream_complete', False)).lower()} "
+            f"missing={result['missing']} tail_ok={str(result['tail_ok']).lower()} "
+            f"verdict={result['verdict']}"
+            + (f" reason={result['reason']}" if result["reason"] else "")
+            + f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
+    push(AUDIT_SRC, line, wtoken)
+    print(line, flush=True)
+    if result["verdict"] != "PASS":
+        detail = (f"DIAG-DETAIL missing_sample={result['missing_sample']} "
+                  f"seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
+        push(AUDIT_SRC, detail, wtoken)
+        print(detail, flush=True)
+    return 0 if result["verdict"] == "PASS" else 1
+
 EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",
+                "diag-tail-broken": "diag-tail-broken", "diag-hang": "diag-hang",
                 "heartbeat-stale": "heartbeat-stale",
                 # anomaly reporting worked: prove is red only as a control
                 "anomaly": "control-cannot-be-goal"}
@@ -905,12 +1067,19 @@ def control_check(control):
     return 0 if ok else 1
 
 
-def prove(rtoken, control):
+def prove(rtoken, control, wtoken=""):
     gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
     jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
     audit_job = [j for j in jobs if j["name"] == "audit"][0]
     log = fetch_job_log(repo, gh, audit_job["id"])
-    vals = query(SRC, rtoken, run=RUN)
+    # Loki ingestion lags the last pushes; poll bounded for seq continuity
+    # so a lagging query cannot fake a seq-gap (lossy keeps its own red)
+    for attempt in range(13):
+        vals = query(SRC, rtoken, run=RUN)
+        seqs_now = sorted(n for v in vals if (n := trailer_seq(v[1])))
+        if seqs_now == list(range(1, len(seqs_now) + 1)) or attempt == 12:
+            break
+        time.sleep(5)
     streamlines = [v[1] for v in vals]
     acc = accounting(log.splitlines(), streamlines)
     inter = interleave(vals)
@@ -919,8 +1088,7 @@ def prove(rtoken, control):
                  and acc["ordered_identical"])
     hb_stream = sum(1 for l in streamlines if "HEARTBEAT" in l)
     canary_stream = sum(1 for l in streamlines if "CANARY" in l)
-    seqs = sorted(int(m.group(1)) for l in streamlines
-                  if (m := re.search(r" seq=(\d+) run=", l)))
+    seqs = sorted(n for l in streamlines if (n := trailer_seq(l)))
     seq_continuous = seqs == list(range(1, len(seqs) + 1))
     m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)
     dur = int(m_dur.group(1)) if m_dur else 0
@@ -955,10 +1123,15 @@ def prove(rtoken, control):
     if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     if control == "none" and not wm: reasons.append("watch-absent")  # #36
+    dr = diag_reason(audit_stream, control)  # #34 diag pages cross-check
+    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly"):
+        reasons.append(dr)
     if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
         reasons.append("anomaly-not-reported")
     ok = not reasons and control == "none"
-    print(f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "
+    if control != "none" and not (control == "anomaly" and reasons):
+        reasons.append("control-cannot-be-goal")
+    proof_line = (f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "
           f"challenges_scheduled={sched_n} challenges_exact={exact_n} answers={len(answers)} "
           f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
@@ -972,11 +1145,13 @@ def prove(rtoken, control):
           f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "
           f"secondary_stale={','.join(sec_stale) or 'none'} "
           f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "
-          f"watch_kinds={wm.group(3) if wm else 'none'} "
+          f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
-          f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
-    if control != "none" and not (control == "anomaly" and reasons):
-        reasons.append("control-cannot-be-goal")
+          f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"
+          f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
+    print(proof_line)
+    if wtoken:  # verdict evidence on the audit stream, readable without job logs
+        push(AUDIT_SRC, proof_line, wtoken)
     for r in reasons:
         print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
     if control != "none" and EXPECTED_RED.get(control) in reasons:
@@ -1003,7 +1178,9 @@ if __name__ == "__main__":
     if cmd == "watch":
         ow, orr = owner_tokens(os.environ)
         owner_watch(ow, orr, sys.argv[2], int(sys.argv[3]))
+    if cmd == "diag":
+        sys.exit(diag(w, r, control))
     if cmd == "control-check":
         sys.exit(control_check(control))
     if cmd == "prove":
-        sys.exit(prove(r, control))
+        sys.exit(prove(r, control, w))

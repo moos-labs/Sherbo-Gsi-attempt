@@ -51,6 +51,14 @@ jobs:
         run: |
           set -o pipefail
           python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
+
+
+      - name: diag pages cross-check
+        if: always()
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py diag 2>&1 | python3 clean/log_agent.py tee
   prove:
     needs: audit
     if: always()
@@ -59,6 +67,7 @@ jobs:
     env:
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}
       CONTROL: ${{ inputs.control || 'none' }}
