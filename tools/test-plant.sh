@@ -169,5 +169,34 @@ cp "$T/m-l.txt" "$T/m-l.untouched"
 check "mutation: removing the class from one side only does not compare equal" "1" "$(diff -q "$T/m-s.only" "$T/m-l.untouched" >/dev/null && echo 0 || echo 1)"
 
 
+# --- the print/push round-trips, byte for byte -------------------------------------------------
+# The two paths differ in WHO writes the line, not in what it says. Each round-trip is asserted
+# here so the two cannot drift: a source line printed and pushed through the tee must come back
+# out of text= as the same bytes, and a stream line pushed must be the bytes that were built.
+pushed=""
+loki_push() { pushed="$2"; return 0; }
+seq_claim() { printf '%s seq=1 off=0 mono=1 writer=producer%s' "${2}" "${4}"; }
+
+# not in a subshell: a command substitution would hide what the function did to the stubs
+pushed=""
+plant_emit source run-1 heartbeat "cycle=1 step=run-audit-cycles" > "$T/src.out"
+src_line=$(cat "$T/src.out")
+check "a source emit prints its line and pushes nothing" "" "$pushed"
+teed=$(seq_claim producer "LOG source=github-runner run=run-1 step=run-audit-cycles" 0 " text=$src_line")
+# the same anchored extraction the proof uses: the fields before text= are [^ ]+, so text= is
+# matched at the first position after mono=, not at the last one on the line
+back=$(sed -nE 's/^LOG source=[^ ]+ run=[^ ]+ step=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer text=(.*)$/\1/p' <<<"$teed")
+check "the bytes the tee carries are the bytes that were printed" "$src_line" "$back"
+check "and the line is a planted@source line, not a label" "1" "$(grep -c '^planted@source run=run-1 kind=heartbeat mono=[0-9]* text=cycle=1 step=run-audit-cycles$' <<<"$src_line")"
+
+pushed=""
+plant_emit stream run-1 heartbeat "cycle=1 step=run-audit-cycles" > "$T/stream.out"
+stream_out=$(cat "$T/stream.out")
+check "a stream emit prints nothing" "" "$stream_out"
+check "and the bytes it pushed are the line it built" "1" "$(grep -c '^planted@stream run=run-1 kind=heartbeat mono=[0-9]* text=cycle=1 step=run-audit-cycles$' <<<"$pushed")"
+check "the pushed bytes and a freshly built line are identical apart from mono" "1" \
+  "$(diff <(sed 's/mono=[0-9]*//' <<<"$pushed") <(sed 's/mono=[0-9]*//' <<<"$(plant_line stream run-1 heartbeat "cycle=1 step=run-audit-cycles")") >/dev/null && echo 1 || echo 0)"
+
+
 if [ "$bad" -ne 0 ]; then echo "PLANT TEST: a case did not behave"; exit 1; fi
 echo "PLANT TEST: every case behaved"

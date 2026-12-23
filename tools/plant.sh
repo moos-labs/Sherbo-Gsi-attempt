@@ -35,32 +35,38 @@ plant_line() { # <source|stream> <run> <kind> <text>
 }
 
 plant_emit() { # <source|stream> <run> <kind> <text>
-  local path="$1" run="$2" kind="$3" text="$4" line claimed
+  # ONE line, built once. The two paths differ in WHO writes it, not in what it says:
+  #   source  prints the line and pushes nothing: the tee wraps the printed line and pushes it as
+  #           text=<line>, so the bytes that reach the stream are the bytes that were printed.
+  #   stream  pushes the line itself and prints nothing: nothing may print it, because a printed
+  #           copy would also travel through the tee and the comparison would count it twice.
+  # The fixture asserts both round-trips byte for byte, so the two can never drift apart.
+  local path="$1" run="$2" kind="$3" text="$4" line
   line=$(plant_line "$path" "$run" "$kind" "$text") || return 1
   case "$path" in
     source)
-      # the same claim function and lock as every other writer: one chain, not a second counter
-      if ! claimed=$(seq_claim producer "$line" 0 ""); then
-        echo "REJECT: planted@source could not claim a seq"
-        return 1
-      fi
-      if ! loki_push "$SOURCE" "$claimed" /tmp/plant-push.out >>/tmp/plant-push.txt 2>&1; then
-        echo "REJECT: planted@source could not be written to source '$SOURCE'"
-        return 1
-      fi
+      printf '%s\n' "$line"
+      return 0
       ;;
     stream)
-      # straight to Grafana, no seq: this path deliberately does not go through the writer
       if ! loki_push "$SOURCE" "$line" /tmp/plant-push.out >>/tmp/plant-push.txt 2>&1; then
-        echo "REJECT: planted@stream could not be written to Grafana"
+        echo "REJECT: planted@stream could not be written to source '$SOURCE'"
         return 1
       fi
+      return 0
+      ;;
+    *)
+      echo "REJECT: plant path '$path' is not source or stream"
+      return 2
       ;;
   esac
-  printf '%s\n' "$line"
 }
 
 # plant_classify <file> -> "source=<n> stream=<n> malformed=<n> observed=<source|stream|both|none>"
+#
+# The label is parsed as a SHAPE, not as a word: a line that starts with the token but does not
+# carry the required fields is MALFORMED and is counted. A line whose text merely contains the
+# token is not planted at all.
 plant_classify() {
   local f="$1"
   awk -v re="$PLANT_LABEL_RE" '

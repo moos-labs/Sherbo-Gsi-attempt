@@ -155,22 +155,37 @@ with the writer rule; the shapes are matched as patterns, not substrings.
 ### 15. Interleaving: the realtime claim
 Interleaving is measured per step, on the chain's own seq order: heartbeats landing between a
 step's adjacent lines, and the lines of a step claimed after the run's last heartbeat.
-**Verification:** the verdict is computed from numbers that are on the line, never from a feeling
-about the run. The criterion, printed with every verdict:
-`criterion=lines>=3_and_heartbeats>=2_and_hb_between>=expected need_lines=3 need_hb=2
-have_lines=<n> have_hb=<n>`. A step is interleaved when `hb_between >= expected` and
-`tail_after_hb == 0`, where `expected` is that step's own mono span divided by the heartbeat
-cadence, with one heartbeat of slack. `gap_max_ms` is reported per step so a reader can see how much
-room the live tee had between flushes; it is not gated on, because a quiet step legitimately has
-long gaps and gating on them would false-red a correct run. `runner-log-buffered` control must
-produce `interleaved=false` with `identical=true`.
-**Open, and a finding against this item as written:** today `undecidable` fails the verdict, which
-is the same shape as the pages false-red - a criterion that can red a correct run when the run's own
-shape makes the property unjudgeable. Three-valued verdicts (`true`, `false`, `undecidable`, with
-`undecidable` reported as not-proven beside the numbers that made it unjudgeable, and the remedy
-being to change the run's shape rather than to relax the criterion) are proposed and awaiting a
-ruling. Until that ruling, two-valued stands and the goal is recorded unproven on this basis if the
-none run comes back undecidable.
+
+**Three verdicts, ruled:** `true` is the realtime claim proven - the step's lines arrive on the
+chain interleaved with heartbeats in the order the mono spans allow. `false` is a batch upload, a
+two-burst shape, or a delayed mid-run: a real failure, not a shape complaint. `undecidable` is
+reported as **not-proven** with the numbers that made it unjudgeable - fewer than three streamed
+lines, or fewer than two heartbeats - and the remedy is a run whose steps are judgeable, never a
+relaxed criterion. It is never reported as a pass and never counted as a failure of the thing being
+tested. The goal requires `true`.
+
+**The test, carried in the item rather than referenced.** The criterion and its numbers are on every
+verdict line:
+
+    VERDICT <true|false|undecidable> criterion=lines>=3_and_heartbeats>=2_and_hb_between>=expected
+      need_lines=3 need_hb=2 have_lines=<n> have_hb=<n>
+
+A step is `true` when `hb_between >= expected` and `tail_after_hb == 0`, where `expected` is that
+step's own mono span divided by the heartbeat cadence, with one heartbeat of slack. `gap_max_ms` is
+reported per step so a reader can see how much room the live tee had between flushes; it is not
+gated on, because a quiet step legitimately has long gaps and gating on them would false-red a
+correct run. The seven fixture results that define the test:
+
+    live                  -> true         [hb=9 need=9 tail=0 n=10]
+    long-live             -> true         [hb=39 need=39 tail=0 n=40]
+    buffered              -> false        [hb=0 need=1 tail=10]
+    two-burst             -> false        [hb=4 need=19 tail=5]
+    two-burst-early-flush -> false        [hb=4 need=5 tail=0]
+    delayed-mid-run       -> false        [hb=0 need=1 tail=0]
+    single-line           -> undecidable  [n=1]
+
+**PR body sentence:** the realtime claim is proven on runs whose steps are judgeable, and reported
+undecidable otherwise.
 
 ### 16. No proof step may hang
 A proof step that can hang is fail-open by delay: two runs sat `in_progress` with the diag step

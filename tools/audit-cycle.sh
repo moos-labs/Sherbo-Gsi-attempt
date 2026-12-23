@@ -640,11 +640,13 @@ plant_cycle() { # <cycle>
   # SOURCE PATH: printed to stdout, and pushed nowhere by this script. It lands in the job log
   # because the step prints it, and in the stream because the tee carries it. That is the path
   # being tested, and the line exists on BOTH sides when it works.
-  if ! line=$(plant_line source "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles"); then
-    say "AUDIT PLANTED FAILED cycle=$c path=source detail=line-could-not-be-built"
+  # the function prints it; nothing here captures the print, so the line reaches stdout and the
+  # tee carries it. Capturing it would put the line nowhere and the traversal assertion would have
+  # nothing to find - which is the defect this shape exists to make impossible.
+  if ! plant_emit source "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles"; then
+    say "AUDIT PLANTED FAILED cycle=$c path=source detail=emit-refused"
     return 1
   fi
-  printf '%s\n' "$line"
   PLANT_EMITTED_SOURCE=$((PLANT_EMITTED_SOURCE + 1))
 
   # BRANCH PATH: pushed straight to the stream, never printed. It exists in the stream and

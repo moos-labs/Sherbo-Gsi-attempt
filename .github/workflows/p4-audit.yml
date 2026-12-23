@@ -112,6 +112,10 @@ jobs:
 
   audit-cycles:
     runs-on: ubuntu-latest
+    # a hard ceiling on the whole job. The hanging step is in THIS job, so the job that needed the
+    # bound is the one that did not have it: runs 51223346350 and 51223254508 sat in_progress with
+    # the diag step never finishing until the platform killed them with no verdict.
+    timeout-minutes: 45
     env:
       # comes from the running workflow, never from a constant in a script
       JOB_LABEL: ${{ github.workflow }}
@@ -177,6 +181,10 @@ jobs:
           fi
           # and the two captures must strip identically, or a difference in the stripper reads as
           # a difference in content: the fixture runs both sides over the same lines
+          if ! bash tools/test-workflow-bounds.sh; then
+            echo "REJECT: a bound this workflow claims is not in the file - refusing to run unbounded"
+            exit 1
+          fi
           if ! bash tools/test-pages-check.sh; then
             echo "REJECT: the pages cross-check failed its own fixture - refusing to trust a page verdict"
             exit 1
@@ -416,6 +424,8 @@ jobs:
           exit ${PIPESTATUS[0]}
       - name: Keep the pages as an artifact
         if: always()
+        # the step that can hang carries its own ceiling as well as the job's
+        timeout-minutes: 6
         uses: actions/upload-artifact@v4
         with:
           name: pages-${{ github.run_id }}
