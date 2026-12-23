@@ -47,7 +47,11 @@ missing_lines_report() {
   miss_copies=$(tr -d '[:space:]' < "$copies" 2>/dev/null); miss_copies=${miss_copies:-0}
   if [ "${miss_n:-0}" -gt 0 ]; then
     echo "RUNNER LOG PROOF MISSING count=$miss_n distinct lines, $miss_copies copies short (first 10, in order)"
-    head -10 "$out" | sed 's/^/RUNNER LOG PROOF MISSING /'
+    # a printed line that carries ##[ anywhere in it is read by the runner as a workflow
+    # command, not as text: the proof line that named the annotation pattern in full was
+    # swallowed on 51219368141 and reached the job log as an annotation tail. Printing a
+    # missing line must not hand the runner a command, so the sequence is broken when printed.
+    head -10 "$out" | sed -e 's/^/RUNNER LOG PROOF MISSING /' -e 's/##\[/## [/g'
     # two measures of one fact: if they disagree, neither number can be read as the fact
     [ "$miss_copies" = "$uncovered" ] || echo "RUNNER LOG PROOF MISSING copies=$miss_copies disagrees with uncovered=$uncovered - the two measures of the same difference do not match"
   else
