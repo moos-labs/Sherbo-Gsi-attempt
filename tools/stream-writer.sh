@@ -173,6 +173,19 @@ done
 
 push_line "attempt end source=$SOURCE run=$RUN_ID" || exit 1
 
+# query_window_start_ns <producer_start_epoch_s> <end_ns> -> the query window's start, in ns.
+#
+# ANCHORED TO THE PRODUCER'S OWN START, NOT TO end-600 s. The window used to be a fixed 600 s
+# lookback, and the paging below pages INSIDE that window - it does not widen it. On a 900 s run
+# the first ~300 s of the run sat outside the query, the first seq came back above 1, and the
+# producer would have reded `window-truncated` on a perfectly healthy goal run. On a 90 s control
+# the same 600 s was harmless, which is why nothing caught it: the defect only appears at the
+# duration the goal run is defined by.
+query_window_start_ns() {
+  local start_s="$1" margin_s="${PRODUCER_QUERY_MARGIN_S:-60}"
+  printf '%d' $(( start_s * 1000000000 - margin_s * 1000000000 ))
+}
+
 # seq_gaps_of <file-of "ts line"> -> the gaps in the seq chain, one "a->b" per gap, empty if none.
 # A function rather than an inline awk so a fixture can drive it with a run of any size: the
 # defect it exists to catch was a check that judged a truncated window, and a check that can only
@@ -206,7 +219,9 @@ seq_chain_verdict() {
 # then only count that at least one heartbeat existed over the whole run, so a capture that
 # died at second three and one that lived to the end produced the same green line.
 sleep 2
-ENDNS=$(date +%s%N); STARTNS=$((ENDNS - 600000000000))
+ENDNS=$(date +%s%N)
+STARTNS=$(query_window_start_ns "$START" "$ENDNS")
+say "query window start_s=$(( (ENDNS - STARTNS) / 1000000000 )) anchored_to=producer-start producer_start_s=$(( ENDNS / 1000000000 - START )) margin_s=${PRODUCER_QUERY_MARGIN_S:-60}"
 # THE WHOLE RUN, NOT A WINDOW. This check used to ask for limit=200 over 600 s and then treat any
 # non-consecutive seq as a dropped line. A run that holds more than 200 lines in that window (this
 # one held 165 + 49 + 48 = 262) therefore reported a gap that was its own truncation - a check
@@ -227,9 +242,22 @@ while : ; do
   q_lines=$((q_lines + got))
   [ "$got" -ge 1000 ] || break
   q_end=$(jq -r '[.data.result[].values[][0] | tonumber] | min' /tmp/q.json 2>/dev/null)
-  case "$q_end" in ''|null|*[!0-9]*) break ;; esac
-  [ "$q_rounds" -lt 50 ] || break
+  # a cursor that cannot be computed means the window is NOT complete, and an incomplete window
+  # must never be judged: it would come out as a gap or a truncation that the writer did not cause
+  case "$q_end" in ''|null|*[!0-9]*)
+    say "REJECT: the query paging could not move its cursor (reason=page-cursor round=$q_rounds) - the window is not complete and is not judged"
+    exit 1 ;;
+  esac
+  # exclusive: the oldest timestamp of this page is not asked for again
+  q_end=$(( q_end - 1 ))
+  if [ "$q_rounds" -ge 50 ]; then
+    say "REJECT: the query paging hit its round cap (reason=page-cap rounds=$q_rounds lines=$q_lines) - the window is not complete and is not judged"
+    exit 1
+  fi
 done
+# a page boundary can return the same line twice; duplicates would inflate lines and heartbeats,
+# and the counts are what the whole-log arithmetic reconciles against
+awk '!seen[$0]++' /tmp/q-all.txt > /tmp/q-all.dedup && mv /tmp/q-all.dedup /tmp/q-all.txt
 n=$(wc -l < /tmp/q-all.txt | tr -d ' ')
 hb=$(awk '/ HEARTBEAT /{c++} END{print c+0}' /tmp/q-all.txt)
 say "query lines=$n heartbeats=$hb pages=$q_rounds labels=$(jq -c '[.data.result[].stream] | unique' /tmp/q.json)"

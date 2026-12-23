@@ -62,7 +62,8 @@ check "and the whole verdict is false, not undecidable" "1" "$(grep -c '^VERDICT
 # shipped function, extracted from the script itself rather than retyped, and it is driven here
 # with 1200 lines - six times the old window.
 { sed -n '/^seq_gaps_of()/,/^}/p' "$HERE/stream-writer.sh"
-  sed -n '/^seq_chain_verdict()/,/^}/p' "$HERE/stream-writer.sh"; } > "$T/seqf.sh"
+  sed -n '/^seq_chain_verdict()/,/^}/p' "$HERE/stream-writer.sh"
+  sed -n '/^query_window_start_ns()/,/^}/p' "$HERE/stream-writer.sh"; } > "$T/seqf.sh"
 if [ -s "$T/seqf.sh" ]; then
   . "$T/seqf.sh"
   : > "$T/big.txt"
@@ -103,6 +104,30 @@ fi
 # the producer's exit status cannot be waited for from another step: `wait` on a non-child is 127
 check "the stop step reads the status the producer's own subshell wrote" "1" "$(grep -c 'cat /tmp/producer.exit' "$WF")"
 check "and it does not wait on a pid that is not its child" "0" "$(grep -c 'wait "\$PID"' "$WF")"
+
+# ---- 6. THE QUERY WINDOW IS ANCHORED TO THE RUN, NOT TO A FIXED LOOKBACK -------------------
+# The window was end-600 s and the paging only paged inside it, so a 900 s run - the duration the
+# goal run is defined by - had its first ~300 s outside the query and would have reded
+# window-truncated on a healthy run. This asserts the window the shipped function computes.
+if declare -f query_window_start_ns >/dev/null 2>&1; then
+  now_ns=$(date +%s%N); now_s=$(( now_ns / 1000000000 ))
+  for dur in 90 900 1800; do
+    win=$(( (now_ns - $(query_window_start_ns "$(( now_s - dur ))" "$now_ns")) / 1000000000 ))
+    if [ "$win" -ge $(( dur + 59 )) ]; then
+      ok "a ${dur}s run gets a window of at least ${dur}s + margin (window=${win}s)"
+    else
+      miss "a ${dur}s run gets only ${win}s of window - the query would truncate a healthy run"
+    fi
+  done
+  check "and no fixed 600 s lookback remains in the shipped script" "0" "$(grep -c 'ENDNS - 600000000000' "$HERE/stream-writer.sh")"
+else
+  miss "query_window_start_ns is not in stream-writer.sh - the window is not anchored to the run"
+  miss "a 900s run window"
+  miss "a 1800s run window"
+fi
+check "a paging loop that gives up names page-cap" "1" "$(grep -c 'reason=page-cap' "$HERE/stream-writer.sh")"
+check "and an unusable cursor names page-cursor" "1" "$(grep -c 'reason=page-cursor' "$HERE/stream-writer.sh")"
+check "and a page boundary cannot double-count a line" "1" "$(grep -c "awk '!seen\[\$0\]++'" "$HERE/stream-writer.sh")"
 
 if [ "$bad" -ne 0 ]; then echo "PRODUCER ORDER TEST: a case did not behave"; exit 1; fi
 echo "PRODUCER ORDER TEST: the producer starts before the first tee, one reset, a late start reds by name with hb/need, and a run larger than a query page has no gap"

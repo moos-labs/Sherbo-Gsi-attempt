@@ -690,7 +690,7 @@ visible as `push http=204 attempts=2`. The cause reaches the job log at every si
 discard it: `tools/log-tee.sh:127-136`, `tools/diag-tail.sh:129-137`, `tools/diag-follow.sh:47-55`,
 `tools/plant.sh:52-60` and `:105-112`. `log-tee.sh` also counts the saved pushes on its summary line
 (`push_ok=<n> last_push='<line>'`), so a success is not discarded either.
-**Verification:** `tools/test-loki-push.sh` (13 checks, all green at this head) drives a scripted curl:
+**Verification:** `tools/test-loki-push.sh` (19 checks at this head) drives a scripted curl:
 `a first attempt that times out and a second that succeeds returns 0` and
 `push http=204 attempts=2`; a connect timeout prints `connect-timed-out connect_s=7` and does *not*
 print `max_time_s=`; a max-time timeout prints `request-timed-out max_time_s=1`; three timeouts print
@@ -739,11 +739,26 @@ the last streamed step, with `PRODUCER_BACKSTOP_S` 2400 as the hard ceiling; the
 LOG_PATH_ONLY branch reuse it by pid instead of starting a second one, which is what keeps `seq_reset`
 ahead of every claim; the tee still writes only LOG lines, never the heartbeat
 (`tools/seq-claim.sh` one claim function); the post-run check pages backwards from the end until a
-page comes back short (`tools/stream-writer.sh`, `query lines=<n> ... pages=<n>`, `limit=1000`), so
-it judges the run and not a window; and the interleave measurement now prints what it judged against -
+page comes back short (`tools/stream-writer.sh`, `query lines=<n> ... pages=<n>`, `limit=1000`).
+**This paragraph first claimed that paging meant the check "judges the run and not a window". That
+was false and is corrected here, not softened:** the paging paged *inside* a fixed 600 s lookback
+(`STARTNS = ENDNS - 600 s`), so on a 900 s run - the duration the goal run is defined by - the first
+~300 s of the run sat outside the query and a healthy run would have reded `window-truncated`. The
+window is now anchored to the producer's own start plus a 60 s margin
+(`tools/stream-writer.sh`, `query_window_start_ns`), so a 900 s run gets 960 s of coverage and a 90 s
+control gets 150 s; the paging cursor is exclusive and page boundaries are deduped
+(`awk '!seen[$0]++'`), and a loop that gives up reds by name - `reason=page-cap` when it hits its
+round cap and `reason=page-cursor` when it cannot move its cursor - instead of breaking into a gaps
+or truncated verdict. Red before the fix, `tools/test-producer-order.sh` against `stream-writer.sh`
+at `c67f403`: `MISS : query_window_start_ns is not in stream-writer.sh - the window is not anchored
+to the run`, with the replaced line quoted: `209:ENDNS=$(date +%s%N); STARTNS=$((ENDNS - 600000000000))`.
+Green after: `a 90s run gets a window of at least 90s + margin (window=150s)`,
+`a 900s run gets a window of at least 900s + margin (window=960s)`,
+`a 1800s run gets a window of at least 1800s + margin (window=1860s)`,
+`and no fixed 600 s lookback remains in the shipped script`; and the interleave measurement now prints what it judged against -
 `hmax=<mono>` on the verdict line and `max_mono=<mono>` per step - because `tail=0` on a step that
 streamed 25 s after the producer's `attempt end` was a number nobody could account for.
-**Verification:** `tools/test-producer-order.sh`, 12 checks: the producer starts before the first tee
+**Verification:** `tools/test-producer-order.sh`, 28 checks at this head: the producer starts before the first tee
 (`producer :177, first tee :328`); exactly one producer start; the stop step exists and reds by name
 when the writer exited non-zero; a step inside the producer's life is `interleaved=true` with
 `max_mono=` on its row and `hmax=110000` on the verdict; the mutation - the same step's lines before
