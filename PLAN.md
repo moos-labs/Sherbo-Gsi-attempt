@@ -9,6 +9,11 @@ Every item carries its own verification criterion. Where the criterion is a meas
 it must produce is in the item. An item with no checkable criterion is a finding against this plan,
 not a wording problem.
 
+Items 1-20 were written from the implementation. **The goal is enumerated at the end of this file**,
+one element per line of `AGENTS.md`, and items 21-30 exist because that enumeration found nineteen
+goal elements with no item. The enumeration is the check on the plan; the items are derived from it
+and not the other way round.
+
 ## The claim boundary
 
 Two claims, on two bases, and no green on one is a green on the other.
@@ -232,3 +237,193 @@ configured retention period and the oldest timestamp actually still present, per
 written statement of who owns that policy. Until something outside the job can ask that question
 and be believed, retention stays unprovable from inside the run, and no check added here would
 change that.
+
+## The goal, enumerated
+
+PLAN.md was built from the implementation, and that is how it came to describe a logging audit
+with no goal in it: a plan written from what was built cannot show what was never built. The goal
+is not recalled here; it is enumerated from the instruction set it was given in, one element per
+line of `AGENTS.md` (Muhammad, 2026-12-22 22:57 EET, plus the roles line of 23:11 and the P0 pins),
+and then diffed against the items above. An omission is invisible in a list of what was added, so
+the enumeration comes first and the diff second.
+
+### The enumeration (21 elements, quoted from their source lines)
+
+| # | Goal element | Source | Item | State |
+|---|---|---|---|---|
+| G1 | Clean public template repo in `moos-labs`, Moos and Ins both collaborators, tokens created with every permission needed immediately - no postponement, no shortcuts | AGENTS.md 6-8 | 21 | open |
+| G2 | Focus only on live, comprehensive management, writing and reading from Grafana; an LLM-free controller with full control of Grafana | AGENTS.md 10-11 | 22 | open |
+| G3 | The seed template, built one step at a time; every new attempt starts from this template | AGENTS.md 11-13 | 23 | open |
+| G4 | The template automatically creates a new Grafana branch/stream for every log source added to it and runs the log tests | AGENTS.md 13-14 | 23 | open |
+| G5 | First and only source now: the GitHub runner itself | AGENTS.md 16 | 24 | open |
+| G6 | A new GitHub Action is created whenever a new runner is needed | AGENTS.md 17 | 23 | open |
+| G7 | The Action reads a file copied from the template and filled with the new runner's required data, including the log sources to stream live and the random audit of that streaming | AGENTS.md 18-20 | 23 | open |
+| G8 | The runner executes LLM-free commands from that file | AGENTS.md 21 | 22 | open |
+| G9 | It creates a new group/folder/project inside Grafana for this attempt and a new branch/stream inside it for every source - first, GitHub runner logs | AGENTS.md 21-23 | 24 | open |
+| G10 | Every source carries fixed heartbeats, so silence is distinguishable from failure | AGENTS.md 24 | 25 | open |
+| G11 | Countdown: first challenge after 1 second, then random 60-600 seconds | AGENTS.md 25 | 26 | open |
+| G12 | A dedicated branch/stream per attempt named `log agent audit`: the runner sends there, whenever the countdown reaches zero, a request for the last 5 lines of every source | AGENTS.md 26-28 | 26 | open |
+| G13 | The log agent puts its answers in that same `log agent audit` branch/stream | AGENTS.md 29 | 27 | open |
+| G14 | The runner checks the agent's answers every time and compares them against each source branch/stream of its attempt | AGENTS.md 30-31 | 28 | open |
+| G15 | The runner stays up only while every answer matches within a bounded window; on any mismatch it stops immediately with an explicit error naming the stop reason, the expected answers and the wrong answers | AGENTS.md 32-35 | 28 | open |
+| G16 | Every log agent must come from the attempt owner, so communication between them is direct and guaranteed | AGENTS.md 37-40 | 27 | open |
+| G17 | The log agent reads the logs live, line by line, moment by moment, and reports to its owner anything strange, erroneous or unexpected | AGENTS.md 42-44 | 27 | open |
+| G18 | It answers every last-5-lines challenge from the actual Grafana source branches, never from memory or summary | AGENTS.md 44-46 | 27 | open |
+| G19 | Completion bar: a runner that achieves all of the above and runs continuously for at least 15 minutes | AGENTS.md 48-51 | 29 | open |
+| G20 | The runner currently runs nothing else: only Grafana, heartbeats, and the random tests | AGENTS.md 50-51 | 29 | open |
+| G21 | Roles: Moos owns intent and design, Ins executes and audits under the written spec and does not redefine the goal; the log agent's reading/reporting purpose stays, and proof simplification must not delete it | AGENTS.md 53-54 | 30 | open |
+
+The six P0 pins (endpoint, label schema, heartbeat interval, countdown bounds, response window
+60 s, verdict rule) are the agreed values for elements G10-G15 and are carried in the items that
+own those elements rather than as items of their own. A pin is not a goal element; it is the value
+the runner and the log agent must agree on, and every pin in `AGENTS.md` already names the element
+it belongs to.
+
+### The diff: what the 20 items above covered, and what they did not
+
+Covered by items 1-20, with the goal element each serves: G2's writing half (items 1-5), G10's
+heartbeat as a measurement input (item 15), G12's challenge as a contract shape (item 14), G15's
+stop-on-mismatch (items 14, 17), G19's proof basis (items 2, 3), and the cross-checks around them.
+
+Not covered by any item, and this is the defect: **G1, G3, G4, G6, G7, G8, G9, G11, G12 as a
+requirement rather than a mechanism, G13, G14, G16, G17, G18, G19 as a run of a stated length, G20
+and G21.** In the words of the audit that found it: no 900 s / 15-minute continuous run, no owner
+log agent, no random last-5 challenges, no Grafana by name, no dashboard or folder item. Nineteen
+of the twenty-one elements had no item, which is what a plan written from the implementation looks
+like: every item true, the goal absent.
+
+Items 19 and 20 stay open and, with every item in this table, block any claim that the goal is met.
+The rule the audit set: an open item blocks a goal-proven claim, and an item whose state is open
+says what would close it - it does not describe the work already done toward it.
+
+## Items (continued)
+
+### 21. A clean public template repo, with both collaborators and its tokens minted up front
+**Goal:** G1. The repository is a public template in `moos-labs`; Moos and Ins are both
+collaborators; the tokens the attempt needs are created with the permissions they need at the time
+they are needed, not deferred.
+**Verification:** a read of the repository's own settings at the head being claimed - visibility,
+the collaborator list, and one entry per credential the run consumes with its scope - recorded on
+the proof line. No token is listed as "to be added later".
+**State: open.** Nothing in the repository checks any of it; this item is the finding.
+
+### 22. Grafana, by name, as the thing being controlled, and LLM-free
+**Goal:** G2, G8. Every claim in this plan is about Grafana: the runner writes to Grafana and reads
+back from Grafana, and the controller is LLM-free - deterministic commands, no model in the loop
+that produces, ships, verifies or answers a line.
+**Verification:** the proof line names the Grafana endpoint and the org/stack the write and read
+went to, and a `grep`-able statement that the path from producer to verdict contains no model call:
+the audit, the tee, the responder and the verdict are bash and jq, and the workflow that runs them
+names no model action. An item that says "the log backend" where the goal says Grafana fails this.
+**State: open.** The write path (`tools/loki.sh`) and the read path are Grafana and are exercised,
+but no line names the endpoint the way this item requires, and nothing asserts the LLM-free
+property. This item exists because the plan managed to discuss "the log backend" for twenty items
+without naming Grafana once.
+
+### 23. The template and the per-attempt flow
+**Goal:** G3, G4, G6, G7. This repository is the seed: every new attempt starts from it, one step at
+a time. A new runner is a new GitHub Action, created from the template, which reads a data file
+copied from the template and filled with that runner's required data - the log sources to stream
+live and the random audit of that streaming. Adding a source to that file creates a new
+branch/stream for it and runs the log tests.
+**Verification:** from a copy of the template and one edited data file, a run that creates the new
+source's stream and runs the log tests against it, with the file's contents on the proof line; and
+the existing attempt's data file shown to be that same file.
+**State: open.** `attempt.config.json` exists and `p3-streams.yml` creates streams for a source, but
+nothing checks that a second source added to the file produces a second stream, and nothing checks
+that a new attempt can start from this template at all.
+
+### 24. The folder, the dashboard, and the stream per source - the first source being the runner
+**Goal:** G5, G9. The attempt creates its own group/folder in Grafana, puts its dashboard in it, and
+creates a branch/stream inside it for every source; the first and only source now is the GitHub
+runner itself.
+**Verification:** a line that names the folder by uid, the dashboard by uid, the stream by its
+`job`/`source` labels, and the read-back of each; plus a statement that the only source in the
+attempt's data file is the GitHub runner.
+**State: open.** `tools/folder-writer.sh` and `tools/dashboard-writer.sh` exist and `p3-streams.yml`
+calls them, but no check on the audited head does, and no line names the folder and dashboard uids
+from this attempt. The stream itself is exercised: the audit run's own `LOG source=github-runner`
+lines are the first source, and that half is measured by items 1-5.
+
+### 25. Fixed heartbeats, so silence is distinguishable from failure
+**Goal:** G10. Every source carries fixed heartbeats written by the forwarder even when the source
+is silent, so an absent line is a fact about the source and not about the capture. The pinned
+interval is 10 s with a 15 s fail.
+**Verification:** on the claimed run, per source: heartbeat count, the maximum gap between adjacent
+heartbeats, and the age of the last one at the verdict, with `max_gap_s<=10` and `age_s<=15`. The
+line fails by name when a gap exceeds the interval.
+**State: open.** The heartbeat writer exists and the interleaving test consumes heartbeats (item
+15), but no line asserts the interval or the maximum gap on a live run.
+
+### 26. The random countdown and the last-5 challenge on the `log agent audit` stream
+**Goal:** G11, G12. The first challenge goes out 1 s after the run starts; after that the interval
+is random in [60, 600] s. Each challenge is a request, on the attempt's dedicated `log agent audit`
+branch/stream, for the last 5 lines of every source.
+**Verification:** the run prints the first challenge's time offset and, for every subsequent
+challenge, the interval it waited, with the intervals shown to fall in [60, 600] and not to be a
+constant; and each challenge is on `source="log agent audit"` naming every source in the attempt's
+data file.
+**State: open.** The bounds are pinned in `tools/audit-cycle.sh` (the countdown computation) and
+the first-challenge offset is printed, but the 60-600 s wait cannot be exercised inside a short
+control - the script says so itself - so no run has yet shown a random interval, and the challenge's
+per-source coverage has not been asserted on a line.
+
+### 27. The owner log agent: who it is, what it reads, where it answers
+**Goal:** G13, G16, G17, G18. The log agent belongs to the attempt owner, so the path between it
+and the runner is direct. It reads the logs live, line by line, moment by moment, and reports to its
+owner anything strange, erroneous or unexpected. It answers every last-5 challenge from the actual
+Grafana sources, never from memory or summary, and it puts its answers in the `log agent audit`
+branch/stream.
+**Verification:** the answer artifact carries `responder=owner-log-agent` and the nonce; the answer
+is shown to equal the last 5 lines read from Grafana at the challenge instant, by a read the
+answering process makes itself with its own credential; a challenge the agent cannot find in the
+stream is refused by name rather than answered; and the answer is on the `log agent audit` stream.
+**State: open, and two of its four parts are not implemented.** `p5-owner-log-agent.yml` exists and
+is dispatched by the audit at each challenge (`AUDIT OWNER DISPATCHED`), and its credential is
+read-only so it cannot write the stream it answers from. But (a) its read credential does not exist
+yet - the workflow stops with `OWNER_CREDENTIAL_MISSING naming LOKI_OWNER_READ_TOKEN` until the
+access policy is minted - and (b) it writes its answer to `answers/<nonce>.json` on a git branch,
+not to the `log agent audit` stream that the goal names, which is a divergence from G13 and is
+recorded here as one rather than relabelled. (c) The duty to report anything strange to the owner
+has no implementation at all: the workflow answers challenges and does nothing else.
+
+### 28. The runner checks every answer, and stops immediately on a mismatch
+**Goal:** G14, G15. Every answer is compared against each source's stream as Grafana holds it at the
+challenge instant, and any mismatch - a wrong line, a missing line, an empty result, a timeout -
+stops the run immediately with an explicit error naming the stop reason, the expected answers and
+the wrong answers received.
+**Verification:** a mismatch control stops the run with `stop_reason=` naming the class, and the
+error carries both the expected and the received lines; the same for an empty result and for the
+60 s window expiring. The verdict is per cycle, on a fresh read (item 13), never inherited.
+**State: open.** The comparison and the stop exist and the contract stops red by name (item 14),
+but no control has yet produced a last-5 mismatch with expected-versus-received on the error, which
+is the shape G15 names.
+
+### 29. The completion run: 900 s, and nothing else running
+**Goal:** G19, G20. The bar is a runner that achieves every element above and runs continuously for
+at least 15 minutes - 900 s - and that run does nothing else: only Grafana, heartbeats and the
+random tests.
+**Verification:** one run on the final head with `control=none`, whose duration is at least 900 s
+of cycles, carrying the whole-run proof on the job-log basis:
+`basis=github-job-log identical=true interleaved=true uncovered=0`, with the uncovered set outside
+the named unavoidable classes (items 3 and 4) empty; and the same run's step inventory showing no
+work other than the Grafana writes, the heartbeats and the challenge cycles.
+**State: open.** No run in this attempt has lasted 900 s. The longest lived about two minutes before
+its control stopped it, and the three runs that reached the ship step sat there until the platform
+killed them (item 16). This item is the one the plan was missing most plainly: the completion bar is
+a duration, and a plan with no duration in it could report every item green while never having run
+for the length the goal asks for.
+
+### 30. The roles, and the purpose that no simplification may delete
+**Goal:** G21. Moos owns intent and design; Ins executes and audits under the written spec and does
+not redefine the goal; the log agent's reading and reporting purpose stays, and a proof
+simplification must not delete it.
+**Verification:** this is satisfied by structure, not by a measurement: every goal element above has
+an item (the enumeration is the check), items are never removed (the header rule), and item 27
+carries the reading/reporting purpose with a criterion of its own. A change that deleted the purpose
+would have to delete item 27, which the no-removal rule forbids, and a change that redefined the
+goal would have to change the enumeration, which is quoted from `AGENTS.md` with its line numbers.
+**State: open until the enumeration is complete and stable**, which it now is: 21 elements, each
+with an item, none dropped. It stays open because an item cannot be "proven" by the plan asserting
+it about itself; what closes it is the goal-proven claim at item 29, which cannot be made while any
+item in the table is open.

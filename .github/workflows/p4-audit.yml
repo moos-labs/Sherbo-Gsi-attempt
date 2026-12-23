@@ -74,6 +74,9 @@ jobs:
           path: /tmp/pages-dl
 
       - name: Prove the stream carries the job's own log
+        # every step that runs the capture code carries its own bound: the job's timeout is a
+        # backstop, and a step that can hang must red by name inside a bound of its own.
+        timeout-minutes: 15
         run: |
           set -uo pipefail
           CONTROL="$(tr -d '[:space:]' < p4/control)"
@@ -271,6 +274,9 @@ jobs:
         env:
           ANSWER_BRANCH: answers
           ANSWER_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # the only step that is meant to run for a long time: the completion bar is a 900 s
+        # continuous run, so the bound is 40 min, above that and under the job's 45.
+        timeout-minutes: 40
         run: |
           {
           # the banner goes through the tee like every other line: printed before the
@@ -282,7 +288,13 @@ jobs:
           # early ships nothing and reads as a pass. This gives the runner a whole step to close
           # it. Whether the page was complete when it was read is not asserted here - it is
           # measured, by comparing the shipped count against the job log's count for that step.
-          bash tools/diag-tail.sh "$RUN_ID" read-control || echo "DIAG TAIL FAILED step=read-control" >> /tmp/diag-tail-status
+          # bounded. An unbounded capture here is how a step holds a job open: timeout(1) on the
+          # invocation, and the step's own timeout-minutes as the backstop. A timeout reds BY NAME
+          # with the bound it died under, never as a silent zero.
+          DIAG_BOUND_S=180
+          rc=0; timeout "$DIAG_BOUND_S" bash tools/diag-tail.sh "$RUN_ID" read-control || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "DIAG TAIL FAILED reason=timed-out bound_s=$DIAG_BOUND_S step=read-control" >> /tmp/diag-tail-status
+          elif [ "$rc" -ne 0 ]; then echo "DIAG TAIL FAILED reason=error rc=$rc step=read-control" >> /tmp/diag-tail-status; fi
           # the runner runs this step under bash -e. A body that aborts on the first non-zero
           # exit never prints the responder log and never waits for the process tees, which is
           # why three failing controls produced no evidence about why they failed. Every
@@ -471,6 +483,9 @@ jobs:
 
       - name: Check the control produced the failure it was meant to produce
         if: always()
+        # this step runs the pages snapshot under timeout(1) (BOUND, 300 s) and the verdict
+        # checks after it; its own bound sits above that and under the job's 45.
+        timeout-minutes: 12
         run: |
           {
           # the banner goes through the tee like every other line: printed before the
@@ -759,6 +774,11 @@ jobs:
           exit ${PIPESTATUS[0]}
       - name: Ship the last streamed step's page, and prove the pages capture against the job log
         if: always()
+        # THIS is the step that hung (runs 51225634221, 51225931896, 51226783613 sat in_progress
+        # here until the platform killed them), and it carried no bound at all. The pages-artifact
+        # step was the one the fixture asserted, which is why the fixture went green on a head
+        # whose hanging step was unbounded.
+        timeout-minutes: 6
         run: |
           set +e
           set -uo pipefail
@@ -766,7 +786,10 @@ jobs:
           # the last streamed step's page is read after it, so its page may be the incomplete one.
           # If the shipped count for this step comes back short against the job log, that is the
           # finding: the fix is a trailing barrier step for it, not a looser comparison.
-          bash tools/diag-tail.sh "$RUN_ID" check-control || echo "DIAG TAIL FAILED step=check-control" >> /tmp/diag-tail-status
+          DIAG_BOUND_S=180
+          rc=0; timeout "$DIAG_BOUND_S" bash tools/diag-tail.sh "$RUN_ID" check-control || rc=$?
+          if [ "$rc" -eq 124 ]; then echo "DIAG TAIL FAILED reason=timed-out bound_s=$DIAG_BOUND_S step=check-control" >> /tmp/diag-tail-status
+          elif [ "$rc" -ne 0 ]; then echo "DIAG TAIL FAILED reason=error rc=$rc step=check-control" >> /tmp/diag-tail-status; fi
           # fail closed: a step whose page could not be captured fails this step by name. The
           # pages capture is a control path now, so a missing page is not a quiet zero.
           if [ -s /tmp/diag-tail-status ]; then
