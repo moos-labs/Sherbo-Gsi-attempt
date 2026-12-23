@@ -1077,11 +1077,21 @@ def test_interleave_undecidable_and_max_work_run():
     ev = [(m, "hb" if m in (10000, 20000, 30000) else "w") for m in range(0, 60001, 5000)]
     r = interleave(vals(ev))
     assert r["interleaved"] == "false" and r["reason"] == "work-run-too-long", r
-    assert r["max_work_run_ms"] == 25000, r
+    assert r["max_work_run_ms"] == 30000, r  # tail: last hb -> last work
     # same shape with heartbeats throughout: true, max run within one interval
     ev2 = [(m, "hb" if m % 10000 == 0 and m else "w") for m in range(0, 60001, 5000)]
     r2 = interleave(vals(ev2))
     assert r2["interleaved"] == "true" and r2["max_work_run_ms"] <= 10000, r2
+
+    # review round: work output merely containing HEARTBEAT is not a heartbeat
+    ev3 = [(m, "hb" if m in (10000, 20000, 30000) else "w") for m in range(0, 60001, 5000)]
+    v3 = vals(ev3); v3[9][1] = v3[9][1].replace("work line", "echo HEARTBEAT done")
+    assert interleave(v3)["interleaved"] == "false", interleave(v3)
+    # bare tail: short work cluster 12s after last heartbeat still fails
+    ev4 = [(m, "hb" if m % 10000 == 0 and m <= 30000 else "w") for m in range(0, 30001, 5000)]
+    ev4 += [(42000, "w"), (43000, "w")]
+    r4 = interleave(vals(ev4))
+    assert r4["interleaved"] == "false" and r4["max_work_run_ms"] == 13000, r4
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
