@@ -71,6 +71,11 @@ jobs:
           set +e
           bash tools/job-log-proof.sh github-runner 2>&1 | tee -a /tmp/joblog-proof.log
           prc=${PIPESTATUS[0]}
+          # the pages capture is compared against the same job log, here, because this is the
+          # only job that holds one: the audit job's own log does not exist while it runs. Its
+          # line is printed whether or not the tee proof passed, so the two captures can be
+          # read side by side.
+          bash tools/diag-proof.sh "$RUN_ID" 2>&1 | tee -a /tmp/diag-proof.log || true
           exit "$prc"
 
       - name: Upload the job-log proof
@@ -212,6 +217,12 @@ jobs:
           # pipeline, it was the one line of the step the stream could never carry, and the
           # proof counted it as a line the stream had lost.
           echo "STEP run-audit-cycles"
+          # the previous step's page, read here rather than at the end of its own step: the
+          # runner may still be closing the page when its step ends, and a tail that runs too
+          # early ships nothing and reads as a pass. This gives the runner a whole step to close
+          # it. Whether the page was complete when it was read is not asserted here - it is
+          # measured, by comparing the shipped count against the job log's count for that step.
+          bash tools/diag-tail.sh "$RUN_ID" read-control || true
           # the runner runs this step under bash -e. A body that aborts on the first non-zero
           # exit never prints the responder log and never waits for the process tees, which is
           # why three failing controls produced no evidence about why they failed. Every
@@ -393,6 +404,7 @@ jobs:
           # pipeline, it was the one line of the step the stream could never carry, and the
           # proof counted it as a line the stream had lost.
           echo "STEP check-control"
+          bash tools/diag-tail.sh "$RUN_ID" run-audit-cycles || true
           set -uo pipefail
           LOG=/tmp/audit.log
           # the log-path controls print their evidence from the step and from the tee, and
@@ -609,6 +621,18 @@ jobs:
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" check-control
           exit ${PIPESTATUS[0]}
+      - name: Ship the last streamed step's page, and prove the pages capture against the job log
+        if: always()
+        run: |
+          set +e
+          set -uo pipefail
+          echo "STEP prove-diag-pages"
+          # the last streamed step's page is read after it, so its page may be the incomplete one.
+          # If the shipped count for this step comes back short against the job log, that is the
+          # finding: the fix is a trailing barrier step for it, not a looser comparison.
+          bash tools/diag-tail.sh "$RUN_ID" check-control || true
+          true
+
       - name: Upload the per-cycle verdict artifacts
         if: always()
         uses: actions/upload-artifact@v4
