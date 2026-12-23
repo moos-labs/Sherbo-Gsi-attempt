@@ -26,6 +26,11 @@ jq '.grafana.token="should-not-appear-789"' attempt.config.json > /tmp/bad-confi
 out=$(bash tools/validate-config.sh /tmp/bad-config.json 2>&1) && { echo "FAIL validator passed credential key"; fail=1; }
 case "$out" in *credential*token*) ;; *) echo "FAIL validator not by name: $out"; fail=1;; esac
 case "$out" in *should-not-appear-789*) echo "FAIL validator echoed value"; fail=1;; esac
+jq '.grafana.private_key="x" | .auth={}' attempt.config.json > /tmp/bad-config2.json
+out=$(bash tools/validate-config.sh /tmp/bad-config2.json 2>&1) && { echo "FAIL validator passed private_key/auth container"; fail=1; }
+case "$out" in *private_key*) ;; *) echo "FAIL validator private_key not by name: $out"; fail=1;; esac
+case "$out" in *credential*auth*) ;; *) echo "FAIL validator auth container not by name: $out"; fail=1;; esac
+LOKI_WRITE_TOKEN="sh0rt" check_refused short-write-token "line sh0rt here" "sh0rt"
 bash tools/validate-config.sh attempt.config.json >/dev/null || { echo "FAIL validator refused clean config"; fail=1; }
 [ "$fail" = 0 ] && echo "secret-guard ok"
 exit "$fail"
