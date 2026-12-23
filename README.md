@@ -19,6 +19,26 @@ Two workflows, one Python module (`clean/log_agent.py`, tests in
 The older `p1`–`p5` workflows and `tools/*.sh` are the proven
 step-by-step history that led here; new work lands in `clean/`.
 
+### New runner, new source (#30)
+
+A new runner gets its own generated Action; a new source gets added
+to the owner read-token selector. Both are bootstrap/template steps,
+run where the repo is edited — never inside a runner:
+
+```sh
+# generate .github/workflows/runner-<slug>.yml from clean-audit.yml
+# with the filled attempt config pinned in (dispatch-only, no push
+# trigger, same permissions/pinned actions/timeouts/secret names;
+# slug collision or bad config rejects by name)
+python3 clean/log_agent.py new-runner <slug> <config.json>
+
+# extend the clean-owner-read LBAC selector to exactly the config's
+# sources + `log agent audit` (no-op when already exact, read back
+# exact, widened/wrong policy rejects by name; bootstrap token from
+# the environment only, never a runner secret)
+GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <config.json>
+```
+
 ### What a `clean-audit` run does
 
 1. **Template config.** `attempt.config.json` names the attempt, the
