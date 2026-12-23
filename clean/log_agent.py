@@ -1562,7 +1562,7 @@ def prove(rtoken, control, wtoken=""):
     return 0 if ok else 1
 
 if __name__ == "__main__":
-    cmd = sys.argv[1]
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
         vkind = sys.argv[2]
         vals = ({"control": os.environ.get("CONTROL") or "none",
@@ -1633,19 +1633,26 @@ if __name__ == "__main__":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
                               CONFIG["attempt"], SOURCES, CONFIG["datasource_uid"])
-    elif cmd == "reset-seq":
-        seq_reset(); print(f"SEQ RESET run={RUN}", flush=True)
+        sys.exit(0)
+    if cmd == "reset-seq":
+        seq_reset(); print(f"SEQ RESET run={RUN}", flush=True); sys.exit(0)
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
+        sys.exit(0)
     if cmd == "owner":
         ow, orr = owner_tokens(os.environ)
         sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
     if cmd == "watch":
         ow, orr = owner_tokens(os.environ)
-        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3]))
+        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3])); sys.exit(0)
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
         sys.exit(control_check(control, w, r))
     if cmd == "prove":
         sys.exit(prove(r, control, w))
+    # #49: an unknown/missing command rejects by name, never silent exit 0
+    print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
+          "owner-selector,audit,folder,reset-seq,tee,owner,watch,diag,"
+          "control-check,prove", flush=True)
+    sys.exit(1)
