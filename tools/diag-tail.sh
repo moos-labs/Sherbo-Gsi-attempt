@@ -77,6 +77,19 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
     echo "DIAG TAIL no-page-for-step step=$step run=$run dir=$dir"
     return 0
   fi
+  # The made-to-fail shape of this capture. Armed only by the declared control, so a normal run
+  # cannot be made to lose its pages by an environment variable, and it ships nothing while
+  # saying so - a break that ships a truncated set would be indistinguishable from a page that
+  # was still being written.
+  if [ "${DIAG_TAIL_BROKEN:-}" = "1" ]; then
+    if [ "${AUDIT_CONTROL:-}" != "diag-tail-broken" ]; then
+      echo "REJECT: DIAG_TAIL_BROKEN is set but the declared control is '${AUDIT_CONTROL:-}'"
+      echo "REJECT: breaking the pages capture is a control-only input, and only diag-tail-broken may arm it"
+      return 1
+    fi
+    echo "DIAG TAIL BROKEN armed=yes control=$AUDIT_CONTROL page=$(basename "$page") shipped=0 reason=the-capture-was-armed-off"
+    return 0
+  fi
   local n=0 shipped=0 line
   echo "DIAG TAIL page=$(basename "$page") step=$step run=$run"
   while IFS= read -r line || [ -n "$line" ]; do

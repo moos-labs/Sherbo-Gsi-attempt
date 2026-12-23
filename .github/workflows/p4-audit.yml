@@ -173,6 +173,14 @@ jobs:
             canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
             runner-log-lossy)    DURATION=30; MODE=answer; LOG_PATH_ONLY=1 ;;
             runner-log-buffered) DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_BUFFER=1 ;;
+            # the pages capture broken while the tee is intact. The run must NOT read clean: if
+            # the intact tee can cover for a broken second capture, the second capture is worth
+            # nothing, and that is the only thing this control exists to show.
+            diag-tail-broken)   DURATION=30; MODE=answer; LOG_PATH_ONLY=1; DIAG_TAIL_BROKEN=1 ;;
+            # the tee broken while the pages are intact: the pages basis must read clean and the
+            # run must still be red, because a clean second capture does not make a broken tee
+            # whole.
+            tee-broken-pages-intact) DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_DROP_EVERY=3 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
             *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|none|none-no-answer"
@@ -199,6 +207,7 @@ jobs:
           # in a later step and would never see it
           [ -n "${LOG_PATH_ONLY:-}" ] && echo "LOG_PATH_ONLY=$LOG_PATH_ONLY" >> "$GITHUB_ENV"
           [ -n "${LOG_TEE_BUFFER:-}" ] && echo "LOG_TEE_BUFFER=$LOG_TEE_BUFFER" >> "$GITHUB_ENV"
+          [ -n "${DIAG_TAIL_BROKEN:-}" ] && echo "DIAG_TAIL_BROKEN=$DIAG_TAIL_BROKEN" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
@@ -411,6 +420,18 @@ jobs:
           # their proof line lands in the audit log. The check reads both, so a string is
           # found where it is written instead of where the check happens to look.
           case "$CONTROL" in
+            diag-tail-broken)
+              # the tee is intact, so its proof must read clean; the pages capture is broken, so
+              # the run must still be red. Asserting only that the broken path is red would say
+              # nothing about whether the intact path can cover for it.
+              need "DIAG TAIL BROKEN armed=yes control=diag-tail-broken"
+              neednt "DIAG TAIL shipped=0 read=0"
+              ;;
+            tee-broken-pages-intact)
+              need "LOG TEE DROPPED control=tee-broken-pages-intact"
+              need "RUNNER LOG PROOF basis=local-capture scope=whole-capture control=tee-broken-pages-intact"
+              need "verdict=FAIL"
+              ;;
             runner-log-lossy|runner-log-buffered)
               # the tee's own events are neither stream content nor step output: they go to
               # their own file, and a check that reads the run's evidence reads that too
