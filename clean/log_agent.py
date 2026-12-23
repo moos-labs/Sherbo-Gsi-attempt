@@ -1256,7 +1256,8 @@ def control_check(control, wtoken="", rtoken=""):
     audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
     named = named_red(prove_log, audit_log, control)
     # #39: an expected red whose result never streamed is not a pass
-    result_streamed = "result-not-streamed" not in prove_log
+    result_streamed = ("result-not-streamed" not in prove_log
+                       and "audit-result-not-streamed" not in prove_log)
     ok = by["prove"]["conclusion"] == "failure" and named and result_streamed
     line = (f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
           f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
@@ -1379,7 +1380,11 @@ def prove(rtoken, control, wtoken=""):
     if not _emit_results(result_lines, wtoken, rtoken, control):
         return 1
     if wtoken:  # verdict evidence on the audit stream, readable without job logs
-        push(AUDIT_SRC, proof_line, wtoken)
+        try:
+            push(AUDIT_SRC, proof_line, wtoken)
+        except Exception as e:  # named red; control-check gates on it too
+            print(f"REJECT reason=audit-result-not-streamed control={control} detail={e}")
+            return 1
     return 0 if ok else 1
 
 if __name__ == "__main__":

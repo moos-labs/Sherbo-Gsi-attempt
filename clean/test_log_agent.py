@@ -1325,9 +1325,6 @@ def test_workflow_hardening_42_43_38():
                                  if re.match(r"  \S", l)), len(block))]
             assert any("timeout-minutes:" in l for l in block), (f, lines[i])
 
-if __name__ == "__main__":
-    test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38()
 def test_result_streaming_39():
     # #39: prove/control-check run after the source ends: their results must
     # land in the source stream as the named result@stream class (seq=0, no
@@ -1486,6 +1483,28 @@ def test_result_streaming_39():
         assert rc == 1 and "result-not-streamed" in buf.getvalue(), buf.getvalue()
         assert not any(s == "log agent audit" and "PROOF control=" in l
                        for s, l in store), store
+        # audit-stream push failure after the source result landed is its
+        # own named red, and control-check must not PASS over it either
+        store.clear()
+        store += [("github-runner", l) for l in stream]
+        store += [("log agent audit", l) for l in audit_stream]
+        def audit_down(src, line, tok):
+            if src == "log agent audit":
+                raise RuntimeError("push http=500")
+            return real_push(src, line, tok)
+        log_agent.push = audit_down
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", "buffered", "wtok")
+        log_agent.push = real_push
+        assert rc == 1 and "audit-result-not-streamed" in buf.getvalue(), buf.getvalue()
+        logs[8] = (ts + "REJECT reason=not-interleaved control=buffered\n"
+                   + ts + "REJECT reason=audit-result-not-streamed control=buffered")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.control_check("buffered", "wtok", "rtok")
+        assert rc == 1 and "result_streamed=false" in buf.getvalue(), buf.getvalue()
+        logs[8] = ts + "REJECT reason=not-interleaved control=buffered uncovered=0 interleaved=false"
         # prove without a write token cannot stream its result: named red
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -1498,5 +1517,5 @@ def test_result_streaming_39():
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_result_streaming_39()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39()
     print("fixtures ok")
