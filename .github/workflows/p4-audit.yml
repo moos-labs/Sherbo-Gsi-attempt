@@ -155,6 +155,12 @@ jobs:
             echo "REJECT: the verdict anchor failed its own unit test - refusing to run a verdict whose comparison set may be inherited or missing"
             exit 1
           fi
+          # and the two captures must strip identically, or a difference in the stripper reads as
+          # a difference in content: the fixture runs both sides over the same lines
+          if ! bash tools/test-strip-symmetry.sh; then
+            echo "REJECT: the two captures strip differently - refusing to compare them"
+            exit 1
+          fi
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
