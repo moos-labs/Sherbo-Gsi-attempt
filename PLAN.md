@@ -144,7 +144,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-Anomaly reporting (#36), new-Action-per-runner
+Attempt-scoped stream labels + datasource/token management (#29 remainder), anomaly reporting (#36), new-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
 owner shared write token (#41), dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
