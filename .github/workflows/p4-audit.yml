@@ -315,9 +315,15 @@ jobs:
             if grep -Fq "there is no fallback" /tmp/responder.log 2>/dev/null; then echo "  ok   : the refusal names the absence of a fallback"
             else echo "  MISS : the refusal did not name the absence of a fallback"; bad=1; fi
           fi
-          if [ "$CONTROL" != "timeout" ] && [ "$CONTROL" != "seam" ] && [ "$CONTROL" != "producer" ] && [ "$CONTROL" != "no-own-lines" ] && [ "$CONTROL" != "foreign-only" ] && [ "$CONTROL" != "answer-fetch" ] && [ "$CONTROL" != "seq-gap" ] && [ "$CONTROL" != "writer-spoof" ] && [ "$CONTROL" != "none" ] && [ "$CONTROL" != "none-no-answer" ] && [ -f /tmp/responder.log ]; then
+          # "the responder saw a challenge" only applies to a run that ISSUED one. A control
+          # that stops inside the producer contract fails before the challenge is written, so
+          # no responder can have seen one, and asserting it there is a wrong expectation
+          # rather than a wrong assertion - it failed the canary control on nothing. This was
+          # a nine-name exclusion list; it is now derived from the log, so it cannot drift the
+          # next time a control is added, and it still bites on mismatch, leak and producer.
+          if [ -f /tmp/responder.log ] && grep -Fq "AUDIT CHALLENGE written" "$LOG"; then
             if grep -Fq "AUDIT RESPONDER challenge seen" /tmp/responder.log; then echo "  ok   : the responder saw a challenge"
-            else echo "  MISS : the responder never saw a challenge - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
+            else echo "  MISS : the run issued a challenge and the responder never saw it - a timeout would have been the responder's fault, not the verifier's"; bad=1; fi
           fi
           if [ "$CONTROL" = "timeout" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "decision=do-not-answer" /tmp/responder.log; then echo "  ok   : the responder deliberately withheld its answer"
