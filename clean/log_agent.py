@@ -85,6 +85,19 @@ CONTROL = "none"  # set by audit() only; fixtures importing this module
 CONFIG = load_config()
 SOURCES = CONFIG["sources"]
 SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
+ATTEMPT = CONFIG["attempt"]
+
+def stream_selector(source, attempt=None):
+    """#29 remainder: streams are attempt-scoped by label, not only by
+    run= inside the line — another attempt's lines share job/source but
+    never this selector, so they cannot enter queries, panels or proof.
+    Owner read LBAC selector stays a subset ({job,source} classes), so
+    the extra label is admitted; #30 extends that selector per source."""
+    a = ATTEMPT if attempt is None else attempt
+    def esc(v):
+        return v.replace("\\", "\\\\").replace('"', '\\"')
+    return f'{{job="clean-log-agent",attempt="{esc(a)}",source="{esc(source)}"}}'
+
 
 def _grafana_http(url, token):
     def call(method, path, body=None):
@@ -120,6 +133,19 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     if u.scheme != "https" or u.hostname != "pinkimpatiens2422.grafana.net":
         raise RuntimeError(f"REJECT folder-wrong-stack url={url}")
     http = http or _grafana_http(url, token)
+    # scoped token verified by name: any other service account (or a
+    # dead token) rejects instead of managing the folder (#29)
+    code, me = http("GET", "/api/user")
+    if code != 200 or not isinstance(me, dict) or me.get("name") != "gsi-attempt-folder" \
+            or me.get("isGrafanaAdmin"):
+        raise RuntimeError(f"REJECT folder-token-wrong-identity http={code}")
+    # datasource verified on the pinned stack before any panel points at
+    # it: exact uid + loki type; a wrong uid is denied/absent there and
+    # rejects by name, never silently panelled (#29)
+    code, ds = http("GET", f"/api/datasources/uid/{ds_uid}")
+    if code != 200 or not isinstance(ds, dict) or ds.get("uid") != ds_uid \
+            or ds.get("type") != "loki":
+        raise RuntimeError(f"REJECT datasource-uid-unverified uid={ds_uid} http={code}")
     code, folders = http("GET", "/api/folders")
     if code != 200 or not isinstance(folders, list):
         raise RuntimeError(f"REJECT folder-list-failed http={code}")
@@ -134,6 +160,12 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
         uid = made["uid"]
     else:
         uid = mine[0]["uid"]
+    if created:  # a concurrent creator may have made a second folder
+        code, folders = http("GET", "/api/folders")
+        mine = [f for f in folders if f.get("title") == attempt] \
+            if code == 200 and isinstance(folders, list) else []
+        if len(mine) != 1:
+            raise RuntimeError(f"REJECT folder-duplicate title={attempt} count={len(mine)}")
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
@@ -141,7 +173,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     panels = [{"id": i + 1, "type": "logs", "title": name,
                "datasource": {"type": "loki", "uid": ds_uid},
                "targets": [{"refId": "A", "expr":
-                   f'{{job="clean-log-agent",source="{name}"}}'}],
+                   stream_selector(name, attempt)}],
                "gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}
               for i, name in enumerate([s["name"] for s in sources] + [AUDIT_SRC])]
     body = {"dashboard": {"uid": dash_uid, "title": attempt, "panels": panels,
@@ -153,13 +185,25 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
     dash = back.get("dashboard", {}) if code == 200 else {}
     got = [p.get("title") for p in dash.get("panels", [])]
+    # exprs + datasource read back exact too: titles alone would let a
+    # widened (attempt-less) panel pass as attempt-scoped
+    def panel_shape(p):
+        ds = p.get("datasource") or {}
+        return (ds.get("type"), ds.get("uid"),
+                tuple((t.get("expr"),
+                       (t.get("datasource") or {}).get("uid"))
+                      for t in p.get("targets") or []))
+    got_expr = [panel_shape(p) for p in dash.get("panels", [])]
+    want_expr = [panel_shape(p) for p in panels]
     if code != 200 or back.get("meta", {}).get("folderUid") != uid \
             or dash.get("uid") != dash_uid or dash.get("title") != attempt \
-            or got != [p["title"] for p in panels]:
+            or got != [p["title"] for p in panels] or got_expr != want_expr:
         raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
     print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "
-          f"dashboard_uid={dash_uid} panels={len(panels)} readback=exact", flush=True)
-    return {"folder_uid": uid, "created": created, "dashboard_uid": dash_uid}
+          f"dashboard_uid={dash_uid} panels={len(panels)} datasource_uid={ds_uid} "
+          f"attempt_label={attempt} token_identity=gsi-attempt-folder readback=exact", flush=True)
+    return {"folder_uid": uid, "created": created, "dashboard_uid": dash_uid,
+            "datasource_uid": ds_uid}
 
 def seq_reset():
     with open(SEQF + ".lock", "a+") as lk:
@@ -207,7 +251,8 @@ def guard(line, token=None):
 
 def push(source, line, token):
     guard(line, token)
-    body = json.dumps({"streams": [{"stream": {"job": "clean-log-agent", "source": source},
+    body = json.dumps({"streams": [{"stream": {"job": "clean-log-agent",
+                                     "attempt": ATTEMPT, "source": source},
                                      "values": [[str(time.time_ns()), line]]}]}).encode()
     for a in range(3):
         try:
@@ -237,7 +282,7 @@ def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
     # 6h window covers a 900s run + long prove delay; a full page reaching the
     # window start means older lines may be cut off -> named reject, never silent.
     end = end_ns or time.time_ns(); start = end - window_s * 10**9
-    q = f'{{job="clean-log-agent",source="{source}"}}'
+    q = stream_selector(source)
     vals, seen, cursor = [], set(), end
     for _ in range(100):  # paginate backward; a full page is never truncation
         url = (f"{QUERY}?query=" + urllib.parse.quote(q)
