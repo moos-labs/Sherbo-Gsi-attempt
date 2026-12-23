@@ -46,7 +46,7 @@ if [ "$code" != "200" ]; then
   say "REJECT: could not list folders http=$code body=$(cat /tmp/folders.json)"
   exit 1
 fi
-existing=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/folders.json | head -1)
+existing=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/folders.json | sed -n '1p')
 if [ -n "$existing" ]; then
   say "folder already exists uid=$existing name=$ATTEMPT_NAME (this attempt's folder, not a new one)"
   uid="$existing"

@@ -68,6 +68,11 @@ jobs:
 
       - name: Fetch the pages artifact
         if: always()
+        # continue-on-error, because the action's own failure is a toolkit error ("Artifact not
+        # found for name: ...") and the cross-check losing its input must be a NAMED red in this
+        # repo's shape. The step below turns it into one.
+        id: fetch-pages
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: pages-${{ github.run_id }}
@@ -79,6 +84,13 @@ jobs:
         timeout-minutes: 15
         run: |
           set -uo pipefail
+          # a fetch that failed is the cross-check losing its input: named here, in its own shape,
+          # rather than left as the action's toolkit error (run 51229893527, 02:39:58.6554064Z:
+          # "##[error]Unable to download artifact(s): Artifact not found for name: pages-51229893527")
+          if [ "${{ steps.fetch-pages.outcome }}" = "failure" ]; then
+            echo "PAGES ARTIFACT FAILED reason=fetch-failed name=pages-${{ github.run_id }} detail=the-artifact-the-pages-cross-check-needs-does-not-exist"
+            exit 1
+          fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
           if [ "$CONTROL" = "leak" ]; then
             # named, never silent: the leak control runs three separate audits and has no
@@ -111,14 +123,6 @@ jobs:
           if [ "$prc" -ne 0 ] || [ "$drc" -ne 0 ]; then exit 1; fi
           exit 0
 
-      - name: Upload the job-log proof
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: runner-log-proof-${{ github.run_id }}
-          path: /tmp/audit-verdicts/runner-log-proof.txt
-          if-no-files-found: warn
-          retention-days: 14
 
   audit-cycles:
     runs-on: ubuntu-latest
@@ -214,6 +218,13 @@ jobs:
           # 51229893527: whole_log_unaccounted: unbound variable, proof_exit=1)
           if ! bash tools/test-log-proof-setu.sh; then
             echo "REJECT: log-proof.sh dies of an unbound name on a branch - refusing to run a proof that can print a basis line and no proof"
+            exit 1
+          fi
+          # one uploader, after its producer, empty is a red, and a failed fetch is a red: the
+          # pages cross-check lost its input for three runs because the uploader sat before the
+          # snapshot and `warn` reported the empty upload as success
+          if ! bash tools/test-artifacts.sh; then
+            echo "REJECT: the artifact shape does not hold - refusing to run a cross-check whose input may never be created"
             exit 1
           fi
           set -euo pipefail
@@ -461,19 +472,6 @@ jobs:
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" run-audit-cycles
           exit ${PIPESTATUS[0]}
-      - name: Keep the pages as an artifact
-        if: always()
-        # the step that can hang carries its own ceiling as well as the job's
-        timeout-minutes: 6
-        uses: actions/upload-artifact@v4
-        with:
-          name: pages-${{ github.run_id }}
-          path: |
-            /tmp/pages-artifact
-            /tmp/pages-snapshot.txt
-          if-no-files-found: warn
-          retention-days: 7
-
       - name: Prove the stream carries the run's own log
         # every control that streams its log is proved, including the two made-to-fail ones:
         # the leak control runs three audits and no single job log, so it is named as the
@@ -825,11 +823,31 @@ jobs:
             exit 1
           fi
 
-      - name: Upload the per-cycle verdict artifacts
+      - name: Keep the pages as an artifact
+        if: always()
+        # THIS STEP USED TO SIT BEFORE ITS OWN PRODUCER. It uploaded /tmp/pages-artifact while that
+        # directory was still empty - the snapshot that fills it runs in "Check the control produced
+        # the failure it was meant to produce" - uploaded nothing, warned, and reported SUCCESS.
+        # The proof job then failed fetching an artifact that had never existed (run 51229893527,
+        # 02:39:58.6554064Z). Order fixed here; an empty capture is now a named red, in its own
+        # shape and distinct from any pages verdict.
+        timeout-minutes: 6
+        run: |
+          if [ -z "$(ls -A /tmp/pages-artifact 2>/dev/null)" ]; then
+            echo "PAGES ARTIFACT FAILED reason=no-files dir=/tmp/pages-artifact detail=the-snapshot-produced-nothing-so-the-cross-check-has-no-input"
+            exit 1
+          fi
+          echo "PAGES ARTIFACT files=$(find /tmp/pages-artifact -type f | wc -l | tr -d ' ') dir=/tmp/pages-artifact"
+
+      - name: Upload the pages artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: audit-verdicts-${{ github.run_id }}
-          path: /tmp/audit-verdicts/
-          if-no-files-found: warn
-          retention-days: 14
+          name: pages-${{ github.run_id }}
+          path: |
+            /tmp/pages-artifact
+            /tmp/pages-snapshot.txt
+          # error, not warn: the warning is what let an empty upload pass as success for the whole
+          # of this head chain
+          if-no-files-found: error
+          retention-days: 7

@@ -48,7 +48,7 @@ if [ "$code" != "200" ]; then
   say "REJECT: could not list folders http=$code body=$(cat /tmp/qp-folders.json)"
   exit 1
 fi
-FOLDER_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/qp-folders.json | head -1)
+FOLDER_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/qp-folders.json | sed -n '1p')
 if [ -z "$FOLDER_UID" ]; then
   say "REJECT: no folder titled '$ATTEMPT_NAME' exists - the folder step must run before this one"
   exit 1
@@ -60,7 +60,7 @@ if [ "$code" != "200" ]; then
   say "REJECT: could not search the attempt folder http=$code body=$(cat /tmp/qp-search.json)"
   exit 1
 fi
-DASH_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.type == "dash-db" and .title == $t) | .uid' /tmp/qp-search.json | head -1)
+DASH_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.type == "dash-db" and .title == $t) | .uid' /tmp/qp-search.json | sed -n '1p')
 if [ -z "$DASH_UID" ]; then
   say "REJECT: no dashboard titled '$ATTEMPT_NAME' is in folder $FOLDER_UID - the dashboard step must run before this one"
   say "search returned: $(head -c 400 /tmp/qp-search.json)"

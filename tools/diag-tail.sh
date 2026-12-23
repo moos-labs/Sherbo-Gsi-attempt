@@ -60,7 +60,14 @@ diag_page_for_step() { # <pages-dir> <step>
   local dir="$1" step="$2" f
   for f in "$dir"/*_1.log; do
     [ -f "$f" ] || continue
-    if diag_strip < "$f" | grep -qxF "STEP $step"; then printf '%s\n' "$f"; return 0; fi
+    # NOT `grep -q`: under `set -o pipefail` grep exits on the first match, the stripper upstream
+    # gets SIGPIPE (141), and the pipeline reports failure - so a page that DOES carry the banner is
+    # reported as `no-page-for-step`. It is page-size dependent, because a small page's stripper
+    # finishes before grep exits and a large one's does not: measured on a 20,001-line page, the
+    # `grep -q` form failed 3 of 3 and this form found the page 3 of 3. That is the capture failure
+    # that appeared once at 02:44:54Z and then passed four times, and the losing side is the big
+    # page - the page this capture exists for. `>/dev/null` instead of `-q` makes grep read it all.
+    if diag_strip < "$f" | grep -xF "STEP $step" >/dev/null; then printf '%s\n' "$f"; return 0; fi
   done
   return 1
 }
@@ -142,6 +149,13 @@ diag_tail_ship_page() { # <run> <step> <page>
     fi
   done < <(diag_strip < "$page")
   flush_batch || return 1
+  # A capture that read nothing produced nothing, and printing shipped=0 with a zero exit is the
+  # shape this audit exists to catch: a path that does zero work and completes. A real page is never
+  # empty - the runner writes the step's own echo into it - so an empty page is a failed capture.
+  if [ "$n" -eq 0 ]; then
+    echo "DIAG TAIL FAILED reason=page-was-empty step=$step run=$run source=$SOURCE page=$(basename "$page")"
+    return 1
+  fi
   echo "DIAG TAIL shipped=$shipped read=$n empty_line=$empty_n step=$step run=$run source=$SOURCE chunks=$chunks chunk_size=$chunk"
   return 0
 }
@@ -152,10 +166,14 @@ diag_tail_ship_page() { # <run> <step> <page>
 # actions are not our scripts - so its name comes from the `Run <action>` line the runner writes
 # first. That is attribution from the artifact, not from position.
 diag_step_name() { # <page>
-  local f="$1" n
-  n=$(diag_strip < "$f" | sed -n 's/^STEP \(.*\)$/\1/p' | head -1)
+  local f="$1" n runs
+  # `head -1` closes the pipe early, which is the same SIGPIPE-under-pipefail shape as the lookup
+  # above. Read the whole page once, then take the first line in the shell.
+  n=$(diag_strip < "$f" | sed -n 's/^STEP \(.*\)$/\1/p')
+  n=${n%%$'\n'*}
   if [ -n "$n" ]; then printf '%s\n' "$n"; return 0; fi
-  diag_strip < "$f" | sed -n 's/^Run \(.*\)$/\1/p' | head -1
+  runs=$(diag_strip < "$f" | sed -n 's/^Run \(.*\)$/\1/p')
+  printf '%s\n' "${runs%%$'\n'*}"
 }
 
 # Every page in the directory except the measurement step's. The action steps are the point:

@@ -136,6 +136,61 @@ else
   echo "         measured: stalled POST returned in ${elapsed}s with LOKI_PUSH_MAX_TIME_S=2"
 fi
 
+# --- case 7: THE PAGE LOOKUP, BY SIZE. The capture failed once at 02:44:54Z and then passed four
+# times. It is not a flake: `diag_strip < page | grep -qxF "STEP <step>"` runs under
+# `set -o pipefail`, grep exits on the first match, the stripper upstream gets SIGPIPE (141), and
+# the pipeline reports failure - so a page that carries the banner is reported as no-page-for-step.
+# Whether it trips depends on the stripper finishing before grep exits, which is a function of page
+# size. The sweep below covers sizes on both sides of the one that failed.
+for n in 10 100 1000 10000 50000; do
+  mkdir -p "$T/sweep$n"
+  { printf '2026-12-23T01:36:20.1000001Z STEP read-control\n'
+    i=0
+    while [ "$i" -lt "$n" ]; do printf '2026-12-23T01:36:21.4000004Z filler %s\n' "$i"; i=$((i + 1)); done
+  } > "$T/sweep$n/job1_read-control_1.log"
+  check "a $n-line page is found by its banner" "job1_read-control_1.log" "$(basename "$(diag_page_for_step "$T/sweep$n" read-control 2>/dev/null)")"
+done
+
+# the mechanism assertion: the OLD form must still fail on the same page, so this fixture is tied to
+# the cause and not to a timing. If someone reverts the fix the sweep reds; if the shell or sed
+# changes so the old form stops failing, this reds and says the mechanism moved.
+mkdir -p "$T/mech"
+{ printf '2026-12-23T01:36:20.1000001Z STEP read-control\n'
+  i=0
+  while [ "$i" -lt 20000 ]; do printf '2026-12-23T01:36:21.4000004Z filler %s\n' "$i"; i=$((i + 1)); done
+} > "$T/mech/job1_read-control_1.log"
+check "the old grep -q shape still fails on a 20,001-line page" "1" \
+  "$(set -o pipefail; diag_strip < "$T/mech/job1_read-control_1.log" | grep -qxF "STEP read-control" >/dev/null 2>&1 && echo 0 || echo 1)"
+check "and the shipped shape finds it" "1" \
+  "$(set -o pipefail; diag_strip < "$T/mech/job1_read-control_1.log" | grep -xF "STEP read-control" >/dev/null 2>&1 && echo 1 || echo 0)"
+check "the step name is read off the same big page" "read-control" "$(diag_step_name "$T/mech/job1_read-control_1.log")"
+
+# --- case 8: 100 consecutive lookups at the boundary size that failed (701 lines). "Passed four
+# times" is what the defect looked like from outside; a hundred is the number that would have caught
+# it. Any single failure is a MISS.
+mkdir -p "$T/boundary"
+{ printf '2026-12-23T01:36:20.1000001Z STEP read-control\n'
+  i=0
+  while [ "$i" -lt 700 ]; do printf '2026-12-23T01:36:21.4000004Z filler %s\n' "$i"; i=$((i + 1)); done
+} > "$T/boundary/job1_read-control_1.log"
+hits=0
+for i in $(seq 1 100); do
+  if diag_page_for_step "$T/boundary" read-control >/dev/null 2>&1; then hits=$((hits + 1)); fi
+done
+check "100 consecutive lookups on a 701-line page all find it" "100" "$hits"
+
+# --- case 9: a page that reads nothing is a failed capture, not a quiet zero. Called DIRECTLY:
+# through diag_tail_ship an empty page never reaches this code, because the lookup needs the banner,
+# so an empty page is caught one step earlier as no-page-for-step. Both paths keep their own case.
+printf '' > "$T/empty-page.log"
+out=$(diag_tail_ship_page run-test read-control "$T/empty-page.log"); rc=$?
+check "an empty page reds rather than reporting shipped=0" "1" "$rc"
+check "by name" "1" "$(grep -c 'DIAG TAIL FAILED reason=page-was-empty step=read-control' <<<"$out")"
+mkdir -p "$T/pages9"
+printf '' > "$T/pages9/job1_read-control_1.log"
+out=$(diag_tail_ship run-test read-control "$T/pages9"); rc=$?
+check "and an empty page reached through the lookup is caught earlier, as no-page-for-step" "1" "$(grep -c 'no-page-for-step' <<<"$out")"
+
 if [ "$bad" -ne 0 ]; then
   echo "DIAG-TAIL TEST: a case did not behave"
   exit 1

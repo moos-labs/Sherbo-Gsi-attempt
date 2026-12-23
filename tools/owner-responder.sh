@@ -91,13 +91,13 @@ fi
 challenges=$(jq -r '[.data.result[] | select(.stream.source == "log agent audit") | .values[] | .[1] | select(startswith("AUDIT CHALLENGE "))] | .[]' /tmp/owner-challenge.json 2>/dev/null || true)
 challenge=''
 if [ -n "${CHALLENGE_NONCE:-}" ]; then
-  challenge=$(printf '%s\n' "$challenges" | grep -F " nonce=$CHALLENGE_NONCE " | head -1 || true)
+  challenge=$(printf '%s\n' "$challenges" | grep -F " nonce=$CHALLENGE_NONCE " | sed -n '1p' || true)
   if [ -z "$challenge" ]; then
     say "REJECT: CHALLENGE_NONCE=$CHALLENGE_NONCE was not found in the audit stream - refusing to answer a different question"
     exit 1
   fi
 else
-  challenge=$(printf '%s\n' "$challenges" | head -1 || true)
+  challenge=$(printf '%s\n' "$challenges" | sed -n '1p' || true)
 fi
 if [ -z "$challenge" ]; then
   # A scheduled owner with nothing to answer is a legitimate state, and it must not read as

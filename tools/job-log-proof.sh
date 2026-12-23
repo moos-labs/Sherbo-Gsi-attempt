@@ -59,7 +59,7 @@ echo "RUNNER LOG FETCH lines_in_job_log=$(wc -l < /tmp/github-job-clean.log | tr
 
 # the run id the audit printed, read out of the job log itself: the proof is about that log,
 # so it must not depend on a second channel agreeing with it
-RUN_ID=$(grep -oE 'run_id=p4-[0-9A-Za-z._-]+' /tmp/github-job-clean.log | head -1 | cut -d= -f2)
+RUN_ID=$(grep -oE 'run_id=p4-[0-9A-Za-z._-]+' /tmp/github-job-clean.log | sed -n '1p' | cut -d= -f2)
 if [ -z "$RUN_ID" ]; then
   echo "RUNNER LOG PROOF basis=github-job-log scope=none run=unknown source=$SOURCE lines_local=0 lines_stream=0 identical=false interleaved=false uncovered=0 extra=0 malformed=0 verdict=FAIL reason=no-run-id-in-job-log"
   exit 1

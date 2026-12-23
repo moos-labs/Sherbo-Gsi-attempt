@@ -53,7 +53,10 @@ if [ "$code" != "200" ]; then
   say "REJECT: could not list folders http=$code body=$(cat /tmp/folders.json)"
   exit 1
 fi
-FOLDER_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/folders.json | head -1)
+# `| head -1` closes the pipe while jq is still writing; jq dies of SIGPIPE and `pipefail` makes
+# the assignment fail. `sed -n 1p` reads the whole stream, so the value is the same and the status
+# is honest. Same fix at every site the sweep found (PLAN.md item 33).
+FOLDER_UID=$(jq -r --arg t "$ATTEMPT_NAME" '.[] | select(.title == $t) | .uid' /tmp/folders.json | sed -n '1p')
 if [ -z "$FOLDER_UID" ]; then
   say "REJECT: no folder titled '$ATTEMPT_NAME' exists - the folder step must run before the dashboard step"
   exit 1

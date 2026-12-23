@@ -196,7 +196,7 @@ if [ "$seq_last" != "$SEQ" ]; then
   say "REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not land"
   exit 1
 fi
-say "seq ok first=$(printf '%s\n' "$seqs" | head -1) last=$seq_last contiguous=true"
+say "seq ok first=$(printf '%s\n' "$seqs" | sed -n '1p') last=$seq_last contiguous=true"
 
 # 2. the longest gap between two heartbeats, and the age of the newest one
 hb_gap_ms=$(jq -r '[.data.result[].values[] | select(.[1] | test("HEARTBEAT ")) | .[0] | tonumber] | sort | . as $t | if length < 2 then 0 else [range(1; length) as $i | (($t[$i] - $t[$i-1]) / 1000000 | floor)] | max end' /tmp/q.json 2>/dev/null || echo 0)

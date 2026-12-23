@@ -554,3 +554,71 @@ non-zero exit with no proof line into a named line in the proof's own shape, in
 identical=false interleaved=undecidable uncovered=n/a extra=n/a malformed=n/a verdict=FAIL
 reason=proof-died-without-a-line proof_exit=<n>`. A step that dies now says so on the line the
 verdict reads, instead of leaving an exit code to be inferred from.
+
+### 33. Early-close consumers under `pipefail`: the pages lookup, and every other site
+**Goal:** item 6's pages cross-check, and the class this audit keeps finding. `diag_page_for_step`
+chose a step's page with `diag_strip < "$f" | grep -qxF "STEP $step"` under `set -uo pipefail`.
+`grep -q` exits on the first match, the stripper upstream gets SIGPIPE (141), and `pipefail` makes
+the pipeline fail - so a page that DOES carry the banner is reported as `no-page-for-step`, and
+`diag_tail_ship` returns 1 before shipping a line. That is the capture failure at 02:44:54Z in
+`tools/test-diag-tail.sh` case 5: rc=1, 0 chunks, 0 lines pushed.
+**Why it looked like a flake:** it is decided by whether the stripper finishes before `grep` exits,
+which is a function of page size. Measured on a 20,001-line page the `grep -q` form failed 3 of 3
+and the shipped form found the page 3 of 3. Small pages always pass; the page this capture exists
+for does not. In a run, the check-control page carries the echo of a ~1000-line inlined script, so
+the failure is MORE likely the more there is to capture, and it is indistinguishable in the log from
+a page that is genuinely missing.
+**Verification:** `tools/test-diag-tail.sh` sweeps pages of 10, 100, 1,000, 10,000 and 50,000 lines
+and requires each to be found; asserts that the OLD `grep -q` form still fails on a 20,001-line page,
+so the fixture is tied to the cause and reds if the mechanism moves; runs 100 consecutive lookups on
+a 701-line page and requires all 100; and reads the step name off the same big page. Printed:
+`a 10-line page is found by its banner` through `a 50000-line page is found by its banner`,
+`the old grep -q shape still fails on a 20,001-line page`, `100 consecutive lookups on a 701-line
+page all find it`.
+
+**The sweep, because two patched sites and a clean conscience is how a fourth arrives.** Every
+consumer that exits on first output, in every script and workflow:
+
+| site | shape | disposition |
+|---|---|---|
+| `tools/diag-tail.sh` `diag_page_for_step` | `diag_strip \| grep -qxF` | FIXED - `grep -xF ... >/dev/null` reads to the end |
+| `tools/diag-tail.sh` `diag_step_name` (2 sites) | `sed \| head -1` | FIXED - read the page once, take the first line with the shell |
+| `tools/job-log-proof.sh:62` | `grep -oE \| head -1 \| cut` | FIXED - `sed -n 1p`; this one could empty `RUN_ID` on a big job log |
+| `tools/owner-responder.sh:94` | `grep -F \| head -1` with `\|\| true` | FIXED - `sed -n 1p`; the `\|\| true` hid the failure and left `challenge` empty |
+| `tools/owner-responder.sh:100` | `printf \| head -1` with `\|\| true` | FIXED - `sed -n 1p` |
+| `tools/dashboard-writer.sh:56` | `jq \| head -1` | FIXED - `sed -n 1p` |
+| `tools/folder-writer.sh:49` | `jq \| head -1` | FIXED - `sed -n 1p` |
+| `tools/query-prover.sh:51` | `jq \| head -1` | FIXED - `sed -n 1p` |
+| `tools/query-prover.sh:63` | `jq \| head -1` | FIXED - `sed -n 1p` |
+| `tools/stream-writer.sh:199` | `printf \| head -1` inside a `say` string | FIXED anyway - the substitution's status does not reach `say`, so it was safe, and a rule with one exception is how the fourth arrives |
+| `.github/workflows/p5-owner-log-agent.yml:86,89,92` | `printf \| grep -qx` / `grep -q` | FIXED - `>/dev/null`; these decide which outcome the owner reports, so a false negative there reads as "not answered" |
+| non-pipe `grep -q <file>`, `tail -1`, `awk ... exit` as the last stage | - | NOT A HAZARD - no upstream producer to signal, or the consumer reads to the end |
+
+**And the zero-work path, by the same rule:** `diag_tail_ship_page` printed `shipped=0 read=0` and
+returned 0 for a page that read nothing - a capture that did nothing and completed. It now reds
+`DIAG TAIL FAILED reason=page-was-empty step=... run=... source=... page=...`. The test calls
+`diag_tail_ship_page` DIRECTLY with an empty file, because through `diag_tail_ship` an empty page
+never reaches that code: the lookup needs the banner, so an empty page is caught one step earlier as
+`no-page-for-step`. Both paths keep their own case, and the fixture asserts both.
+
+### 34. The artifacts: one uploader, after its producer, and no empty success
+**Goal:** G9 and item 6. Three upload steps existed, all `if-no-files-found: warn`, all in
+`p4-audit.yml`; only one of the three artifacts was ever fetched. The pages uploader sat at
+`p4-audit.yml:464` and the snapshot that fills `/tmp/pages-artifact` runs at `:524` - so it uploaded
+nothing, warned, and reported success, and the proof job then failed with
+`##[error]Unable to download artifact(s): Artifact not found for name: pages-51229893527`
+(run 51229893527, 02:39:58.6554064Z). `PAGES CHECK` appears zero times in that run's logs and in
+51228263286's: the pages cross-check has never produced a verdict on this head chain.
+**Ruling applied (Moos, 2026-12-23): stop uploading unless fetched.** The `runner-log-proof-<run_id>`
+upload and the `audit-verdicts-<run_id>` upload are DELETED, not wired to a new consumer. One upload
+step remains, `p4-audit.yml:837`, after the snapshot.
+**Verification:** `tools/test-artifacts.sh` asserts exactly one upload step; that it comes after
+`tools/pages-snapshot.sh` (snapshot :524, upload :837); that it sets `if-no-files-found: error`; that
+the fetched name equals the uploaded name; and that both named reds exist and fire -
+`PAGES ARTIFACT FAILED reason=no-files` (run for real against an empty directory and against a
+populated one) and `PAGES ARTIFACT FAILED reason=fetch-failed` (the workflow's own guard, run with
+the outcome expression replaced by `failure` and by `success`). Three mutations must red by name:
+`if-no-files-found` back to `warn`, the uploader moved before its producer, and a second unfetched
+uploader.
+**State: implemented at this head.** The named reds are distinct from any pages verdict on purpose: a
+cross-check that lost its input must not read as a cross-check that disagreed.

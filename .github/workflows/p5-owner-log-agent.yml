@@ -83,13 +83,16 @@ jobs:
           printf '%s\n' "$out"
           # three outcomes, and the step says which one it was, so a green can never mean
           # both "answered" and "had nothing to do"
-          if printf '%s\n' "$out" | grep -qx 'OWNER: idle - no open challenge'; then
+          # `grep -q` exits on the first match, printf gets SIGPIPE, and under `set -o pipefail`
+          # the condition reads FALSE for output that matched - the same early-close shape as the
+          # pages lookup. `>/dev/null` makes grep read the whole thing.
+          if printf '%s\n' "$out" | grep -x 'OWNER: idle - no open challenge' >/dev/null; then
             echo "owner step outcome: idle - no open challenge, nothing was answered"
           fi
-          if printf '%s\n' "$out" | grep -q '^OWNER: answered nonce='; then
+          if printf '%s\n' "$out" | grep '^OWNER: answered nonce=' >/dev/null; then
             echo "owner step outcome: answered"
           fi
-          if printf '%s\n' "$out" | grep -q '^OWNER_MISSED_WINDOW '; then
+          if printf '%s\n' "$out" | grep '^OWNER_MISSED_WINDOW ' >/dev/null; then
             echo "owner step outcome: MISSED WINDOW - the challenge existed and this run was too slow"
           fi
           exit $rc
