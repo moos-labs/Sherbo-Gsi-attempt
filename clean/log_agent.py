@@ -582,12 +582,13 @@ def owner_tokens(env):
     instead of falling back. Grafana LBAC label selectors apply to reads
     only (write policy with a selector is rejected by the API), so write
     restriction is separate-token-per-sender plus owner_push below."""
-    w, r = env.get("LOKI_OWNER_WRITE_TOKEN", ""), env.get("LOKI_OWNER_READ_TOKEN", "")
-    if not w:
+    ow = env.get("LOKI_OWNER_WRITE_TOKEN", "")
+    orr = env.get("LOKI_OWNER_READ_TOKEN", "")
+    if not ow:
         raise RuntimeError("REJECT owner-write-token-missing")
-    if not r:
+    if not orr:
         raise RuntimeError("REJECT owner-read-token-missing")
-    return w, r
+    return ow, orr
 
 def owner_push(source, line, token):
     if source != AUDIT_SRC:

@@ -788,9 +788,10 @@ def test_owner_write_token_scoped():
         log_agent.owner_push("github-runner", "x", "ow"); assert False
     except RuntimeError as e:
         assert "owner-push-not-audit-stream" in str(e), e
+        log_agent.owner_push("log agent audit", "x", "ow")
     finally:
         log_agent.push = orig
-    assert pushed == []
+    assert pushed == [("log agent audit", "ow")]
 
 
 if __name__ == "__main__":
