@@ -35,6 +35,18 @@ Inside it, one stream ("branch") per log source added to the template,
 plus one special stream named `log agent audit`.
 
 - A new GitHub Action is created whenever a new runner is needed.
+  Implemented (#30 remainder): `python3 clean/log_agent.py new-runner
+  <slug> <config>` generates `.github/workflows/runner-<slug>.yml` from
+  `clean-audit.yml` with the filled attempt config pinned into every
+  job's `ATTEMPT_CONFIG_JSON` (no dispatch input can override it),
+  a unique workflow name and concurrency group, and the template's
+  permissions, pinned actions, step timeouts and secret names unchanged
+  — nothing widened. The generated workflow is `workflow_dispatch`-only
+  (no push trigger, so a new runner never double-fires beside the
+  template), byte-stable for the same slug+config, and generation
+  rejects by name on a slug collision with an existing workflow, an
+  invalid slug, a config that fails the template validation, or a
+  template that has drifted from the anchors the generator rewrites.
 - The action reads a file copied from the template and filled with the
   new runner's data: which log sources to stream live, and how the
   follow-up is inspected at random. Implemented (#30): `attempt.config.json`
@@ -45,7 +57,22 @@ plus one special stream named `log agent audit`.
   its legacy shape), the forwarder heartbeats every source, and the owner
   receives the audit's exact config in the dispatch. A new source also
   needs its name added to the owner read-token selector before its
-  challenges can pass.
+  challenges can pass — implemented (#30 remainder) as the bootstrap
+  ensure below.
+- Owner read-selector extension (#30 remainder): the selector admitting
+  exactly the configured sources plus `log agent audit` — escaped,
+  sorted, deduped, no job matcher, so the job label is never widened —
+  is computed from the template file and ensured on the
+  `clean-owner-read` Grafana Cloud access policy by
+  `GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py
+  owner-selector <config>`. The ensure verifies the policy identity,
+  `scopes == [logs:read]` and the single stack realm before touching
+  anything, updates via the Grafana Cloud API only when the current
+  selector is a strict subset of the computed one (already-exact is a
+  no-op), reads the policy back exact, and rejects by name on a wrong
+  policy, extra scopes, a widened or foreign-shaped current selector,
+  a mismatched read-back, or a missing bootstrap token — no fallback
+  token, and the bootstrap credential is never a runner secret.
 - The runner executes the LLM-free commands in that file: create the
   attempt's Grafana folder, create one stream per source inside it,
   and run the log tests automatically. Implemented (#29): the clean
@@ -67,10 +94,10 @@ plus one special stream named `log agent audit`.
   owner read LBAC selector per new source stay bootstrap work
   outside the runner (the cloud-admin credential is deliberately
   not a runner secret; the folder service account cannot list
-  service accounts or access policies) — that selector extension
-  is the #30 remainder, and the attempt label is admitted by the
-  existing subset selector, proven by the owner answering on the
-  attempt-labelled stream.
+  service accounts or access policies); the selector extension is
+  the `owner-selector` ensure above (#30 remainder), and the attempt
+  label is admitted by the existing subset selector, proven by the
+  owner answering on the attempt-labelled stream.
 - First and only log source for now: the GitHub runner itself.
 
 ## Heartbeats and planted lines
@@ -272,12 +299,15 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-New-Action-per-runner
-generation and owner read-selector extension per source (#30 remainder). Muhammad authorised
-execution of the whole queue 2026-12-23 16:35 EET, in dependency
-order, under leadership + deep inspection; every unimplemented plan
-item is an open issue. `AGENTS.md` points to
-this plan and `README.md` describes the clean path (#31).
+No unimplemented plan behaviour remains: the last item, new-Action-
+per-runner generation and owner read-selector extension per source
+(#30), is implemented above. Muhammad authorised execution of the
+whole queue 2026-12-23 16:35 EET, in dependency order, under
+leadership + deep inspection; every unimplemented plan item is an
+open issue. The one open item is the 90% build-time coverage target
+in Tests below, not yet met and tracked as #49 — a coverage target,
+not unimplemented behaviour. `AGENTS.md` points to this plan and
+`README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage
 

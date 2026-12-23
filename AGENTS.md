@@ -32,6 +32,15 @@ the vault, never in this repo or a log line.
   `attempt.config.json` is the template file: sources as
   `{name, plantable}`, inspection gaps that may only narrow the pinned
   60–600 s countdown. Bad config is rejected by name.
+- A new runner is a generated Action (#30):
+  `python3 clean/log_agent.py new-runner <slug> <config>` derives
+  `runner-<slug>.yml` from `clean-audit.yml` with the config pinned
+  in, dispatch-only, nothing widened, collisions rejected by name.
+  A new source is admitted to the owner read token by the bootstrap
+  ensure `GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py
+  owner-selector <config>`: exact selector (sources + audit stream,
+  no job matcher), policy/scopes/realm verified, update only when
+  narrower, read back exact, widened/wrong policy rejected by name.
 - First and only log source for now: the GitHub runner itself. Its
   actual job log streams to Grafana realtime, line by line, in the
   same stream as heartbeats, challenges, tests and results.
