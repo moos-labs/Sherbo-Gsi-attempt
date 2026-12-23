@@ -228,6 +228,12 @@ fail by their own name, for their own reason:
   (`anomaly-not-reported`).
 
 Step and job timeouts are bounded and named in the workflow.
+Implemented (#38): every step in clean-audit, clean-owner and pr-agent
+carries its own `timeout-minutes` (checkout/validate/reset 2, folder/
+fixtures 5, diag 6, prove/control-check 8, audit 35 — above the 900 s
+goal and the 1200 s duration cap, under the 45 m job — owner/watch 27
+above the 1500 s watch cap under the 30 m job, PR-Agent 14 under a 15 m
+job); a fixture asserts no step in those workflows is unbounded.
 
 Dispatch inputs are hardened (#42): `control` and owner `mode` are typed
 choice inputs (control options exactly the controls in the clean code),

@@ -1291,7 +1291,7 @@ def test_workflow_hardening_42_43_38():
     assert opts and [l.split("- ")[1].strip() for l in opts.group(1).splitlines()] == list(log_agent.CONTROLS), audit_wf[:600]
     assert re.search(r"control:\n\s+type: choice", audit_wf)
     assert re.search(r"duration_s:\n\s+type: number", audit_wf)
-    assert re.search(r"mode:\n\s+type: choice\n\s+options: \[answer, watch\]", owner_wf)
+    assert re.search(r"mode:\n\s+type: choice\n(?:\s+\w+:.*\n)*?\s+options: \[answer, watch\]", owner_wf)
     assert re.search(r"duration_s:\n\s+type: number", owner_wf)
     for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml"):
         for line in wf[f].splitlines():  # inputs via env/if only, never in run shell

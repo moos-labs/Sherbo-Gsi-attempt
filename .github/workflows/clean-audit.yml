@@ -43,14 +43,17 @@ jobs:
       DURATION_S: ${{ inputs.duration_s || '90' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: validate dispatch inputs (#42)
         timeout-minutes: 2
         run: python3 clean/log_agent.py validate audit
       - name: seq reset
+        timeout-minutes: 2
         run: |
           set -o pipefail
           python3 clean/log_agent.py tee reset < /dev/null
       - name: attempt folder
+        timeout-minutes: 5
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
           GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
@@ -58,12 +61,14 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py folder 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
+        timeout-minutes: 5
         run: |
           set -o pipefail
           # fixtures assert template defaults; tee keeps dispatch config
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit
+        timeout-minutes: 35
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -95,7 +100,9 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: whole-log accounting and interleaving proof
+        timeout-minutes: 8
         run: python3 clean/log_agent.py prove
   control-check:
     needs: [audit, prove]
@@ -107,5 +114,7 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: control red by name
+        timeout-minutes: 8
         run: python3 clean/log_agent.py control-check
