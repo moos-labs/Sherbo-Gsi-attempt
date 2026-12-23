@@ -154,10 +154,23 @@ with the writer rule; the shapes are matched as patterns, not substrings.
 
 ### 15. Interleaving: the realtime claim
 Interleaving is measured per step, on the chain's own seq order: heartbeats landing between a
-step's adjacent lines, and the longest heartbeat-free burst measured on `mono=`.
-**Verification:** `interleaved=true` only when `hb_between>=1` and the longest burst is under the
-heartbeat cadence; too few lines to judge is `undecidable`, which fails. `runner-log-buffered`
-control must produce `interleaved=false` with `identical=true`.
+step's adjacent lines, and the lines of a step claimed after the run's last heartbeat.
+**Verification:** the verdict is computed from numbers that are on the line, never from a feeling
+about the run. The criterion, printed with every verdict:
+`criterion=lines>=3_and_heartbeats>=2_and_hb_between>=expected need_lines=3 need_hb=2
+have_lines=<n> have_hb=<n>`. A step is interleaved when `hb_between >= expected` and
+`tail_after_hb == 0`, where `expected` is that step's own mono span divided by the heartbeat
+cadence, with one heartbeat of slack. `gap_max_ms` is reported per step so a reader can see how much
+room the live tee had between flushes; it is not gated on, because a quiet step legitimately has
+long gaps and gating on them would false-red a correct run. `runner-log-buffered` control must
+produce `interleaved=false` with `identical=true`.
+**Open, and a finding against this item as written:** today `undecidable` fails the verdict, which
+is the same shape as the pages false-red - a criterion that can red a correct run when the run's own
+shape makes the property unjudgeable. Three-valued verdicts (`true`, `false`, `undecidable`, with
+`undecidable` reported as not-proven beside the numbers that made it unjudgeable, and the remedy
+being to change the run's shape rather than to relax the criterion) are proposed and awaiting a
+ruling. Until that ruling, two-valued stands and the goal is recorded unproven on this basis if the
+none run comes back undecidable.
 
 ### 16. No proof step may hang
 A proof step that can hang is fail-open by delay: two runs sat `in_progress` with the diag step
@@ -197,3 +210,10 @@ a property of the backend, not of the run.
 **Verification:** none available in-repo. This item is OPEN and is a finding against the plan rather
 than a criterion that has been met. It is named here rather than dropped, and it is not fixed by
 rewording it into something checkable.
+**What would have to exist outside this repository for it to become checkable:** a query against
+the log backend's own retention policy for this stream's sources, run from outside the job, with
+its answer recorded as an artifact of the audit - i.e. an authenticated read that returns the
+configured retention period and the oldest timestamp actually still present, per source, plus a
+written statement of who owns that policy. Until something outside the job can ask that question
+and be believed, retention stays unprovable from inside the run, and no check added here would
+change that.

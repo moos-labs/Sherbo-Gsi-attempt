@@ -85,7 +85,7 @@ expect() { # mode wanted
   local mode="$1" want="$2" out got
   build "$mode"
   out=$(interleave_measure "$TMP/log" "$TMP/hb" R1 "$CADENCE")
-  got=$(printf '%s\n' "$out" | sed -n 's/^VERDICT //p')
+  got=$(printf '%s\n' "$out" | awk '$1=="VERDICT" {print $2}')
   local detail
   detail=$(printf '%s\n' "$out" | awk '$1=="STEP" {printf "%s:%s hb=%s need=%s tail=%s n=%s", $2, $3, $4, $5, $6, $7}')
   if [ "$got" = "$want" ]; then
