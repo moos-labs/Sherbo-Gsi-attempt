@@ -4,7 +4,9 @@ Full plan: https://github.com/moos-labs/gsi-boot-review/blob/main/09-detailed-ex
 Rules: https://github.com/moos-labs/gsi-boot-review/blob/main/RULES.md
 
 ## Purpose (Muhammad, 2026-12-22 22:57 EET)
-Clean public template repo in moos-labs. Moos and Ins are both collaborators.
+Clean public template repo in moos-labs. Moos builds and owns this project.
+Ins has no role in it at all, not even review (Muhammad, 2026-12-23). The log
+home is Moos's Grafana stack `pinkimpatiens2422` on host `logs-prod-039`.
 Create tokens with every permission needed immediately; no postponement, no shortcuts.
 
 Focus ONLY on live, comprehensive management, writing and reading from Grafana:
@@ -50,8 +52,13 @@ A runner that achieves all of the above and runs continuously for at least
 15 minutes. The runner currently runs nothing else: only Grafana, heartbeats,
 and the random tests.
 
-## Roles (Muhammad, 2026-12-22 23:11 EET)
-Moos owns intent and design. Ins executes and audits under the written spec and does not redefine the goal. The log agent's reading/reporting purpose stays; proof simplification must not delete it.
+## Roles (Muhammad, 2026-12-23)
+Moos owns intent and design and builds this project himself. Ins has no role
+in it at all, not even review. The free reviewers on this repo are PR-Agent
+and CodeRabbit; Moos reads their findings and decides which are correct
+before acting on them. The log home is Moos's Grafana stack
+`pinkimpatiens2422` on host `logs-prod-039`. The log agent's
+reading/reporting purpose stays; proof simplification must not delete it.
 
 ## P0 pins (2026-12-22)
 Values the runner and the log agent must agree on. Every pin is quoted from the written spec, with the source named; a field the spec does not state is marked OPEN with its question and is not filled with a plausible number. An OPEN field blocks the build; a pinned field is not a licence to change the spec.
