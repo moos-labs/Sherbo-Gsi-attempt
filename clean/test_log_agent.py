@@ -192,7 +192,55 @@ def test_credential_guard():
     finally:
         del os.environ["FAKE_WRITE_TOKEN"]
 
+def test_credential_guard_review_round():
+    # Made-to-fail (#15 review round): every reviewer bypass refused by name.
+    import io, contextlib, os
+    import log_agent
+    os.environ["FAKE_MULTILINE_SECRET"] = "first-fragment-123\nsecond-fragment-456"
+    try:
+        for bad in ["gho_" + "A" * 36, "ghu_" + "A" * 36, "ghs_" + "A" * 36,
+                    "ghr_" + "A" * 36, "glc_" + "eyJ" + "A" * 40,
+                    "Authorization: bearer " + "aB3." * 6,
+                    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+                    "fragment second-fragment-456 here"]:
+            try:
+                log_agent.guard(bad); raise AssertionError(f"passed: {bad[:24]}")
+            except RuntimeError as e:
+                assert "credential-in-line" in str(e), e
+        # short push token still refused
+        try:
+            log_agent.guard("line with sh0rt in it", token="sh0rt")
+            raise AssertionError("short token passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        # trailer: RUN_ID carrying a credential refused before print
+        pushed, orig_push, orig_stdin, orig_run = [], log_agent.push, log_agent.sys.stdin, log_agent.RUN
+        log_agent.push = lambda *a: pushed.append(a)
+        log_agent.RUN = "ghp_" + "Z" * 36
+        log_agent.sys.stdin = io.StringIO("clean line\n")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                log_agent.tee("tok", "none")
+            raise AssertionError("tee printed credential trailer")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.push, log_agent.sys.stdin, log_agent.RUN = orig_push, orig_stdin, orig_run
+        assert "ghp_" not in buf.getvalue() and not pushed, (buf.getvalue(), pushed)
+        # push refuses without touching network (spy)
+        orig_open = log_agent.urllib.request.urlopen
+        log_agent.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network touched"))
+        try:
+            log_agent.push("s", "gho_" + "A" * 36, "tok"); raise AssertionError("push passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.urllib.request.urlopen = orig_open
+    finally:
+        del os.environ["FAKE_MULTILINE_SECRET"]
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round()
     print("fixtures ok")
