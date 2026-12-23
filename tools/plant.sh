@@ -74,3 +74,49 @@ plant_classify() {
     printf '%s %s %s observed=%s\n' "$s" "$t" "$b" "$obs"
   }
 }
+
+# plant_fields <planted-lines-file> <local-side-file>
+#
+# The four fields the proof line carries, plus what the run said it emitted, plus the planted
+# verdict and its reason. It lives here, next to plant_classify, so a fixture can drive it
+# without a run and the negative case is a test rather than a promise.
+#
+# planted_observed can read none, and none is RED: a cycle that armed planting and reported
+# emitting, with nothing observed in the stream, is the source path failing to reach Grafana.
+# Printing planted_observed=none with verdict=PASS would make the field decoration.
+plant_fields() {
+  local planted="$1" local_side="$2"
+  local cls ps pw pm po rep armed es et v=PASS r=none
+  cls=$(plant_classify "$planted" 2>/dev/null)
+  ps=$(sed -n 's/.*source=\([0-9]*\).*/\1/p' <<<"$cls"); ps=${ps:-0}
+  pw=$(sed -n 's/.*stream=\([0-9]*\).*/\1/p' <<<"$cls"); pw=${pw:-0}
+  pm=$(sed -n 's/.*malformed=\([0-9]*\).*/\1/p' <<<"$cls"); pm=${pm:-0}
+  po=$(sed -n 's/.*observed=\([a-z]*\).*/\1/p' <<<"$cls"); po=${po:-none}
+
+  # what the run says it emitted: the LAST AUDIT PLANTED line of this run, which carries the
+  # running totals. A proof that cannot read it fails rather than assuming a count.
+  rep=$(grep '^AUDIT PLANTED ' "$local_side" 2>/dev/null | tail -1)
+  armed=unknown; es=unknown; et=unknown
+  if [ -n "$rep" ]; then
+    armed=$(sed -n 's/.* armed=\([a-z]*\).*/\1/p' <<<"$rep"); armed=${armed:-unknown}
+    es=$(sed -n 's/.* emitted_source=\([0-9]*\).*/\1/p' <<<"$rep"); es=${es:-unknown}
+    et=$(sed -n 's/.* emitted_stream=\([0-9]*\).*/\1/p' <<<"$rep"); et=${et:-unknown}
+  fi
+
+  if [ -z "$rep" ]; then
+    v=FAIL; r=planting-not-reported
+  elif [ "$armed" != "yes" ]; then
+    # the made-to-fail: planting armed off is red on this assertion specifically, by name
+    v=FAIL; r=planting-armed-off
+  elif [ "$pm" -gt 0 ]; then
+    v=FAIL; r=malformed-planted-lines
+  elif [ "$es" = "0" ] && [ "$et" = "0" ]; then
+    v=FAIL; r=nothing-was-planted
+  elif [ "$es" != "0" ] && [ "$ps" -eq 0 ]; then
+    v=FAIL; r=source-path-not-observed
+  elif [ "$et" != "0" ] && [ "$pw" -eq 0 ]; then
+    v=FAIL; r=stream-path-not-observed
+  fi
+  printf 'planted_source=%s planted_stream=%s planted_malformed=%s planted_observed=%s planted_emitted_source=%s planted_emitted_stream=%s planted_verdict=%s planted_reason=%s\n' \
+    "$ps" "$pw" "$pm" "$po" "$es" "$et" "$v" "$r"
+}

@@ -14,6 +14,10 @@ name: p4-audit
 #             only the writer rule can catch it, so it is the one control that evidences it
 #   seam      no responder exists inside the workflow, and the run must fail rather than
 #             fall back to the stub - the structural half of independence
+#   plant-off  the planted lines are armed off, and the proof must read RED on the planted
+#             assertion by name (planted_verdict=FAIL reason=planting-armed-off). Without this
+#             control, planted_observed=none could print beside verdict=PASS and the field
+#             would be decoration.
 #   none      a full-length run. It FAILS until a responder outside this workflow exists,
 #             because the in-workflow stub refuses to start outside a control. That is
 #             the design, not a regression.
@@ -190,9 +194,12 @@ jobs:
             # run must still be red, because a clean second capture does not make a broken tee
             # whole.
             tee-broken-pages-intact) DURATION=30; MODE=answer; LOG_PATH_ONLY=1; LOG_TEE_DROP_EVERY=3 ;;
+            # the planted paths armed off. The proof must read red on the planted assertion
+            # itself, not on a neighbouring field, or the field is decoration.
+            plant-off) DURATION=90; MODE=answer; ANSWER_SRC=loki; AUDIT_PLANT_ARMED=0 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|none|none-no-answer"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|none|none-no-answer"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
@@ -218,6 +225,7 @@ jobs:
           [ -n "${LOG_TEE_BUFFER:-}" ] && echo "LOG_TEE_BUFFER=$LOG_TEE_BUFFER" >> "$GITHUB_ENV"
           [ -n "${DIAG_TAIL_BROKEN:-}" ] && echo "DIAG_TAIL_BROKEN=$DIAG_TAIL_BROKEN" >> "$GITHUB_ENV"
           [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
+          [ -n "${AUDIT_PLANT_ARMED:-}" ] && echo "AUDIT_PLANT_ARMED=$AUDIT_PLANT_ARMED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -586,6 +594,16 @@ jobs:
               need "verdict=FAIL"
               need "proof_exit=1"
               neednt "interleaved=true"
+              ;;
+            plant-off)
+              # THE MADE-TO-FAIL FOR THE PLANTED PATHS. This job's half is that planting was
+              # armed off and said so; the red half is the proof job's line, which must read
+              # planted_verdict=FAIL planted_reason=planting-armed-off on the planted assertion
+              # itself. A green here would mean an unplanted run could still read clean, which
+              # is the decoration this control exists to refuse.
+              need "AUDIT PLANTED cycle=1 armed=no control=plant-off"
+              need "reason=planting-was-armed-off"
+              neednt "armed=yes"
               ;;
             canary)
               # THE MADE-TO-FAIL FOR THE CANARY SHAPE. The verifier writes its canary with a

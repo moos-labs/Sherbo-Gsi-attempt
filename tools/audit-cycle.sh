@@ -26,6 +26,7 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/loki.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pins.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/anchor.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/plant.sh"
 
 DURATION_S="${1:-900}"
 CONFIG="${CONFIG:-attempt.config.json}"
@@ -588,8 +589,54 @@ producer_contract_check() { # source cycle nonce
 # ---------------------------------------------------------------------------
 # one cycle
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Planted lines, one pair per cycle.
+#
+# Two paths, labelled on the line: planted@source goes through the writer (seq_claim and the
+# same lock as every other producer line), planted@stream goes straight to Grafana. The line
+# is pushed and NOT printed, deliberately: a printed copy would also reach the stream through
+# the tee, and the comparison would then count the same planted line twice and call it a
+# difference. What this run prints is the AUDIT PLANTED line below, which carries the running
+# totals, so the proof can compare what was emitted against what the stream actually carries.
+#
+# Armed off is a control input and is fenced: AUDIT_PLANT_ARMED=0 is refused unless the
+# declared control is plant-off. The made-to-fail reads red on the planted assertion by name
+# (planted_verdict=FAIL reason=planting-armed-off), not on some later line.
+# ---------------------------------------------------------------------------
+PLANT_EMITTED_SOURCE=0
+PLANT_EMITTED_STREAM=0
+plant_cycle() { # <cycle>
+  local c="$1" out
+  if [ "${AUDIT_PLANT_ARMED:-1}" != "1" ]; then
+    if [ "$AUDIT_CONTROL" != "plant-off" ]; then
+      say "REJECT: AUDIT_PLANT_ARMED is set to '${AUDIT_PLANT_ARMED}' but the declared control is '${AUDIT_CONTROL}'"
+      say "REJECT: turning planting off is a control-only input, and only plant-off may arm it"
+      return 1
+    fi
+    say "AUDIT PLANTED cycle=$c armed=no control=$AUDIT_CONTROL emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM reason=planting-was-armed-off"
+    return 0
+  fi
+  if ! out=$(plant_emit source "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles" 2>&1); then
+    say "AUDIT PLANTED FAILED cycle=$c path=source detail=$out"
+    return 1
+  fi
+  PLANT_EMITTED_SOURCE=$((PLANT_EMITTED_SOURCE + 1))
+  if ! out=$(plant_emit stream "$RUN_ID" heartbeat "cycle=$c step=run-audit-cycles" 2>&1); then
+    say "AUDIT PLANTED FAILED cycle=$c path=stream detail=$out"
+    return 1
+  fi
+  PLANT_EMITTED_STREAM=$((PLANT_EMITTED_STREAM + 1))
+  say "AUDIT PLANTED cycle=$c armed=yes emitted_source=$PLANT_EMITTED_SOURCE emitted_stream=$PLANT_EMITTED_STREAM source=github-runner"
+  return 0
+}
+
 run_cycle() {
   local cycle="$1" nonce cts now deadline src ts e
+  # planted first, before anything can stop the run: the line that proves a path end to end
+  # must exist even on a cycle that ends in a stop, or a failing run would leave the planted
+  # assertion with nothing to read.
+  plant_cycle "$cycle" || exit 1
   nonce="$(nonce_hex)"
   if [ "${#nonce}" -ne 32 ]; then
     say "REJECT: nonce generation produced '${#nonce}' hex chars, expected 32 - refusing to challenge with a guessable nonce"

@@ -38,6 +38,8 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/loki.sh"
+. "$HERE/plant.sh"
+. "$HERE/proof-line.sh"
 . "$HERE/pins.sh"
 . "$HERE/interleave.sh"
 . "$HERE/missing-lines.sh"
@@ -144,6 +146,20 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=runner-error-annotation-exit-code-N,bound=one-per-step,seen-in=51218657922)"
 fi
 
+# ---- planted lines -------------------------------------------------------------------
+# Two lines per cycle are written by the run itself: planted@source through the writer, and
+# planted@stream straight to Grafana. They are counted here from the stream, against what the
+# run says it emitted, and they are the only evidence that separates "the source never wrote"
+# from "the source wrote and the path lost it".
+#
+# They are NOT part of the line-for-line comparison and do not need to be: they are pushed to
+# Grafana and never printed, so they are not LOG lines and never enter the compared set. What
+# they prove is stated on its own terms, in its own fields, so a green on planted@stream can
+# never be read as the source path.
+grep '^planted@' /tmp/proof-lines.txt > /tmp/proof-planted.txt 2>/dev/null || true
+PLANT_FIELDS=$(plant_fields /tmp/proof-planted.txt "$LOCAL")
+planted_verdict=$(sed -n 's/.* planted_verdict=\([A-Z]*\).*/\1/p' <<<"$PLANT_FIELDS"); planted_verdict=${planted_verdict:-FAIL}
+
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
 # chain's own order rather than on ingestion timestamps
 sed -nE 's/^HEARTBEAT source=[^ ]+ run=([^ ]+) age_s=[^ ]+ seq=([0-9]+) off=[0-9]+ mono=([0-9]+) .*/\1\x01\2\x01HB\x01\3/p' \
@@ -200,6 +216,10 @@ verdict=PASS
 [ "${hb_between:-0}" -ge 1 ] 2>/dev/null || verdict=FAIL
 [ "$uncovered" -eq 0 ] || verdict=FAIL
 [ "$malformed" -eq 0 ] || verdict=FAIL
+# and the planted paths must have reached the stream this line reads: armed off, not reported,
+# nothing planted, malformed planted lines, or an emitted path that was not observed are each
+# red here by name, on the planted assertion rather than on a neighbour's
+[ "$planted_verdict" = "PASS" ] || verdict=FAIL
 # a line in the stream that the job log does not contain is a line nobody's log explains
 [ "${extra:-0}" -eq 0 ] || verdict=FAIL
 # and a shell step of this job with output in the job log and none in the stream is a step
@@ -220,11 +240,13 @@ if numeric "$steps_uncovered"; then
   [ "$runner_annotations_over" = "none" ] || verdict=FAIL
   [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
   COVERAGE=measured
+  COVERAGE_MEANING=every-coverage-field-on-this-line-was-computed-from-this-basis-not-assumed
 else
   COVERAGE=unmeasured
+  COVERAGE_MEANING=this-basis-cannot-compute-step-coverage-so-the-gate-fails-instead-of-passing
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The
@@ -235,7 +257,7 @@ if [ "$identical" != "true" ]; then
   missing_lines_report "$LOCAL" /tmp/proof-stream.txt "${lines_local:-0}" "${uncovered:-0}" "${mismatched:-0}"
 fi
 
-line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
+line=$(proof_line)
 echo "$line"
 
 # the proof is an artifact and a stream line, not only a print: a check that reads a print
