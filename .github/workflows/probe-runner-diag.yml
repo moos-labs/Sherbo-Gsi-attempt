@@ -1,8 +1,11 @@
 name: probe-runner-diag
 # A probe, not a step of the attempt: what is actually on a hosted runner under _diag, whether
-# its pages are per step or per job, whether they fill in real time, and what the job user may
-# read. It answers a question about the runner, so it runs on the runner and prints what it
-# finds instead of quoting documentation.
+# its pages are per step, and - the question this head answers - whether the content of those
+# pages is the SAME LINES the job log shows for the step that printed them.
+#
+# The last head grepped only the newest page, which was the 0-byte one, and established nothing.
+# This head greps EVERY page file, by content and not by position, and prints the whole page
+# content so the comparison can be made line for line against the job log from outside the run.
 on:
   push:
     branches: [probe-diag]
@@ -17,113 +20,78 @@ jobs:
           set -uo pipefail
           echo "PROBE whoami=$(id -un) uid=$(id -u)"
           echo "PROBE env RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset} HOME=${HOME:-unset}"
-
-          # every path the runner env actually points at, plus the standard self-hosted ones
           for d in \
               /home/runner/actions-runner/extracted/_diag \
               /home/runner/actions-runner/_diag \
               "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" \
               "${RUNNER_TEMP:-/nonexistent}/_diag" \
-              "${RUNNER_TEMP:-/nonexistent}/../_diag" \
               /opt/actions-runner/_diag \
-              /home/runner/_diag \
-              /var/lib/actions-runner/_diag ; do
+              /home/runner/_diag ; do
             if [ -d "$d" ]; then
               echo "PROBE EXISTS dir=$d"
-              ls -la --time-style=full-iso "$d" 2>&1 | head -20
+              stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s' "$d" 2>&1 || true
             else
               echo "PROBE ABSENT dir=$d"
             fi
-            if [ -d "$d/pages" ]; then
-              echo "PROBE PAGES dir=$d/pages"
-              ls -la --time-style=full-iso "$d/pages" 2>&1 | head -20
-            fi
           done
-
-          # the runner's own root, if it can be seen at all
-          echo "PROBE looking for the runner root:"
-          ls -la /home/runner 2>&1 | head -15
-
-          # is the runner process visible from inside the job? a namespace boundary would
-          # explain an absence as a boundary rather than as a missing feature
-          echo "PROBE processes matching runner:"
-          ps -ef 2>/dev/null | grep -i -E 'runner|actions' | grep -v grep | head -10 || echo "PROBE ps found nothing"
-
-          echo "PROBE mountinfo, entries mentioning runner/work/actions:"
-          grep -E 'runner|work|actions' /proc/self/mountinfo 2>&1 | head -15 || echo "PROBE mountinfo had no match"
-
-          # full-depth find, errors KEPT, so a denial is visible as a denial
           echo "PROBE full-depth find for _diag:"
           find / -type d -name '_diag' 2>/tmp/find-errors.txt | head -20
-          echo "PROBE find errors (first 20):"
-          if [ -f /tmp/find-errors.txt ]; then head -20 /tmp/find-errors.txt || true; fi
           echo "PROBE find error count: $(wc -l < /tmp/find-errors.txt 2>/dev/null || echo 0)"
-          # the path the full-depth find actually turned up on this image
-          D=/home/runner/actions-runner/extracted/_diag
-          if [ -d "$D" ]; then
-            echo "PROBE DISCOVERED dir=$D"
-            ls -la --time-style=full-iso "$D" 2>&1 | head -20
-            stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s mtime=%y' "$D" 2>&1 || true
-            if [ -d "$D/pages" ]; then
-              echo "PROBE DISCOVERED PAGES dir=$D/pages"
-              ls -la --time-style=full-iso "$D/pages" 2>&1 | head -20
-              for f in "$D/pages"/*; do
-                if [ -f "$f" ]; then stat -c 'PROBE page %n mode=%a owner=%U size=%s mtime=%y' "$f" 2>&1 || true; fi
-              done
-            else
-              echo "PROBE DISCOVERED no pages under $D"
-            fi
-          fi
           true
 
-      - name: Emit lines slowly, snapshotting whatever exists as they are printed
+      - name: Emit known lines, and keep the exact list this step printed
+        run: |
+          set -uo pipefail
+          # the content is fixed and carries no timestamp, so the same text can be looked for in
+          # a page and in the job log without normalising anything away
+          : > /tmp/emitted.txt
+          for i in $(seq 1 20); do
+            line="PROBE LINE $i of 20 token=diag-identity-$i"
+            printf '%s\n' "$line" | tee -a /tmp/emitted.txt
+            sleep 1
+          done
+          echo "PROBE EMITTED count=$(wc -l < /tmp/emitted.txt)"
+          true
+
+      - name: Diff EVERY page against the lines this job's steps printed
+        if: always()
         run: |
           set -uo pipefail
           D=""
           for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
             if [ -d "$d/pages" ]; then D="$d/pages"; break; fi
           done
-          echo "PROBE pages_dir=${D:-none}"
-          snap() {
-            echo "--- snapshot t=$(date -u +%H:%M:%S.%3N) pages_dir=${D:-none}"
-            if [ -n "$D" ]; then
-              ls -la --time-style=full-iso "$D" 2>&1 | tail -5
-              for f in "$D"/*; do
-                if [ -f "$f" ]; then echo "    $(basename "$f") bytes=$(wc -c < "$f")"; fi
-              done
-            fi
-          }
-          snap
-          for i in $(seq 1 8); do
-            echo "PROBE LINE $i printed at $(date -u +%H:%M:%S.%3N)"
-            sleep 3
-            snap
+          echo "PROBE DIFF pages_dir=${D:-none}"
+          if [ -z "$D" ]; then
+            echo "PROBE DIFF no pages dir on this image"
+            exit 0
+          fi
+          ls -la --time-style=full-iso "$D" 2>&1 | head -40
+          : > /tmp/page-lines.txt
+          for f in "$D"/*; do
+            [ -f "$f" ] || continue
+            echo "PROBE PAGE FILE $(basename "$f") bytes=$(wc -c < "$f") lines=$(wc -l < "$f")"
+            grep -h '^PROBE LINE ' "$f" 2>/dev/null | sed 's/[[:space:]]*$//' >> /tmp/page-lines.txt
           done
-          true
-
-      - name: After that step closed, read the same places again
-        if: always()
-        run: |
-          set -uo pipefail
-          echo "PROBE post-step at $(date -u +%H:%M:%S.%3N)"
-          for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
-            if [ -d "$d" ]; then
-              echo "PROBE POST EXISTS dir=$d"
-              ls -la --time-style=full-iso "$d" 2>&1 | head -10
-              if [ -d "$d/pages" ]; then
-                echo "PROBE POST PAGES dir=$d/pages"
-                ls -la --time-style=full-iso "$d/pages" 2>&1 | tail -10
-                f=$(ls -t "$d/pages"/* 2>/dev/null | head -1)
-                echo "PROBE POST newest_page=$f"
-                if [ -n "$f" ]; then
-                  echo "PROBE POST last 30 lines of the newest page:"
-                  tail -30 "$f" 2>&1
-                  echo "PROBE POST lines matching PROBE LINE in the newest page: $(grep -c 'PROBE LINE' "$f" 2>/dev/null || echo 0)"
-                fi
-              fi
-            else
-              echo "PROBE POST ABSENT dir=$d"
-            fi
+          echo "PROBE PAGE MATCH count=$(wc -l < /tmp/page-lines.txt)"
+          echo "PROBE EMITTED count=$(wc -l < /tmp/emitted.txt 2>/dev/null || echo 0)"
+          echo "PROBE SET DIFF in pages but not emitted:"
+          comm -23 <(sort -u /tmp/page-lines.txt) <(sort -u /tmp/emitted.txt 2>/dev/null) | sed 's/^/PROBE ONLYPAGE /' | head -40
+          echo "PROBE SET DIFF emitted but not in pages:"
+          comm -13 <(sort -u /tmp/page-lines.txt) <(sort -u /tmp/emitted.txt 2>/dev/null) | sed 's/^/PROBE ONLYLOG /' | head -40
+          if diff -q <(grep -h '^PROBE LINE ' /tmp/page-lines.txt) /tmp/emitted.txt >/dev/null 2>&1; then
+            echo "PROBE ORDER equal=yes"
+          else
+            echo "PROBE ORDER equal=no"
+            echo "PROBE ORDER first difference:"
+            diff <(grep -h '^PROBE LINE ' /tmp/page-lines.txt) /tmp/emitted.txt 2>&1 | head -20 | sed 's/^/PROBE ORDER | /'
+          fi
+          # the whole content of every page, prefixed so a line that starts with ##[ cannot be
+          # read by the runner as a command instead of being printed
+          for f in "$D"/*; do
+            [ -f "$f" ] || continue
+            echo "PROBE RAW BEGIN $(basename "$f")"
+            sed 's/^/PROBE RAW | /' "$f" 2>&1 | head -300
+            echo "PROBE RAW END $(basename "$f")"
           done
-          echo "PROBE POST still no _diag anywhere: $(find / -type d -name '_diag' 2>/dev/null | wc -l) found"
           true
