@@ -65,6 +65,13 @@ Challenges and heartbeats are planted in the log source itself, so
 silence can be told apart. If a log cannot accept planting in its
 source, they are sent to Grafana directly into that source's stream.
 
+Implemented (#33): a source with `plantable: false` in the template
+file receives its heartbeats, challenges and canary direct into its
+stream as `planted@stream` — never printed into the job log — and the
+interleaving proof counts those direct heartbeats as heartbeats while
+the arrival/mono ratio stays decided by the tee'd work lines. A
+plantable primary keeps the proven `planted@source` printed path.
+
 Every planted line starts with a label saying which kind it is:
 
 - `planted@source` — planted in the source log itself; it must appear

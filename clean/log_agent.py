@@ -278,13 +278,35 @@ def tee(token, control):
         push(SRC, line, token); pushed += 1
     print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
 
+def plant(body, wtoken, source=None):
+    """#33: plantable primary -> planted@source printed into the job log
+    (tee carries it into the stream, proven path). Any other source, or a
+    primary that cannot accept source planting -> planted@stream pushed
+    direct into that source's stream, absent from the job log by design."""
+    src = source or SOURCES[0]
+    if src is SOURCES[0] and src["plantable"]:
+        suffix = "" if body.startswith("CHALLENGE") else f" run={RUN}"
+        print(f"planted@source {body}{suffix}", flush=True)
+    else:
+        push(src["name"], f"planted@stream {body} source={src['name']} "
+             f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
+
+def plant_canaries(wtoken):
+    for _ in range(3):
+        plant("CANARY", wtoken)
+    for src in SOURCES[1:]:
+        if not src["plantable"]:
+            plant("CANARY", wtoken, src)
+
+def secondary_heartbeats(rtoken):
+    return {src["name"]: sum(1 for v in query(src["name"], rtoken, run=RUN)
+            if "HEARTBEAT" in v[1]) for src in SOURCES[1:]}
+
 def producer(control, stop, wtoken=""):
     while not stop.is_set():
         if control != "plant-off":
-            print(f"planted@source HEARTBEAT run={RUN}", flush=True)
-            for src in SOURCES[1:]:  # forwarder heartbeat per source (pin 3)
-                push(src["name"], f"planted@stream HEARTBEAT source={src['name']} "
-                     f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
+            for src in SOURCES:  # heartbeat per source, planted per its rule
+                plant("HEARTBEAT", wtoken, src)
         stop.wait(10)
 
 def challenge_schedule(dur, rng=random):
@@ -319,7 +341,10 @@ def payload_ok(payload):
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
     nonce = random.randbytes(8).hex()
     for _ in range(3):  # lossy drops every 3rd push; nonce must survive in source
-        print(f"planted@source CHALLENGE nonce={nonce} cycle={cycle}", flush=True)
+        plant(f"CHALLENGE nonce={nonce} cycle={cycle}", wtoken)
+    for src in SOURCES[1:]:
+        if not src["plantable"]:  # challenge reaches its stream direct (#33)
+            plant(f"CHALLENGE nonce={nonce} cycle={cycle}", wtoken, src)
     time.sleep(2)
     ts = time.time_ns()
     expected = expected_last5(rtoken, ts, RUN)
@@ -357,12 +382,17 @@ def audit(wtoken, rtoken, control, dur):
     push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
     for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
         push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
-    for _ in range(3):
-        print(f"planted@source CANARY run={RUN}", flush=True)
+    plant_canaries(wtoken)
     time.sleep(2)
     vals = query(SRC, rtoken, run=RUN)
     if control != "buffered" and not any("CANARY" in v[1] for v in vals[-5:]):
         print("REJECT canary-absent-in-expected", flush=True); stop.set(); return 1
+    if control != "buffered":
+        for src in SOURCES[1:]:
+            if not src["plantable"] and not any(
+                    "CANARY" in v[1] for v in query(src["name"], rtoken, run=RUN)):
+                print(f"REJECT canary-absent source={src['name']}", flush=True)
+                stop.set(); return 1
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
     sched = challenge_schedule(dur)
@@ -473,18 +503,23 @@ def accounting(joblog, streamlines):
     return classes
 
 def interleave(vals):
-    pts = []
+    pts, hb_mono = [], []
     for ts, line in vals:
         m = re.search(r" mono=(\d+)$", line)
-        if m and not line.startswith("planted@stream"):
-            pts.append((int(ts) // 10**6, int(m.group(1)), line))
-    if len(pts) < 3:
+        if not m:
+            continue
+        if line.startswith("planted@stream"):
+            if " HEARTBEAT " in line:  # direct heartbeat: real, counts below
+                hb_mono.append(int(m.group(1)))
+            continue
+        pts.append((int(ts) // 10**6, int(m.group(1)), line))
+    if len(pts) < 2 or len(pts) + len(hb_mono) < 3:
         return {"interleaved": False, "reason": "too-few", "n": len(pts)}
     mono_span = max(p[1] for p in pts) - min(p[1] for p in pts)
     arr_span = max(p[0] for p in pts) - min(p[0] for p in pts)
     offsets = sorted(p[0] - p[1] for p in pts)  # realtime: ~constant; buffered/two-burst: spread ~span
     spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]
-    hb = [p[1] for p in pts if "HEARTBEAT" in p[2]]
+    hb = [p[1] for p in pts if "HEARTBEAT" in p[2]] + hb_mono
     work = [p[1] for p in pts if "HEARTBEAT" not in p[2]]
     hb_between = sum(1 for h in hb if work and min(work) < h < max(work))
     hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density
@@ -600,6 +635,8 @@ def prove(rtoken, control):
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if not inter["interleaved"]: reasons.append("not-interleaved")
     if hb_stream == 0: reasons.append("plant-off")
+    sec_hb = secondary_heartbeats(rtoken)
+    if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")
     if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     ok = not reasons and control == "none"
@@ -613,6 +650,7 @@ def prove(rtoken, control):
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
+          f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
     for r in reasons:
