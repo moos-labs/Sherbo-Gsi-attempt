@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Ship a step's own page from the runner's _diag directory to Grafana, as a SECOND capture of
+# the same lines the log tee already carries.
+#
+# Why a second capture: the log tee writes what the step's stdout produced, through the tee's
+# own process. A tee that drops or holds lines is invisible to itself. The runner's page file is
+# written by the runner, from the same bytes, before the tee sees them - so the two captures can
+# be compared, and a broken tee shows up as a difference between them instead of as silence.
+#
+# What the probe established, and why the code is shaped this way (run 51219935380, job
+# 158207181839):
+#   - pages are per step: one file per step, named <job-guid>_<step-guid>_1.log;
+#   - a page carries the step's script echo AND its output, and no ##[group] markers, no runner
+#     preamble and no ##[error] annotation;
+#   - every line in a page is prefixed with the runner's timestamp, and that prefix is NOT the
+#     same string as the job log's prefix for the same line: 2026-12-23T01:36:20.6552403Z in the
+#     page against 2026-12-23T01:36:20.6552447Z in the job log, 44 microseconds apart. An
+#     unstripped comparison reads 0 of 20 identical. The strip is therefore in the code, below,
+#     not in a note;
+#   - the step that READS the pages has a page of its own, and it contains the quoted page lines
+#     it printed. Shipping or matching that page would count those lines twice, so that step is
+#     excluded by name.
+#
+# The chain: every shipped line goes through tools/seq-claim.sh, the same function and the same
+# lock the heartbeat writer and the log tee use. One claim function, one lock, one chain - or no
+# seq at all. A second writer with its own counter is how two writers silently fork a chain.
+#
+# usage: diag-tail.sh <run-id> <step-name> [pages-dir]
+#        prints one line per shipped page line, and a summary line, on stdout.
+# exit 0 = shipped or nothing to ship; 1 = a page existed and could not be shipped.
+
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$HERE/loki.sh"
+. "$HERE/pins.sh"
+. "$HERE/seq-claim.sh"
+
+SOURCE=diag-pages
+# the step that reads the pages must not ship its own page: it contains the quoted page lines
+MEASUREMENT_STEP=prove-diag-pages
+
+# strip the runner's timestamp prefix and any ANSI colour, which is the only difference between
+# a page line and the job log line for the same content
+diag_strip() { sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\[[0-9;]*m//g'; }
+
+diag_pages_dir() {
+  local d
+  for d in /home/runner/actions-runner/extracted/_diag/pages \
+           "${RUNNER_WORKSPACE:-/nonexistent}/../_diag/pages" \
+           "${RUNNER_TEMP:-/nonexistent}/_diag/pages" \
+           /opt/actions-runner/_diag/pages ; do
+    [ -d "$d" ] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+
+# the page that belongs to a step, chosen by CONTENT and not by position: the page that carries
+# this step's own banner. A page picked by mtime would pick whichever step wrote last.
+diag_page_for_step() { # <pages-dir> <step>
+  local dir="$1" step="$2" f
+  for f in "$dir"/*_1.log; do
+    [ -f "$f" ] || continue
+    if diag_strip < "$f" | grep -qxF "STEP $step"; then printf '%s\n' "$f"; return 0; fi
+  done
+  return 1
+}
+
+diag_tail_ship() { # <run-id> <step> [pages-dir]
+  local run="$1" step="$2" dir="${3:-}"
+  if [ -z "$dir" ]; then dir=$(diag_pages_dir) || { echo "DIAG TAIL no-pages-dir step=$step run=$run"; return 0; }; fi
+  if [ "$step" = "$MEASUREMENT_STEP" ]; then
+    echo "DIAG TAIL excluded step=$step reason=the-page-of-the-measurement-contains-the-lines-it-quoted"
+    return 0
+  fi
+  local page
+  if ! page=$(diag_page_for_step "$dir" "$step"); then
+    echo "DIAG TAIL no-page-for-step step=$step run=$run dir=$dir"
+    return 0
+  fi
+  local n=0 shipped=0 line
+  echo "DIAG TAIL page=$(basename "$page") step=$step run=$run"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    # a page line that is empty after stripping carries nothing and is not shipped: an empty
+    # line in the stream is indistinguishable from a lost one
+    [ -n "$line" ] || continue
+    local claimed
+    if ! claimed=$(seq_claim producer "LOG source=$SOURCE run=$run step=$step" 0 " text=$line"); then
+      echo "REJECT: diag-tail could not claim a seq for page line $n of step=$step"
+      return 1
+    fi
+    if ! loki_push "$SOURCE" "$claimed" /tmp/diag-tail-push.out >>/tmp/diag-tail-push.txt 2>&1; then
+      echo "REJECT: diag-tail could not write page line $n of step=$step to source '$SOURCE'"
+      return 1
+    fi
+    shipped=$((shipped + 1))
+  done < <(diag_strip < "$page")
+  echo "DIAG TAIL shipped=$shipped read=$n step=$step run=$run source=$SOURCE"
+  return 0
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  RUN_ID="${1:-}"; STEP="${2:-}"; DIR="${3:-}"
+  if [ -z "$RUN_ID" ] || [ -z "$STEP" ]; then
+    echo "REJECT: usage: diag-tail.sh <run-id> <step-name> [pages-dir]"
+    exit 2
+  fi
+  diag_tail_ship "$RUN_ID" "$STEP" "$DIR"
+fi

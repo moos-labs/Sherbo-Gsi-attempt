@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Drive tools/diag-tail.sh with fixture pages: no runner, no Loki, no step.
+#
+# The cases that matter are the two the probe taught us and the one that would silently double
+# count: the timestamp prefix must be stripped (page and job log differ in the last digits, so
+# an unstripped comparison reads nothing as identical), the step's page is chosen by its own
+# banner and not by mtime, and the measurement step's page is never shipped because it contains
+# the page lines it quoted.
+#
+# usage: tools/test-diag-tail.sh   (exit 0 = every case behaved)
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bad=0
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+check() { if [ "$2" = "$3" ]; then echo "  ok   : $1"; else echo "  MISS : $1"; echo "         expected: $2"; echo "         actual  : $3"; bad=1; fi; }
+
+# a page as the runner writes it: the script echo, then the output, every line prefixed with the
+# runner's timestamp, and ANSI colour on the echoed script
+mkpage() { # <path> <step> <line>...
+  local path="$1" step="$2"; shift 2
+  {
+    printf '2026-12-23T01:36:20.1000001Z \033[36;1mecho "STEP %s"\033[0m\n' "$step"
+    printf '2026-12-23T01:36:20.2000002Z shell: /usr/bin/bash -e {0}\n'
+    printf '2026-12-23T01:36:20.3000003Z STEP %s\n' "$step"
+    local l
+    for l in "$@"; do printf '2026-12-23T01:36:21.4000004Z %s\n' "$l"; done
+  } > "$path"
+}
+
+# load the functions without running the script's main
+. "$HERE/diag-tail.sh" 2>/dev/null || true
+if ! declare -f diag_strip >/dev/null; then
+  echo "  MISS : could not load diag-tail.sh functions"
+  exit 1
+fi
+
+# --- case 1: the strip. The page's prefix and the job log's prefix differ in the last digits;
+# after stripping, the same content. This is the fact the probe measured, as a test.
+printf '2026-12-23T01:36:20.6552403Z PROBE LINE 1 of 20\n' > "$T/one.txt"
+check "the page prefix is stripped" "PROBE LINE 1 of 20" "$(diag_strip < "$T/one.txt")"
+printf '2026-12-23T01:36:20.6552447Z PROBE LINE 1 of 20\n' > "$T/two.txt"
+check "and the job log's prefix strips to the same line" "$(diag_strip < "$T/one.txt")" "$(diag_strip < "$T/two.txt")"
+printf '2026-12-23T01:36:20.1000001Z \033[36;1mecho "x"\033[0m\n' > "$T/ansi.txt"
+check "and ANSI colour is stripped with it" 'echo "x"' "$(diag_strip < "$T/ansi.txt")"
+
+# --- case 2: the page for a step is chosen by its banner, not by mtime. Two pages, the other
+# one newer, and the answer must still be the step's own.
+mkdir -p "$T/pages"
+mkpage "$T/pages/job1_stepA_1.log" read-control a1 a2
+sleep 1
+mkpage "$T/pages/job1_stepB_1.log" run-audit-cycles b1
+check "the page is the one carrying the step's banner" "job1_stepA_1.log" "$(basename "$(diag_page_for_step "$T/pages" read-control)")"
+check "a step with no page returns nothing" "1" "$(diag_page_for_step "$T/pages" no-such-step >/dev/null; echo $?)"
+
+# --- case 3: the measurement step is excluded by name, before any page is looked at.
+out=$(diag_tail_ship run-test prove-diag-pages "$T/pages")
+check "the measurement step's page is not shipped" "1" "$(grep -c 'reason=the-page-of-the-measurement-contains-the-lines-it-quoted' <<<"$out")"
+
+if [ "$bad" -ne 0 ]; then
+  echo "DIAG-TAIL TEST: a case did not behave"
+  exit 1
+fi
+echo "DIAG-TAIL TEST: every case behaved"

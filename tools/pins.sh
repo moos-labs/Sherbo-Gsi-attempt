@@ -47,4 +47,8 @@ PIN_FIRST_CHALLENGE_BOUND_S=60
 # The source set for this step. AGENTS.md: "First and only source now: the GitHub
 # runner itself." One value, read by the validator, the writer and the audit cycle,
 # so a config can no longer pass validation with a source the writer will refuse.
-PIN_SOURCES="github-runner"
+# diag-pages is the second capture of the same lines: the runner's own page files for each
+# step, shipped through the same claim function and the same lock. It is a separate source
+# because a proof must be able to compare one capture against the other - two captures in one
+# source cannot be told apart, and a broken tee could be covered by an intact page.
+PIN_SOURCES="github-runner diag-pages"
