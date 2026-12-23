@@ -375,6 +375,10 @@ def test_folder_per_attempt():
     state = {"folders": [], "dash": None}
     def fake(method, path, body=None):
         calls.append((method, path))
+        if path == "/api/user":
+            return 200, {"name": "gsi-attempt-folder"}
+        if path.startswith("/api/datasources/uid/"):
+            return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
         if method == "GET" and path == "/api/folders":
             return 200, state["folders"]
         if method == "POST" and path == "/api/folders":
@@ -394,7 +398,8 @@ def test_folder_per_attempt():
         "https://pinkimpatiens2422.grafana.net", "tok", "Sherbo-Gsi-attempt",
         srcs, "grafanacloud-logs", http=fake)
     assert out == {"folder_uid": "f1", "created": True,
-                   "dashboard_uid": "sherbo-gsi-attempt"}, out
+                   "dashboard_uid": "sherbo-gsi-attempt",
+                   "datasource_uid": "grafanacloud-logs"}, out
     panels = state["dash"]["dashboard"]["panels"]
     assert [p["title"] for p in panels] == ["github-runner", "gsi-logcat", "log agent audit"], panels
     assert all(p["datasource"] == {"type": "loki", "uid": "grafanacloud-logs"} for p in panels)
@@ -449,6 +454,163 @@ def test_folder_per_attempt():
         raise AssertionError("attempt name")
     except RuntimeError as e:
         assert "config-attempt-name" in str(e), e
+
+def test_attempt_scoped_streams_and_datasource():
+    # #29 remainder: streams are attempt-scoped by LABEL (not just run= in
+    # the line): every push carries attempt=<attempt>, every query and
+    # dashboard panel selects it, so another attempt's lines can never
+    # enter this attempt's proof. Datasource uid + folder-token identity
+    # are verified live by name; wrong uid/identity/duplicate folder and
+    # a dashboard read-back with a widened expr reject by name.
+    import io, json, urllib.parse
+    import log_agent
+    assert log_agent.stream_selector("github-runner") == \
+        '{job="clean-log-agent",attempt="Sherbo-Gsi-attempt",source="github-runner"}'
+    assert log_agent.stream_selector("log agent audit", "My Attempt") == \
+        '{job="clean-log-agent",attempt="My Attempt",source="log agent audit"}'
+    # push body carries the attempt label
+    bodies = []
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    orig_urlopen = log_agent.urllib.request.urlopen
+    def fake_push(req, timeout=None):
+        bodies.append(json.loads(req.data)); return Resp()
+    log_agent.urllib.request.urlopen = fake_push
+    try:
+        log_agent.push("github-runner", "hello seq=1 run=r mono=1", "tok")
+    finally:
+        log_agent.urllib.request.urlopen = orig_urlopen
+    assert bodies[0]["streams"][0]["stream"] == {
+        "job": "clean-log-agent", "attempt": "Sherbo-Gsi-attempt",
+        "source": "github-runner"}, bodies
+    # query selector is attempt-scoped (wrong attempt excluded by Loki)
+    seen_q = []
+    class QResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"data":{"result":[]}}'
+    def fake_query(req, timeout=None):
+        seen_q.append(urllib.parse.parse_qs(
+            urllib.parse.urlparse(req.full_url).query)["query"][0])
+        return QResp()
+    # json.load needs a file-like; urlopen context returns QResp with read
+    orig_load = log_agent.json.load
+    log_agent.urllib.request.urlopen = fake_query
+    log_agent.json.load = lambda r: {"data": {"result": []}}
+    try:
+        assert log_agent.query("github-runner", "tok") == []
+    finally:
+        log_agent.urllib.request.urlopen = orig_urlopen
+        log_agent.json.load = orig_load
+    assert seen_q == ['{job="clean-log-agent",attempt="Sherbo-Gsi-attempt",'
+                      'source="github-runner"}'], seen_q
+    # folder flow: datasource + token identity verified, panels attempt-scoped
+    state = {"folders": [], "dash": None, "ds": (200, {"uid": "grafanacloud-logs",
+                                                       "type": "loki"}),
+             "user": (200, {"name": "gsi-attempt-folder"})}
+    def fake(method, path, body=None):
+        if path == "/api/user": return state["user"]
+        if path.startswith("/api/datasources/uid/"): return state["ds"]
+        if method == "GET" and path == "/api/folders":
+            return 200, state["folders"]
+        if method == "POST" and path == "/api/folders":
+            f = {"uid": "f1", "title": body["title"]}
+            state["folders"].append(f); return 200, f
+        if method == "GET" and path == "/api/folders/f1":
+            return 200, state["folders"][0]
+        if method == "POST" and path == "/api/dashboards/db":
+            state["dash"] = body; return 200, {"uid": body["dashboard"]["uid"]}
+        if method == "GET" and path.startswith("/api/dashboards/uid/"):
+            d = state["dash"]
+            return 200, {"dashboard": d["dashboard"],
+                         "meta": {"folderUid": d["folderUid"]}}
+        raise AssertionError((method, path))
+    srcs = [{"name": "github-runner", "plantable": True}]
+    out = log_agent.ensure_attempt_folder(
+        "https://pinkimpatiens2422.grafana.net", "tok", "Sherbo-Gsi-attempt",
+        srcs, "grafanacloud-logs", http=fake)
+    assert out["datasource_uid"] == "grafanacloud-logs", out
+    exprs = [p["targets"][0]["expr"]
+             for p in state["dash"]["dashboard"]["panels"]]
+    assert exprs == ['{job="clean-log-agent",attempt="Sherbo-Gsi-attempt",'
+                     'source="github-runner"}',
+                     '{job="clean-log-agent",attempt="Sherbo-Gsi-attempt",'
+                     'source="log agent audit"}'], exprs
+    def rejects(want):
+        try:
+            log_agent.ensure_attempt_folder(
+                "https://pinkimpatiens2422.grafana.net", "tok",
+                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs", http=fake)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert want in str(e), (want, e)
+    state["ds"] = (403, {"message": "denied"})  # wrong uid live shape
+    rejects("datasource-uid-unverified")
+    state["ds"] = (200, {"uid": "other", "type": "loki"})
+    rejects("datasource-uid-unverified")
+    state["ds"] = (200, {"uid": "grafanacloud-logs", "type": "prometheus"})
+    rejects("datasource-uid-unverified")
+    state["ds"] = (200, {"uid": "grafanacloud-logs", "type": "loki"})
+    state["user"] = (200, {"name": "someone-else"})
+    rejects("folder-token-wrong-identity")
+    state["user"] = (401, {"message": "no"})
+    rejects("folder-token-wrong-identity")
+    state["user"] = (200, {"name": "gsi-attempt-folder"})
+    state["folders"] = [{"uid": "f1", "title": "Sherbo-Gsi-attempt"},
+                        {"uid": "f2", "title": "Sherbo-Gsi-attempt"}]
+    rejects("folder-duplicate")
+    # dashboard read-back with widened (attempt-less) expr must reject:
+    # titles alone were theatre
+    state["folders"] = [{"uid": "f1", "title": "Sherbo-Gsi-attempt"}]
+    real_fake = fake
+    def widening(method, path, body=None):
+        code, d = real_fake(method, path, body)
+        if path.startswith("/api/dashboards/uid/"):
+            import copy
+            d = copy.deepcopy(d)
+            d["dashboard"]["panels"][0]["targets"][0]["expr"] = \
+                '{job="clean-log-agent",source="github-runner"}'
+        return code, d
+    try:
+        log_agent.ensure_attempt_folder(
+            "https://pinkimpatiens2422.grafana.net", "tok",
+            "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs", http=widening)
+        raise AssertionError("dashboard expr readback")
+    except RuntimeError as e:
+        assert "dashboard-readback-mismatch" in str(e), e
+    # extra target / wrong datasource uid / wrong datasource type in the
+    # read-back each reject: first-target-only was a projection, not exact
+    for mutate in (
+            lambda d: d["dashboard"]["panels"][0]["targets"].append(
+                {"refId": "B", "expr": '{job="clean-log-agent"}'}),
+            lambda d: d["dashboard"]["panels"][0].update(
+                datasource={"type": "loki", "uid": "other"}),
+            lambda d: d["dashboard"]["panels"][0].update(
+                datasource={"type": "prometheus", "uid": "grafanacloud-logs"}),
+            lambda d: d["dashboard"]["panels"][0]["targets"][0].update(
+                datasource={"type": "loki", "uid": "other"})):
+        def corrupting(method, path, body=None, mutate=mutate):
+            code, d = real_fake(method, path, body)
+            if path.startswith("/api/dashboards/uid/"):
+                import copy
+                d = copy.deepcopy(d); mutate(d)
+            return code, d
+        try:
+            log_agent.ensure_attempt_folder(
+                "https://pinkimpatiens2422.grafana.net", "tok",
+                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
+                http=corrupting)
+            raise AssertionError("dashboard readback projection")
+        except RuntimeError as e:
+            assert "dashboard-readback-mismatch" in str(e), e
+    # elevated identity (Grafana admin) rejects even with the right name
+    state["user"] = (200, {"name": "gsi-attempt-folder",
+                           "isGrafanaAdmin": True})
+    rejects("folder-token-wrong-identity")
+    state["user"] = (200, {"name": "gsi-attempt-folder",
+                           "isGrafanaAdmin": False})
 
 def test_direct_plant_fallback():
     # #33: plantable=false -> heartbeat/challenge/canary go direct to that
@@ -1095,5 +1257,5 @@ def test_interleave_undecidable_and_max_work_run():
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run()
     print("fixtures ok")

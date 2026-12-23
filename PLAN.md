@@ -53,7 +53,24 @@ plus one special stream named `log agent audit`.
   (create-or-reuse by exact title, duplicate/wrong-stack/missing-token
   rejected by name) with a dashboard inside it — one Loki panel per
   source plus `log agent audit` — both read back exact before the run
-  proceeds; the attempt name comes from the template file.
+  proceeds; the attempt name comes from the template file. Streams
+  are attempt-scoped by label (#29 remainder): every push carries
+  `attempt=<attempt>` beside `job`/`source`, and every query and
+  dashboard panel selects it, so another attempt's lines cannot enter
+  this attempt's proof; panel exprs and datasource uid are read back
+  exact (titles alone would pass a widened panel). The folder step
+  verifies the configured datasource uid exists on the pinned stack
+  as a Loki datasource and that its token is the scoped
+  `gsi-attempt-folder` service account — wrong uid, wrong identity,
+  duplicate folder or missing token reject by name, no fallback.
+  Minting/rotating Grafana Cloud access policies and extending the
+  owner read LBAC selector per new source stay bootstrap work
+  outside the runner (the cloud-admin credential is deliberately
+  not a runner secret; the folder service account cannot list
+  service accounts or access policies) — that selector extension
+  is the #30 remainder, and the attempt label is admitted by the
+  existing subset selector, proven by the owner answering on the
+  attempt-labelled stream.
 - First and only log source for now: the GitHub runner itself.
 
 ## Heartbeats and planted lines
@@ -224,7 +241,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-Attempt-scoped stream labels + datasource/token management (#29 remainder), new-Action-per-runner
+New-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
 dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised

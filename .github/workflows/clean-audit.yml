@@ -65,6 +65,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
+      # same attempt/sources the audit streamed, or proof queries
+      # the wrong attempt-scoped stream (#29)
+      ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
