@@ -297,6 +297,20 @@ Proven 2026-12-23: controls red by name (runs 51255141164,
 challenges exact, `identical=true`, `interleaved=true`,
 `uncovered=0`; merged to main in PR #22 (`c8435b1c`), issue #1 closed.
 
+Final queue proof 2026-12-24 on main `67c6f09d` (all queue issues
+closed, build-time coverage 1346/1358 = 99.12% gated + ratcheted):
+the nine controls red by name on that head — plant-off 51459726561,
+heartbeat-stale 51459746202, lossy 51459761797, buffered 51459783701,
+diag-tail-broken 51459801743, diag-hang 51459819275,
+plant-source-direct 51459835271, plant-source-lost 51459851833,
+anomaly 51459868910 (prove failure + control-check success each) —
+then 900 s `control=none` run 51461589531 on the same head:
+audit step 919 s continuous, diag cross-check success, prove
+success, i.e. `verdict=PASS`, `identical=true`
+(exact-line-ordered), `interleaved=true`, `uncovered=0` by the
+prove gate. This paragraph is the only change after that head
+(docs-only); no code changed after the proof.
+
 ## Known gaps — authorised, in execution
 
 No unimplemented plan behaviour remains: the last item, new-Action-
