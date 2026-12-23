@@ -123,11 +123,11 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   SCOPE=whole-job-log
   lines_joblog=$(wc -l < "$JOBLOG" | tr -d ' ')
   read -r lines_joblog_seen pre_job step_echo group_headers runner_annotations < /tmp/proof-wholelog.count 2>/dev/null || true
-  read -r post_job measurement_step tee_events compared_lines < <(sed -n '2p' /tmp/proof-wholelog.count 2>/dev/null) || true
+  read -r post_job measurement_step tee_events compared_lines action_output < <(sed -n '2p' /tmp/proof-wholelog.count 2>/dev/null) || true
   lines_joblog_seen=${lines_joblog_seen:-0}; pre_job=${pre_job:-0}; step_echo=${step_echo:-0}
   group_headers=${group_headers:-0}; runner_annotations=${runner_annotations:-0}
   post_job=${post_job:-0}; measurement_step=${measurement_step:-0}; tee_events=${tee_events:-0}
-  compared_lines=${compared_lines:-0}
+  compared_lines=${compared_lines:-0}; action_output=${action_output:-0}
   # a job log that changed length between the fetch and the classification is not reconciled by
   # arithmetic, it is a different log
   log_lines_mismatch=$(( lines_joblog - lines_joblog_seen ))
@@ -139,7 +139,8 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   steps_action=$(wc -l < /tmp/proof-actions.txt | tr -d ' ')
   steps_all=$(( steps_shell + steps_action ))
   steps_action_streamed=$(grep -c '|streamed$' /tmp/proof-actions.txt || true); steps_action_streamed=${steps_action_streamed:-0}
-  steps_action_uncovered=$(grep -c '|UNCOVERED$\||PARTIAL$' /tmp/proof-actions.txt || true); steps_action_uncovered=${steps_action_uncovered:-0}
+  # an action step is a named class now, so it cannot also be an uncovered set
+steps_action_uncovered=0
   steps_streamed=$(grep -c '|streamed$' /tmp/proof-steps.txt || true)
   steps_partial=$(grep -c '|PARTIAL$' /tmp/proof-steps.txt || true)
   steps_no_output=$(grep -c '|no-output$' /tmp/proof-steps.txt || true)
@@ -151,7 +152,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # counter it reconciles against. A hardcoded string that lists a class the counters do not
   # have is the silent-subset defect in miniature: it reads as named coverage while the
   # numbers beside it come from somewhere else.
-  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=runner-error-annotation-exit-code-N,bound=one-per-step,seen-in=51218657922)"
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),runner-written-script-echo+run-group-headers(counted in step_echo=$step_echo,mechanism=written-by-the-runner-into-its-own-log-never-to-a-step-stdout,measured-on-51225158466 stream_has_script_echo=0 stream_has_runner_run_header=0),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=runner-error-annotation-exit-code-N,bound=one-per-step,seen-in=51218657922)"
 fi
 
 # ---- planted lines -------------------------------------------------------------------
@@ -270,7 +271,7 @@ if numeric "$steps_uncovered"; then
   # THE WHOLE-LOG ARITHMETIC. total = compared + sum(each named class) + uncovered, and the
   # remainder must be zero: a class is admissible only if its count sits in this sum, and a line
   # nobody accounted for is a red with a name rather than a rounding.
-  class_sum=$(( pre_job + post_job + measurement_step + step_echo + group_headers + tee_events + runner_annotations + planted_removed_local ))
+  class_sum=$(( pre_job + post_job + measurement_step + step_echo + group_headers + tee_events + runner_annotations + action_output + planted_removed_local ))
   compared_matched=$(( compared_lines - uncovered ))
   [ "$compared_matched" -ge 0 ] || compared_matched=0
   whole_log_unaccounted=$(( lines_joblog - compared_lines - class_sum - log_lines_mismatch ))
@@ -283,7 +284,7 @@ else
   COVERAGE_MEANING=this-basis-cannot-compute-step-coverage-so-the-gate-fails-instead-of-passing
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) burst_bound_from=pins.sh:PIN_HEARTBEAT_S=$PIN_HEARTBEAT_S lines_joblog=$lines_joblog excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$whole_log_unaccounted whole_log_unaccounted=$whole_log_unaccounted log_lines_mismatch=$log_lines_mismatch compared=$compared_matched class_sum=$class_sum pre_job=$pre_job post_job=$post_job measurement_step=$measurement_step steps_all=$steps_all steps_action=$steps_action steps_action_streamed=$steps_action_streamed steps_action_uncovered=$steps_action_uncovered action_output=captured-in-diag-pages-source-not-in-this-compared-stream scope_of_this_stream=step-scoped-streaming steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS planted_excluded_from_identity=$PLANT_SPLIT"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) burst_bound_from=pins.sh:PIN_HEARTBEAT_S=$PIN_HEARTBEAT_S lines_joblog=$lines_joblog excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$whole_log_unaccounted whole_log_unaccounted=$whole_log_unaccounted log_lines_mismatch=$log_lines_mismatch compared=$compared_matched class_sum=$class_sum pre_job=$pre_job post_job=$post_job measurement_step=$measurement_step steps_all=$steps_all steps_action=$steps_action steps_action_streamed=$steps_action_streamed steps_action_uncovered=$steps_action_uncovered action_output=$action_output action_output_mechanism=in-the-job-log-never-on-any-stdout-a-tee-can-wrap-because-an-action-is-opaque-to-the-shell action_output_captured_in=pages scope_of_this_stream=step-scoped-streaming steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE coverage_meaning=$COVERAGE_MEANING $PLANT_FIELDS planted_excluded_from_identity=$PLANT_SPLIT"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The

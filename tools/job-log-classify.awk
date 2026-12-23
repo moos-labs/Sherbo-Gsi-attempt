@@ -35,16 +35,24 @@
         if (nm[ns] ~ MEAS) meas_step=ns
         next
       }
-      if (substr($0,1,9)=="##[group]") { if (inrun) { depth++ } else { depth=1 } hdr++; next }
+      # A group header the RUNNER writes is a class: written into the runner's own log, never to a
+      # step's stdout, so no tee can carry it (measured on probe 51225158466:
+      # stream_has_runner_run_header=0). A group marker the STEP writes IS on stdout - the same
+      # probe measured stream_has_own_group=1 - so it is compared like any other output line.
+      if (substr($0,1,9)=="##[group]") { if (inrun) { depth++; hdr++; next } }
       if (substr($0,1,12)=="##[endgroup]") {
-        if (inrun && depth<=1) { inrun=0; depth=0 } else if (depth>0) { depth-- }
-        hdr++; next
+        if (inrun && depth<=1) { inrun=0; depth=0; hdr++; next }
+        if (inrun) { depth--; hdr++; next }
       }
       if (inrun) { echo_n++; next }
       if (cur==0) { pre++; next }
       if (cur==meas_step) { meas++; next }
       if (!($0 in S) && $0 ~ /^##\[error\]Process completed with exit code [0-9]+\.$/) { annot++; annotp[cur]++; next }
       if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
+      # ACTION OUTPUT: a named class, not a shrug. The line is in the job log and the job wrote it,
+      # but an action is opaque to the runner's shell, so a tee that wraps a shell step's stdout can
+      # never carry it. Captured in the pages, justified here, counted as action_output.
+      if (nm[cur] ~ /^actions\//) { cnt[cur]++; if ($0 in S) hit[cur]++; action_output++; next }
       if (!(cur in sname) && substr($0,1,5)=="STEP ") { sname[cur]=substr($0,6) }
       cmp++; cnt[cur]++
       if ($0 in S) hit[cur]++
@@ -52,7 +60,7 @@
     }
     END {
       printf "%d %d %d %d %d\n", total, pre, echo_n, hdr, annot+0 > "/tmp/proof-wholelog.count"
-      printf "%d %d %d %d\n", post, meas, tee_events, cmp >> "/tmp/proof-wholelog.count"
+      printf "%d %d %d %d %d\n", post, meas, tee_events, cmp, action_output+0 >> "/tmp/proof-wholelog.count"
       printf "%d %d %d %d %d\n", excepted, echo_n, hdr, tee_events, annot+0 > "/tmp/proof-excepted.count"
       for (i=1;i<=ns;i++) {
         h=nm[i]
@@ -66,7 +74,9 @@
         printf "%s|%d\n", nmn[i], annotp[i]+0 >> "/tmp/proof-annot-per-step.txt"
         st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
         if (h ~ /^actions\//) {
-          printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st >> "/tmp/proof-actions.txt"
+          # an action step's lines are a named class (action_output), not an uncovered set: the
+          # mechanism is that the tee wraps a shell step's stdout and an action has none
+          printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, "class" >> "/tmp/proof-actions.txt"
           continue
         }
         if (i==meas_step) { printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, "measurement"; continue }

@@ -65,6 +65,13 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      - name: Fetch the pages artifact
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-${{ github.run_id }}
+          path: /tmp/pages-dl
+
       - name: Prove the stream carries the job's own log
         run: |
           set -uo pipefail
@@ -83,7 +90,11 @@ jobs:
           # only job that holds one: the audit job's own log does not exist while it runs. Its
           # line is printed whether or not the tee proof passed, so the two captures can be
           # read side by side.
-          bash tools/diag-proof.sh "$RUN_ID" 2>&1 | tee -a /tmp/diag-proof.log
+          # THE PAGES CROSS-CHECK replaces the diag-pages comparison: the pages are no longer
+          # shipped to a source, they are kept as an artifact and checked against this job log.
+          # Every page's content must be a contiguous block of the log, and a page seen during the
+          # run that is gone now is red by name.
+          bash tools/pages-check.sh /tmp/pages-dl/pages-artifact "${GITHUB_JOB_LOG:-/tmp/github-job-clean.log}" /tmp/pages-dl/pages-snapshot.txt 2>&1 | tee -a /tmp/pages-check.log
           drc=${PIPESTATUS[0]}
           # both proofs gate this job: a diag verdict that cannot fail the run is false assurance
           if [ "$prc" -ne 0 ] || [ "$drc" -ne 0 ]; then exit 1; fi
@@ -165,6 +176,10 @@ jobs:
           fi
           # and the two captures must strip identically, or a difference in the stripper reads as
           # a difference in content: the fixture runs both sides over the same lines
+          if ! bash tools/test-pages-check.sh; then
+            echo "REJECT: the pages cross-check failed its own fixture - refusing to trust a page verdict"
+            exit 1
+          fi
           if ! bash tools/test-strip-symmetry.sh; then
             echo "REJECT: the two captures strip differently - refusing to compare them"
             exit 1
@@ -396,6 +411,17 @@ jobs:
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" run-audit-cycles
           exit ${PIPESTATUS[0]}
+      - name: Keep the pages as an artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-${{ github.run_id }}
+          path: |
+            /tmp/pages-artifact
+            /tmp/pages-snapshot.txt
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Prove the stream carries the run's own log
         # every control that streams its log is proved, including the two made-to-fail ones:
         # the leak control runs three audits and no single job log, so it is named as the
@@ -438,10 +464,23 @@ jobs:
           # pipeline, it was the one line of the step the stream could never carry, and the
           # proof counted it as a line the stream had lost.
           echo "STEP check-control"
-          # --all, not one step: an action step's output is in the job log like any other line,
-          # so it needs the same capture. The pages are per step and the action steps have pages
-          # of their own, which is the only capture that exists while the run is still going.
-          bash tools/diag-tail.sh "$RUN_ID" --all || echo "DIAG TAIL FAILED step=all" >> /tmp/diag-tail-status
+          # THE PAGES DO NOT ENTER THE STREAM. They are overlapping windows over the job log,
+          # replaced during the run (probes 51224665108 and 51225158466), so shipping them would
+          # put end-of-job content into a stream whose whole point is that it is realtime, and
+          # would duplicate lines the tee already carries. They are snapshotted here and uploaded
+          # as an artifact; the proof job downloads them and cross-checks them against the job log.
+          PAGES_DIR="$(for d in /home/runner/actions-runner/extracted/_diag/pages /opt/actions-runner/_diag/pages; do [ -d "$d" ] && { printf '%s' "$d"; break; }; done)"
+          echo "PAGES SNAPSHOT dir=${PAGES_DIR:-none}"
+          : > /tmp/pages-snapshot.txt
+          if [ -n "$PAGES_DIR" ]; then
+            mkdir -p /tmp/pages-artifact
+            cp -a "$PAGES_DIR"/. /tmp/pages-artifact/ 2>/dev/null || true
+            for f in "$PAGES_DIR"/*_1.log; do
+              [ -f "$f" ] || continue
+              printf '%s bytes=%s lines=%s\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')" "$(wc -l < "$f" | tr -d ' ')" >> /tmp/pages-snapshot.txt
+            done
+          fi
+          echo "PAGES SNAPSHOT pages=$(wc -l < /tmp/pages-snapshot.txt | tr -d ' ')"
           set -uo pipefail
           LOG=/tmp/audit.log
           # the log-path controls print their evidence from the step and from the tee, and

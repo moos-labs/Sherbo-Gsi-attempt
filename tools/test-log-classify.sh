@@ -167,7 +167,7 @@ STEP read-control
 a1
 E
 cat > "$T/e5.steps" <<'E'
-read-control|3|2|PARTIAL
+read-control|4|2|PARTIAL
 E
 run_case "$T/s5.log" "$T/j5.log"
 cp /tmp/proof-steps.txt "$T/a5.steps"
@@ -240,19 +240,19 @@ git version 2.56.1
 HEAD is now at abc1234
 E
 cat > "$T/e8.steps" <<'E'
-actions/checkout@v4|3|3|streamed
+actions/checkout@v4|5|3|class
 E
 run_case "$T/s8.log" "$T/j8.log"
 cp /tmp/proof-actions.txt "$T/a8.steps"
-check "an action step whose output the stream carries reads streamed, by name" "$T/e8.steps" "$T/a8.steps"
+check "an action step reads as its own class, by name" "$T/e8.steps" "$T/a8.steps"
 cp /tmp/proof-actions.txt "$T/a8.actions"
-check "and its own output inside a nested group is counted as output, not as echo" "$T/e8.steps" "$T/a8.actions"
+check "and its output inside a nested group is counted as output, not as echo" "$T/e8.steps" "$T/a8.actions"
 
 : > "$T/s8b.log"
 run_case "$T/s8b.log" "$T/j8.log"
 cp /tmp/proof-actions.txt "$T/a8b.steps"
-echo "actions/checkout@v4|3|0|UNCOVERED" > "$T/e8b.steps"
-check "an action step the stream does not carry reads UNCOVERED, not excepted" "$T/e8b.steps" "$T/a8b.steps"
+echo "actions/checkout@v4|5|0|class" > "$T/e8b.steps"
+check "an action step the stream does not carry is still its own class, not excepted" "$T/e8b.steps" "$T/a8b.steps"
 
 # --- mutation cases for the counts --------------------------------------------------------------
 # cnt (lines the step printed), hit (lines the stream carries) and status. Each mutation breaks one
@@ -328,14 +328,14 @@ o2
 E
 run_case "$T/ws.log" "$T/w.log"
 read -r wl_total wl_pre wl_echo wl_hdr wl_annot < /tmp/proof-wholelog.count
-read -r wl_post wl_meas wl_tee wl_cmp < <(sed -n '2p' /tmp/proof-wholelog.count)
+read -r wl_post wl_meas wl_tee wl_cmp wl_action < <(sed -n '2p' /tmp/proof-wholelog.count)
 identity() { # total compared classes planted_uncovered -> prints the unaccounted remainder
   local total="$1" cmp="$2" classes="$3" plant="$4" unc="$5"
   echo $(( total - cmp - classes - plant ))
 }
-class_sum=$(( wl_pre + wl_post + wl_meas + wl_echo + wl_hdr + wl_tee + wl_annot ))
+class_sum=$(( wl_pre + wl_post + wl_meas + wl_echo + wl_hdr + wl_tee + wl_annot + wl_action ))
 checkstr "the whole log reconciles: every line in exactly one class" "0" "$(identity "$wl_total" "$wl_cmp" "$class_sum" 0 0)"
-checkstr "and the classes are the ones the log contains" "pre=2 post=2 meas=2 echo=2 hdr=6 tee=1 annot=1" "pre=$wl_pre post=$wl_post meas=$wl_meas echo=$wl_echo hdr=$wl_hdr tee=$wl_tee annot=$wl_annot"
+checkstr "and the classes are the ones the log contains" "pre=4 post=2 meas=2 echo=2 hdr=4 tee=1 annot=1 action=0" "pre=$wl_pre post=$wl_post meas=$wl_meas echo=$wl_echo hdr=$wl_hdr tee=$wl_tee annot=$wl_annot action=$wl_action"
 
 # mutation: one line the classes do not account for must read as unaccounted, not as rounding
 checkstr "mutation: one unaccounted line is RED, by name" "1" "$(identity $(( wl_total + 1 )) "$wl_cmp" "$class_sum" 0 0)"
