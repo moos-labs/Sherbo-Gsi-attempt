@@ -827,6 +827,32 @@ run_cycle() {
   # exact match, source by source, line by line, order included
   local reason='' esrc rsrc
   for src in "${SOURCES[@]}"; do
+    # THE ANCHOR. Both sides are the last PIN_LAST_N lines at the SAME instant, cts, read at
+    # the same time. The challenge-time snapshot is kept for the canary check, but the
+    # comparison re-reads at verdict time, because Grafana's ingest lags the writer: on
+    # 51219906508 the audit's snapshot at the challenge instant did not yet contain the canary
+    # line (client timestamp inside the slice, ingested a moment later), the owner read one
+    # second later and did contain it, and the two "last five" windows differed by one line.
+    # An exact-match verdict computed from two snapshots taken at different times is not a
+    # comparison of anything. With the anchor, reading later is correct rather than fatal, and
+    # a responder that omits or invents a line still fails because the set is the same set.
+    if [ -z "${EXP_ANCHORED:-}" ]; then
+      EXP_ANCHORED=1
+      local exp2='{}' anch_ok=1 s2 e2
+      for s2 in "${SOURCES[@]}"; do
+        if e2=$(loki_last_lines "$s2" "$((cts + 1))" "$PIN_LAST_N" "/tmp/audit-exp-anchored-$s2.json"); then
+          exp2=$(jq -c --arg s "$s2" --argjson v "$e2" '. + {($s): $v}' <<<"$exp2")
+        else
+          anch_ok=0
+        fi
+      done
+      if [ "$anch_ok" = "1" ]; then
+        say "AUDIT ANCHOR recomputed_at_verdict=yes challenge_ts_ns=$cts last_n=$PIN_LAST_N detail=both sides are the last $PIN_LAST_N lines at that instant, read at the same time"
+        exp="$exp2"
+      else
+        say "AUDIT ANCHOR recomputed_at_verdict=no reason=query-failed detail=the comparison falls back to the challenge-time snapshot, and a line ingested late will read as missing"
+      fi
+    fi
     esrc=$(jq -c --arg s "$src" '.[$s] // null' <<<"$exp")
     rsrc=$(jq -c --arg s "$src" '.[$s] // null' <<<"$answer")
     if [ "$rsrc" = "null" ]; then reason="${reason:-missing-line}"; continue; fi
