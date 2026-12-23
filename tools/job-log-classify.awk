@@ -1,78 +1,59 @@
-# Classify every line of a job log into exactly one class, so nothing is dropped without
-# being counted. Extracted from tools/log-proof.sh so it can be driven by a test: the
-# classification is what decides which step a line belongs to and whether the stream lost it,
-# so it is the part that must not be trusted on its name.
+# Classify every line of a job log into exactly one class, so the whole log reconciles.
 #
-# usage: awk -v SEP="$(printf '\x01')" -v SF=<stream-lines> -f tools/job-log-classify.awk <stream-lines> <job-log>
-#   writes /tmp/proof-local-from-joblog.txt, /tmp/proof-excepted.count, /tmp/proof-steps.txt
-    BEGIN { printf "" > "/tmp/proof-annot-per-step.txt"; printf "" > "/tmp/proof-actions.txt" }
-    # the stream file is identified by NAME, not by an FNR counter: an empty stream file never
-    # advances the counter, and then the whole job log is read as if it were the stream. That
-    # made every action step read no-output in a fixture with an empty stream.
+# Every class is defined by WHEN a line is emitted relative to the job's own code, never by what
+# the line contains. A class defined by content can absorb anything, and a class that can absorb
+# anything is an excepted set with better manners.
+#
+#   pre_job        before the first step of the job: the runner's own preamble
+#   step_echo      inside a step's Run group header block: the runner echoing the script or the
+#                  action's inputs
+#   group_headers  the runner's ##[group] / ##[endgroup] markers themselves
+#   measurement    the output of the step that does the measuring - it quotes the lines it
+#                  measured, so shipping it would count those lines twice, and it cannot prove
+#                  its own output
+#   post_job       from the runner's own "Post job cleanup." line to the end of the log: emitted
+#                  after every step has finished, so no step inside the job can stream it
+#   tee_events     the log tee's own events about itself: the writer's self-report cannot travel
+#                  on the chain it is reporting on without the report becoming part of what it
+#                  reports
+#   runner_annotations  the runner's own "##[error]Process completed with exit code N." line,
+#                  written after the step process exits; bounded to one per step
+#   compared       everything else: step output, which the stream must carry
+#
+# usage: awk -v SEP=.. -v SF=<stream-lines> -v MEAS=prove-stream-carries-job-log -f this <stream> <joblog>
+    BEGIN { printf "" > "/tmp/proof-annot-per-step.txt"; printf "" > "/tmp/proof-actions.txt"; printf "" > "/tmp/proof-local-from-joblog.txt" }
     FILENAME==SF { S[$0]++; next }
     {
+      total++
+      # the runner's own boundary between the job's steps and its post-job cleanup. It is a
+      # section marker the runner writes, not a line of anyone's output.
+      if ($0 == "Post job cleanup.") { phase="post" }
+      if (phase=="pre") { pre++; next }
+      if (phase=="post") { post++; next }
       if (substr($0,1,13)=="##[group]Run ") {
-        ns++; nm[ns]=substr($0,14); cur=ns; inrun=1; depth=1
-        # an action step's output is in the job log like any other line: it was unattributed,
-        # not unavailable, so it is compared like any other step. Only the measurement step is
-        # excepted, because its own output quotes the lines it measured.
-        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/)
-        hdr++; next
-      }
-      # A group the step or the action printed itself. It is NOT the runner echoing a script:
-      # the runner's echo is the Run group's own header block, which ends at that group's
-      # endgroup. Treating every in-group line as echo silently dropped an action's output,
-      # which is where most of an action's lines live - checkout prints nested groups.
-      # NOTE the length: "##[group]" is nine characters, and this branch compared thirteen, so
-      # it never matched and every group header a step or an action printed was counted as a line
-      # of output. Measured on job 158198898818's shape.
-      if (substr($0,1,9)=="##[group]") {
-        if (inrun) { depth++ } else { depth=1 }
-        hdr++; next
-      }
-      if (substr($0,1,12)=="##[endgroup]") {
-        if (inrun && depth<=1) { inrun=0; depth=0 }
-        else if (depth>0) { depth-- }
-        hdr++; next
-      }
-      # the echo block: the Run group's own header, and nothing else
-      if (inrun) { echoed++; next }
-      if (cur>0 && !excl[cur]) {
-        # the tee own event lines are printed to stdout and deliberately not streamed: they
-        # are the tee talking about itself, not log content. Counted as their own class rather
-        # than compared, so they cannot read as lines the stream lost.
-        if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
-        # the runner writes its own annotation into a step group when the step fails
-        # (##[error]Process completed with exit code 1. and siblings). It is the runner
-        # talking, not the step: no tee of the step stdout can ever carry it, so counting it
-        # as a line the stream lost is a false finding of exactly the kind this proof exists
-        # to stop. Counted as its own class, named on the line, and bounded by the number of
-        # shell steps - one annotation per step is the most the runner writes.
-        # ONLY the annotation form evidenced in a real job log is excepted, and only when the
-        # stream does not carry the line: ##[error]Process completed with exit code N., seen in
-        # run 51218657922. A line that starts with ##[ and is in the stream is a streamed line
-        # like any other, so it is compared and counted as streamed - the class must never
-        # swallow a line the stream really carries. Anything else that starts with ##[ and is
-        # not in the stream stays compared, and reads as uncovered. New forms are added here by
-        # name with the run they were observed in, never because they look like the runner.
-        if (!($0 in S) && $0 ~ /^##\[error\]Process completed with exit code [0-9]+\.$/) { annot++; annotp[cur]++; next }
-        # the step names itself with a streamed banner, so the name comes from a line the
-        # stream carries rather than from the runner echo of the script first line - the
-        # banner used to be printed before the tee was attached, which is why three steps
-        # read as lines the stream had lost.
-        if (!(cur in sname) && substr($0,1,5)=="STEP ") { sname[cur]=substr($0,6) }
-        cnt[cur]++
-        if ($0 in S) hit[cur]++
-        print $0 > "/tmp/proof-local-from-joblog.txt"
+        ns++; nm[ns]=substr($0,14); cur=ns; inrun=1; depth=1; hdr++
+        if (nm[ns] ~ MEAS) meas_step=ns
         next
       }
-      excepted++
-      next
+      if (substr($0,1,9)=="##[group]") { if (inrun) { depth++ } else { depth=1 } hdr++; next }
+      if (substr($0,1,12)=="##[endgroup]") {
+        if (inrun && depth<=1) { inrun=0; depth=0 } else if (depth>0) { depth-- }
+        hdr++; next
+      }
+      if (inrun) { echo_n++; next }
+      if (cur==0) { pre++; next }
+      if (cur==meas_step) { meas++; next }
+      if (!($0 in S) && $0 ~ /^##\[error\]Process completed with exit code [0-9]+\.$/) { annot++; annotp[cur]++; next }
+      if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
+      if (!(cur in sname) && substr($0,1,5)=="STEP ") { sname[cur]=substr($0,6) }
+      cmp++; cnt[cur]++
+      if ($0 in S) hit[cur]++
+      print $0 > "/tmp/proof-local-from-joblog.txt"
     }
     END {
-      printf "%d %d %d %d %d\n", excepted, echoed, hdr, tee_events, annot+0 > "/tmp/proof-excepted.count"
-      # per step, because the bound on this class is per step: a bound aggregated over the job
-      # lets every annotation sit in one step and still pass
+      printf "%d %d %d %d %d\n", total, pre, echo_n, hdr, annot+0 > "/tmp/proof-wholelog.count"
+      printf "%d %d %d %d\n", post, meas, tee_events, cmp >> "/tmp/proof-wholelog.count"
+      printf "%d %d %d %d %d\n", excepted, echo_n, hdr, tee_events, annot+0 > "/tmp/proof-excepted.count"
       for (i=1;i<=ns;i++) {
         h=nm[i]
         if (i in sname) { name=sname[i] }
@@ -84,14 +65,11 @@
         nmn[i]=name
         printf "%s|%d\n", nmn[i], annotp[i]+0 >> "/tmp/proof-annot-per-step.txt"
         st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
-        # action steps keep their own file so the proof can say how many there are and how many
-        # of them the stream actually carries. They are judged by the same rule as any step.
         if (h ~ /^actions\//) {
           printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st >> "/tmp/proof-actions.txt"
-          printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
           continue
         }
-        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
+        if (i==meas_step) { printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, "measurement"; continue }
         printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
       }
     }

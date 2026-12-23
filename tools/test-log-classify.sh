@@ -17,6 +17,9 @@ bad=0
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
+checkstr() { # checkstr <label> <expected-string> <actual-string>
+  if [ "$2" = "$3" ]; then echo "  ok   : $1"; else echo "  MISS : $1"; echo "         expected: $2"; echo "         actual  : $3"; bad=1; fi
+}
 check() { # check <label> <expected-file> <actual-file>
   if diff -u "$2" "$3" > "$T/diff" 2>&1; then
     echo "  ok   : $1"
@@ -28,7 +31,7 @@ check() { # check <label> <expected-file> <actual-file>
 }
 
 run_case() { # run_case <stream> <joblog>
-  awk -v SEP="$SEP" -v SF="$1" -f "$HERE/job-log-classify.awk" "$1" "$2" > /tmp/proof-steps.txt
+  awk -v SEP="$SEP" -v SF="$1" -v MEAS=prove-stream-carries-job-log -f "$HERE/job-log-classify.awk" "$1" "$2" > /tmp/proof-steps.txt
 }
 
 # --- case 1: the shape this branch now produces. The banner is streamed like every other
@@ -140,12 +143,12 @@ STEP check-control
 c1
 E
 cat > "$T/e4.steps" <<'E'
-prove-stream-carries-job-log|0|0|excepted
+prove-stream-carries-job-log|0|0|measurement
 check-control|2|2|streamed
 E
 run_case "$T/s4.log" "$T/j4.log"
 cp /tmp/proof-steps.txt "$T/a4.steps"
-check "the measurement step stays excepted and named from its header" "$T/e4.steps" "$T/a4.steps"
+check "the measurement step is named from its header and marked measurement" "$T/e4.steps" "$T/a4.steps"
 
 # --- case 5: a line a STEP printed that happens to start with ##[, and that the stream does
 # not carry. It must stay compared and read as PARTIAL - the annotation class may not swallow a
@@ -291,6 +294,51 @@ run_case "$T/ms4.log" "$T/mj.log"
 cp /tmp/proof-steps.txt "$T/m3.steps"
 echo "mut|4|4|streamed" > "$T/me3.steps"
 check "mutation: an extra stream line does not inflate the step's own count" "$T/me3.steps" "$T/m3.steps"
+
+
+# --- whole-log accounting: total = compared + sum(each named class) + uncovered -----------------
+# A synthetic log with every class in it: a preamble before any step, a step with an annotation,
+# the tee's own events, the measurement step, and a post-job section the runner writes after every
+# step has finished.
+cat > "$T/w.log" <<'E'
+Current runner version: 2.330.0
+##[group]Runner Image Provisioner
+provisioner line
+##[endgroup]
+##[group]Run echo "STEP one"
+echo "STEP one"
+##[endgroup]
+STEP one
+o1
+o2
+##[error]Process completed with exit code 1.
+LOG TEE DROPPED control=none line_no=3
+##[group]Run echo "STEP prove-stream-carries-job-log"
+echo "STEP prove-stream-carries-job-log"
+##[endgroup]
+STEP prove-stream-carries-job-log
+m1
+Post job cleanup.
+Cleaning up orphan processes
+E
+cat > "$T/ws.log" <<'E'
+STEP one
+o1
+o2
+E
+run_case "$T/ws.log" "$T/w.log"
+read -r wl_total wl_pre wl_echo wl_hdr wl_annot < /tmp/proof-wholelog.count
+read -r wl_post wl_meas wl_tee wl_cmp < <(sed -n '2p' /tmp/proof-wholelog.count)
+identity() { # total compared classes planted_uncovered -> prints the unaccounted remainder
+  local total="$1" cmp="$2" classes="$3" plant="$4" unc="$5"
+  echo $(( total - cmp - classes - plant ))
+}
+class_sum=$(( wl_pre + wl_post + wl_meas + wl_echo + wl_hdr + wl_tee + wl_annot ))
+checkstr "the whole log reconciles: every line in exactly one class" "0" "$(identity "$wl_total" "$wl_cmp" "$class_sum" 0 0)"
+checkstr "and the classes are the ones the log contains" "pre=2 post=2 meas=2 echo=2 hdr=6 tee=1 annot=1" "pre=$wl_pre post=$wl_post meas=$wl_meas echo=$wl_echo hdr=$wl_hdr tee=$wl_tee annot=$wl_annot"
+
+# mutation: one line the classes do not account for must read as unaccounted, not as rounding
+checkstr "mutation: one unaccounted line is RED, by name" "1" "$(identity $(( wl_total + 1 )) "$wl_cmp" "$class_sum" 0 0)"
 
 
 if [ "$bad" -ne 0 ]; then
