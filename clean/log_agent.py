@@ -10,7 +10,71 @@ QUERY = PUSH.replace("/push", "/query_range")
 UID = os.environ.get("LOKI_USER_ID", "1929518")
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
-SRC, AUDIT_SRC = "github-runner", "log agent audit"
+AUDIT_SRC = "log agent audit"
+DEFAULT_CONFIG = {"sources": [{"name": "github-runner", "plantable": True}],
+                  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
+
+def load_config(path=None):
+    """Attempt template file: sources (name + plantable) and inspection gaps.
+    No file -> defaults reproducing proven single-source behaviour exactly.
+    Bad config is rejected by name, never silently defaulted."""
+    if path is None and os.environ.get("ATTEMPT_CONFIG_JSON"):
+        # owner receives the audit's exact config in the dispatch, so both
+        # sides answer for the same source set even if the branch moved
+        try:
+            cfg = json.loads(os.environ["ATTEMPT_CONFIG_JSON"])
+        except ValueError as e:
+            raise RuntimeError(f"REJECT config-unreadable env=ATTEMPT_CONFIG_JSON: {e}")
+        return _validate_config(cfg)
+    path = path or os.environ.get("ATTEMPT_CONFIG", "attempt.config.json")
+    if not os.path.exists(path):
+        if os.environ.get("ATTEMPT_CONFIG"):
+            raise RuntimeError(f"REJECT config-missing path={path}")
+        cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    else:
+        try:
+            cfg = json.load(open(path))
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"REJECT config-unreadable path={path}: {e}")
+    return _validate_config(cfg)
+
+def _validate_config(cfg):
+    if not isinstance(cfg, dict):
+        raise RuntimeError("REJECT config-not-object")
+    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection"}
+    if unknown:
+        raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
+    raw = cfg.get("sources")
+    if not isinstance(raw, list) or not raw:
+        raise RuntimeError("REJECT config-sources-empty")
+    sources, seen = [], set()
+    for item in raw:
+        if isinstance(item, str):
+            item = {"name": item, "plantable": True}
+        if not isinstance(item, dict) or set(item) - {"name", "plantable"}:
+            raise RuntimeError(f"REJECT config-source-shape item={item!r}")
+        name, plantable = item.get("name"), item.get("plantable", True)
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", name):
+            raise RuntimeError(f"REJECT config-source-name name={name!r}")
+        if name == AUDIT_SRC:
+            raise RuntimeError("REJECT config-source-is-audit-stream")
+        if name in seen:
+            raise RuntimeError(f"REJECT config-source-duplicate name={name}")
+        if not isinstance(plantable, bool):
+            raise RuntimeError(f"REJECT config-source-plantable name={name}")
+        seen.add(name); sources.append({"name": name, "plantable": plantable})
+    insp = cfg.get("inspection", {})
+    if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:
+        raise RuntimeError("REJECT config-inspection-shape")
+    lo = insp.get("challenge_gap_min_s", 60); hi = insp.get("challenge_gap_max_s", 600)
+    # countdown pin (AGENTS.md): random 60-600s; config may only narrow it
+    if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):
+        raise RuntimeError(f"REJECT config-inspection-gaps min={lo!r} max={hi!r}")
+    return {"sources": sources, "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
+
+CONFIG = load_config()
+SOURCES = CONFIG["sources"]
+SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
 
 def seq_reset():
     with open(SEQF + ".lock", "a+") as lk:
@@ -131,24 +195,43 @@ def tee(token, control):
         push(SRC, line, token); pushed += 1
     print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
 
-def producer(control, stop):
+def producer(control, stop, wtoken=""):
     while not stop.is_set():
         if control != "plant-off":
             print(f"planted@source HEARTBEAT run={RUN}", flush=True)
+            for src in SOURCES[1:]:  # forwarder heartbeat per source (pin 3)
+                push(src["name"], f"planted@stream HEARTBEAT source={src['name']} "
+                     f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
         stop.wait(10)
 
 def challenge_schedule(dur, rng=random):
     """First challenge ~1s, then random gaps in [60,600] capped only so the
     target count fits the run (cap stays >=60). Returns offsets (s)."""
     target = 3 if dur >= 600 else 2 if dur >= 180 else 1
-    times, t = [], 1
+    times, t = [], 1 if len(SOURCES) == 1 else 41
     while len(times) < target and t <= dur - 30:
         times.append(t)
         left = target - len(times)
         if not left: break
-        latest = dur - 30 - 60 * (left - 1)
-        t += min(rng.randint(60, 600), max(60, latest - t))
+        latest = dur - 30 - CONFIG['inspection']['challenge_gap_min_s'] * (left - 1)
+        lo, hi = CONFIG['inspection']['challenge_gap_min_s'], CONFIG['inspection']['challenge_gap_max_s']
+        t += min(rng.randint(lo, hi), max(lo, latest - t))
     return times
+
+def expected_last5(rtoken, ts, run):
+    """Last-5 of every configured source. Single source keeps the legacy
+    list payload exactly; multi-source is {source: lines}."""
+    if len(SOURCES) == 1:
+        return last5(SRC, rtoken, ts, run)
+    return {s["name"]: last5(s["name"], rtoken, ts, run) for s in SOURCES}
+
+def payload_count(payload):
+    return sum(len(v) for v in payload.values()) if isinstance(payload, dict) else len(payload)
+
+def payload_ok(payload):
+    if isinstance(payload, dict):
+        return set(payload) == {s["name"] for s in SOURCES} and all(len(v) == 5 for v in payload.values())
+    return len(payload) == 5
 
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
     nonce = random.randbytes(8).hex()
@@ -156,15 +239,16 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
         print(f"planted@source CHALLENGE nonce={nonce} cycle={cycle}", flush=True)
     time.sleep(2)
     ts = time.time_ns()
-    expected = last5(SRC, rtoken, ts, RUN)
+    expected = expected_last5(rtoken, ts, RUN)
     gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
     body = json.dumps({"ref": os.environ.get("GITHUB_REF_NAME", "clean-log-agent"),
-                       "inputs": {"nonce": nonce, "run": RUN, "challenge_ts": str(ts)}}).encode()
+                       "inputs": {"nonce": nonce, "run": RUN, "challenge_ts": str(ts),
+                                  "config": json.dumps(CONFIG)}}).encode()
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
         data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
     urllib.request.urlopen(req, timeout=30)
-    print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} gap_s={gap_s} expected={len(expected)}", flush=True)
+    print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
     deadline = time.time() + 180
     while time.time() < deadline:
         ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]
@@ -172,9 +256,9 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
             got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
             # Anchor: recompute expected at verdict time at same ts; lines pushed
             # with ts<=challenge_ts may ingest after the first read.
-            expected = last5(SRC, rtoken, ts, RUN)
-            ok = got == expected and len(expected) == 5
-            print(f"AUDIT cycle={cycle} nonce={nonce} expected={len(expected)} received={len(got)} exact={str(ok).lower()}", flush=True)
+            expected = expected_last5(rtoken, ts, RUN)
+            ok = got == expected and payload_ok(expected)
+            print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()}", flush=True)
             if not ok:
                 print(f"REJECT answer-mismatch cycle={cycle} nonce={nonce} expected={expected} received={got}", flush=True)
             return ok
@@ -184,10 +268,12 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
 
 def audit(wtoken, rtoken, control, dur):
     stop = threading.Event()
-    threading.Thread(target=producer, args=(control, stop), daemon=True).start()
+    threading.Thread(target=producer, args=(control, stop, wtoken), daemon=True).start()
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
     push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
+    for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
+        push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     for _ in range(3):
         print(f"planted@source CANARY run={RUN}", flush=True)
     time.sleep(2)
@@ -197,6 +283,10 @@ def audit(wtoken, rtoken, control, dur):
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
     sched = challenge_schedule(dur)
+    want = 3 if dur >= 600 else 2 if dur >= 180 else 1
+    if control != "buffered" and len(sched) < want:
+        print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)
+        stop.set(); return 1
     print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)
     i = 0; prev = None
     for cycle, off in enumerate(sched, 1):
@@ -228,9 +318,9 @@ def owner(wtoken, rtoken, nonce, run, ts):
     if not any(f"CHALLENGE nonce={nonce}" in v[1] for v in src):
         print(f"REJECT bogus-nonce nonce={nonce} run={run}: not in source stream, no answer")
         return 1
-    lines = last5(SRC, rtoken, int(ts), run)
-    if len(lines) != 5:
-        print(f"REJECT owner-lines lines={len(lines)} nonce={nonce}: expected 5, no answer")
+    lines = expected_last5(rtoken, int(ts), run)
+    if not payload_ok(lines):
+        print(f"REJECT owner-lines lines={payload_count(lines)} sources={len(SOURCES)} nonce={nonce}: expected 5 per source, no answer")
         return 1
     global RUN; RUN = run
     push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
@@ -244,7 +334,7 @@ def owner(wtoken, rtoken, nonce, run, ts):
         time.sleep(5)
     else:
         raise RuntimeError("REJECT owner-answer-not-readable")
-    print(f"OWNER answered nonce={nonce} lines={len(lines)} readback=payload-equal nonce_verified=true")
+    print(f"OWNER answered nonce={nonce} lines={payload_count(lines)} sources={len(SOURCES)} readback=payload-equal nonce_verified=true")
     return 0
 
 def accounting(joblog, streamlines):
@@ -350,7 +440,7 @@ EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered"
 
 def challenged_nonces(log):
     return {m.group(1) for m in re.finditer(
-        r"AUDIT cycle=\d+ nonce=(\S+) expected=5 received=5 exact=true", log)}
+        r"AUDIT cycle=\d+ nonce=(\S+) expected=(\d+) received=\2 exact=true", log)}
 
 def answer_nonces(lines):
     return {m.group(1) for l in lines if (m := re.search(r"^ANSWER nonce=(\S+)", l))}
@@ -411,7 +501,7 @@ def prove(rtoken, control):
     dur = int(m_dur.group(1)) if m_dur else 0
     m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
     sched_n = int(m_sched.group(1)) if m_sched else 0
-    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=5 received=5 exact=true", log))
+    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true", log))
     answers = answer_nonces([v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)])
     challenged = challenged_nonces(log)
     want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1

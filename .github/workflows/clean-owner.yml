@@ -5,11 +5,13 @@ on:
       nonce: {required: true}
       run: {required: true}
       challenge_ts: {required: true}
+      config: {required: false, default: ''}
 jobs:
   owner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
+      ATTEMPT_CONFIG_JSON: ${{ inputs.config }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}

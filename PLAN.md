@@ -37,7 +37,15 @@ plus one special stream named `log agent audit`.
 - A new GitHub Action is created whenever a new runner is needed.
 - The action reads a file copied from the template and filled with the
   new runner's data: which log sources to stream live, and how the
-  follow-up is inspected at random.
+  follow-up is inspected at random. Implemented (#30): `attempt.config.json`
+  carries sources as `{name, plantable}` plus inspection gaps that may only
+  narrow the pinned 60–600 s countdown; bad config is rejected by name in
+  both the clean code and `tools/validate-config.sh`; the challenge asks
+  the last 5 lines of every configured source (single-source payload keeps
+  its legacy shape), the forwarder heartbeats every source, and the owner
+  receives the audit's exact config in the dispatch. A new source also
+  needs its name added to the owner read-token selector before its
+  challenges can pass.
 - The runner executes the LLM-free commands in that file: create the
   attempt's Grafana folder, create one stream per source inside it,
   and run the log tests automatically.
@@ -131,8 +139,9 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-Folder per attempt (#29), anomaly reporting (#36), multi-source
-config (#30), owner shared write token (#41), dispatch-input
+Folder per attempt (#29), anomaly reporting (#36), new-Action-per-runner
+generation and owner read-selector extension per source (#30 remainder),
+owner shared write token (#41), dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan

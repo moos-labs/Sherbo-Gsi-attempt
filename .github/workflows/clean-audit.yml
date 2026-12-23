@@ -6,6 +6,7 @@ on:
     inputs:
       control: {default: none}
       duration_s: {default: '90'}
+      attempt_config: {default: ''}
 concurrency:
   group: clean-audit-${{ github.ref }}
   cancel-in-progress: false
@@ -17,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}

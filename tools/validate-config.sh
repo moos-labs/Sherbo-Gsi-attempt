@@ -41,7 +41,7 @@ reject() { echo "REJECT: $*"; fails=$((fails + 1)); }
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$key" in
-    run_id|grafana|sources) ;;
+    run_id|grafana|sources|inspection) ;;
     labels)            reject "invariant in config: labels (pinned: $PIN_LABELS, and the run id is never a label)" ;;
     heartbeat_s)       reject "invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
     heartbeat_dead_s)  reject "invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;
@@ -77,10 +77,33 @@ nsrc=$(jq -r 'if (.sources|type)=="array" then (.sources|length) else 0 end' "$c
 if [ "${nsrc:-0}" = "0" ]; then
   reject "missing or empty key: sources (must be a non-empty array)"
 else
-  bad=$(jq -r '[.sources[] | select((type != "string") or (length == 0))] | length' "$cfg" 2>/dev/null)
-  [ "${bad:-0}" != "0" ] && reject "sources contains empty or non-string entries: $bad"
-  dup=$(jq -r '[.sources[]] | group_by(.) | map(select(length > 1) | .[0]) | join(",")' "$cfg" 2>/dev/null)
+  # source: "name" or {"name": ..., "plantable": bool} (#30 template shape)
+  bad=$(jq -r '[.sources[] | select(
+      if type == "string" then length == 0
+      elif type == "object" then
+        ((keys - ["name", "plantable"]) | length > 0)
+        or (.name | type != "string" or length == 0)
+        or (has("plantable") and (.plantable | type != "boolean"))
+      else true end)] | length' "$cfg" 2>/dev/null)
+  [ "${bad:-0}" != "0" ] && reject "sources contains malformed entries: $bad"
+  names=$(jq -r '[.sources[] | if type == "object" then .name else . end]' "$cfg" 2>/dev/null)
+  dup=$(jq -r 'group_by(.) | map(select(length > 1) | .[0]) | join(",")' <<<"$names" 2>/dev/null)
   [ -n "$dup" ] && reject "duplicate source names: $dup"
+  audit_src=$(jq -r 'map(select(. == "log agent audit")) | length' <<<"$names" 2>/dev/null)
+  [ "${audit_src:-0}" != "0" ] && reject "source is the audit stream: log agent audit"
+fi
+
+# inspection gaps may only narrow the pinned 60-600s countdown (#30)
+if jq -e 'has("inspection")' "$cfg" >/dev/null 2>&1; then
+  gaps_ok=$(jq -r 'if (.inspection | type) != "object" then "no"
+    elif ((.inspection | keys) - ["challenge_gap_min_s", "challenge_gap_max_s"] | length) > 0 then "no"
+    else (.inspection.challenge_gap_min_s // 60) as $lo
+       | (.inspection.challenge_gap_max_s // 600) as $hi
+       | if ($lo | type) == "number" and ($hi | type) == "number"
+            and $lo == ($lo | floor) and $hi == ($hi | floor)
+            and 60 <= $lo and $lo <= $hi and $hi <= 600
+         then "yes" else "no" end end' "$cfg" 2>/dev/null)
+  [ "$gaps_ok" != "yes" ] && reject "inspection gaps outside pinned $PIN_COUNTDOWN_MIN-$PIN_COUNTDOWN_MAX s"
 fi
 
 if [ "$fails" -ne 0 ]; then

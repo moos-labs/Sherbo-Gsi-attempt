@@ -45,7 +45,7 @@ if [ -z "${ANSWER_WRITE_TOKEN:-}" ]; then say "REJECT: ANSWER_WRITE_TOKEN is uns
 loki_require_env LOKI_PUSH_URL LOKI_USER_ID || fail=1
 [ "$fail" -ne 0 ] && exit 1
 
-mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
+mapfile -t SOURCES < <(jq -r '.sources[]? | if type == "object" then .name else . end' "$CONFIG")
 if [ "${#SOURCES[@]}" -eq 0 ]; then say "REJECT: the attempt config carries no sources"; exit 1; fi
 
 say "AUDIT RESPONDER owner=TRUE independence=external workflow=$JOB_LABEL sources=$(printf '%s,' "${SOURCES[@]}" | sed 's/,$//')"
