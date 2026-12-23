@@ -221,11 +221,13 @@ def owner(wtoken, rtoken, nonce, run, ts):
 
 def accounting(joblog, streamlines):
     stream = Counter(streamlines)  # exact-line: no stripping either side
-    c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []
+    c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
     for l in joblog:
         s = re.sub(r"^\S+Z ", "", l)
         if s.startswith("##[group]Run "):
-            seen_run, in_echo, echo_n = True, True, 0; c["step_echo"] += 1; continue
+            seen_run, in_echo, echo_n = True, True, 0
+            action_step = s.startswith("##[group]Run actions/")
+            c["action_output" if action_step else "step_echo"] += 1; continue
         if s.startswith("##[endgroup]"):
             in_echo = False; c["group_headers"] += 1; continue
         if s.startswith("##[group]"):
@@ -238,7 +240,9 @@ def accounting(joblog, streamlines):
             stream[s] -= 1; c["compared"] += 1; continue
         if s.startswith("planted@stream"):
             c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
-        if in_echo and echo_n < 5:  # script echo is a few lines; excess is not echo
+        if action_step:  # action step inputs+output: named class, not streamed (no shell)
+            c["action_output"] += 1
+        elif in_echo and echo_n < 5:  # script echo is a few lines; excess is not echo
             echo_n += 1; c["step_echo"] += 1
         elif s.startswith("LOG TEE") and c["measurement"] < 4:
             c["measurement"] += 1
@@ -249,7 +253,7 @@ def accounting(joblog, streamlines):
         else:
             c["uncovered"] += 1; uncovered_set.append(s[:80])
     classes = {k: c[k] for k in ["compared", "pre_job", "post_job", "measurement",
-                                 "step_echo", "group_headers", "annotations", "uncovered"]}
+                                 "step_echo", "group_headers", "annotations", "action_output", "uncovered"]}
     classes["sum"] = sum(classes.values())
     classes["total"] = len(joblog)
     classes["extra_stream"] = sum(stream.values())
@@ -264,7 +268,7 @@ def accounting(joblog, streamlines):
     classes["ordered_identical"] = ordered == stream_seq
     classes["uncovered_sample"] = uncovered_set[:10]
     classes["excepted"] = {k: classes[k] for k in
-        ["pre_job", "post_job", "measurement", "step_echo", "group_headers", "annotations"]}
+        ["pre_job", "post_job", "measurement", "step_echo", "group_headers", "annotations", "action_output"]}
     return classes
 
 def interleave(vals):
@@ -379,7 +383,7 @@ def prove(rtoken, control):
           f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
-          f"annotations={acc['annotations']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
+          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
           f"planted_stream={planted_stream} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
