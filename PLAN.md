@@ -126,7 +126,13 @@ Proof, computed from the artefacts, never asserted:
 - Interleaving: a live tee cannot let a step's lines run longer than
   one heartbeat interval without a heartbeat landing between them.
   `interleaved` is `true` / `false` / `undecidable`; the goal is
-  `true`.
+  `true`. Implemented (#37): too few points or a span shorter than
+  one heartbeat interval is `undecidable` (proof fails it by name,
+  `interleaved-undecidable` — only `true` passes), and the proof
+  measures the longest first-to-last work-line run inside any
+  heartbeat-free segment (`max_work_run_ms` on the PROOF line);
+  over one interval is `false` / `work-run-too-long`, so heartbeat
+  density alone cannot carry a bare tail.
 - Whole-log accounting closes: total = compared + sum of named
   classes + uncovered, remainder 0.
 
