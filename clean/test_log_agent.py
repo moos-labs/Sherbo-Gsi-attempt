@@ -196,7 +196,11 @@ def test_multi_source_owner_payload():
         lines = [f"{source} line {i} seq={i} run=r mono={i}" for i in range(5)]
         if source == "github-runner":
             lines[4] = "planted@source CHALLENGE nonce=abc cycle=1 seq=5 run=r mono=5"
-        return [[str(i), l] for i, l in enumerate(lines)]
+        rows = [[str(i), l] for i, l in enumerate(lines)]
+        rows += [["999", f"{source} NEWER seq=99 run=r mono=99"]]  # after challenge ts
+        if end_ns is not None:
+            rows = [r for r in rows if int(r[0]) <= int(end_ns)]
+        return rows
     pushed = []
     log_agent.query = fake_query
     log_agent.push = lambda src, line, tok: pushed.append(line)
@@ -205,12 +209,157 @@ def test_multi_source_owner_payload():
         payload = json.loads(pushed[0].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
         assert set(payload) == {"github-runner", "gsi-logcat"}, payload
         assert all(len(v) == 5 for v in payload.values()), payload
+        assert payload["gsi-logcat"] == [f"gsi-logcat line {i} seq={i} run=r mono={i}" for i in range(5)], payload
+        assert not any("NEWER" in l for v in payload.values() for l in v), payload
         assert log_agent.payload_ok(payload) and log_agent.payload_count(payload) == 10
         assert not log_agent.payload_ok({"github-runner": payload["github-runner"]})
     finally:
         log_agent.SOURCES, log_agent.query, log_agent.push = orig_sources, orig_query, orig_push
 
+def test_credential_guard():
+    # Made-to-fail (#15): secret env value / credential shapes refused by
+    # name before print or push; clean 32-hex nonce passes.
+    import io, contextlib, os
+    import log_agent
+    os.environ["FAKE_WRITE_TOKEN"] = "s3cr3t-value-123456"
+    try:
+        for bad in ["leak s3cr3t-value-123456 here",
+                    "ghp_" + "A" * 36, "github_pat_" + "B" * 30,
+                    "glpat-" + "c" * 20, "AKIA" + "D" * 16,
+                    "xoxb-" + "1" * 12, "-----BEGIN RSA " + "PRIVATE KEY-----",
+                    "Authorization: Bearer abcdefghij123456"]:
+            try:
+                log_agent.guard(bad); raise AssertionError(f"passed: {bad[:20]}")
+            except RuntimeError as e:
+                assert "credential-in-line" in str(e) and "s3cr3t" not in str(e), e
+        log_agent.guard("clean nonce=" + "a1" * 16 + " seq=1")  # 32-hex passes
+        # tee refuses before the line reaches stdout (job log) or push
+        pushed, orig_push, orig_stdin = [], log_agent.push, log_agent.sys.stdin
+        log_agent.push = lambda *a: pushed.append(a)
+        log_agent.sys.stdin = io.StringIO("ok line\nleak s3cr3t-value-123456\n")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                log_agent.tee("tok", "none")
+            raise AssertionError("tee passed credential")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
+        assert "s3cr3t" not in buf.getvalue() and len(pushed) == 1, (buf.getvalue(), pushed)
+        # push refuses without touching network
+        try:
+            log_agent.push("s", "ghp_" + "A" * 36, "tok"); raise AssertionError("push passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+    finally:
+        del os.environ["FAKE_WRITE_TOKEN"]
+
+def test_credential_guard_review_round():
+    # Made-to-fail (#15 review round): every reviewer bypass refused by name.
+    import io, contextlib, os
+    import log_agent
+    os.environ["FAKE_MULTILINE_SECRET"] = "first-fragment-123\nsecond-fragment-456"
+    try:
+        for bad in ["gho_" + "A" * 36, "ghu_" + "A" * 36, "ghs_" + "A" * 36,
+                    "ghr_" + "A" * 36, "glc_" + "eyJ" + "A" * 40,
+                    "Authorization: bearer " + "aB3." * 6,
+                    "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----",
+                    "fragment second-fragment-456 here"]:
+            try:
+                log_agent.guard(bad); raise AssertionError(f"passed: {bad[:24]}")
+            except RuntimeError as e:
+                assert "credential-in-line" in str(e), e
+        # short push token still refused
+        try:
+            log_agent.guard("line with sh0rt in it", token="sh0rt")
+            raise AssertionError("short token passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        # trailer: RUN_ID carrying a credential refused before print
+        pushed, orig_push, orig_stdin, orig_run = [], log_agent.push, log_agent.sys.stdin, log_agent.RUN
+        log_agent.push = lambda *a: pushed.append(a)
+        log_agent.RUN = "ghp_" + "Z" * 36
+        log_agent.sys.stdin = io.StringIO("clean line\n")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                log_agent.tee("tok", "none")
+            raise AssertionError("tee printed credential trailer")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.push, log_agent.sys.stdin, log_agent.RUN = orig_push, orig_stdin, orig_run
+        assert "ghp_" not in buf.getvalue() and not pushed, (buf.getvalue(), pushed)
+        # push refuses without touching network (spy)
+        orig_open = log_agent.urllib.request.urlopen
+        log_agent.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network touched"))
+        try:
+            log_agent.push("s", "gho_" + "A" * 36, "tok"); raise AssertionError("push passed")
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e)
+        finally:
+            log_agent.urllib.request.urlopen = orig_open
+    finally:
+        del os.environ["FAKE_MULTILINE_SECRET"]
+
+def test_config_review_round():
+    # Made-to-fail (#30 review round): pinned gaps, malformed config, proof
+    # parsing and validator/shell consumers all agree with the new schema.
+    import json, os, subprocess, tempfile
+    import log_agent
+    bad = [({"sources": ["a"], "inspection": {"challenge_gap_min_s": 30}}, "config-inspection-gaps"),
+           ({"sources": ["a"], "inspection": {"challenge_gap_max_s": 900}}, "config-inspection-gaps"),
+           ({"sources": ["a"], "inspection": {"challenge_gap_min_s": True}}, "config-inspection-gaps"),
+           ({"sources": ["a"], "inspection": False}, "config-inspection-shape"),
+           ({"sources": ["a"], "bogus": 1}, "config-unknown-key")]
+    for obj, want in bad:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(obj, f); path = f.name
+        try:
+            log_agent.load_config(path); raise AssertionError(f"accepted {obj}")
+        except RuntimeError as e:
+            assert want in str(e), (obj, e)
+    # owner receives the audit's exact config, not the checked-in default
+    os.environ["ATTEMPT_CONFIG_JSON"] = json.dumps(
+        {"sources": [{"name": "github-runner", "plantable": True},
+                     {"name": "gsi-logcat", "plantable": False}]})
+    try:
+        assert [s["name"] for s in log_agent.load_config()["sources"]] == ["github-runner", "gsi-logcat"]
+    finally:
+        del os.environ["ATTEMPT_CONFIG_JSON"]
+    # proof gate recognises multi-source exact verdicts, rejects inexact
+    log = ("AUDIT cycle=1 nonce=n1 expected=10 received=10 exact=true\n"
+           "AUDIT cycle=2 nonce=n2 expected=10 received=9 exact=false\n"
+           "AUDIT cycle=3 nonce=n3 expected=5 received=5 exact=true\n")
+    assert log_agent.challenged_nonces(log) == {"n1", "n3"}, log_agent.challenged_nonces(log)
+    # multi-source first challenge waits for per-source heartbeats to reach 5
+    orig = log_agent.SOURCES
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                         {"name": "gsi-logcat", "plantable": False}]
+    try:
+        assert log_agent.challenge_schedule(240)[0] >= 41
+    finally:
+        log_agent.SOURCES = orig
+    assert log_agent.challenge_schedule(240)[0] == 1
+    # shell validator accepts the shipped template, rejects bad gaps/dup objects
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ok = subprocess.run(["bash", "tools/validate-config.sh", "attempt.config.json"],
+                        cwd=root, capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    for mutate in (lambda c: c.update(inspection={"challenge_gap_min_s": 30}),
+                   lambda c: c.update(sources=[{"name": "a"}, {"name": "a"}]),
+                   lambda c: c.update(sources=[{"name": "log agent audit"}])):
+        cfg = json.loads(json.dumps(base)); mutate(cfg)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True)
+        assert r.returncode == 1 and "REJECT" in r.stdout, (cfg, r.stdout)
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_config_defaults_and_rejects(); test_multi_source_owner_payload()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round()
     print("fixtures ok")

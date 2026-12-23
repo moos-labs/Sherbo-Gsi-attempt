@@ -6,6 +6,9 @@ executed 04:30), rebuilt from his original 22:57 instructions plus his
 updates folded into the items themselves. No amendments list. Updates
 edit the item they belong to, in place. This file is the single plan
 source; inspection audits against it; memory alone is not a source.
+Every gap that gets fixed is folded into this plan at its proper
+place in the same motion, since it is no longer a gap: the item it
+belongs to is updated in place and it leaves Known gaps.
 
 ## Who builds
 
@@ -20,7 +23,7 @@ reading by an LLM-free controller. This is the seed of a template,
 built one piece at a time: every new attempt starts from this template.
 
 - Public repo `moos-labs/Sherbo-Gsi-attempt`.
-- Tokens with every possible permission, created up front.
+- Tokens: one full-permission bootstrap credential per service, created up front and used only to mint, rotate and revoke; day-to-day work uses scoped narrow tokens minted from it.
 - `AGENTS.md` points to this plan and explains the log agent in English.
 - First issue: log agents setup.
 - Grafana home is Moos's stack `pinkimpatiens2422` (`logs-prod-039`).
@@ -34,7 +37,15 @@ plus one special stream named `log agent audit`.
 - A new GitHub Action is created whenever a new runner is needed.
 - The action reads a file copied from the template and filled with the
   new runner's data: which log sources to stream live, and how the
-  follow-up is inspected at random.
+  follow-up is inspected at random. Implemented (#30): `attempt.config.json`
+  carries sources as `{name, plantable}` plus inspection gaps that may only
+  narrow the pinned 60–600 s countdown; bad config is rejected by name in
+  both the clean code and `tools/validate-config.sh`; the challenge asks
+  the last 5 lines of every configured source (single-source payload keeps
+  its legacy shape), the forwarder heartbeats every source, and the owner
+  receives the audit's exact config in the dispatch. A new source also
+  needs its name added to the owner read-token selector before its
+  challenges can pass.
 - The runner executes the LLM-free commands in that file: create the
   attempt's Grafana folder, create one stream per source inside it,
   and run the log tests automatically.
@@ -126,8 +137,27 @@ Proven 2026-12-23: controls red by name (runs 51255141164,
 challenges exact, `identical=true`, `interleaved=true`,
 `uncovered=0`; merged to main in PR #22 (`c8435b1c`), issue #1 closed.
 
-## Known gaps, not yet authorised
+## Known gaps — authorised, in execution
 
-Folder per attempt, anomaly reporting, multi-source config, owner shared write token (answer push still uses a shared write token until a scoped audit-stream credential exists), dispatch-input hardening, mutable PR-Agent ref. Open issues #9–#21 carry the measured gaps.
+Folder per attempt (#29), anomaly reporting (#36), new-Action-per-runner
+generation and owner read-selector extension per source (#30 remainder),
+owner shared write token (#41), dispatch-input
+hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
+execution of the whole queue 2026-12-23 16:35 EET, in dependency
+order, under leadership + deep inspection; every unimplemented plan
+item is an open issue (#9, #13, #15, #29-#43, #49).
 
-Nothing here starts without Muhammad's word.
+## Tests — two types, both necessary, 90% coverage
+
+1. **Build-time tests** (during development): test-first, every issue
+   starts with a failing test by name; made-to-fail fixtures; fake
+   Loki and fixed clock so audit/owner/prove are testable without
+   real Grafana. Line coverage of the clean code target **90%**
+   (baseline measured 2026-12-23: 42.1%), ratcheted — never drops.
+2. **Runtime tests** (during the run): controls red by name, planted
+   challenges/heartbeats in the source itself, exact-line,
+   interleaving and accounting proof, the 900 s run. Runtime coverage
+   means every behaviour in this plan exercised live; no unexercised
+   path is claimed proven.
+
+Neither type substitutes for the other.

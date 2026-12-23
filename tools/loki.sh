@@ -11,6 +11,9 @@
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
 
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/secret-guard.sh"
+
 # loki_require_env -> REJECT each missing variable by name, return 1 if any is missing.
 loki_require_env() {
   local fail=0 v
@@ -32,6 +35,7 @@ loki_query_url() {
 loki_push() {
   local source="$1" text="$2" out="${3:-/tmp/loki-push.out}"
   local ts body code
+  secret_guard "$text" || return 1  # before curl and before the echo below
   ts="$(date +%s%N)"
   body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$source" \
     '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')

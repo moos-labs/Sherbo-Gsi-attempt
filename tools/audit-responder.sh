@@ -55,7 +55,7 @@ if [ -z "${JOB_LABEL:-}" ]; then say "REJECT: JOB_LABEL is empty - it must come 
 loki_require_env LOKI_PUSH_URL LOKI_USER_ID LOKI_WRITE_TOKEN LOKI_READ_TOKEN || fail=1
 [ "$fail" -ne 0 ] && exit 1
 
-mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
+mapfile -t SOURCES < <(jq -r '.sources[]? | if type == "object" then .name else . end' "$CONFIG")
 if [ "${#SOURCES[@]}" -eq 0 ]; then say "REJECT: the attempt config carries no sources"; exit 1; fi
 
 say "AUDIT RESPONDER stub=TRUE independence=NOT-PROVEN mode=$MODE run=$RUN_ID job=$JOB_LABEL sources=$(printf '%s,' "${SOURCES[@]}" | sed 's/,$//')"

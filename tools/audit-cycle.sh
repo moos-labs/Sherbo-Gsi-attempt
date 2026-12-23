@@ -142,7 +142,7 @@ loki_require_env LOKI_PUSH_URL LOKI_USER_ID LOKI_WRITE_TOKEN LOKI_READ_TOKEN || 
 if [ ! -f "$CONFIG" ]; then say "REJECT: attempt config '$CONFIG' not found"; fail=1; fi
 [ "$fail" -ne 0 ] && { say "REJECT: refusing to run with missing configuration; this attempt has no audit cycle"; exit 1; }
 
-mapfile -t SOURCES < <(jq -r '.sources[]?' "$CONFIG")
+mapfile -t SOURCES < <(jq -r '.sources[]? | if type == "object" then .name else . end' "$CONFIG")
 if [ -n "${AUDIT_SOURCE_OVERRIDE:-}" ]; then
   SOURCES=("$AUDIT_SOURCE_OVERRIDE")
   say "AUDIT CONTROL source_override=$AUDIT_SOURCE_OVERRIDE (control=$AUDIT_CONTROL only)"
