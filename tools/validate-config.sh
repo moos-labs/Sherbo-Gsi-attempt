@@ -59,7 +59,7 @@ done < <(jq -r 'keys[]' "$cfg")
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   reject "credential key in config: $key (credentials are vault-only)"
-done < <(jq -r 'paths(scalars) | map(tostring) as $p | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
 
 # 2. variables the config must carry
 need_string() { # json-array-path label
