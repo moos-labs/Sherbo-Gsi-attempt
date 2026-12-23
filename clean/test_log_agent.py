@@ -25,11 +25,38 @@ def test_interleave_realtime_vs_buffered():
     assert b["interleaved"] is False and b["ratio"] < 0.5, b
 
 def test_controls_real():
-    src = open("clean/log_agent.py").read()
-    for name in ["plant-off", "lossy", "buffered"]:
-        assert f'control == "{name}"' in src or f'control != "{name}"' in src, name
-
-
+    # Behaviour, not source text: lossy drops pushes, buffered holds to EOF,
+    # plant-off producer emits no heartbeat.
+    import io, contextlib, threading, time
+    import log_agent
+    log_agent.SEQF = "/tmp/clean-seq-fixture"
+    with contextlib.redirect_stdout(io.StringIO()):
+        log_agent.seq_reset()
+    pushed = []
+    orig_push, orig_stdin = log_agent.push, log_agent.sys.stdin
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    try:
+        log_agent.sys.stdin = io.StringIO("".join(f"line {i}\n" for i in range(9)))
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "lossy")
+        assert len(pushed) == 6, pushed  # every 3rd dropped
+        pushed.clear()
+        mid = []
+        def gen():
+            for i in range(4):
+                mid.append(len(pushed)); yield f"b {i}\n"
+        log_agent.sys.stdin = gen()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "buffered")
+        assert mid == [0, 0, 0, 0] and len(pushed) == 4, (mid, pushed)
+    finally:
+        log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
+    for control, want in [("plant-off", False), ("none", True)]:
+        buf = io.StringIO(); stop = threading.Event()
+        with contextlib.redirect_stdout(buf):
+            t = threading.Thread(target=log_agent.producer, args=(control, stop)); t.start()
+            time.sleep(0.3); stop.set(); t.join(2)
+        assert ("HEARTBEAT" in buf.getvalue()) is want, (control, buf.getvalue())
 
 def test_seq_lock():
     # cross-process: concurrent claimants get unique seqs (flock in seq())
@@ -43,7 +70,9 @@ def test_seq_lock():
         log_agent.seq(); raise AssertionError("silent zero")
     except RuntimeError as e:
         assert "seq-state-missing" in str(e)
-    log_agent.seq_reset()
+    import io, contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        log_agent.seq_reset()
     with mp.Pool(4, initializer=_init_claim) as pool:
         got = pool.map(_claim, range(40))
     pids = {pid for pid, _ in got}

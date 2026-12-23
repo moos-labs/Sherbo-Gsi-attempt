@@ -259,7 +259,7 @@ def accounting(joblog, streamlines):
         if avail[s2] > 0:
             avail[s2] -= 1; ordered.append(s2)
     classes["ordered_identical"] = ordered == stream_seq
-    classes["uncovered_set"] = uncovered_set[:10]
+    classes["uncovered_sample"] = uncovered_set[:10]
     classes["excepted"] = {k: classes[k] for k in
         ["pre_job", "post_job", "measurement", "step_echo", "group_headers", "annotations"]}
     return classes
@@ -326,7 +326,8 @@ def control_check(control):
     named = (f"reason={want}" in prove_log) or (control == "plant-off" and "REJECT plant-off" in audit_log)
     ok = by["prove"]["conclusion"] == "failure" and named
     print(f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
-          f"prove_conclusion={by['prove']['conclusion']} audit_conclusion={by['audit']['conclusion']} named={str(named).lower()}")
+          f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
+          f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()}")
     return 0 if ok else 1
 
 
@@ -359,7 +360,7 @@ def prove(rtoken, control):
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
-          f"uncovered_set={acc['uncovered_set']} verdict={'PASS' if ok else 'FAIL'}")
+          f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
     for r in reasons:
         print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
     if control != "none":
