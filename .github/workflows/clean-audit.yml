@@ -1,0 +1,26 @@
+name: clean-audit
+on:
+  push: {branches: [clean-log-agent]}
+  workflow_dispatch:
+    inputs:
+      control: {default: none}
+      duration_s: {default: '90'}
+concurrency: {group: clean-audit-${{ github.ref }}, cancel-in-progress: false}
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      RUN_ID: clean-${{ github.run_id }}
+      CONTROL: ${{ inputs.control || 'none' }}
+      DURATION_S: ${{ inputs.duration_s || '90' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: fixtures
+        run: python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
+      - name: audit
+        env: {GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}}
+        run: python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
