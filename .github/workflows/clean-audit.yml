@@ -44,14 +44,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
-      - name: validate dispatch inputs (#42)
-        timeout-minutes: 2
-        run: python3 clean/log_agent.py validate audit
       - name: seq reset
         timeout-minutes: 2
         run: |
           set -o pipefail
           python3 clean/log_agent.py tee reset < /dev/null
+      - name: validate dispatch inputs (#42)
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py validate audit 2>&1 | python3 clean/log_agent.py tee
       - name: attempt folder
         timeout-minutes: 5
         env:
@@ -68,7 +70,7 @@ jobs:
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit
-        timeout-minutes: 35
+        timeout-minutes: 40  # 1200s cap + retry windows, under 45m job
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

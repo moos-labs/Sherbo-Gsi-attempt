@@ -1275,12 +1275,17 @@ def test_workflow_hardening_42_43_38():
                       ({"mode": "watch", "run": "clean-1", "duration_s": "x"}, "duration-invalid"),
                       ({"mode": "answer", "run": "clean-1", "nonce": "zz", "challenge_ts": "1"}, "nonce-invalid"),
                       ({"mode": "answer", "run": "a;rm", "nonce": "abcd1234", "challenge_ts": "1"}, "run-invalid"),
-                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "x"}, "challenge-ts-invalid")]:
+                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "x"}, "challenge-ts-invalid"),
+                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "0"}, "challenge-ts-invalid")]:
         try:
             log_agent.validate_dispatch("owner", bad); raise AssertionError(bad)
         except RuntimeError as e:
             assert name in str(e), (bad, e)
     assert log_agent.validate_dispatch("owner", {"mode": "watch", "run": "clean-1", "duration_s": "1140"}) == 1140
+    try:
+        log_agent.validate_dispatch("bogus", {}); raise AssertionError("kind")
+    except RuntimeError as e:
+        assert "unknown-kind" in str(e), e
 
     wf = {f: open(f).read() for f in sorted(glob.glob(".github/workflows/*.yml"))}
     for f, text in wf.items():  # #43: no mutable refs anywhere
@@ -1295,16 +1300,21 @@ def test_workflow_hardening_42_43_38():
     assert re.search(r"mode:\n\s+type: choice\n(?:\s+\w+:.*\n)*?\s+options: \[answer, watch\]", owner_wf)
     assert re.search(r"duration_s:\n\s+type: number", owner_wf)
     for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml"):
+        in_run = False
         for line in wf[f].splitlines():  # inputs via env/if only, never in run shell
+            if re.match(r"\s+run: \|", line): in_run = True; continue
+            if in_run and line.strip() and len(line) - len(line.lstrip()) <= 8: in_run = False
             if "inputs." in line:
-                assert re.match(r"\s+(if:|\w+:)", line) and "run:" not in line, (f, line)
+                assert not in_run and "run:" not in line, (f, line)
         assert "validate" in wf[f], f  # in-workflow validation gate step
     assert "|| '90'" not in audit_wf  # zero duration must reach validation, not default
+    assert audit_wf.index("validate dispatch inputs") < audit_wf.index("attempt folder")
+    assert "validate audit 2>&1 | python3 clean/log_agent.py tee" in audit_wf  # streamed, else uncovered
     for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml",
               ".github/workflows/pr-agent.yml"):  # #38: every step bounded
         lines = wf[f].splitlines(); steps = []
         for i, line in enumerate(lines):
-            if re.match(r"\s+- (uses:|name:)", line):
+            if re.match(r"\s+- (uses:|name:|run:)", line):
                 steps.append(i)
         assert steps, f
         for j, i in enumerate(steps):

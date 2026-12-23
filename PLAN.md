@@ -230,7 +230,7 @@ fail by their own name, for their own reason:
 Step and job timeouts are bounded and named in the workflow.
 Implemented (#38): every step in clean-audit, clean-owner and pr-agent
 carries its own `timeout-minutes` (checkout/validate/reset 2, folder/
-fixtures 5, diag 6, prove/control-check 8, audit 35 — above the 900 s
+fixtures 5, diag 6, prove/control-check 8, audit 40 — above the 900 s
 goal and the 1200 s duration cap, under the 45 m job — owner/watch 27
 above the 1500 s watch cap under the 30 m job, PR-Agent 14 under a 15 m
 job); a fixture asserts no step in those workflows is unbounded.
@@ -264,7 +264,7 @@ New-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
-item is an open issue (#29, #30, #34-#43, #49). `AGENTS.md` points to
+item is an open issue. `AGENTS.md` points to
 this plan and `README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage

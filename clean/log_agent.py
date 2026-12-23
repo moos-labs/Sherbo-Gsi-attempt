@@ -96,6 +96,8 @@ def validate_dispatch(kind, v):
     in-workflow/code gate behind them (choice inputs cannot be dispatched
     invalid via API, env/code paths can). Rejects by name before any work.
     Returns the validated duration_s."""
+    if kind not in ("audit", "owner"):
+        raise RuntimeError(f"REJECT unknown-kind kind={kind!r}")
     if kind == "audit":
         if v.get("control") not in CONTROLS:
             raise RuntimeError(f"REJECT unknown-control control={v.get('control')!r} allowed={','.join(CONTROLS)}")
@@ -107,7 +109,7 @@ def validate_dispatch(kind, v):
     if v["mode"] == "answer":
         if not re.fullmatch(r"[0-9a-f]{8,32}", v.get("nonce") or ""):
             raise RuntimeError(f"REJECT nonce-invalid nonce={v.get('nonce')!r}")
-        if not re.fullmatch(r"\d+", v.get("challenge_ts") or ""):
+        if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:
             raise RuntimeError(f"REJECT challenge-ts-invalid challenge_ts={v.get('challenge_ts')!r}")
     return _duration(v.get("duration_s", "600"), 1, 1500)
 
@@ -1312,22 +1314,27 @@ def prove(rtoken, control, wtoken=""):
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
-        kind = sys.argv[2]
+        vkind = sys.argv[2]
         vals = ({"control": os.environ.get("CONTROL") or "none",
-                 "duration_s": os.environ.get("DURATION_S") or "90"} if kind == "audit"
+                 "duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"
                 else {"mode": os.environ.get("MODE", "answer"),
                       "nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),
                       "challenge_ts": os.environ.get("CHALLENGE_TS", ""),
                       "duration_s": os.environ.get("DURATION_S") or "600"})
         try:
-            dur = validate_dispatch(kind, vals)
+            dur = validate_dispatch(vkind, vals)
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
-        print(f"INPUTS OK kind={kind} duration_s={dur}", flush=True); sys.exit(0)
+        print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)
     w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")
     control = os.environ.get("CONTROL") or "none"
     if cmd == "audit":
-        sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S") or "90")))
+        try:
+            dur = validate_dispatch("audit", {"control": control,
+                "duration_s": os.environ.get("DURATION_S") or "90"})
+        except RuntimeError as e:
+            print(e, flush=True); sys.exit(1)
+        sys.exit(audit(w, r, control, dur))
     if cmd == "folder":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
