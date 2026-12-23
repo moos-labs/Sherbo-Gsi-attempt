@@ -317,10 +317,11 @@ jobs:
           LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
           LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
         run: |
-          # the name comes FIRST: the job log's group header is the first line of the script,
-          # and the proof recognises its own step by that header. A comment above it renamed
-          # the group and the measurement step stopped being excepted.
           echo "STEP prove-stream-carries-job-log"
+          # the name comes FIRST - the job log's group header is the first line of the script,
+          # and the proof recognises its own step by that header. Putting this comment above
+          # the echo renamed the group and the measurement step stopped being excepted, which
+          # is how it was counted as an uncovered step in two runs.
           # NOT streamed through the tee, and named as the exception in the proof: this step
           # is the measurement. Streaming its own output would put lines into the stream that
           # the comparison it is about to make cannot contain, and it would then be judging a
