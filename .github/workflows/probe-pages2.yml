@@ -27,6 +27,7 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       AUDIT_CONTROL: none
+      JOB_LABEL: ${{ github.workflow }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
