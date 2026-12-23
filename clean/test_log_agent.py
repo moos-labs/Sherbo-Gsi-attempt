@@ -333,12 +333,13 @@ def test_config_review_round():
            "AUDIT cycle=2 nonce=n2 expected=10 received=9 exact=false\n"
            "AUDIT cycle=3 nonce=n3 expected=5 received=5 exact=true response_time_s=1.0\n")
     assert log_agent.challenged_nonces(log) == {"n1", "n3"}, log_agent.challenged_nonces(log)
-    # multi-source first challenge waits for per-source heartbeats to reach 5
+    # multi-source first challenge is also at exactly 1s (#40; secondary
+    # streams are seeded at audit start so last-5 exists)
     orig = log_agent.SOURCES
     log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
                          {"name": "gsi-logcat", "plantable": False}]
     try:
-        assert log_agent.challenge_schedule(240)[0] >= 41
+        assert log_agent.challenge_schedule(240)[0] == 1
     finally:
         log_agent.SOURCES = orig
     assert log_agent.challenge_schedule(240)[0] == 1
@@ -733,7 +734,40 @@ def test_response_time_and_retry():
          log_agent.urllib.request.urlopen) = orig
 
 
+def test_countdown_exact():
+    # #40: first challenge at exactly 1s even multi-source; gaps drawn
+    # uniformly from the feasible bound, never min(randint(60,600),cap)
+    # pile-up at the cap; proof validates the streamed schedule/actuals.
+    import log_agent
+    calls = []
+    class Rng:
+        def randint(self, lo, hi):
+            calls.append((lo, hi)); return hi
+    orig = log_agent.SOURCES
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                         {"name": "gsi-logcat", "plantable": False}]
+    try:
+        assert log_agent.challenge_schedule(240, Rng())[0] == 1
+    finally:
+        log_agent.SOURCES = orig
+    calls.clear()
+    t = log_agent.challenge_schedule(240, Rng())
+    assert t == [1, 210], t  # latest feasible second challenge
+    assert calls == [(60, 209)], calls  # narrowed bound, not (60,600) capped
+    ok = ("AUDIT schedule challenges=2 offsets=[1, 210]\n"
+          "AUDIT challenge cycle=1 nonce=a offset_s=1 actual_offset_s=1.0 gap_s=0\n"
+          "AUDIT challenge cycle=2 nonce=b offset_s=210 actual_offset_s=210.2 gap_s=209\n")
+    assert log_agent.countdown_inexact(ok) is False
+    for bad in (ok.replace("offsets=[1, 210]", "offsets=[3, 210]"),
+                ok.replace("offsets=[1, 210]", "offsets=[1, 30]"),
+                ok.replace("offsets=[1, 210]", "offsets=[1, 700]"),
+                ok.replace("actual_offset_s=1.0", "actual_offset_s=9.0"),
+                ok.replace("actual_offset_s=210.2", "actual_offset_s=100.0"),
+                "AUDIT start control=none duration_s=240\n"):
+        assert log_agent.countdown_inexact(bad) is True, bad
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact()
     print("fixtures ok")
