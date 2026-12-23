@@ -48,7 +48,8 @@ loki_query_url() {
 # the wrong bound.
 loki_post() {
   local source="$1" out="$2" body="$3"
-  local attempt=1 rc code started elapsed max_s connect_s reason
+  local attempt=1 rc code max_s connect_s reason
+  local t_conn t_app t_total tls err_tail
   max_s="${LOKI_PUSH_MAX_TIME_S:-30}"
   connect_s="${LOKI_CONNECT_TIMEOUT_S:-20}"
   LOKI_CODE=""; LOKI_ATTEMPT_REASON=""; LOKI_ATTEMPTS=0
@@ -64,29 +65,36 @@ loki_post() {
     # A timeout with the connect phase incomplete is connect-timed-out and says connect_s; a
     # timeout with connect complete is request-timed-out, says max_time_s, and carries no
     # connect_s= because connect was never the problem.
+    # stderr is captured so it can be PRINTED, not so it can be filed. The first version of this
+    # sent it to "$out.err" and nothing ever read that file, which put the cause back in a file
+    # nobody reads - the exact defect item 35 exists to remove. It is truncated per attempt and
+    # its tail is carried into the reason below.
+    : > "$out.err"
     curl -sS -o "$out" -w '%{http_code} %{time_connect} %{time_appconnect} %{time_total}' \
       --connect-timeout "$connect_s" --max-time "$max_s" \
       -X POST "$LOKI_PUSH_URL" \
       -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body" \
-      > "$out.w" 2>>"$out.err"
+      > "$out.w" 2>"$out.err"
     rc=$?
+    err_tail=$(tail -c 300 "$out.err" 2>/dev/null | tr '\n' ' ' | tr -s ' ')
+    [ -n "$err_tail" ] || err_tail=none
     read -r code t_conn t_app t_total < "$out.w" 2>/dev/null || true
     LOKI_CODE="$code"
     if [ "$rc" -eq 28 ]; then
       case "$LOKI_PUSH_URL" in https://*) tls=yes ;; *) tls=no ;; esac
       if awk -v c="${t_conn:-0}" -v a="${t_app:-0}" -v tls="$tls" 'BEGIN { exit !((c+0) > 0 && (tls == "no" || (a+0) > 0)) }'; then
-        LOKI_ATTEMPT_REASON="request-timed-out max_time_s=$max_s time_connect=$t_conn time_total=$t_total"
+        LOKI_ATTEMPT_REASON="request-timed-out max_time_s=$max_s time_connect=$t_conn time_total=$t_total stderr=$err_tail"
       else
-        LOKI_ATTEMPT_REASON="connect-timed-out connect_s=$connect_s time_connect=$t_conn time_total=$t_total"
+        LOKI_ATTEMPT_REASON="connect-timed-out connect_s=$connect_s time_connect=$t_conn time_total=$t_total stderr=$err_tail"
       fi
     elif [ "$rc" -ne 0 ]; then
-      LOKI_ATTEMPT_REASON="curl-error rc=$rc"
+      LOKI_ATTEMPT_REASON="curl-error rc=$rc stderr=$err_tail"
     elif [ "$code" = "204" ]; then
       return 0
     elif [ "$code" -ge 500 ] 2>/dev/null || [ "$code" = "429" ]; then
-      LOKI_ATTEMPT_REASON="http-$code (retryable)"
+      LOKI_ATTEMPT_REASON="http-$code (retryable) stderr=$err_tail"
     else
-      LOKI_ATTEMPT_REASON="http-$code (permanent, not retried)"
+      LOKI_ATTEMPT_REASON="http-$code (permanent, not retried) stderr=$err_tail"
       return 1
     fi
     attempt=$((attempt + 1))

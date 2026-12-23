@@ -47,6 +47,7 @@ line=$(sed -n "${n}p" "$PLAN_FILE")
 # run a test of the deadline naming and not of the write-out format
 phases() { case "$fmt" in *time_connect*) printf ' %s' "$@" ;; esac; }
 case "$line" in
+  err:*)         printf '%s\n' "${line#err:}" >&2; printf '000'; phases 0.000000 0.000000 0.000000; exit 6 ;;
   timeout:*)     sleep "${line#timeout:}";     printf '000'; phases 0.000000 0.000000 "${line#timeout:}"; exit 28 ;;
   stall:*)       sleep "${line#stall:}";       printf '000'; phases 0.003000 0.000000 "${line#stall:}"; exit 28 ;;
   stall-after:*) sleep "${line#stall-after:}"; printf '000'; phases 0.003000 0.008000 "${line#stall-after:}"; exit 28 ;;
@@ -113,6 +114,15 @@ PUSH_URL=https://shim.invalid/loki/api/v1/push
 out=$(run_push stall:0.1 stall:0.1 stall:0.1); rc=$?
 PUSH_URL=http://shim.invalid/loki/api/v1/push
 check "a TLS stall names the connect deadline and its value" "1" "$(grep -c 'connect-timed-out connect_s=9' <<<"$out")"
+
+# 4d. CURL'S OWN STDERR MUST REACH THE JOB LOG. The first version of the phase-timing change sent
+#     curl's stderr to "$out.err" and nothing ever read it, which put the cause back in a file
+#     nobody reads - the defect item 35 exists to remove, reintroduced while fixing it. It must
+#     red on that version.
+CONNECT_S=20 MAX_S=30
+out=$(run_push err:could-not-resolve-host:loki.invalid err:could-not-resolve-host:loki.invalid err:could-not-resolve-host:loki.invalid); rc=$?
+check "curl's stderr text is in the reason, not in a file" "1" "$(grep -c 'stderr=could-not-resolve-host:loki.invalid' <<<"$out")"
+check "and the reason names the transport failure" "1" "$(grep -c 'reason=curl-error rc=6' <<<"$out")"
 
 # 5. exhausting the attempts reds by name, with the attempt count and the reason
 CONNECT_S=20 MAX_S=30

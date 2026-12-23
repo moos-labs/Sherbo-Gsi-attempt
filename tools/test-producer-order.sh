@@ -61,14 +61,26 @@ check "and the whole verdict is false, not undecidable" "1" "$(grep -c '^VERDICT
 # The check used to ask for 200 lines and call the rest of the run a gap. seq_gaps_of is the
 # shipped function, extracted from the script itself rather than retyped, and it is driven here
 # with 1200 lines - six times the old window.
-sed -n '/^seq_gaps_of()/,/^}/p' "$HERE/stream-writer.sh" > "$T/seqf.sh"
+{ sed -n '/^seq_gaps_of()/,/^}/p' "$HERE/stream-writer.sh"
+  sed -n '/^seq_chain_verdict()/,/^}/p' "$HERE/stream-writer.sh"; } > "$T/seqf.sh"
 if [ -s "$T/seqf.sh" ]; then
   . "$T/seqf.sh"
   : > "$T/big.txt"
   i=1; while [ "$i" -le 1200 ]; do printf '1000 LOG source=github-runner seq=%d off=0 mono=0\n' "$i" >> "$T/big.txt"; i=$((i + 1)); done
   check "1200 lines with no gap report no gap, though the old window held 200" "" "$(seq_gaps_of "$T/big.txt")"
+  check "and the chain verdict says ok with its first and last" "ok first=1 last=1200" "$(seq_chain_verdict "$T/big.txt")"
   sed -i '/ seq=500 /d' "$T/big.txt"
-  check "and a real gap is still named" "499->501" "$(seq_gaps_of "$T/big.txt")"
+  check "a real gap is still named" "499->501" "$(seq_gaps_of "$T/big.txt")"
+  check "and the chain verdict calls it gaps, not truncation" "gaps 499->501" "$(seq_chain_verdict "$T/big.txt")"
+
+  # A TRUNCATED WINDOW MUST BE NAMED AS TRUNCATION, NEVER AS DROPPED LINES. The set below is
+  # contiguous - nothing was lost - and starts at 500 because the query cut the beginning. The
+  # old check had no such word: it called this "the last lines did not land", which is a red
+  # against the writer for a defect in the query.
+  : > "$T/cut.txt"
+  i=500; while [ "$i" -le 1200 ]; do printf '1000 LOG source=github-runner seq=%d off=0 mono=0\n' "$i" >> "$T/cut.txt"; i=$((i + 1)); done
+  check "a contiguous set that starts above 1 is truncated, by name" "truncated first=500" "$(seq_chain_verdict "$T/cut.txt")"
+  check "and it is not reported as a gap" "" "$(seq_gaps_of "$T/cut.txt")"
 else
   miss "could not extract seq_gaps_of from stream-writer.sh"
 fi

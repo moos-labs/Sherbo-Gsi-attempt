@@ -101,14 +101,14 @@ POSTs the claimed lines in chunks of `DIAG_TAIL_CHUNK` (200), so the transport i
 request carries a hard deadline, and a timeout reds by name, distinct from the step bound. The
 deadlines and the retry budget were re-set at this head (item 35): `LOKI_CONNECT_TIMEOUT_S` 20,
 `LOKI_PUSH_MAX_TIME_S` 30, `LOKI_PUSH_ATTEMPTS` 3, `LOKI_PUSH_RETRY_SLEEP_S` 2, in
-`tools/loki.sh:36-45` (the numbers) and `tools/loki.sh:47-84` (`loki_post`). The 5 s connect deadline
+`tools/loki.sh:36-45` (the numbers) and `tools/loki.sh:49-101` (`loki_post`). The 5 s connect deadline
 this paragraph used to state is the bound that killed step 3 on head b9f1610 (run 51231847740,
 `REJECT: the log tee could not write line 1 to source 'github-runner'` 5.04 s after the step started)
 - it turned a slow cold handshake into a dead run. Measured by `tools/test-diag-tail.sh`:
 `a 701-line page ships in full` (701 lines), `in 4 chunks of at most 200, not 701 requests`, and a
 real stalling socket returning `stalled POST returned in 2s with LOKI_PUSH_MAX_TIME_S=2` with the
 named red `REJECT: batch push failed source=diag-pages lines=1 attempts=1 reason=request-timed-out
-max_time_s=2 elapsed_s=2`. Worst case before a red is one chunk, because the capture aborts on the
+max_time_s=2 time_connect=0.000000 time_total=2.000000 stderr=none`. Worst case before a red is one chunk, because the capture aborts on the
 first failed chunk: 3 attempts x 30 s + 2 sleeps = 94 s, inside the 180 s step bound (item 16).
 
 ### 7. Superseded: the tailer ships action pages into the stream
@@ -701,6 +701,15 @@ reason=connect-timed-out ...` on its own stdout. Mutation: with `LOKI_PUSH_ATTEM
 reds four checks including `a first attempt that times out and a second that succeeds returns 0`.
 `tools/test-diag-tail.sh` was corrected to `LOKI_PUSH_ATTEMPTS=1` for its per-request-deadline case
 (otherwise it measures the retry) and to the new message.
+**Second correction, same item (Moos, 2026-12-23 05:07): the fix reintroduced the defect it was
+fixing.** The phase-timing version sent curl's stderr to `"$out.err"` and nothing ever read it, so a
+transport failure printed a reason with no cause in it - the cause was back in a file nobody reads.
+Now the stderr tail (300 bytes, per attempt) is carried in the reason itself as `stderr=<text>`, on
+every failure path, and the phase fields `t_conn`, `t_app`, `t_total`, `tls` and `err_tail` are
+declared `local` with the dead `started`/`elapsed` removed. Red before the fix, `tools/test-loki-push.sh`
+run against `loki.sh` at `1411fe6`: `MISS : curl's stderr text is in the reason, not in a file /
+expected: 1 / actual: 0`. Green after, 19 checks.
+
 **State: implemented at this head.** The numbers are chosen, not inherited: 20 s connect covers a cold
 handshake that a 5 s deadline called a failure; 30 s max-time sits above it so the two deadlines
 cannot be confused; 3 attempts at 2 s sleep cost at most 94 s for one chunk, under the 180 s step
@@ -741,5 +750,20 @@ when the writer exited non-zero; a step inside the producer's life is `interleav
 the producer starts - prints `STEP read-control false 0 1` (hb then need) and `VERDICT false`; and
 `seq_gaps_of`, extracted from the script itself, reports no gap over 1200 lines (six times the old
 window) while still naming `499->501` when one is removed.
+**Second correction, same item (Moos, 2026-12-23 05:07): the check still could not tell truncation
+from loss, and its last-seq test assumed a private chain.** Two changes: `seq_chain_verdict` now
+returns one of `empty`, `truncated first=<n>`, `gaps <a->b ...>`, `ok first=<n> last=<n>`, and the
+producer reds BY NAME with `REJECT: the query window is truncated (truncated first=<n>)
+reason=window-truncated pages=<n> limit=1000` - a truncated window is a defect in the query and is
+never reported as dropped lines; and the last-seq test compares the stream's last seq against the
+producer's own last claim with `<` instead of `!=`, because the chain is shared and the last seq
+belongs to whichever writer wrote last, not necessarily to the producer (this is the one that would
+have bitten the 900 s run). Red before the fix, `tools/test-producer-order.sh` run against
+`stream-writer.sh` at `1411fe6`: `MISS : a contiguous set that starts above 1 is truncated, by name /
+expected: truncated first=500`, `MISS : and the chain verdict says ok with its first and last`,
+`MISS : and the chain verdict calls it gaps, not truncation`; the rule it replaced was
+`REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not
+land`. Green after: `ok first=1 last=1200`, `gaps 499->501`, `truncated first=500`.
+
 **State: implemented at this head.** `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by
 design and it is what surfaced the ordering defect.

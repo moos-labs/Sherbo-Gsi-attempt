@@ -182,6 +182,25 @@ seq_gaps_of() {
     awk 'NR>1 && $1 != prev+1 {printf "%s%s->%s", (n++ ? " " : ""), prev, $1} {prev=$1}'
 }
 
+# seq_chain_verdict <file-of "ts line"> -> one line, one of
+#   empty                 no line carried a seq= at all
+#   truncated first=<n>   the set starts above 1, so the query window cut the run's beginning:
+#                         TRUNCATION, which is a defect in the query and never in the writer
+#   gaps <a->b ...>       a hole inside the set: lines were dropped between the writer and Grafana
+#   ok first=<n> last=<n>
+# The distinction is the point. A check that reports its own truncated window as dropped lines
+# accuses the writer of losing something it never lost - which is what this file did at limit=200.
+seq_chain_verdict() {
+  local first last gaps
+  first=$(sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' "$1" | sort -n | uniq | sed -n '1p')
+  if [ -z "$first" ]; then echo "empty"; return 0; fi
+  last=$(sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' "$1" | sort -n | uniq | tail -1)
+  if [ "$first" -gt 1 ]; then echo "truncated first=$first"; return 0; fi
+  gaps=$(seq_gaps_of "$1")
+  if [ -n "$gaps" ]; then echo "gaps $gaps"; return 0; fi
+  echo "ok first=$first last=$last"
+}
+
 # Prove it landed, and prove the heartbeat is inside the dead threshold - MEASURED, not
 # counted. This block used to print "prove the heartbeat is inside the dead threshold" and
 # then only count that at least one heartbeat existed over the whole run, so a capture that
@@ -223,22 +242,28 @@ if [ "${hb:-0}" -lt 1 ]; then say "REJECT: no heartbeat came back for this run";
 # Prove it landed, and prove the heartbeat is inside the dead threshold - MEASURED, not
 # counted.
 
-seqs=$(sed -n 's/.* seq=\([0-9][0-9]*\).*/\1/p' /tmp/q-all.txt | sort -n | uniq)
-if [ -z "$seqs" ]; then
-  say "REJECT: no line carried a seq= field - the per-line sequence is not on the stream"
+chain=$(seq_chain_verdict /tmp/q-all.txt)
+case "$chain" in
+  empty)
+    say "REJECT: no line carried a seq= field - the per-line sequence is not on the stream"
+    exit 1 ;;
+  truncated*)
+    # by name, and never as dropped lines: this is the query window, not the writer
+    say "REJECT: the query window is truncated ($chain) - reason=window-truncated pages=$q_rounds limit=1000"
+    exit 1 ;;
+  gaps*)
+    say "REJECT: seq gap in the stream (${chain#gaps }) - lines were dropped between the writer and Grafana"
+    exit 1 ;;
+esac
+seq_last=${chain##*last=}
+# the chain is shared: the last seq in the stream belongs to whichever writer wrote last, not
+# necessarily to this one. What must hold is that everything THIS writer claimed is on the stream,
+# so the comparison is against the producer's own last claim, not for equality with it.
+if [ "$seq_last" -lt "$SEQ" ]; then
+  say "REJECT: the stream ends at seq=$seq_last but this writer claimed seq=$SEQ - the last lines did not land"
   exit 1
 fi
-gaps=$(seq_gaps_of /tmp/q-all.txt)
-if [ -n "$gaps" ]; then
-  say "REJECT: seq gap in the stream ($gaps) - lines were dropped between the writer and Grafana"
-  exit 1
-fi
-seq_last=$(printf '%s\n' "$seqs" | tail -1)
-if [ "$seq_last" != "$SEQ" ]; then
-  say "REJECT: the stream ends at seq=$seq_last but this writer wrote seq=$SEQ - the last lines did not land"
-  exit 1
-fi
-say "seq ok first=$(printf '%s\n' "$seqs" | sed -n '1p') last=$seq_last contiguous=true"
+say "seq $chain writer_last=$SEQ"
 
 # 2. the longest gap between two heartbeats, and the age of the newest one
 hb_gap_ms=$(awk '/ HEARTBEAT /{t=$1+0; if(p && t-p>g) g=t-p; p=t} END{printf "%d", g/1000000}' /tmp/q-all.txt)
