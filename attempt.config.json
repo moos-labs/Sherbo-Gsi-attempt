@@ -1,4 +1,5 @@
 {
+  "attempt": "Sherbo-Gsi-attempt",
   "run_id": "p2-example-run",
   "grafana": {
     "push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",

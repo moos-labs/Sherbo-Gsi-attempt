@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, json, os, random, re, sys, threading, time
+import base64, fcntl, hashlib, json, os, random, re, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -41,9 +41,16 @@ def load_config(path=None):
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
-    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection"}
+    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
+    attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
+    if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):
+        raise RuntimeError(f"REJECT config-attempt-name attempt={attempt!r}")
+    grafana = cfg.get("grafana", {})
+    ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)
+    if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):
+        raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")
     raw = cfg.get("sources")
     if not isinstance(raw, list) or not raw:
         raise RuntimeError("REJECT config-sources-empty")
@@ -70,11 +77,87 @@ def _validate_config(cfg):
     # countdown pin (AGENTS.md): random 60-600s; config may only narrow it
     if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):
         raise RuntimeError(f"REJECT config-inspection-gaps min={lo!r} max={hi!r}")
-    return {"sources": sources, "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
+    return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
+            "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
 CONFIG = load_config()
 SOURCES = CONFIG["sources"]
 SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
+
+def _grafana_http(url, token):
+    def call(method, path, body=None):
+        req = urllib.request.Request(url.rstrip("/") + path, method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Authorization": f"Bearer {token}",
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()[:200].decode("utf-8", "replace")
+    return call
+
+def dash_uid_for(attempt):
+    slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")
+    if slug == attempt.lower() and len(slug) <= 40:
+        return slug
+    return slug[:31] + "-" + hashlib.sha256(attempt.encode()).hexdigest()[:8]
+
+dash_uid = dash_uid_for
+
+def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
+    """#29: the attempt's own Grafana folder, dashboard inside it with one
+    panel per source plus the audit stream. Create-or-reuse by exact title;
+    the read-back is the evidence, never the create response. Home stack is
+    pinned (PLAN): a folder on any other stack is a wrong-home defect."""
+    if not url:
+        raise RuntimeError("REJECT folder-url-missing")
+    if not token:
+        raise RuntimeError("REJECT folder-token-missing")
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or u.hostname != "pinkimpatiens2422.grafana.net":
+        raise RuntimeError(f"REJECT folder-wrong-stack url={url}")
+    http = http or _grafana_http(url, token)
+    code, folders = http("GET", "/api/folders")
+    if code != 200 or not isinstance(folders, list):
+        raise RuntimeError(f"REJECT folder-list-failed http={code}")
+    mine = [f for f in folders if f.get("title") == attempt]
+    if len(mine) > 1:
+        raise RuntimeError(f"REJECT folder-duplicate title={attempt} count={len(mine)}")
+    created = not mine
+    if created:
+        code, made = http("POST", "/api/folders", {"title": attempt})
+        if code != 200 or not made.get("uid"):
+            raise RuntimeError(f"REJECT folder-create-failed http={code}")
+        uid = made["uid"]
+    else:
+        uid = mine[0]["uid"]
+    code, back = http("GET", f"/api/folders/{uid}")
+    if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
+        raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
+    dash_uid = dash_uid_for(attempt)
+    panels = [{"id": i + 1, "type": "logs", "title": name,
+               "datasource": {"type": "loki", "uid": ds_uid},
+               "targets": [{"refId": "A", "expr":
+                   f'{{job="clean-log-agent",source="{name}"}}'}],
+               "gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}
+              for i, name in enumerate([s["name"] for s in sources] + [AUDIT_SRC])]
+    body = {"dashboard": {"uid": dash_uid, "title": attempt, "panels": panels,
+                          "schemaVersion": 39, "version": 0},
+            "folderUid": uid, "overwrite": True}
+    code, made = http("POST", "/api/dashboards/db", body)
+    if code != 200 or made.get("uid") != dash_uid:
+        raise RuntimeError(f"REJECT dashboard-create-failed http={code}")
+    code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
+    dash = back.get("dashboard", {}) if code == 200 else {}
+    got = [p.get("title") for p in dash.get("panels", [])]
+    if code != 200 or back.get("meta", {}).get("folderUid") != uid \
+            or dash.get("uid") != dash_uid or dash.get("title") != attempt \
+            or got != [p["title"] for p in panels]:
+        raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
+    print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "
+          f"dashboard_uid={dash_uid} panels={len(panels)} readback=exact", flush=True)
+    return {"folder_uid": uid, "created": created, "dashboard_uid": dash_uid}
 
 def seq_reset():
     with open(SEQF + ".lock", "a+") as lk:
@@ -546,7 +629,11 @@ if __name__ == "__main__":
     control = os.environ.get("CONTROL", "none")
     if cmd == "audit":
         sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S", "90"))))
-    if cmd == "reset-seq":
+    if cmd == "folder":
+        ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
+                              os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
+                              CONFIG["attempt"], SOURCES, CONFIG["datasource_uid"])
+    elif cmd == "reset-seq":
         seq_reset()
     if cmd == "tee":
         tee(w, control)
