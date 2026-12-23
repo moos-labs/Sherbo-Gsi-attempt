@@ -12,54 +12,101 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Locate _diag and snapshot it before any output
+      - name: Where the runner keeps its own files, and who can read them
         run: |
+          set -uo pipefail
           echo "PROBE whoami=$(id -un) uid=$(id -u)"
-          echo "PROBE runner env: RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset}"
-          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag "$(dirname "${RUNNER_TEMP:-/tmp}")/_diag"; do
+          echo "PROBE env RUNNER_WORKSPACE=${RUNNER_WORKSPACE:-unset} RUNNER_TEMP=${RUNNER_TEMP:-unset} RUNNER_TRACKING_ID=${RUNNER_TRACKING_ID:-unset} HOME=${HOME:-unset}"
+
+          # every path the runner env actually points at, plus the standard self-hosted ones
+          for d in \
+              /home/runner/actions-runner/_diag \
+              "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" \
+              "${RUNNER_TEMP:-/nonexistent}/_diag" \
+              "${RUNNER_TEMP:-/nonexistent}/../_diag" \
+              /opt/actions-runner/_diag \
+              /home/runner/_diag \
+              /var/lib/actions-runner/_diag ; do
             if [ -d "$d" ]; then
-              echo "PROBE _diag found: $d"
-              ls -la --time-style=full-iso "$d" | head -30
-              if [ -d "$d/pages" ]; then
-                echo "PROBE pages dir: $d/pages"
-                ls -la --time-style=full-iso "$d/pages" | head -20
-                stat -c 'PROBE stat %n mode=%a owner=%U group=%G size=%s mtime=%y' "$d/pages"/* 2>/dev/null | head -10
-              else
-                echo "PROBE no pages dir under $d"
-              fi
+              echo "PROBE EXISTS dir=$d"
+              ls -la --time-style=full-iso "$d" 2>&1 | head -20
             else
-              echo "PROBE no _diag at $d"
+              echo "PROBE ABSENT dir=$d"
+            fi
+            if [ -d "$d/pages" ]; then
+              echo "PROBE PAGES dir=$d/pages"
+              ls -la --time-style=full-iso "$d/pages" 2>&1 | head -20
             fi
           done
-          find / -maxdepth 4 -type d -name _diag 2>/dev/null | head -5
 
-      - name: Emit lines slowly, snapshotting the pages dir as they are printed
+          # the runner's own root, if it can be seen at all
+          echo "PROBE looking for the runner root:"
+          ls -la /home/runner 2>&1 | head -15
+
+          # is the runner process visible from inside the job? a namespace boundary would
+          # explain an absence as a boundary rather than as a missing feature
+          echo "PROBE processes matching runner:"
+          ps -ef 2>/dev/null | grep -i -E 'runner|actions' | grep -v grep | head -10 || echo "PROBE ps found nothing"
+
+          echo "PROBE mountinfo, entries mentioning runner/work/actions:"
+          grep -E 'runner|work|actions' /proc/self/mountinfo 2>&1 | head -15 || echo "PROBE mountinfo had no match"
+
+          # full-depth find, errors KEPT, so a denial is visible as a denial
+          echo "PROBE full-depth find for _diag:"
+          find / -type d -name '_diag' 2>/tmp/find-errors.txt | head -20
+          echo "PROBE find errors (first 20):"
+          head -20 /tmp/find-errors.txt 2>/dev/null || true
+          echo "PROBE find error count: $(wc -l < /tmp/find-errors.txt 2>/dev/null || echo 0)"
+          true
+
+      - name: Emit lines slowly, snapshotting whatever exists as they are printed
         run: |
+          set -uo pipefail
           D=""
-          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag; do
-            [ -d "$d/pages" ] && D="$d/pages" && break
+          for d in /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
+            if [ -d "$d/pages" ]; then D="$d/pages"; break; fi
           done
           echo "PROBE pages_dir=${D:-none}"
-          snap() { echo "--- snapshot t=$(date -u +%H:%M:%S.%3N)"; ls -la --time-style=full-iso "$D" 2>/dev/null | tail -5; for f in "$D"/*; do [ -f "$f" ] && echo "    $(basename "$f") bytes=$(wc -c < "$f")"; done; }
-          [ -n "$D" ] && snap
+          snap() {
+            echo "--- snapshot t=$(date -u +%H:%M:%S.%3N) pages_dir=${D:-none}"
+            if [ -n "$D" ]; then
+              ls -la --time-style=full-iso "$D" 2>&1 | tail -5
+              for f in "$D"/*; do
+                if [ -f "$f" ]; then echo "    $(basename "$f") bytes=$(wc -c < "$f")"; fi
+              done
+            fi
+          }
+          snap
           for i in $(seq 1 8); do
             echo "PROBE LINE $i printed at $(date -u +%H:%M:%S.%3N)"
             sleep 3
-            [ -n "$D" ] && snap
+            snap
           done
+          true
 
-      - name: After the previous step closed, read what the pages hold
+      - name: After that step closed, read the same places again
+        if: always()
         run: |
-          D=""
-          for d in /home/runner/actions-runner/_diag "$RUNNER_WORKSPACE/../_diag" /opt/actions-runner/_diag; do
-            [ -d "$d/pages" ] && D="$d/pages" && break
+          set -uo pipefail
+          echo "PROBE post-step at $(date -u +%H:%M:%S.%3N)"
+          for d in /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
+            if [ -d "$d" ]; then
+              echo "PROBE POST EXISTS dir=$d"
+              ls -la --time-style=full-iso "$d" 2>&1 | head -10
+              if [ -d "$d/pages" ]; then
+                echo "PROBE POST PAGES dir=$d/pages"
+                ls -la --time-style=full-iso "$d/pages" 2>&1 | tail -10
+                f=$(ls -t "$d/pages"/* 2>/dev/null | head -1)
+                echo "PROBE POST newest_page=$f"
+                if [ -n "$f" ]; then
+                  echo "PROBE POST last 30 lines of the newest page:"
+                  tail -30 "$f" 2>&1
+                  echo "PROBE POST lines matching PROBE LINE in the newest page: $(grep -c 'PROBE LINE' "$f" 2>/dev/null || echo 0)"
+                fi
+              fi
+            else
+              echo "PROBE POST ABSENT dir=$d"
+            fi
           done
-          echo "PROBE pages_dir_after=${D:-none}"
-          ls -la --time-style=full-iso "$D" 2>/dev/null | tail -10
-          echo "PROBE newest page, last 40 lines:"
-          f=$(ls -t "$D"/* 2>/dev/null | head -1)
-          echo "PROBE newest_page=$f"
-          [ -n "$f" ] && tail -40 "$f"
-          echo "PROBE searching every page for the probe lines:"
-          grep -l "PROBE LINE 8 printed" "$D"/* 2>/dev/null | head -3
-          grep -c "PROBE LINE" "$D"/* 2>/dev/null | head -5
+          echo "PROBE POST still no _diag anywhere: $(find / -type d -name '_diag' 2>/dev/null | wc -l) found"
+          true
