@@ -131,3 +131,18 @@ challenges exact, `identical=true`, `interleaved=true`,
 Folder per attempt, anomaly reporting, multi-source config, owner shared write token (answer push still uses a shared write token until a scoped audit-stream credential exists), dispatch-input hardening, mutable PR-Agent ref. Open issues #9–#21 carry the measured gaps.
 
 Nothing here starts without Muhammad's word.
+
+## Tests — two types, both necessary, 90% coverage
+
+1. **Build-time tests** (during development): test-first, every issue
+   starts with a failing test by name; made-to-fail fixtures; fake
+   Loki and fixed clock so audit/owner/prove are testable without
+   real Grafana. Line coverage of the clean code target **90%**
+   (baseline measured 2026-12-23: 42.1%), ratcheted — never drops.
+2. **Runtime tests** (during the run): controls red by name, planted
+   challenges/heartbeats in the source itself, exact-line,
+   interleaving and accounting proof, the 900 s run. Runtime coverage
+   means every behaviour in this plan exercised live; no unexercised
+   path is claimed proven.
+
+Neither type substitutes for the other.
