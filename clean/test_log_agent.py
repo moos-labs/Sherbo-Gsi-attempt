@@ -946,7 +946,124 @@ def test_diag_pages_cross_check():
     kinds = [a["kind"] for a in log_agent.scan_anomalies(vals, "github-runner")]
     assert "seq-gap" not in kinds and "seq-duplicate" not in kinds, kinds
 
+def test_plant_source_controls():
+    # #35: plant-source-direct (planted@source pushed direct, never printed)
+    # and plant-source-lost (tee drops planted@source) must each go red by
+    # their own name in prove, from exact planted@source log-vs-stream
+    # multiset comparison — generic gate, not control-name trust.
+    import io, contextlib, os
+    import log_agent
+    ts = "2026-01-01T00:00:00Z "
+    hb = "planted@source HEARTBEAT run=r seq=1 run=r mono=1"
+    can = "planted@source CANARY run=r seq=2 run=r mono=2"
+    ok = log_agent.plant_source_mismatch([ts + hb, ts + can], [hb, can])
+    assert ok == {"direct": 0, "lost": 0}, ok
+    direct = log_agent.plant_source_mismatch([ts + "work seq=3 run=r mono=3"],
+                                             [hb, can, "work seq=3 run=r mono=3"])
+    assert direct == {"direct": 2, "lost": 0}, direct
+    lost = log_agent.plant_source_mismatch([ts + hb, ts + can], [])
+    assert lost == {"direct": 0, "lost": 2}, lost
+    # duplicates count: one of two identical planted lines missing is lost=1
+    dup = log_agent.plant_source_mismatch([ts + hb, ts + hb], [hb])
+    assert dup == {"direct": 0, "lost": 1}, dup
+    # a step-echo / mention is not a planted line; only line-start counts
+    mention = log_agent.plant_source_mismatch(
+        [ts + "echo planted@source HEARTBEAT"], [])
+    assert mention == {"direct": 0, "lost": 0}, mention
+    assert log_agent.EXPECTED_RED["plant-source-direct"] == "plant-source-direct"
+    assert log_agent.EXPECTED_RED["plant-source-lost"] == "plant-source-lost"
+    for c in ("plant-source-direct", "plant-source-lost"):
+        assert log_agent.named_red(f"REJECT reason={c} control={c}", "", c), c
+        assert not log_agent.named_red(f"REJECT reason={c}-x control={c}", "", c), c
+    # control behaviour: tee drops planted@source pushes under lost (still
+    # printed), and heartbeats go direct under direct (pushed, not printed);
+    # plant() challenge/canary follow direct too.
+    log_agent.SEQF = "/tmp/clean-seq-fixture"
+    orig = (log_agent.push, log_agent.sys.stdin, log_agent.SOURCES)
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    pushed = []
+    log_agent.push = lambda src, line, tok: pushed.append((src, line))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        log_agent.sys.stdin = io.StringIO("planted@source CANARY run=r\nwork line\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "plant-source-lost")
+        out = buf.getvalue()
+        assert "planted@source CANARY" in out and "planted@source HEARTBEAT" in out, out
+        assert not any(l.startswith("planted@source") for _, l in pushed), pushed
+        assert any(l.startswith("work line") for _, l in pushed), pushed
+        pushed.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        log_agent.sys.stdin = io.StringIO("work line\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "plant-source-direct")
+        assert "planted@source" not in buf.getvalue(), buf.getvalue()
+        assert any(l.startswith("planted@source HEARTBEAT") for _, l in pushed), pushed
+        assert any(l.startswith("work line") for _, l in pushed), pushed
+        pushed.clear()
+        log_agent.CONTROL = "plant-source-direct"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.plant("CHALLENGE nonce=abc cycle=1", "tok")
+        assert buf.getvalue() == "", buf.getvalue()
+        assert len(pushed) == 1 and pushed[0][1].startswith(
+            "planted@source CHALLENGE nonce=abc cycle=1 seq="), pushed
+    finally:
+        log_agent.CONTROL = "none"
+        log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig
+    # prove() itself turns each mismatch into its named red (not just
+    # named_red on a fabricated line): fake job log + stream, no Grafana.
+    orig = (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
+            log_agent.SOURCES, log_agent.time.sleep)
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    log_agent.time.sleep = lambda s: None
+    os.environ.update(GITHUB_TOKEN="t", GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="1")
+    log_agent.gh_get = lambda path, tok: {"jobs": [
+        {"name": "audit", "id": 7, "conclusion": "success"}]}
+    audit_stream = ["ANSWER nonce=abc lines=[] seq=0 run=r mono=1",
+                    "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=2",
+                    "DIAG pages=1 lines=3 verdict=PASS seq=0 run=r mono=3"]
+    def run_prove(control, log_lines, stream_lines):
+        log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(log_lines)
+        vals = [[str(10**18 + i * 10**9), l] for i, l in enumerate(stream_lines)]
+        log_agent.query = lambda src, tok, run=None: (
+            [[str(10**18), l] for l in audit_stream]
+            if src == log_agent.AUDIT_SRC else vals)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", control)
+        return rc, buf.getvalue()
+    base_log = [ts + "AUDIT start control=x duration_s=90",
+                ts + "AUDIT schedule challenges=1 offsets=[1]",
+                ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1.0",
+                ts + "work seq=1 run=r mono=1000"]
+    try:
+        rc, out = run_prove("plant-source-direct", base_log,
+                            ["work seq=1 run=r mono=1000",
+                             "planted@source HEARTBEAT run=r seq=2 run=r mono=2000",
+                             "planted@source CANARY run=r seq=3 run=r mono=3000"])
+        assert rc == 1 and "REJECT reason=plant-source-direct control=plant-source-direct" in out, out
+        assert "CONTROL-EXPECTED-RED control=plant-source-direct reason=plant-source-direct" in out, out
+        rc, out = run_prove("plant-source-lost",
+                            base_log + [ts + "planted@source HEARTBEAT run=r seq=2 run=r mono=2000",
+                                        ts + "planted@source CANARY run=r seq=3 run=r mono=3000"],
+                            ["work seq=1 run=r mono=1000"])
+        assert rc == 1 and "REJECT reason=plant-source-lost control=plant-source-lost" in out, out
+        assert "CONTROL-EXPECTED-RED control=plant-source-lost reason=plant-source-lost" in out, out
+        # non-plantable primary: control cannot arm, named not faked
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": False}]
+        rc, out = run_prove("plant-source-direct", base_log,
+                            ["work seq=1 run=r mono=1000"])
+        assert rc == 1 and "reason=plant-source-not-plantable" in out, out
+    finally:
+        (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
+         log_agent.SOURCES, log_agent.time.sleep) = orig
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls()
     print("fixtures ok")

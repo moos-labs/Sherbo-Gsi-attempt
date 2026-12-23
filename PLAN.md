@@ -193,7 +193,13 @@ fail by their own name, for their own reason:
 - `diag-tail-broken`, `diag-hang` — the pages cross-check broken or
   hung.
 - `plant-source-direct` — source line pushed direct, not printed.
+  Implemented (#35): heartbeats/challenges/canaries push direct as
+  `planted@source`; prove compares the exact `planted@source` multiset
+  in job log vs stream and fails red by this name on any stream-only
+  line (generic gate, every run).
 - `plant-source-lost` — tee drops `planted@source` lines.
+  Implemented (#35): tee prints but does not push them; the same
+  multiset comparison fails red by this name on any log-only line.
 - `anomaly` — a planted error line must be reported by name
   (`error-line`) by the owner's live watch; unreported is red by name
   (`anomaly-not-reported`).

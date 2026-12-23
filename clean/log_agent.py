@@ -80,6 +80,8 @@ def _validate_config(cfg):
     return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
+CONTROL = "none"  # set by audit() only; fixtures importing this module
+# under a control dispatch must not arm control behaviour (#35)
 CONFIG = load_config()
 SOURCES = CONFIG["sources"]
 SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
@@ -277,12 +279,15 @@ def tee(token, control, heartbeat_s=10, reset=False):
     so the seq-reset step cannot race its own heartbeat."""
     n = pushed = 0; buf = []; lock = threading.Lock()
     stop = threading.Event(); hb_error = []
-    def emit(raw):
+    def emit(raw, printed=True):
         nonlocal n, pushed
         with lock:
             guard(f"{raw} run={RUN}", token)  # trailer too, before print/seq
             line = trailer(raw, int(time.monotonic() * 1000))
-            print(line, flush=True); n += 1  # job log line == stream line exact
+            if printed:
+                print(line, flush=True); n += 1  # job log line == stream line exact
+            if control == "plant-source-lost" and raw.startswith("planted@source "):
+                return  # #35 control: tee drops planted@source pushes
             if control == "lossy" and n % 3 == 0:
                 return
             if control == "buffered":
@@ -295,7 +300,9 @@ def tee(token, control, heartbeat_s=10, reset=False):
         if periodic and control == "heartbeat-stale":
             return  # #9 control: initial beat, then silence -> age FAIL
         if SOURCES[0]["plantable"]:
-            emit(f"planted@source HEARTBEAT run={RUN}")
+            # #35 control: heartbeat pushed direct, never printed
+            emit(f"planted@source HEARTBEAT run={RUN}",
+                 printed=control != "plant-source-direct")
         else:  # direct into its stream, never printed (#33)
             plant("HEARTBEAT", token, SOURCES[0])
         for src in SOURCES[1:]:
@@ -360,7 +367,12 @@ def plant(body, wtoken, source=None):
     src = source or SOURCES[0]
     if src is SOURCES[0] and src["plantable"]:
         suffix = "" if body.startswith("CHALLENGE") else f" run={RUN}"
-        print(f"planted@source {body}{suffix}", flush=True)
+        if CONTROL == "plant-source-direct":
+            # #35 control: source line pushed direct, not printed
+            push(src["name"], trailer(f"planted@source {body}{suffix}",
+                 int(time.monotonic() * 1000)), wtoken)
+        else:
+            print(f"planted@source {body}{suffix}", flush=True)
     else:
         push(src["name"], f"planted@stream {body} source={src['name']} "
              f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
@@ -522,6 +534,7 @@ def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
     return False
 
 def audit(wtoken, rtoken, control, dur):
+    global CONTROL; CONTROL = control
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
@@ -752,6 +765,17 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
                f"mono={int(time.monotonic()*1000)}", wtoken)
     print(f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} kinds={kinds} run={run}", flush=True)
     return {"lines_read": len(seen), "anomalies": len(anomalies), "kinds": kinds}
+
+def plant_source_mismatch(joblog, streamlines):
+    """#35: planted@source lines must exist exact in BOTH job log and
+    stream (multiset). Stream-only = pushed direct, not printed
+    (plant-source-direct); log-only = tee dropped them
+    (plant-source-lost). Only line-start planted@source counts."""
+    log = Counter(s for l in joblog
+                  if (s := re.sub(r"^\S+Z ", "", l)).startswith("planted@source "))
+    stream = Counter(l for l in streamlines if l.startswith("planted@source "))
+    return {"direct": sum((stream - log).values()),
+            "lost": sum((log - stream).values())}
 
 def accounting(joblog, streamlines):
     stream = Counter(streamlines)  # exact-line: no stripping either side
@@ -1013,6 +1037,8 @@ def diag(wtoken, rtoken, control, wait_s=240):
 EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",
                 "diag-tail-broken": "diag-tail-broken", "diag-hang": "diag-hang",
                 "heartbeat-stale": "heartbeat-stale",
+                "plant-source-direct": "plant-source-direct",
+                "plant-source-lost": "plant-source-lost",
                 # anomaly reporting worked: prove is red only as a control
                 "anomaly": "control-cannot-be-goal"}
 
@@ -1077,7 +1103,11 @@ def prove(rtoken, control, wtoken=""):
     for attempt in range(13):
         vals = query(SRC, rtoken, run=RUN)
         seqs_now = sorted(n for v in vals if (n := trailer_seq(v[1])))
-        if seqs_now == list(range(1, len(seqs_now) + 1)) or attempt == 12:
+        # a lagging tail must not fake plant-source-lost either (#35)
+        if (seqs_now == list(range(1, len(seqs_now) + 1))
+                and plant_source_mismatch(log.splitlines(),
+                                          [v[1] for v in vals])["lost"] == 0) \
+                or attempt == 12:
             break
         time.sleep(5)
     streamlines = [v[1] for v in vals]
@@ -1101,9 +1131,16 @@ def prove(rtoken, control, wtoken=""):
     wm = re.search(r"lines_read=(\d+) anomalies=(\d+) kinds=(\S+)", watch[-1]) if watch else None
     want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
     run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
+    psm = plant_source_mismatch(log.splitlines(), streamlines)
     reasons = []
+    if control in ("plant-source-direct", "plant-source-lost") \
+            and not SOURCES[0]["plantable"]:
+        # control cannot arm on a planted@stream primary; named, not faked
+        reasons.append("plant-source-not-plantable")
     if audit_job.get("conclusion") != "success": reasons.append("audit-failed")
-    if canary_stream == 0: reasons.append("canary-absent")
+    if psm["direct"]: reasons.append("plant-source-direct")
+    if psm["lost"]: reasons.append("plant-source-lost")
+    if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")
     if not seq_continuous: reasons.append("seq-gap")
     if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
         reasons.append("challenge-count")
@@ -1112,19 +1149,21 @@ def prove(rtoken, control, wtoken=""):
         reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if not inter["interleaved"]: reasons.append("not-interleaved")
-    if hb_stream == 0: reasons.append("plant-off")
+    if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")
     sec_hb = secondary_heartbeats(rtoken)
     if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")
     hb_stats = heartbeat_stats(vals)
     sec_stale = [src["name"] for src in SOURCES[1:]
                  if heartbeat_stats(query(src["name"], rtoken, run=RUN))["stale"]]
-    if control != "lossy" and (hb_stats["stale"] or sec_stale):
+    if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):
         reasons.append("heartbeat-stale")
-    if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
+    if not identical and acc["uncovered"] == 0 and not psm["direct"]:
+        reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     if control == "none" and not wm: reasons.append("watch-absent")  # #36
     dr = diag_reason(audit_stream, control)  # #34 diag pages cross-check
-    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly"):
+    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \
+            and not (dr == "diag-mismatch" and psm["direct"]):
         reasons.append(dr)
     if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
         reasons.append("anomaly-not-reported")
@@ -1137,7 +1176,7 @@ def prove(rtoken, control, wtoken=""):
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
           f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
-          f"planted_stream={planted_stream} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
+          f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={str(inter['interleaved']).lower()} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
           f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "
