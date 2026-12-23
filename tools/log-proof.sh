@@ -64,6 +64,7 @@ SEP=$(printf '\x01')
 # one prints n/a rather than leaving it out. Absence reads as both "not applicable" and "not
 # implemented", and a field that is silently missing is a field nobody can audit.
 lines_joblog=n/a; outside=n/a; excepted=n/a; step_echo=n/a; group_headers=n/a; tee_events=n/a
+runner_annotations=n/a
 outside_unexplained=n/a; steps_all=n/a; steps_action=n/a; steps_shell=n/a
 steps_streamed=n/a; steps_partial=n/a; steps_no_output=n/a; steps_excepted=n/a
 steps_uncovered=n/a; uncovered_set=n/a; excepted_set=n/a
@@ -111,44 +112,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   #   excepted      everything else: the runner preamble, its own groups, action steps, and
   #                 the measurement step - the set named in excepted_set on the line
   # Nothing is dropped without being counted, so outside can reconcile to 0 honestly.
-  awk -v SEP="$SEP" '
-    FNR==1 { f++ }
-    f==1 { S[$0]++; next }
-    f==2 {
-      if (substr($0,1,13)=="##[group]Run ") {
-        ns++; nm[ns]=substr($0,14); cur=ns; ing=1
-        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/ || nm[ns] ~ /^actions\//)
-        hdr++; next
-      }
-      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; hdr++; next }
-      if (substr($0,1,12)=="##[endgroup]") { ing=0; hdr++; next }
-      if (ing) { echoed++; next }
-      if (cur>0 && !excl[cur]) {
-        # the tee own event lines are printed to stdout and deliberately not streamed: they
-        # are the tee talking about itself, not log content. Counted as their own class rather
-        # than compared, so they cannot read as lines the stream lost.
-        if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
-        cnt[cur]++
-        if ($0 in S) hit[cur]++
-        print $0 > "/tmp/proof-local-from-joblog.txt"
-        next
-      }
-      excepted++
-      next
-    }
-    END {
-      printf "%d %d %d %d\n", excepted, echoed, hdr, tee_events > "/tmp/proof-excepted.count"
-      for (i=1;i<=ns;i++) {
-        h=nm[i]
-        name=h
-        if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
-        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", name, cnt[i]+0, hit[i]+0; continue }
-        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
-        st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
-        printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
-      }
-    }
-  ' /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
+  awk -v SEP="$SEP" -f "$HERE/job-log-classify.awk" /tmp/proof-stream.txt "$JOBLOG" > /tmp/proof-steps.txt
 
   LOCAL=/tmp/proof-local-from-joblog.txt
   SCOPE=streamed-steps
@@ -157,9 +121,11 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # outside is computed from the FINAL local side, after the awk has rebuilt it - not from
   # the old contiguous slice, which is what made the reconciliation stale.
   outside=$(( lines_joblog - lines_local_now ))
-  read -r excepted step_echo group_headers tee_events < /tmp/proof-excepted.count 2>/dev/null || true
-  excepted=${excepted:-0}; step_echo=${step_echo:-0}; group_headers=${group_headers:-0}; tee_events=${tee_events:-0}
-  outside_unexplained=$(( outside - excepted - step_echo - group_headers - tee_events ))
+  read -r excepted step_echo group_headers tee_events runner_annotations < /tmp/proof-excepted.count 2>/dev/null || true
+  excepted=${excepted:-0}; step_echo=${step_echo:-0}; group_headers=${group_headers:-0}; tee_events=${tee_events:-0}; runner_annotations=${runner_annotations:-0}
+  # every class inside the section reconciles against outside, including the annotations:
+  # a class that is counted but not subtracted here reads as an unexplained line
+  outside_unexplained=$(( outside - excepted - step_echo - group_headers - tee_events - runner_annotations ))
 
   steps_all=$(wc -l < /tmp/proof-steps.txt | tr -d ' ')
   steps_action=$(grep -c '|action$' /tmp/proof-steps.txt || true)
@@ -175,7 +141,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # counter it reconciles against. A hardcoded string that lists a class the counters do not
   # have is the silent-subset defect in miniature: it reads as named coverage while the
   # numbers beside it come from somewhere else.
-  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events)"
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations)"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -245,13 +211,17 @@ numeric() { case "$1" in ''|n/a|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 if numeric "$steps_uncovered"; then
   [ "$steps_uncovered" -eq 0 ] || verdict=FAIL
   [ "$steps_partial" -eq 0 ] || verdict=FAIL
+  # the runner's own annotations are the one class that cannot be streamed at all, so it is
+  # bounded by the structure rather than forgiven: one per shell step is the most the runner
+  # writes, and more than that is not the runner talking.
+  [ "${runner_annotations:-0}" -le "$steps_shell" ] || verdict=FAIL
   [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
   COVERAGE=measured
 else
   COVERAGE=unmeasured
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The

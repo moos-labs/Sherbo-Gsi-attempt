@@ -106,8 +106,11 @@ jobs:
 
       - name: Read the control, and refuse to guess one
         run: |
-          echo "STEP read-control"
           {
+          # the banner goes through the tee like every other line: printed before the
+          # pipeline, it was the one line of the step the stream could never carry, and the
+          # proof counted it as a line the stream had lost.
+          echo "STEP read-control"
           # the gate is tested before the run it gates: four synthetic shapes, no Loki, no
           # round trip. A gate that can only be exercised by a 30 s control gets rewritten
           # without evidence, which is what happened twice tonight.
@@ -123,6 +126,13 @@ jobs:
           # that fails when it is broken - and this one does.
           if ! bash tools/test-missing-lines.sh; then
             echo "REJECT: the missing-lines print failed its own unit test - refusing to run a proof whose diagnostic names the wrong lines"
+            exit 1
+          fi
+          # and the classification that decides which step a line belongs to, and whether the
+          # stream lost it: it read a step banner as a lost line and the runner own annotation
+          # as a lost line, four in total. Tested on synthetic job logs, gated the same way.
+          if ! bash tools/test-log-classify.sh; then
+            echo "REJECT: the job-log classification failed its own unit test - refusing to run a proof whose step attribution is wrong"
             exit 1
           fi
           set -euo pipefail
@@ -186,8 +196,11 @@ jobs:
           ANSWER_BRANCH: answers
           ANSWER_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "STEP run-audit-cycles"
           {
+          # the banner goes through the tee like every other line: printed before the
+          # pipeline, it was the one line of the step the stream could never carry, and the
+          # proof counted it as a line the stream had lost.
+          echo "STEP run-audit-cycles"
           # the runner runs this step under bash -e. A body that aborts on the first non-zero
           # exit never prints the responder log and never waits for the process tees, which is
           # why three failing controls produced no evidence about why they failed. Every
@@ -364,8 +377,11 @@ jobs:
       - name: Check the control produced the failure it was meant to produce
         if: always()
         run: |
-          echo "STEP check-control"
           {
+          # the banner goes through the tee like every other line: printed before the
+          # pipeline, it was the one line of the step the stream could never carry, and the
+          # proof counted it as a line the stream had lost.
+          echo "STEP check-control"
           set -uo pipefail
           LOG=/tmp/audit.log
           # the log-path controls print their evidence from the step and from the tee, and

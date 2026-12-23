@@ -1,0 +1,58 @@
+# Classify every line of a job log into exactly one class, so nothing is dropped without
+# being counted. Extracted from tools/log-proof.sh so it can be driven by a test: the
+# classification is what decides which step a line belongs to and whether the stream lost it,
+# so it is the part that must not be trusted on its name.
+#
+# usage: awk -v SEP="$(printf '\x01')" -f tools/job-log-classify.awk <stream-lines> <job-log>
+#   writes /tmp/proof-local-from-joblog.txt, /tmp/proof-excepted.count, /tmp/proof-steps.txt
+    FNR==1 { f++ }
+    f==1 { S[$0]++; next }
+    f==2 {
+      if (substr($0,1,13)=="##[group]Run ") {
+        ns++; nm[ns]=substr($0,14); cur=ns; ing=1
+        excl[cur] = (nm[ns] ~ /prove-stream-carries-job-log/ || nm[ns] ~ /^actions\//)
+        hdr++; next
+      }
+      if (substr($0,1,13)=="##[group]") { cur=0; ing=1; hdr++; next }
+      if (substr($0,1,12)=="##[endgroup]") { ing=0; hdr++; next }
+      if (ing) { echoed++; next }
+      if (cur>0 && !excl[cur]) {
+        # the tee own event lines are printed to stdout and deliberately not streamed: they
+        # are the tee talking about itself, not log content. Counted as their own class rather
+        # than compared, so they cannot read as lines the stream lost.
+        if (substr($0,1,8)=="LOG TEE ") { tee_events++; next }
+        # the runner writes its own annotation into a step group when the step fails
+        # (##[error]Process completed with exit code 1. and siblings). It is the runner
+        # talking, not the step: no tee of the step stdout can ever carry it, so counting it
+        # as a line the stream lost is a false finding of exactly the kind this proof exists
+        # to stop. Counted as its own class, named on the line, and bounded by the number of
+        # shell steps - one annotation per step is the most the runner writes.
+        if (substr($0,1,3)=="##[") { annot++; next }
+        # the step names itself with a streamed banner, so the name comes from a line the
+        # stream carries rather than from the runner echo of the script first line - the
+        # banner used to be printed before the tee was attached, which is why three steps
+        # read as lines the stream had lost.
+        if (!(cur in sname) && substr($0,1,5)=="STEP ") { sname[cur]=substr($0,6) }
+        cnt[cur]++
+        if ($0 in S) hit[cur]++
+        print $0 > "/tmp/proof-local-from-joblog.txt"
+        next
+      }
+      excepted++
+      next
+    }
+    END {
+      printf "%d %d %d %d %d\n", excepted, echoed, hdr, tee_events, annot+0 > "/tmp/proof-excepted.count"
+      for (i=1;i<=ns;i++) {
+        h=nm[i]
+        if (i in sname) { name=sname[i] }
+        else {
+          name=h
+          if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
+        }
+        if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", name, cnt[i]+0, hit[i]+0; continue }
+        if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
+        st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
+        printf "%s|%d|%d|%s\n", name, cnt[i]+0, hit[i]+0, st
+      }
+    }
