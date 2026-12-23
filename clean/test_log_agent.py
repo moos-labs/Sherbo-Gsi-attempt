@@ -1678,6 +1678,8 @@ def test_new_runner_and_owner_selector_30():
                              "labelPolicies": [{"selector": "x"}]}]),
              "owner-selector-realm"),
             (policy(status="inactive"), "owner-selector-status"),
+            ({k: v for k, v in policy().items() if k != "status"},
+             "owner-selector-status"),
             (policy('{source=~".*"}'), "owner-selector-widened"),
             (policy('{source=~"github-runner|log agent audit|other"}'),
              "owner-selector-widened"),
@@ -1712,6 +1714,27 @@ def test_new_runner_and_owner_selector_30():
         return 200, policy('{source=~".*"}')  # readback widened
     rejects(lambda: log_agent.ensure_owner_read_selector(
         two, "t", http_bad_readback), "owner-selector-readback-mismatch")
+    def http_dropped_conditions(method, url, token, body=None):
+        if method == "GET" and url.split("?")[0].endswith("/accesspolicies"):
+            return 200, {"items": [policy('{source=~"log agent audit"}')]}
+        if method == "POST":
+            return 200, policy(want)
+        back = policy(want); del back["conditions"]  # IP restriction dropped
+        return 200, back
+    rejects(lambda: log_agent.ensure_owner_read_selector(
+        two, "t", http_dropped_conditions), "owner-selector-readback-mismatch")
+    # empty alternative in current selector is not exact: it updates
+    # (narrows) to the canonical selector instead of passing as a no-op
+    state2 = {"p": policy('{source=~"github-runner||log agent audit"}')}
+    def http_empty_alt(method, url, token, body=None):
+        if method == "GET" and url.split("?")[0].endswith("/accesspolicies"):
+            return 200, {"items": [state2["p"]]}
+        if method == "POST":
+            state2["p"] = policy(body["realms"][0]["labelPolicies"][0]["selector"])
+            return 200, state2["p"]
+        return 200, state2["p"]
+    res = log_agent.ensure_owner_read_selector(srcs, "t", http_empty_alt)
+    assert res["changed"] is True, res
     def http_post_500(method, url, token, body=None):
         if method == "GET":
             return 200, {"items": [policy('{source=~"log agent audit"}')]}
@@ -1738,6 +1761,11 @@ def test_new_runner_and_owner_selector_30():
     assert seen_req[0].headers.get("Authorization") == "Bearer boot-tok"
 
 
+    rejects(lambda: log_agent.generate_runner_workflow(
+        "ok", cfg, template.replace("  workflow_dispatch:\n",
+                                    "  workflow_dispatch:\n  schedule:\n"
+                                    "    - cron: '0 0 * * *'\n"), []),
+        "runner-generated-invalid")
     # generated output that still carries a push trigger rejects by name
     rejects(lambda: log_agent.generate_runner_workflow(
         "ok", cfg, template + "  push:\n    branches: [x]\n", []),
@@ -1775,6 +1803,13 @@ def test_new_runner_and_owner_selector_30():
                             "cfg.json"], cwd=td, env=env,
                            capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "runner-slug-collision" in r.stdout, r
+        for argv, name in [(["new-runner", "x"], "config-required"),
+                           (["new-runner", "x", "nope.json"], "config-missing"),
+                           (["owner-selector"], "config-required"),
+                           (["owner-selector", "nope.json"], "config-missing")]:
+            r = subprocess.run([sys.executable, agent] + argv, cwd=td, env=env,
+                               capture_output=True, text=True, check=False)
+            assert r.returncode == 1 and name in r.stdout, (argv, r)
         r = subprocess.run([sys.executable, agent, "owner-selector", "cfg.json"],
                            cwd=td, env=env, capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "owner-selector-token-missing" in r.stdout, r

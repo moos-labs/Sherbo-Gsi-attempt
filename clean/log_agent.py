@@ -175,9 +175,21 @@ def generate_runner_workflow(slug, cfg, template, existing):
               f"sources={','.join(s['name'] for s in conf['sources'])}\n"
               f"# Regenerate: python3 clean/log_agent.py new-runner {slug} <config>\n")
     out = header + out.rstrip("\n") + "\n"
-    if "\n  push:" in out or "inputs.attempt_config" in out \
-            or "workflow_dispatch:" not in out:
-        raise RuntimeError(f"REJECT runner-generated-invalid slug={slug}")
+    triggers, in_on = [], False
+    for line in out.splitlines():
+        if line == "on:":
+            in_on = True; continue
+        if in_on and line and not line.startswith(" "):
+            break
+        if in_on and re.fullmatch(r"  [A-Za-z_]+:.*", line):
+            triggers.append(line.strip().split(":")[0])
+    if triggers != ["workflow_dispatch"] or "\n  push:" in out \
+            or "inputs.attempt_config" in out \
+            or f"name: runner-{slug}\n" not in out \
+            or f"group: runner-{slug}-" not in out \
+            or out.count("ATTEMPT_CONFIG_JSON: '") != 3:
+        raise RuntimeError(f"REJECT runner-generated-invalid slug={slug} "
+                           f"triggers={triggers}")
     return out
 
 def owner_read_selector(sources):
@@ -217,7 +229,7 @@ def _verify_owner_policy(p):
         raise RuntimeError(f"REJECT owner-selector-policy-id id={p.get('id')!r}")
     if p.get("scopes") != ["logs:read"]:
         raise RuntimeError(f"REJECT owner-selector-scopes scopes={p.get('scopes')!r}")
-    if p.get("status", "active") != "active":
+    if p.get("status") != "active":
         raise RuntimeError(f"REJECT owner-selector-status status={p.get('status')!r}")
     realms = p.get("realms") or []
     if len(realms) != 1 or realms[0].get("type") != "stack" \
@@ -279,8 +291,11 @@ def ensure_owner_read_selector(sources, token, http=None):
     if status != 200:
         raise RuntimeError(f"REJECT owner-selector-http op=update status={status}")
     status, back = http("GET", f"{base}/{OWNER_READ_POLICY_ID}{q}", token)
+    preserved = all(back.get(k) == body.get(k) for k in
+                    ("displayName", "status", "conditions")) \
+        if isinstance(back, dict) else False
     if status != 200 or not isinstance(back, dict) \
-            or back.get("name") != OWNER_READ_POLICY \
+            or back.get("name") != OWNER_READ_POLICY or not preserved \
             or _verify_owner_policy(back) != selector:
         raise RuntimeError("REJECT owner-selector-readback-mismatch "
                            f"status={status} selector={selector}")
@@ -1561,21 +1576,36 @@ if __name__ == "__main__":
         try:
             if cmd == "new-runner":
                 slug = sys.argv[2]
-                cfg = load_config(sys.argv[3] if len(sys.argv) > 3 else None)
+                if len(sys.argv) < 4:
+                    raise RuntimeError("REJECT config-required "
+                                       "usage=new-runner <slug> <config>")
+                if not os.path.exists(sys.argv[3]):
+                    raise RuntimeError(f"REJECT config-missing path={sys.argv[3]}")
+                cfg = load_config(sys.argv[3])
                 wfdir = ".github/workflows"
                 with open(f"{wfdir}/clean-audit.yml") as tf:
                     template = tf.read()
                 out = generate_runner_workflow(slug, cfg, template,
                                                sorted(os.listdir(wfdir)))
                 path = f"{wfdir}/runner-{slug}.yml"
-                with open(path, "x") as f:
+                tmp = f"{path}.tmp-{os.getpid()}"
+                with open(tmp, "x") as f:
                     f.write(out)
+                try:
+                    os.link(tmp, path)  # atomic, never overwrites
+                finally:
+                    os.unlink(tmp)
                 print(f"RUNNER generated path={path} slug={slug} "
                       f"attempt={cfg['attempt']} "
                       f"sources={','.join(s['name'] for s in cfg['sources'])}",
                       flush=True)
             else:
-                cfg = load_config(sys.argv[2] if len(sys.argv) > 2 else None)
+                if len(sys.argv) < 3:
+                    raise RuntimeError("REJECT config-required "
+                                       "usage=owner-selector <config>")
+                if not os.path.exists(sys.argv[2]):
+                    raise RuntimeError(f"REJECT config-missing path={sys.argv[2]}")
+                cfg = load_config(sys.argv[2])
                 res = ensure_owner_read_selector(
                     cfg["sources"], os.environ.get("GRAFANA_CLOUD_TOKEN", ""))
                 print(f"OWNER-SELECTOR selector={res['selector']} "
