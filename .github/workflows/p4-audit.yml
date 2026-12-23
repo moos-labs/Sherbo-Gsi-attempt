@@ -23,7 +23,9 @@ name: p4-audit
 
 on:
   push:
-    branches: [p4-audit, p5-independence]
+    # p5-logging-audit is listed so this branch can run its own controls before it is
+    # merged. It is a run input, not a second design: the merge that lands it drops it.
+    branches: [p4-audit, p5-independence, p5-logging-audit]
 
 permissions:
   contents: read
@@ -57,7 +59,7 @@ jobs:
             exit 1
           fi
           CONTROL="$(tr -d '[:space:]' < p4/control)"
-          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; PRODUCER_SEQ_GAP=""; PRODUCER_WRITER_SPOOF=""; OWNER_DISPATCH_DISABLED=""; ANSWER_SRC="github"; ANSWER_TOKEN=""
+          PRODUCER_INJECT=""; SOURCE_OVERRIDE=""; PRODUCER_FOREIGN=""; PRODUCER_SEQ_GAP=""; PRODUCER_WRITER_SPOOF=""; OWNER_DISPATCH_DISABLED=""; ANSWER_SRC="github"; ANSWER_TOKEN=""; AUDIT_CANARY_FORGED=""
           case "$CONTROL" in
             mismatch) DURATION=90;  MODE=mismatch; ANSWER_SRC=loki ;;
             timeout)  DURATION=150; MODE=silent;   ANSWER_SRC=loki ;;
@@ -69,9 +71,10 @@ jobs:
             answer-fetch) DURATION=90; MODE=answer; ANSWER_TOKEN=control-deliberately-invalid-token ;;
             seq-gap)  DURATION=90;  MODE=answer;   ANSWER_SRC=loki; PRODUCER_SEQ_GAP=1 ;;
             writer-spoof) DURATION=90; MODE=answer; ANSWER_SRC=loki; PRODUCER_WRITER_SPOOF=1 ;;
+            canary)   DURATION=90;  MODE=answer;   ANSWER_SRC=loki; AUDIT_CANARY_FORGED=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|none|none-no-answer"
+            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|none|none-no-answer"
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"
@@ -90,6 +93,7 @@ jobs:
           [ -n "$SOURCE_OVERRIDE" ]  && echo "AUDIT_SOURCE_OVERRIDE=$SOURCE_OVERRIDE" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_FOREIGN" ] && echo "PRODUCER_FOREIGN=$PRODUCER_FOREIGN" >> "$GITHUB_ENV"
           [ -n "$PRODUCER_SEQ_GAP" ] && echo "PRODUCER_SEQ_GAP=$PRODUCER_SEQ_GAP" >> "$GITHUB_ENV"
+          [ -n "$AUDIT_CANARY_FORGED" ] && echo "AUDIT_CANARY_FORGED=$AUDIT_CANARY_FORGED" >> "$GITHUB_ENV"
           echo "CONTROL=$CONTROL"   >> "$GITHUB_ENV"
           echo "DURATION=$DURATION" >> "$GITHUB_ENV"
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
@@ -171,6 +175,15 @@ jobs:
           echo "===== source writer log (tail) ====="
           tail -20 /tmp/stream.log || true
           exit "$rc"
+
+      - name: Upload the per-cycle verdict artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-verdicts-${{ github.run_id }}
+          path: /tmp/audit-verdicts/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Check the control produced the failure it was meant to produce
         if: always()
@@ -283,6 +296,17 @@ jobs:
               neednt "AUDIT ANSWER received"
               neednt "result=PASS"
               ;;
+            canary)
+              # THE MADE-TO-FAIL FOR THE CANARY SHAPE. The verifier writes its canary with a
+              # cycle number that cannot be this cycle's, so the producer contract must stop
+              # the run and name that specific rule. A green here would mean a forged canary
+              # was accepted as a producer line, which is the thing the fourth shape exists
+              # to prevent.
+              need "rule=canary-cycle"
+              need "stop_reason=producer-contract"
+              need "AUDIT PRODUCER CONTRACT source=github-runner rule=canary-cycle"
+              neednt "result=PASS"
+              ;;
             *) echo "REJECT: unknown control '$CONTROL'"; bad=1 ;;
           esac
           if [ "$CONTROL" = "seam" ]; then
@@ -298,6 +322,29 @@ jobs:
           if [ "$CONTROL" = "timeout" ] && [ -f /tmp/responder.log ]; then
             if grep -Fq "decision=do-not-answer" /tmp/responder.log; then echo "  ok   : the responder deliberately withheld its answer"
             else echo "  MISS : the responder did not record that it withheld its answer"; bad=1; fi
+          fi
+          # every verdict line the run printed must have left a machine-readable artifact,
+          # and the files are read the way they are found: the leak control keeps one
+          # directory per invocation, so a flat glob would read none of them. Counting the
+          # LINES and not the "cycles=" summary matters because a control that stops on a
+          # failure never prints the summary - the old form compared against 0 and skipped
+          # itself, which is the class this branch exists to catch.
+          vlines=$(grep -c 'AUDIT VERDICT run=' "$LOG" 2>/dev/null || true)
+          vlines=${vlines:-0}
+          mapfile -t vpaths < <(find /tmp/audit-verdicts -name 'verdict-*.json' 2>/dev/null)
+          vfiles=${#vpaths[@]}
+          echo "verdict lines=$vlines files=$vfiles"
+          if [ "$vfiles" -ne "$vlines" ]; then
+            echo "  MISS : $vfiles verdict file(s) for $vlines verdict line(s) - a cycle with no artifact"
+            bad=1
+          fi
+          if [ "$vfiles" -gt 0 ]; then
+            if jq -e -s 'length > 0 and all(.[]; has("run") and has("cycle") and has("result") and has("stop_reason") and has("canary_in_answer_set"))' "${vpaths[@]}" >/dev/null 2>&1; then
+              echo "  ok   : every verdict file carries run, cycle, result, stop_reason and the canary choice"
+            else
+              echo "  MISS : a verdict file is missing a required field"
+              bad=1
+            fi
           fi
           if [ "$bad" -ne 0 ]; then
             echo "CONTROL FAILED: this run did not produce the failure it was meant to produce"
