@@ -68,7 +68,14 @@ owner_query() { # start_ns end_ns limit outfile
 owner_last_lines() { # source end_ns n
   local src="$1" end="$2" n="$3" start
   start=$(( end - 86400000000000 ))
-  owner_query "$start" "$end" "$n" /tmp/owner-src.json || return 1
+  # Loki's limit is the number of entries the query returns across every stream it matches,
+  # and PIN_OWNER_SELECTOR matches the audit stream as well as the source streams. Asking for
+  # n therefore spends slots on AUDIT CHALLENGE and AUDIT VERDICT lines, and the filter below
+  # then yields fewer than n source lines. Run 51204251427 failed exactly this way on cycle 1,
+  # where the challenge was the newest entry in the window: the owner answered 4 lines where
+  # the audit expected 5, stop_reason=missing-line. Ask for a window wide enough that n source
+  # lines survive the filter, then filter and take the last n as before.
+  owner_query "$start" "$end" "$(( n * 8 + 40 ))" /tmp/owner-src.json || return 1
   jq -c --arg s "$src" '[.data.result[] | select(.stream.source == $s) | .values[]] | sort_by(.[0]) | .[-'"$n"':] | map(.[1])' /tmp/owner-src.json
 }
 
