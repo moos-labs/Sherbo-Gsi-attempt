@@ -616,7 +616,7 @@ def audit(wtoken, rtoken, control, dur):
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
     # #36: owner's log agent watches live for the whole attempt
-    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": dur + 240,
+    dispatch_owner({"mode": "watch", "run": RUN, "duration_s": str(dur + 240)  # number input, but dispatch API takes strings (int -> 422, proven #42),
                     "config": json.dumps(CONFIG)})
     print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
     if control == "anomaly":  # runtime control: planted error must be reported
