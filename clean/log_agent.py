@@ -5,9 +5,9 @@ import base64, fcntl, json, os, random, re, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
-PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-012.grafana.net/loki/api/v1/push")
+PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")
 QUERY = PUSH.replace("/push", "/query_range")
-UID = os.environ.get("LOKI_USER_ID", "1833339")
+UID = os.environ.get("LOKI_USER_ID", "1929518")
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
 SRC, AUDIT_SRC = "github-runner", "log agent audit"
@@ -344,14 +344,36 @@ def prove(rtoken, control):
     identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
                  and acc["ordered_identical"])
     hb_stream = sum(1 for l in streamlines if "HEARTBEAT" in l)
+    canary_stream = sum(1 for l in streamlines if "CANARY" in l)
+    seqs = sorted(int(m.group(1)) for l in streamlines
+                  if (m := re.search(r" seq=(\d+) run=", l)))
+    seq_continuous = seqs == list(range(1, len(seqs) + 1))
+    m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)
+    dur = int(m_dur.group(1)) if m_dur else 0
+    m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
+    sched_n = int(m_sched.group(1)) if m_sched else 0
+    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=5 received=5 exact=true", log))
+    answers = {m.group(1) for v in query(AUDIT_SRC, rtoken, run=RUN)
+               if (m := re.search(r"ANSWER nonce=(\S+)", v[1]))}
+    want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1
+    run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
     reasons = []
+    if audit_job.get("conclusion") != "success": reasons.append("audit-failed")
+    if canary_stream == 0: reasons.append("canary-absent")
+    if not seq_continuous: reasons.append("seq-gap")
+    if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
+        reasons.append("challenge-count")
+    if control != "buffered" and len(answers) != exact_n:
+        reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if not inter["interleaved"]: reasons.append("not-interleaved")
     if hb_stream == 0: reasons.append("plant-off")
     if not identical and acc["uncovered"] == 0: reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     ok = not reasons and control == "none"
-    print(f"PROOF control={control} basis=github-job-log total={acc['total']} sum={acc['sum']} "
+    print(f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "
+          f"challenges_scheduled={sched_n} challenges_exact={exact_n} answers={len(answers)} "
+          f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
           f"annotations={acc['annotations']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "

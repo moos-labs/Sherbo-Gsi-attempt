@@ -860,3 +860,7 @@ written: the last run on the head before it, 51235086354, failed at step 8 with
 proves it has not happened yet. No sentence in this item claims a run proved it.
 `interleave.sh`'s `need>=1` clamp is unchanged: it is strict by design and it is what surfaced the
 ordering defect.
+
+
+## Log home and review (Muhammad, 2026-12-23)
+Ins has no role. Log home is Moos Grafana stack pinkimpatiens2422, host logs-prod-039, Loki user 1929518; scoped write/read/owner-read policies minted via Grafana Cloud API, repo secrets updated and probe-verified (scoped push 204, reads 200). Free reviewers on repo: PR-Agent workflow (Groq free model) plus CodeRabbit config; Moos decides which findings are correct.
