@@ -53,6 +53,9 @@ sleep 1
 mkpage "$T/pages/job1_stepB_1.log" run-audit-cycles b1
 check "the page is the one carrying the step's banner" "job1_stepA_1.log" "$(basename "$(diag_page_for_step "$T/pages" read-control)")"
 check "a step with no page returns nothing" "1" "$(diag_page_for_step "$T/pages" no-such-step >/dev/null; echo $?)"
+out=$(diag_tail_ship run-test no-such-step "$T/pages"); rc=$?
+check "and the tail FAILS by name rather than shipping zero quietly" "1" "$rc"
+check "with the step named on the failure" "1" "$(grep -c 'DIAG TAIL FAILED no-page-for-step step=no-such-step' <<<"$out")"
 
 # --- case 3: the measurement step is excluded by name, before any page is looked at.
 out=$(diag_tail_ship run-test prove-diag-pages "$T/pages")

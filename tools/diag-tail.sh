@@ -67,15 +67,24 @@ diag_page_for_step() { # <pages-dir> <step>
 
 diag_tail_ship() { # <run-id> <step> [pages-dir]
   local run="$1" step="$2" dir="${3:-}"
-  if [ -z "$dir" ]; then dir=$(diag_pages_dir) || { echo "DIAG TAIL no-pages-dir step=$step run=$run"; return 0; }; fi
+  if [ -z "$dir" ]; then
+    if ! dir=$(diag_pages_dir); then
+      # fail closed: a missing pages directory means this runner does not have the capture, and
+      # a capture that cannot be taken must not read as one that was taken and agreed
+      echo "DIAG TAIL FAILED no-pages-dir step=$step run=$run"
+      return 1
+    fi
+  fi
   if [ "$step" = "$MEASUREMENT_STEP" ]; then
     echo "DIAG TAIL excluded step=$step reason=the-page-of-the-measurement-contains-the-lines-it-quoted"
     return 0
   fi
   local page
   if ! page=$(diag_page_for_step "$dir" "$step"); then
-    echo "DIAG TAIL no-page-for-step step=$step run=$run dir=$dir"
-    return 0
+    # measured on 51222088260: the page for run-audit-cycles was absent when the next step read
+    # for it. That is a failure of the capture, not a quiet zero.
+    echo "DIAG TAIL FAILED no-page-for-step step=$step run=$run dir=$dir"
+    return 1
   fi
   # The made-to-fail shape of this capture. Armed only by the declared control, so a normal run
   # cannot be made to lose its pages by an environment variable, and it ships nothing while
