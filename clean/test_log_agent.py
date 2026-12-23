@@ -823,7 +823,9 @@ def test_live_anomaly_watch():
     pushed, polls = [], []
     def fake_query(source, token, end_ns=None, run=None, **kw):
         polls.append(source)
-        return pages[min(len(polls) - 1, len(pages) - 1)]
+        if len(polls) == 1:
+            raise RuntimeError("transient loki 503")  # watch must survive+retry
+        return pages[min(len(polls) - 2, len(pages) - 1)]
     orig_push, orig_query = log_agent.push, log_agent.query
     log_agent.push = lambda src, line, tok: pushed.append((src, line, tok))
     log_agent.query = fake_query
@@ -841,6 +843,11 @@ def test_live_anomaly_watch():
     assert "lines_read=5" in report and "anomalies=3" in report, report
     assert rep["lines_read"] == 5 and rep["anomalies"] == 3, rep
     # malformed trailer is structural, named
+    # anomaly control-check: prove red only as control-cannot-be-goal when
+    # reporting worked; anomaly-not-reported must not pass as that red
+    ts = "2026-01-01T00:00:00Z "
+    assert log_agent.named_red(ts + "REJECT reason=control-cannot-be-goal control=anomaly", "", "anomaly")
+    assert not log_agent.named_red(ts + "REJECT reason=anomaly-not-reported control=anomaly", "", "anomaly")
     bad = log_agent.scan_anomalies([["1", "no trailer here"]], "github-runner")
     assert [a["kind"] for a in bad] == ["heartbeat-gap", "malformed-trailer"], bad
 

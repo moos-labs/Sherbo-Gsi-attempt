@@ -695,7 +695,8 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
     appear; structural anomalies at the end; a WATCH-REPORT accounts for
     every line read. Catch-up: each poll re-reads the run and dedups, so
     a late-starting watcher misses nothing already streamed."""
-    global RUN; RUN = run
+    global RUN
+    RUN = run
     seen, vals_by_src, anomalies = set(), {s["name"]: [] for s in SOURCES}, []
     def report(kind, source, detail="", line=None):
         anomalies.append(kind)
@@ -716,7 +717,12 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
     while True:
         done = False
         for src in SOURCES:
-            for ts, line in query(src["name"], rtoken, run=run):
+            try:
+                vals = query(src["name"], rtoken, run=run)
+            except Exception as e:  # transient read failure: retry next poll,
+                print(f"WATCH query-failed source={src['name']} error={e}", flush=True)
+                continue  # deadline bounds it; no report -> watch-absent red
+            for ts, line in vals:
                 if (src["name"], ts, line) in seen:
                     continue
                 seen.add((src["name"], ts, line))
@@ -844,7 +850,9 @@ def fetch_job_log(repo, token, job_id):
             raise
 
 EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",
-                "heartbeat-stale": "heartbeat-stale"}
+                "heartbeat-stale": "heartbeat-stale",
+                # anomaly reporting worked: prove is red only as a control
+                "anomaly": "control-cannot-be-goal"}
 
 def challenged_nonces(log):
     # exact cycles only, and only when the response time was streamed (#13)
@@ -967,12 +975,12 @@ def prove(rtoken, control):
           f"watch_kinds={wm.group(3) if wm else 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}")
+    if control != "none" and not (control == "anomaly" and reasons):
+        reasons.append("control-cannot-be-goal")
     for r in reasons:
         print(f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={str(inter['interleaved']).lower()}")
-    if control != "none":
-        print(f"REJECT reason=control-cannot-be-goal control={control}")
-        if EXPECTED_RED.get(control) in reasons:
-            print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
+    if control != "none" and EXPECTED_RED.get(control) in reasons:
+        print(f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}")
     return 0 if ok else 1
 
 if __name__ == "__main__":
