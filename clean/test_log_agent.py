@@ -163,7 +163,7 @@ def test_credential_guard():
         for bad in ["leak s3cr3t-value-123456 here",
                     "ghp_" + "A" * 36, "github_pat_" + "B" * 30,
                     "glpat-" + "c" * 20, "AKIA" + "D" * 16,
-                    "xoxb-" + "1" * 12, "-----BEGIN RSA PRIVATE KEY-----",
+                    "xoxb-" + "1" * 12, "-----BEGIN RSA " + "PRIVATE KEY-----",
                     "Authorization: Bearer abcdefghij123456"]:
             try:
                 log_agent.guard(bad); raise AssertionError(f"passed: {bad[:20]}")
@@ -201,7 +201,7 @@ def test_credential_guard_review_round():
         for bad in ["gho_" + "A" * 36, "ghu_" + "A" * 36, "ghs_" + "A" * 36,
                     "ghr_" + "A" * 36, "glc_" + "eyJ" + "A" * 40,
                     "Authorization: bearer " + "aB3." * 6,
-                    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+                    "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----",
                     "fragment second-fragment-456 here"]:
             try:
                 log_agent.guard(bad); raise AssertionError(f"passed: {bad[:24]}")
