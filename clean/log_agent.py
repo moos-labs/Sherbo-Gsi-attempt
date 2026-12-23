@@ -232,7 +232,7 @@ def accounting(joblog, streamlines):
             c["group_headers"] += 1; continue
         if s.startswith("##[error]Process completed"):
             c["annotations"] += 1; continue
-        if "Complete job" in s or s.startswith("Cleaning up"):
+        if s.startswith("Post job cleanup") or s.startswith("Cleaning up orphan"):
             post = True
         if stream[s] > 0:
             stream[s] -= 1; c["compared"] += 1; continue

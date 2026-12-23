@@ -2,7 +2,8 @@ import sys; sys.path.insert(0, "clean")
 from log_agent import accounting, interleave
 
 def test_accounting():
-    log = ["2026-01-01T00:00:00Z Current runner version: '2'",
+    log = ["2026-01-01T00:00:00Z Complete job name: audit",
+           "2026-01-01T00:00:00Z Current runner version: '2'",
            "2026-01-01T00:00:01Z ##[group]Run python3 x",
            "2026-01-01T00:00:01Z python3 x",
            "2026-01-01T00:00:01Z ##[endgroup]",
@@ -10,8 +11,8 @@ def test_accounting():
            "2026-01-01T00:00:03Z LOG TEE lines=1 pushed=1 control=none",
            "2026-01-01T00:00:04Z mystery"]
     c = accounting(log, ["hello seq=1 run=r mono=1", "planted@stream X seq=2 run=r mono=2"])
-    assert c["compared"] == 1 and c["pre_job"] == 1 and c["step_echo"] == 2, c
-    assert c["measurement"] == 1 and c["uncovered"] == 1 and c["total"] == c["sum"] == 7, c
+    assert c["compared"] == 1 and c["pre_job"] == 2 and c["step_echo"] == 2, c
+    assert c["measurement"] == 1 and c["uncovered"] == 1 and c["total"] == c["sum"] == 8, c
     assert c["extra_stream"] == 1 and c["ordered_identical"] is True, c
 
 def test_interleave_realtime_vs_buffered():
