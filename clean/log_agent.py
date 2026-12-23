@@ -80,6 +80,8 @@ def _validate_config(cfg):
     return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
+CONTROL = "none"  # set by audit() only; fixtures importing this module
+# under a control dispatch must not arm control behaviour (#35)
 CONFIG = load_config()
 SOURCES = CONFIG["sources"]
 SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
@@ -365,7 +367,7 @@ def plant(body, wtoken, source=None):
     src = source or SOURCES[0]
     if src is SOURCES[0] and src["plantable"]:
         suffix = "" if body.startswith("CHALLENGE") else f" run={RUN}"
-        if os.environ.get("CONTROL") == "plant-source-direct":
+        if CONTROL == "plant-source-direct":
             # #35 control: source line pushed direct, not printed
             push(src["name"], trailer(f"planted@source {body}{suffix}",
                  int(time.monotonic() * 1000)), wtoken)
@@ -532,6 +534,7 @@ def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
     return False
 
 def audit(wtoken, rtoken, control, dur):
+    global CONTROL; CONTROL = control
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}", flush=True)
@@ -1100,7 +1103,11 @@ def prove(rtoken, control, wtoken=""):
     for attempt in range(13):
         vals = query(SRC, rtoken, run=RUN)
         seqs_now = sorted(n for v in vals if (n := trailer_seq(v[1])))
-        if seqs_now == list(range(1, len(seqs_now) + 1)) or attempt == 12:
+        # a lagging tail must not fake plant-source-lost either (#35)
+        if (seqs_now == list(range(1, len(seqs_now) + 1))
+                and plant_source_mismatch(log.splitlines(),
+                                          [v[1] for v in vals])["lost"] == 0) \
+                or attempt == 12:
             break
         time.sleep(5)
     streamlines = [v[1] for v in vals]
@@ -1126,6 +1133,10 @@ def prove(rtoken, control, wtoken=""):
     run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"
     psm = plant_source_mismatch(log.splitlines(), streamlines)
     reasons = []
+    if control in ("plant-source-direct", "plant-source-lost") \
+            and not SOURCES[0]["plantable"]:
+        # control cannot arm on a planted@stream primary; named, not faked
+        reasons.append("plant-source-not-plantable")
     if audit_job.get("conclusion") != "success": reasons.append("audit-failed")
     if psm["direct"]: reasons.append("plant-source-direct")
     if psm["lost"]: reasons.append("plant-source-lost")
@@ -1144,15 +1155,15 @@ def prove(rtoken, control, wtoken=""):
     hb_stats = heartbeat_stats(vals)
     sec_stale = [src["name"] for src in SOURCES[1:]
                  if heartbeat_stats(query(src["name"], rtoken, run=RUN))["stale"]]
-    if control != "lossy" and not psm["lost"] and (hb_stats["stale"] or sec_stale):
+    if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):
         reasons.append("heartbeat-stale")
     if not identical and acc["uncovered"] == 0 and not psm["direct"]:
         reasons.append("not-identical")
     if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
     if control == "none" and not wm: reasons.append("watch-absent")  # #36
     dr = diag_reason(audit_stream, control)  # #34 diag pages cross-check
-    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly",
-                              "plant-source-direct", "plant-source-lost"):
+    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \
+            and not (dr == "diag-mismatch" and psm["direct"]):
         reasons.append(dr)
     if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
         reasons.append("anomaly-not-reported")

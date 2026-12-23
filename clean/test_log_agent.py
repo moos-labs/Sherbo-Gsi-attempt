@@ -1005,7 +1005,7 @@ def test_plant_source_controls():
         assert any(l.startswith("planted@source HEARTBEAT") for _, l in pushed), pushed
         assert any(l.startswith("work line") for _, l in pushed), pushed
         pushed.clear()
-        os.environ["CONTROL"] = "plant-source-direct"
+        log_agent.CONTROL = "plant-source-direct"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             log_agent.plant("CHALLENGE nonce=abc cycle=1", "tok")
@@ -1013,8 +1013,55 @@ def test_plant_source_controls():
         assert len(pushed) == 1 and pushed[0][1].startswith(
             "planted@source CHALLENGE nonce=abc cycle=1 seq="), pushed
     finally:
-        os.environ.pop("CONTROL", None)
+        log_agent.CONTROL = "none"
         log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig
+    # prove() itself turns each mismatch into its named red (not just
+    # named_red on a fabricated line): fake job log + stream, no Grafana.
+    orig = (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
+            log_agent.SOURCES, log_agent.time.sleep)
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    log_agent.time.sleep = lambda s: None
+    os.environ.update(GITHUB_TOKEN="t", GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="1")
+    log_agent.gh_get = lambda path, tok: {"jobs": [
+        {"name": "audit", "id": 7, "conclusion": "success"}]}
+    audit_stream = ["ANSWER nonce=abc lines=[] seq=0 run=r mono=1",
+                    "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=2",
+                    "DIAG pages=1 lines=3 verdict=PASS seq=0 run=r mono=3"]
+    def run_prove(control, log_lines, stream_lines):
+        log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(log_lines)
+        vals = [[str(10**18 + i * 10**9), l] for i, l in enumerate(stream_lines)]
+        log_agent.query = lambda src, tok, run=None: (
+            [[str(10**18), l] for l in audit_stream]
+            if src == log_agent.AUDIT_SRC else vals)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.prove("rtok", control)
+        return rc, buf.getvalue()
+    base_log = [ts + "AUDIT start control=x duration_s=90",
+                ts + "AUDIT schedule challenges=1 offsets=[1]",
+                ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1.0",
+                ts + "work seq=1 run=r mono=1000"]
+    try:
+        rc, out = run_prove("plant-source-direct", base_log,
+                            ["work seq=1 run=r mono=1000",
+                             "planted@source HEARTBEAT run=r seq=2 run=r mono=2000",
+                             "planted@source CANARY run=r seq=3 run=r mono=3000"])
+        assert rc == 1 and "REJECT reason=plant-source-direct control=plant-source-direct" in out, out
+        assert "CONTROL-EXPECTED-RED control=plant-source-direct reason=plant-source-direct" in out, out
+        rc, out = run_prove("plant-source-lost",
+                            base_log + [ts + "planted@source HEARTBEAT run=r seq=2 run=r mono=2000",
+                                        ts + "planted@source CANARY run=r seq=3 run=r mono=3000"],
+                            ["work seq=1 run=r mono=1000"])
+        assert rc == 1 and "REJECT reason=plant-source-lost control=plant-source-lost" in out, out
+        assert "CONTROL-EXPECTED-RED control=plant-source-lost reason=plant-source-lost" in out, out
+        # non-plantable primary: control cannot arm, named not faked
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": False}]
+        rc, out = run_prove("plant-source-direct", base_log,
+                            ["work seq=1 run=r mono=1000"])
+        assert rc == 1 and "reason=plant-source-not-plantable" in out, out
+    finally:
+        (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
+         log_agent.SOURCES, log_agent.time.sleep) = orig
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
