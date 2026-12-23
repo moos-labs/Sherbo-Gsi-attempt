@@ -54,6 +54,13 @@ while IFS= read -r key; do
   esac
 done < <(jq -r 'keys[]' "$cfg")
 
+# 1b. no credential-shaped key at any depth (#15) — refused by path name,
+# value never echoed. Credentials are vault-only, never in a config.
+while IFS= read -r key; do
+  [ -z "$key" ] && continue
+  reject "credential key in config: $key (credentials are vault-only)"
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+
 # 2. variables the config must carry
 need_string() { # json-array-path label
   local p="$1" l="$2" v
