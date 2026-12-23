@@ -142,10 +142,13 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s):
         ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]
         if ans:
             got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+            # Anchor: recompute expected at verdict time at same ts; lines pushed
+            # with ts<=challenge_ts may ingest after the first read.
+            expected = last5(SRC, rtoken, ts, RUN)
             ok = got == expected and len(expected) == 5
             print(f"AUDIT cycle={cycle} nonce={nonce} expected={len(expected)} received={len(got)} exact={str(ok).lower()}", flush=True)
             if not ok:
-                print(f"REJECT answer-mismatch cycle={cycle} nonce={nonce}", flush=True)
+                print(f"REJECT answer-mismatch cycle={cycle} nonce={nonce} expected={expected} received={got}", flush=True)
             return ok
         time.sleep(5)
     print(f"REJECT answer-timeout cycle={cycle} nonce={nonce}", flush=True)
