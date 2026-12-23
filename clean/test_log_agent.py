@@ -153,7 +153,64 @@ def test_named_red_exact_fields_only():
     assert not named_red("", ts + "REJECT plant-off heartbeats=3 control=plant-off", "plant-off")
     assert named_red("", ts + "REJECT plant-off heartbeats=0 control=plant-off", "plant-off")
 
+
+def test_config_defaults_and_rejects():
+    import json, os, tempfile
+    import log_agent
+    # defaults reproduce proven single-source behaviour
+    assert log_agent.SOURCES == [{"name": "github-runner", "plantable": True}]
+    assert log_agent.SRC == "github-runner"
+    assert log_agent.load_config("/nonexistent/attempt.config.json")["sources"] == log_agent.SOURCES
+    # legacy string form still valid
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump({"sources": ["github-runner", {"name": "gsi-logcat", "plantable": False}]}, f); path = f.name
+    cfg = log_agent.load_config(path)
+    assert cfg["sources"] == [{"name": "github-runner", "plantable": True},
+                              {"name": "gsi-logcat", "plantable": False}], cfg
+    assert cfg["inspection"] == {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}
+    # made-to-fail: every bad config rejected by name, never defaulted
+    bad = [({"sources": []}, "config-sources-empty"),
+           ({"sources": ["a", "a"]}, "config-source-duplicate"),
+           ({"sources": ["log agent audit"]}, "config-source-is-audit-stream"),
+           ({"sources": [{"name": "x", "plantable": "yes"}]}, "config-source-plantable"),
+           ({"sources": [{"name": "bad/name"}]}, "config-source-name"),
+           ({"sources": ["a"], "inspection": {"challenge_gap_min_s": 700, "challenge_gap_max_s": 60}},
+            "config-inspection-gaps")]
+    for obj, want in bad:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(obj, f); path = f.name
+        try:
+            log_agent.load_config(path); raise AssertionError(f"accepted {obj}")
+        except RuntimeError as e:
+            assert want in str(e), (obj, e)
+
+def test_multi_source_owner_payload():
+    import json
+    import log_agent
+    orig_sources, orig_query, orig_push = log_agent.SOURCES, log_agent.query, log_agent.push
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                         {"name": "gsi-logcat", "plantable": False}]
+    def fake_query(source, token, end_ns=None, run=None, **k):
+        if source == log_agent.AUDIT_SRC:
+            return [["9", pushed[0]]] if pushed else []
+        lines = [f"{source} line {i} seq={i} run=r mono={i}" for i in range(5)]
+        if source == "github-runner":
+            lines[4] = "planted@source CHALLENGE nonce=abc cycle=1 seq=5 run=r mono=5"
+        return [[str(i), l] for i, l in enumerate(lines)]
+    pushed = []
+    log_agent.query = fake_query
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    try:
+        assert log_agent.owner("w", "r", "abc", "r", "123") == 0
+        payload = json.loads(pushed[0].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+        assert set(payload) == {"github-runner", "gsi-logcat"}, payload
+        assert all(len(v) == 5 for v in payload.values()), payload
+        assert log_agent.payload_ok(payload) and log_agent.payload_count(payload) == 10
+        assert not log_agent.payload_ok({"github-runner": payload["github-runner"]})
+    finally:
+        log_agent.SOURCES, log_agent.query, log_agent.push = orig_sources, orig_query, orig_push
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_config_defaults_and_rejects(); test_multi_source_owner_payload()
     print("fixtures ok")
