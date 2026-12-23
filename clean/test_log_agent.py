@@ -27,9 +27,9 @@ def test_interleave_realtime_vs_buffered():
         monos = [0, 10000, 20000]
         return [[str(a * 10**6), f"{l} seq={i} run=r mono={m}"]
                 for i, (a, l, m) in enumerate(zip(arr, lines, monos))]
-    assert interleave(vals([0, 10000, 20000]))["interleaved"] is True
+    assert interleave(vals([0, 10000, 20000]))["interleaved"] == "true"
     b = interleave(vals([20000, 20010, 20020]))  # buffered: arrival collapses
-    assert b["interleaved"] is False and b["ratio"] < 0.5, b
+    assert b["interleaved"] == "false" and b["ratio"] < 0.5, b
 
 def test_controls_real():
     # Behaviour, not source text: lossy drops pushes, buffered holds to EOF,
@@ -99,7 +99,7 @@ def test_interleave_two_burst_and_schedule():
     arr = [0] * 10 + [190000] * 10
     vals = [[str(a * 10**6), f"{l} seq={i} run=r mono={m}"] for i, (a, l, m) in enumerate(zip(arr, lines, monos))]
     vals[5][1] = vals[5][1].replace("work line 5", "planted@source HEARTBEAT run=r")
-    assert interleave(vals)["interleaved"] is False, interleave(vals)
+    assert interleave(vals)["interleaved"] == "false", interleave(vals)
     for dur, want in [(900, 3), (240, 2), (90, 1)]:
         for seed in range(20):
             t = challenge_schedule(dur, random.Random(seed))
@@ -500,7 +500,7 @@ def test_direct_plant_fallback():
         (999999, "planted@stream HEARTBEAT source=github-runner run=r mono=10000"),
         (20000, "work line 1 seq=2 run=r mono=20000")]]
     r = interleave(vals)  # direct hb arrival is wild; ratio/spread = work only
-    assert r["heartbeats"] == 1 and r["hb_between"] == 1 and r["interleaved"] is True, r
+    assert r["heartbeats"] == 1 and r["hb_between"] == 1 and r["interleaved"] == "true", r
     assert r["ratio"] == 1.0 and r["offset_spread_ms"] == 0, r
     # do_challenge itself (not just plant) routes direct for plantable=false
     import json, os
@@ -1063,7 +1063,37 @@ def test_plant_source_controls():
         (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
          log_agent.SOURCES, log_agent.time.sleep) = orig
 
+def test_interleave_undecidable_and_max_work_run():
+    def vals(events):  # (mono_ms, kind) realtime arrivals
+        return [[str(m * 10**6),
+                 f"{'planted@source HEARTBEAT run=r' if k == 'hb' else 'work line'} seq={i} run=r mono={m}"]
+                for i, (m, k) in enumerate(events)]
+    # too few / span shorter than one heartbeat interval: undecidable, never false/true
+    assert interleave([])["interleaved"] == "undecidable"
+    short = interleave(vals([(0, "w"), (5000, "hb"), (9000, "w")]))
+    assert short["interleaved"] == "undecidable" and short["reason"] == "too-few", short
+    # density/ratio/spread all pass, but work runs 25s after last heartbeat:
+    # max-gap check alone must turn it false, by name
+    ev = [(m, "hb" if m in (10000, 20000, 30000) else "w") for m in range(0, 60001, 5000)]
+    r = interleave(vals(ev))
+    assert r["interleaved"] == "false" and r["reason"] == "work-run-too-long", r
+    assert r["max_work_run_ms"] == 30000, r  # tail: last hb -> last work
+    # same shape with heartbeats throughout: true, max run within one interval
+    ev2 = [(m, "hb" if m % 10000 == 0 and m else "w") for m in range(0, 60001, 5000)]
+    r2 = interleave(vals(ev2))
+    assert r2["interleaved"] == "true" and r2["max_work_run_ms"] <= 10000, r2
+
+    # review round: work output merely containing HEARTBEAT is not a heartbeat
+    ev3 = [(m, "hb" if m in (10000, 20000, 30000) else "w") for m in range(0, 60001, 5000)]
+    v3 = vals(ev3); v3[9][1] = v3[9][1].replace("work line", "echo HEARTBEAT done")
+    assert interleave(v3)["interleaved"] == "false", interleave(v3)
+    # bare tail: short work cluster 12s after last heartbeat still fails
+    ev4 = [(m, "hb" if m % 10000 == 0 and m <= 30000 else "w") for m in range(0, 30001, 5000)]
+    ev4 += [(42000, "w"), (43000, "w")]
+    r4 = interleave(vals(ev4))
+    assert r4["interleaved"] == "false" and r4["max_work_run_ms"] == 13000, r4
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run()
     print("fixtures ok")
