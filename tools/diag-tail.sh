@@ -99,13 +99,15 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
     echo "DIAG TAIL BROKEN armed=yes control=$AUDIT_CONTROL page=$(basename "$page") shipped=0 reason=the-capture-was-armed-off"
     return 0
   fi
-  local n=0 shipped=0 line
+  local n=0 shipped=0 empty_n=0 line
   echo "DIAG TAIL page=$(basename "$page") step=$step run=$run"
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    # a page line that is empty after stripping carries nothing and is not shipped: an empty
-    # line in the stream is indistinguishable from a lost one
-    [ -n "$line" ] || continue
+    # An empty line is SHIPPED, not skipped. Skipping it was a silent exception: the job log
+    # keeps its empty lines, so a skipped one reads as a line the stream lost, and a reader
+    # cannot tell "there was no line" from "the capture dropped one". It is counted by name on
+    # the summary line instead, so the count is visible without the line being hidden.
+    if [ -z "$line" ]; then empty_n=$((empty_n + 1)); fi
     local claimed
     if ! claimed=$(seq_claim producer "LOG source=$SOURCE run=$run step=$step" 0 " text=$line"); then
       echo "REJECT: diag-tail could not claim a seq for page line $n of step=$step"
@@ -117,7 +119,7 @@ diag_tail_ship() { # <run-id> <step> [pages-dir]
     fi
     shipped=$((shipped + 1))
   done < <(diag_strip < "$page")
-  echo "DIAG TAIL shipped=$shipped read=$n step=$step run=$run source=$SOURCE"
+  echo "DIAG TAIL shipped=$shipped read=$n empty_line=$empty_n step=$step run=$run source=$SOURCE"
   return 0
 }
 

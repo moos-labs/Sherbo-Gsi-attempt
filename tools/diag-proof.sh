@@ -44,7 +44,8 @@ diag_compare() {
   else
     cat "$pages" > "$pages_kept"
   fi
-  local lp lj
+  local lp lj empty_n
+  empty_n=$(awk 'BEGIN{n=0} /^$/{n++} END{printf "%d", n+0}' "$pages_kept")
   lp=$(wc -l < "$pages_kept" | tr -d ' ')
   lj=$(wc -l < "$joblog" | tr -d ' ')
   local uncovered extra
@@ -53,8 +54,19 @@ diag_compare() {
   local identical=false order=false
   [ "$lp" -eq "$lj" ] && [ "$uncovered" -eq 0 ] && [ "$extra" -eq 0 ] && identical=true
   if diff -q "$pages_kept" "$joblog" >/dev/null 2>&1; then order=true; fi
-  printf '%s %s %s %s %s %s %s\n' "$identical" "$uncovered" "$extra" "$order" "$echo_excluded" "$lp" "$lj"
+  printf '%s %s %s %s %s %s %s %s\n' "$identical" "$uncovered" "$extra" "$order" "$echo_excluded" "$lp" "$lj" "$empty_n"
   rm -f "$pages_kept"
+}
+
+# diag_line <run> <lp> <lj> <identical> <order> <uncovered> <extra> <echo_excluded> <empty_n>
+# The printed line, formatted in one place so a fixture can print the line that ships instead of
+# a retyped copy of it.
+diag_line() {
+  local run="$1" lp="$2" lj="$3" identical="$4" order="$5" uncovered="$6" extra="$7" echo_excluded="$8" empty_n="$9"
+  local verdict=PASS
+  [ "$identical" = "true" ] || verdict=FAIL
+  [ "$order" = "true" ] || verdict=FAIL
+  echo "RUNNER LOG PROOF basis=diag-pages scope=streamed-steps run=$run source=$SOURCE lines_pages=$lp lines_joblog=$lj identical=$identical order=$order uncovered=$uncovered extra=$extra echo_excluded=$echo_excluded empty_line=${empty_n:-0} verdict=$verdict excepted_set=step-script-echo(counted in echo_excluded=$echo_excluded,reason=the-page-carries-the-echoed-script-and-the-job-log-marks-those-lines-as-echo) coverage=measured"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
@@ -75,9 +87,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   awk -v SEP="$(printf '\x01')" -f "$HERE/job-log-classify.awk" /tmp/diag-pages-lines.txt "$JOBLOG" > /tmp/diag-steps.txt
   sed -E "$STRIP" < "$JOBLOG" | awk '/^##\[group\]Run /{ing=1; next} /^##\[endgroup\]/{ing=0; next} ing' > /tmp/diag-echo.txt
   set -- $(diag_compare /tmp/diag-pages-lines.txt /tmp/proof-local-from-joblog.txt /tmp/diag-echo.txt)
-  identical="$1"; uncovered="$2"; extra="$3"; order="$4"; echo_excluded="$5"; lp="$6"; lj="$7"
-  verdict=PASS
-  [ "$identical" = "true" ] || verdict=FAIL
-  [ "$order" = "true" ] || verdict=FAIL
-  echo "RUNNER LOG PROOF basis=diag-pages scope=streamed-steps run=$RUN_ID source=$SOURCE lines_pages=$lp lines_joblog=$lj identical=$identical order=$order uncovered=$uncovered extra=$extra echo_excluded=$echo_excluded verdict=$verdict excepted_set=step-script-echo(counted in echo_excluded=$echo_excluded,reason=the-page-carries-the-echoed-script-and-the-job-log-marks-those-lines-as-echo) coverage=measured"
+  identical="$1"; uncovered="$2"; extra="$3"; order="$4"; echo_excluded="$5"; lp="$6"; lj="$7"; empty_n="$8"
+  diag_line "$RUN_ID" "$lp" "$lj" "$identical" "$order" "$uncovered" "$extra" "$echo_excluded" "$empty_n"
 fi

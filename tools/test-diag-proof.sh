@@ -14,20 +14,31 @@ declare -f diag_compare >/dev/null || { echo "  MISS : could not load diag_compa
 printf 'a\nb\nc\n' > "$T/pages"
 printf 'a\nb\nc\n' > "$T/joblog"
 : > "$T/echo"
-check "identical captures" "true 0 0 true 0 3 3" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+check "identical captures" "true 0 0 true 0 3 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
 printf 'a\nb\n' > "$T/pages"
-check "a line the pages lost is uncovered, not extra" "false 1 0 false 0 2 3" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+check "a line the pages lost is uncovered, not extra" "false 1 0 false 0 2 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
 printf 'a\nb\nc\nd\n' > "$T/pages"
-check "a line the pages invented is extra, not uncovered" "false 0 1 false 0 4 3" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+check "a line the pages invented is extra, not uncovered" "false 0 1 false 0 4 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
 printf 'echo-one\na\nb\nc\n' > "$T/pages"
 printf 'echo-one\n' > "$T/echo"
-check "the echoed script is excluded by content and counted" "true 0 0 true 1 3 3" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+check "the echoed script is excluded by content and counted" "true 0 0 true 1 3 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
 printf 'b\na\nc\n' > "$T/pages"
-check "same multiset in the wrong order is not identical" "true 0 0 false 0 3 3" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+check "same multiset in the wrong order is not identical" "true 0 0 false 0 3 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+
+# An empty line is its own class, counted by name. It is not excepted: the pages keep it and the
+# job log keeps it, so it takes part in the comparison, and its count rides on the line so a
+# reader sees how much of the sample was blank without the blank being hidden from the compare.
+printf 'a\n\nb\n' > "$T/pages"
+printf 'a\n\nb\n' > "$T/joblog"
+check "empty lines compare like any other line and are counted" "true 0 0 true 0 3 3 1" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
+
+printf 'a\n\nb\n' > "$T/joblog"
+printf 'a\nb\n' > "$T/pages"
+check "an empty line the pages lost is uncovered, not skipped" "false 1 0 false 0 2 3 0" "$(diag_compare "$T/pages" "$T/joblog" "$T/echo")"
 
 if [ "$bad" -ne 0 ]; then echo "DIAG-PROOF TEST: a case did not behave"; exit 1; fi
 echo "DIAG-PROOF TEST: every case behaved"

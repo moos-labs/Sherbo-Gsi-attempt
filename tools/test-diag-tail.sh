@@ -61,6 +61,27 @@ check "with the step named on the failure" "1" "$(grep -c 'DIAG TAIL FAILED no-p
 out=$(diag_tail_ship run-test prove-diag-pages "$T/pages")
 check "the measurement step's page is not shipped" "1" "$(grep -c 'reason=the-page-of-the-measurement-contains-the-lines-it-quoted' <<<"$out")"
 
+# --- case 4: an empty line is shipped and counted by name, never skipped. The skip was the
+# disagreement: the job log keeps its empty lines, so a skipped one reads as a line the stream
+# lost. The count rides on the summary line so the blank is visible without being hidden.
+mkdir -p "$T/pages4"
+{ printf '2026-12-23T01:36:20.1000001Z STEP read-control\n'
+  printf '2026-12-23T01:36:21.4000004Z first\n'
+  printf '2026-12-23T01:36:21.5000005Z \n'
+  printf '2026-12-23T01:36:21.6000006Z third\n'
+  printf '2026-12-23T01:36:21.7000007Z \n'
+} > "$T/pages4/job1_read-control_1.log"
+# the seam: this case measures what is SHIPPED, not whether Grafana is reachable, so the claim
+# and the push are stubbed and every shipped line is captured instead
+: > "$T/pushed.txt"
+seq_claim() { printf '%s' "${4:-}"; }
+loki_push() { printf '%s\n' "$2" >> "$T/pushed.txt"; return 0; }
+out=$(diag_tail_ship run-test read-control "$T/pages4")
+check "every line of the page shipped, none skipped" "5" "$(wc -l < "$T/pushed.txt" | tr -d ' ')"
+check "both empty lines are among them, empty text and all" "2" "$(grep -cx ' text=' "$T/pushed.txt")"
+check "and the blank rides the summary line by name" "1" "$(grep -c 'DIAG TAIL shipped=5 read=5 empty_line=2 step=read-control' <<<"$out")"
+
+
 if [ "$bad" -ne 0 ]; then
   echo "DIAG-TAIL TEST: a case did not behave"
   exit 1
