@@ -1,3 +1,10 @@
+# Build-time coverage definition (#49, pinned in PLAN.md Tests): whole-file
+# clean/log_agent.py; denominator = distinct lines in its code-object line
+# tables (co_lines); numerator = settrace + threading.settrace line events
+# while running every test_* below in file order except test_seq_lock
+# (multiprocessing), import of log_agent included. Measured by
+# clean/coverage_gate.py; target >=90%, ratcheted, never drops. No line is
+# excluded from the denominator and no code is deleted to buy coverage.
 import sys; sys.path.insert(0, "clean")
 from log_agent import accounting, interleave
 
@@ -20,6 +27,21 @@ def test_accounting():
                        for i in range(4, 8)]
     c2 = accounting(log2, ["hello seq=1 run=r mono=1"])
     assert c2["measurement"] == 5 and c2["uncovered"] == 0, c2
+    # runner env echo inside the echo block is step_echo however long the
+    # script+env echo is (#49 gate lines pushed fixtures past the echo cap;
+    # uncovered_sample was the last env vars). Env-shaped work output after
+    # ##[endgroup] is NOT echo: it stays uncovered unless streamed.
+    env_log = (["2026-01-01T00:00:01Z ##[group]Run python3 x"]
+               + [f"2026-01-01T00:00:01Z script line {i}" for i in range(12)]
+               + ["2026-01-01T00:00:01Z   shell: /usr/bin/bash -e {0}",
+                  "2026-01-01T00:00:01Z   env:"]
+               + [f"2026-01-01T00:00:01Z     VAR_{i}: value{i}" for i in range(8)]
+               + ["2026-01-01T00:00:01Z ##[endgroup]",
+                  "2026-01-01T00:00:02Z hello seq=1 run=r mono=1",
+                  "2026-01-01T00:00:03Z     FAKE_ENV: not-echo"])
+    c3 = accounting(env_log, ["hello seq=1 run=r mono=1"])
+    assert c3["uncovered"] == 1 and c3["uncovered_sample"] == ["    FAKE_ENV: not-echo"], c3
+    assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
 
 def test_interleave_realtime_vs_buffered():
     def vals(arr):
@@ -1831,7 +1853,801 @@ def test_new_runner_and_owner_selector_30():
         assert r.returncode == 1 and "owner-selector-token-missing" in r.stdout, r
 
 
+def test_cli_dispatch():
+    # __main__ dispatch via runpy (in-process, so coverage counts it):
+    # every command either runs its gate or rejects by name — an unknown
+    # or missing command must never fall through silently with exit 0.
+    import contextlib, io, json, os, runpy, tempfile
+    agent = os.path.abspath("clean/log_agent.py")
+    saved_argv, saved_env, saved_cwd = sys.argv, dict(os.environ), os.getcwd()
+    saved_stdin = sys.stdin
+    def run(argv, env=None, stdin=""):
+        sys.argv = [agent] + argv
+        for k in list(os.environ):
+            if k.startswith(("LOKI_", "GRAFANA_", "ATTEMPT_CONFIG")) or k in (
+                    "CONTROL", "DURATION_S", "MODE", "NONCE", "RUN_IN",
+                    "CHALLENGE_TS", "GITHUB_TOKEN", "GITHUB_REPOSITORY"):
+                del os.environ[k]
+        os.environ.update(env or {})
+        sys.stdin = io.StringIO(stdin)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        except RuntimeError as e:  # named reject raised, not exited
+            return None, str(e) + out.getvalue()
+        return code, out.getvalue()
+    try:
+        code, out = run(["validate", "audit"],
+                        {"CONTROL": "none", "DURATION_S": "90"})
+        assert code == 0 and "INPUTS OK kind=audit duration_s=90" in out, out
+        code, out = run(["validate", "audit"], {"CONTROL": "bogus"})
+        assert code == 1 and "REJECT unknown-control" in out, out
+        code, out = run(["validate", "owner"],
+                        {"MODE": "answer", "NONCE": "zz", "RUN_IN": "r1",
+                         "CHALLENGE_TS": "1000000000000000"})
+        assert code == 1 and "REJECT nonce-invalid" in out, out
+        code, out = run(["validate", "bogus-kind"])
+        assert code == 1 and "REJECT unknown-kind" in out, out
+        code, out = run(["audit"], {"CONTROL": "bogus"})
+        assert code == 1 and "REJECT unknown-control" in out, out
+        # the #49 gap: unknown / missing command rejected by name
+        code, out = run(["frobnicate"])
+        assert code == 1 and "REJECT unknown-command" in out, (code, out)
+        code, out = run([])
+        assert code == 1 and "REJECT unknown-command" in out, (code, out)
+        # folder with no URL/token rejects by name before any network
+        code, out = run(["folder"])
+        assert code is None and "REJECT folder-url-missing" in out, (code, out)
+        # owner/watch without their own tokens reject, never fall back
+        for argv in (["owner", "abcd1234", "r1", "1000000000000000"],
+                     ["watch", "r1", "10"]):
+            code, out = run(argv)
+            assert code is None and "REJECT owner-write-token-missing" in out, (argv, out)
+        # tee plant-off on empty stdin: no heartbeat, no push, clean exit
+        code, out = run(["tee"], {"CONTROL": "plant-off"})
+        assert code == 0 and "LOG TEE lines=0 pushed=0" in out, out
+        # new-runner / owner-selector in a temp tree (template copied)
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(f"{td}/.github/workflows")
+            template = open(".github/workflows/clean-audit.yml").read()
+            open(f"{td}/.github/workflows/clean-audit.yml", "w").write(template)
+            cfg = {"attempt": "CliAttempt",
+                   "sources": [{"name": "github-runner", "plantable": True}]}
+            open(f"{td}/cfg.json", "w").write(json.dumps(cfg))
+            os.chdir(td)
+            code, out = run(["new-runner", "cli-runner", "cfg.json"])
+            assert code == 0 and "RUNNER generated" in out, out
+            assert os.path.exists(f"{td}/.github/workflows/runner-cli-runner.yml")
+            code, out = run(["new-runner", "cli-runner", "cfg.json"])
+            assert code == 1 and "runner-slug-collision" in out, out
+            code, out = run(["new-runner", "x"])
+            assert code == 1 and "config-required" in out, out
+            code, out = run(["owner-selector", "cfg.json"])
+            assert code == 1 and "owner-selector-token-missing" in out, out
+            code, out = run(["owner-selector"])
+            assert code == 1 and "config-required" in out, out
+            for argv in (["new-runner", "x", "nope.json"],
+                         ["owner-selector", "nope.json"]):
+                code, out = run(argv)
+                assert code == 1 and "config-missing" in out, (argv, out)
+    finally:
+        sys.argv, sys.stdin = saved_argv, saved_stdin
+        os.environ.clear(); os.environ.update(saved_env)
+        os.chdir(saved_cwd)
+
+
+def test_audit_fake_clock():
+    # audit() whole, build-time: fake clock (time/monotonic/sleep advance
+    # together), fake dispatch/push, source-keyed fake query, stubbed
+    # challenge. Every verdict branch asserts its named reason, not just
+    # that lines executed. No real Grafana, no real sleeping.
+    import contextlib, io, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in (
+        "time", "dispatch_owner", "push", "query", "challenge_with_retry",
+        "SOURCES", "SRC", "CONFIG", "CONTROL", "SEQF")}
+    class Clock:
+        def __init__(self): self.now = 1_700_000_000.0
+        def time(self): return self.now
+        def monotonic(self): return self.now
+        def time_ns(self): return int(self.now * 10**9)
+        def sleep(self, s): self.now += s
+    def run(control="none", dur=90, hb="fresh", canary=True,
+            watch_kinds="none", challenge=True, sources=None,
+            sec_canary=True, final_stale=False):
+        clock = Clock(); t0 = clock.now
+        dispatched, pushed, challenged = [], [], []
+        srcs = sources or [{"name": "github-runner", "plantable": True}]
+        log_agent.time = clock
+        log_agent.SOURCES = srcs; log_agent.SRC = srcs[0]["name"]
+        log_agent.SEQF = "/tmp/clean-seq-fixture-audit"
+        log_agent.dispatch_owner = lambda inputs: dispatched.append(inputs)
+        log_agent.push = lambda s, line, tok: pushed.append((s, line))
+        def fake_challenge(w, r, cycle, off, gap, actual_offset_s=None):
+            challenged.append((cycle, off, gap, actual_offset_s))
+            return challenge
+        log_agent.challenge_with_retry = fake_challenge
+        def fake_query(source, token, end_ns=None, run=None, **kw):
+            now_ms = int(clock.now * 1000)
+            if source == log_agent.AUDIT_SRC:
+                if watch_kinds is None:
+                    return []
+                return [[str(clock.time_ns()),
+                         f"WATCH-REPORT lines_read=10 anomalies="
+                         f"{0 if watch_kinds == 'none' else 1} "
+                         f"kinds={watch_kinds} seq=0 run=r mono={now_ms}"]]
+            vals = []
+            if hb != "absent":
+                age = 3600 if hb == "old" else 20 if hb == "verdict-old" \
+                    or (final_stale and clock.now > t0 + dur) else 0
+                hb_mono = now_ms - 100_000 if hb == "stale-mono" else now_ms
+                vals.append([str(int((clock.now - age) * 10**9)),
+                             f"planted@source HEARTBEAT run=r seq=1 run=r "
+                             f"mono={hb_mono}"])
+            has_canary = canary if source == srcs[0]["name"] else sec_canary
+            if has_canary:
+                vals.append([str(clock.time_ns()),
+                             f"planted@source CANARY seq=2 run=r mono={now_ms}"])
+            vals.append([str(clock.time_ns()),
+                         f"work line 0 seq=3 run=r mono={now_ms}"])
+            return vals
+        log_agent.query = fake_query
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.audit("w", "r", control, dur)
+        return rc, out.getvalue(), dispatched, pushed, challenged
+    try:
+        # none: full pass — watch dispatched, challenge at offset 1,
+        # canary + liveness + watch report all consumed
+        rc, out, disp, pushed, chal = run()
+        assert rc == 0 and "AUDIT done control=none" in out, out
+        assert disp == [{"mode": "watch", "run": log_agent.RUN,
+                         "duration_s": "330",
+                         "config": disp[0]["config"]}], disp
+        assert chal and chal[0][0] == 1 and chal[0][1] == 1, chal
+        assert any("STREAM-ONLY" in l for _, l in pushed), pushed
+        assert "AUDIT watch lines_read=10 anomalies=0 kinds=none" in out, out
+        # anomaly control: planted error reported by watcher -> pass;
+        # unreported -> named red
+        rc, out, *_ = run(control="anomaly", watch_kinds="error-line:1")
+        assert rc == 0 and "ERROR anomaly-control" in out, out
+        rc, out, *_ = run(control="anomaly", watch_kinds="none")
+        assert rc == 1 and "REJECT anomaly-not-reported" in out, out
+        # buffered: in-run checks deferred, no challenge, still completes
+        rc, out, disp, pushed, chal = run(control="buffered")
+        assert rc == 0 and chal == [] and "deferred to prove" in out, out
+        # plant-off: no heartbeat in stream -> its own named red
+        rc, out, *_ = run(control="plant-off", hb="absent")
+        assert rc == 1 and "REJECT plant-off heartbeats=0" in out, out
+        # stale heartbeat mono (tail gap) -> heartbeat-stale phase=final
+        rc, out, *_ = run(hb="stale-mono")
+        assert rc == 1 and "REJECT heartbeat-stale" in out \
+            and "phase=final" in out, out
+        # old heartbeat arrival -> cycle-start liveness red before challenge
+        rc, out, disp, pushed, chal = run(hb="old")
+        assert rc == 1 and "phase=cycle-start" in out and chal == [], out
+        # age 20s: cycle-start bound 60 passes, verdict bound 15 reds
+        rc, out, *_ = run(hb="verdict-old")
+        assert rc == 1 and "phase=verdict" in out, out
+        # fresh until verdict, stale arrival at final check -> phase=final
+        rc, out, *_ = run(final_stale=True)
+        assert rc == 1 and "phase=final" in out, out
+        # canary absent -> named red after first challenge
+        rc, out, *_ = run(canary=False)
+        assert rc == 1 and "REJECT canary-absent-in-expected" in out, out
+        # challenge retry exhausted -> audit stops, no AUDIT done
+        rc, out, *_ = run(challenge=False)
+        assert rc == 1 and "AUDIT done" not in out, out
+        # watcher never reports -> watch-absent after bounded poll
+        rc, out, *_ = run(watch_kinds=None)
+        assert rc == 1 and "REJECT watch-absent" in out, out
+        # gaps cannot fit the duration -> named reject, no schedule run
+        cfg = dict(log_agent.CONFIG)
+        cfg["inspection"] = {"challenge_gap_min_s": 600,
+                             "challenge_gap_max_s": 600}
+        log_agent.CONFIG = cfg
+        rc, out, *_ = run(dur=180)
+        assert rc == 1 and "config-inspection-gaps-cannot-fit" in out, out
+        log_agent.CONFIG = saved["CONFIG"]
+        # multi-source: secondary seeded, stream-only + canary per source
+        multi = [{"name": "github-runner", "plantable": True},
+                 {"name": "second-src", "plantable": False}]
+        rc, out, disp, pushed, chal = run(sources=multi)
+        assert rc == 0, out
+        sec = [l for s, l in pushed if s == "second-src"]
+        assert any("STREAM-ONLY" in l for l in sec), sec
+        assert sum("SEED" in l for l in sec) == 4, sec
+        assert any("planted@stream CANARY" in l for l in sec), sec
+        rc, out, *_ = run(sources=multi, sec_canary=False)
+        assert rc == 1 and "REJECT canary-absent source=second-src" in out, out
+        # unknown control rejects before any dispatch/push
+        try:
+            run(control="bogus"); raise AssertionError("bogus control ran")
+        except RuntimeError as e:
+            assert "unknown-control" in str(e), e
+    finally:
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
+def test_network_fakes():
+    # HTTP layer with fake urlopen/build_opener: status handling, retry
+    # classes and pagination are behaviour, asserted by name/count.
+    import io, json, os, types, urllib.error, urllib.parse
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in ("time",)}
+    saved_urlopen = log_agent.urllib.request.urlopen
+    saved_opener = log_agent.urllib.request.build_opener
+    sleeps = []
+    log_agent.time = types.SimpleNamespace(
+        time=lambda: 1_700_000_000.0, monotonic=lambda: 1000.0,
+        time_ns=lambda: 1_700_000_000_000_000_000,
+        sleep=lambda s: sleeps.append(s))
+    class Resp:
+        def __init__(self, body=b"{}", status=200):
+            self._body, self.status = body, status
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return self._body
+    def http_error(code, body=b"err", headers=None):
+        return urllib.error.HTTPError("https://x", code, "e",
+                                      headers or {}, io.BytesIO(body))
+    try:
+        # _grafana_http: success parses JSON, HTTPError returns code+text
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: Resp(
+            json.dumps({"ok": True}).encode(), 201)
+        call = log_agent._grafana_http("https://grafana.example/", "tok")
+        assert call("POST", "/api/x", {"a": 1}) == (201, {"ok": True})
+        def raise403(req, timeout=30): raise http_error(403, b"denied")
+        log_agent.urllib.request.urlopen = raise403
+        assert call("GET", "/api/x") == (403, "denied")
+        # push: 204 ok; 429 retried then ok; 400 named; transport x3 named;
+        # unexpected status retried then named
+        seq = [Resp(b"", 204)]
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: seq.pop(0)
+        assert log_agent.push("src", "line", "tok") == 204
+        calls = []
+        def flaky(req, timeout=30):
+            calls.append(1)
+            if len(calls) == 1: raise http_error(429)
+            return Resp(b"", 200)
+        log_agent.urllib.request.urlopen = flaky; sleeps.clear()
+        assert log_agent.push("src", "line", "tok") == 200
+        assert len(calls) == 2 and sleeps == [2], (calls, sleeps)
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: (_ for _ in ()).throw(http_error(400, b"bad"))
+        try:
+            log_agent.push("src", "line", "tok"); raise AssertionError("400 pushed")
+        except RuntimeError as e:
+            assert "push http=400" in str(e), e
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: (_ for _ in ()).throw(urllib.error.URLError("down"))
+        try:
+            log_agent.push("src", "line", "tok"); raise AssertionError("down pushed")
+        except RuntimeError as e:
+            assert "push failed" in str(e), e
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: Resp(b"", 500)
+        try:
+            log_agent.push("src", "line", "tok"); raise AssertionError("500 pushed")
+        except RuntimeError as e:
+            assert "push failed" in str(e) and "unexpected" in str(e), e
+        # query pagination: full page then partial, merged+sorted, run filter
+        end = 1_700_000_000_000_000_000
+        pages = [
+            [[str(end - 10), "b seq=2 run=r mono=2"],
+             [str(end - 20), "a seq=1 run=r mono=1"]],
+            [[str(end - 30), "c seq=0 run=other mono=0"]]]
+        def fake_query_open(req, timeout=30):
+            vals = pages.pop(0)
+            return Resp(json.dumps({"data": {"result": [
+                {"values": vals}]}}).encode())
+        log_agent.urllib.request.urlopen = fake_query_open
+        got = log_agent.query("src", "tok", end_ns=end, run="r", limit=2)
+        assert [v[1] for v in got] == ["a seq=1 run=r mono=1",
+                                       "b seq=2 run=r mono=2"], got
+        # cursor that does not move backward rejects by name
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: Resp(
+            json.dumps({"data": {"result": [{"values": [
+                [str(end + 100), "x"], [str(end + 200), "y"]]}]}}).encode())
+        try:
+            log_agent.query("src", "tok", end_ns=end, limit=2)
+            raise AssertionError("stuck cursor accepted")
+        except RuntimeError as e:
+            assert "query-page-cursor" in str(e), e
+        # endless full pages hit the page cap by name, never truncate
+        state = {"cursor": end}
+        def endless(req, timeout=30):
+            state["cursor"] -= 1000
+            c = state["cursor"]
+            return Resp(json.dumps({"data": {"result": [{"values": [
+                [str(c), f"l{c}"], [str(c - 1), f"l{c-1}"]]}]}}).encode())
+        log_agent.urllib.request.urlopen = endless
+        try:
+            log_agent.query("src", "tok", end_ns=end, limit=2)
+            raise AssertionError("page cap not hit")
+        except RuntimeError as e:
+            assert "query-page-cap" in str(e), e
+        # gh_get parses JSON and sends the bearer token
+        seen = {}
+        def fake_gh(req, timeout=30):
+            seen["url"] = req.full_url
+            seen["auth"] = req.headers.get("Authorization")
+            return Resp(json.dumps({"jobs": []}).encode())
+        log_agent.urllib.request.urlopen = fake_gh
+        assert log_agent.gh_get("/repos/o/r/actions/runs/1/jobs", "ght") == {"jobs": []}
+        assert seen["auth"] == "Bearer ght" and "/repos/o/r/" in seen["url"], seen
+        # fetch_job_log: direct 200, redirect follow, 404 retry then ok,
+        # 404 exhausted and 500 raise (never a silent empty log)
+        def opener_returning(fn):
+            return lambda *a: types.SimpleNamespace(open=fn)
+        log_agent.urllib.request.build_opener = opener_returning(
+            lambda req, timeout=30: Resp(b"log direct"))
+        assert log_agent.fetch_job_log("o/r", "t", 7) == "log direct"
+        def redirecting(req, timeout=30):
+            raise http_error(302, b"", {"Location": "https://logs.example/x"})
+        log_agent.urllib.request.build_opener = opener_returning(redirecting)
+        log_agent.urllib.request.urlopen = lambda url, timeout=30: Resp(b"log via redirect")
+        assert log_agent.fetch_job_log("o/r", "t", 7) == "log via redirect"
+        attempts = []
+        def not_yet(req, timeout=30):
+            attempts.append(1)
+            if len(attempts) < 3: raise http_error(404)
+            return Resp(b"log late")
+        log_agent.urllib.request.build_opener = opener_returning(not_yet)
+        sleeps.clear()
+        assert log_agent.fetch_job_log("o/r", "t", 7) == "log late"
+        assert sleeps == [10, 10], sleeps
+        log_agent.urllib.request.build_opener = opener_returning(
+            lambda req, timeout=30: (_ for _ in ()).throw(http_error(404)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("404 log ok")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404, e
+        log_agent.urllib.request.build_opener = opener_returning(
+            lambda req, timeout=30: (_ for _ in ()).throw(http_error(500)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("500 log ok")
+        except urllib.error.HTTPError as e:
+            assert e.code == 500, e
+        # dispatch_owner posts inputs to the owner workflow, ref from env
+        saved_env = dict(os.environ)
+        os.environ.update({"GITHUB_TOKEN": "ght", "GITHUB_REPOSITORY": "o/r",
+                           "GITHUB_REF_NAME": "feat/x"})
+        sent = {}
+        def fake_dispatch(req, timeout=30):
+            sent["url"] = req.full_url; sent["body"] = json.loads(req.data)
+            return Resp(b"{}")
+        log_agent.urllib.request.urlopen = fake_dispatch
+        log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+        assert sent["url"].endswith(
+            "/repos/o/r/actions/workflows/clean-owner.yml/dispatches"), sent
+        assert sent["body"] == {"ref": "feat/x",
+                                "inputs": {"mode": "watch", "run": "r1"}}, sent
+        os.environ.clear(); os.environ.update(saved_env)
+    finally:
+        log_agent.urllib.request.urlopen = saved_urlopen
+        log_agent.urllib.request.build_opener = saved_opener
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
+def test_small_reject_table():
+    # Remaining named-reject / branch classes, each asserted by name.
+    import contextlib, io, json, os, tempfile, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in (
+        "time", "push", "query", "SOURCES", "SRC", "RUN", "SEQF",
+        "dispatch_owner", "expected_last5")}
+    saved_env = dict(os.environ)
+    def rejects(fn, name):
+        try:
+            fn()
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+            return
+        raise AssertionError(f"{name} not rejected")
+    try:
+        # config: unreadable env JSON, missing env path, unreadable file,
+        # non-object, bad datasource uid, bad source shape
+        os.environ["ATTEMPT_CONFIG_JSON"] = "{not json"
+        rejects(lambda: log_agent.load_config(), "config-unreadable")
+        del os.environ["ATTEMPT_CONFIG_JSON"]
+        os.environ["ATTEMPT_CONFIG"] = "/nonexistent-xyz/cfg.json"
+        rejects(lambda: log_agent.load_config(), "config-missing")
+        del os.environ["ATTEMPT_CONFIG"]
+        with tempfile.TemporaryDirectory() as td:
+            bad = f"{td}/bad.json"; open(bad, "w").write("{nope")
+            rejects(lambda: log_agent.load_config(bad), "config-unreadable")
+        rejects(lambda: log_agent._validate_config([1]), "config-not-object")
+        rejects(lambda: log_agent._validate_config(
+            {"datasource_uid": "bad uid!", "sources": ["s"]}),
+            "config-datasource-uid")
+        rejects(lambda: log_agent._validate_config(
+            {"sources": [{"name": "s", "extra": 1}]}), "config-source-shape")
+        # runner template: attempt-config env anchor drift rejects
+        template = open(".github/workflows/clean-audit.yml").read()
+        drifted = template.replace(
+            "ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}",
+            "ATTEMPT_CONFIG_JSON: ''", 1)
+        rejects(lambda: log_agent.generate_runner_workflow(
+            "ok-slug", {"sources": ["github-runner"]}, drifted,
+            ["clean-audit.yml"]), "runner-template-drift")
+        # folder failures: list, create, duplicate-after-create, dashboard
+        url = "https://pinkimpatiens2422.grafana.net"
+        srcs = [{"name": "github-runner", "plantable": True}]
+        def folder_http(folders_seq, create=(200, {"uid": "f1"}),
+                        dash=(200, {"uid": "attempt-x"})):
+            seq = list(folders_seq)
+            def http(method, path, body=None):
+                if path == "/api/user":
+                    return 200, {"name": "gsi-attempt-folder",
+                                 "isGrafanaAdmin": False}
+                if path.startswith("/api/datasources/"):
+                    return 200, {"uid": "grafanacloud-logs", "type": "loki"}
+                if path == "/api/folders" and method == "GET":
+                    return seq.pop(0)
+                if path == "/api/folders":
+                    return create
+                if path.startswith("/api/folders/"):
+                    return 200, {"uid": "f1", "title": "Attempt X"}
+                if path == "/api/dashboards/db":
+                    return dash
+                raise AssertionError(path)
+            return http
+        rejects(lambda: log_agent.ensure_attempt_folder(
+            url, "tok", "Attempt X", srcs, "grafanacloud-logs",
+            http=folder_http([(500, {})])), "folder-list-failed")
+        rejects(lambda: log_agent.ensure_attempt_folder(
+            url, "tok", "Attempt X", srcs, "grafanacloud-logs",
+            http=folder_http([(200, [])], create=(500, {}))),
+            "folder-create-failed")
+        rejects(lambda: log_agent.ensure_attempt_folder(
+            url, "tok", "Attempt X", srcs, "grafanacloud-logs",
+            http=folder_http([(200, []), (200, [
+                {"title": "Attempt X", "uid": "f1"},
+                {"title": "Attempt X", "uid": "f2"}])])),
+            "folder-duplicate")
+        rejects(lambda: log_agent.ensure_attempt_folder(
+            url, "tok", "Attempt X", srcs, "grafanacloud-logs",
+            http=folder_http([(200, [{"title": "Attempt X", "uid": "f1"}])],
+                             dash=(500, {}))),
+            "dashboard-create-failed")
+        # seq state: missing and corrupt reject by name (never silent zero)
+        with tempfile.TemporaryDirectory() as td:
+            log_agent.SEQF = f"{td}/seq"
+            rejects(lambda: log_agent.seq(), "seq-state-missing")
+            open(log_agent.SEQF, "w").write("junk")
+            rejects(lambda: log_agent.seq(), "seq-state-corrupt")
+        # accounting classes: group header, annotation, post-job,
+        # planted@stream in log only, action-step output
+        log = ["2026-01-01T00:00:00Z ##[group]Run python3 x",
+               "2026-01-01T00:00:00Z ##[group]Other",
+               "2026-01-01T00:00:00Z ##[endgroup]",
+               "2026-01-01T00:00:01Z ##[error]Process completed with exit code 1.",
+               "2026-01-01T00:00:05Z Post job cleanup.",
+               "2026-01-01T00:00:06Z cleanup output",
+               "2026-01-01T00:00:02Z ##[group]Run actions/checkout@v4",
+               "2026-01-01T00:00:02Z Syncing repository",
+               "2026-01-01T00:00:03Z ##[endgroup]",
+               "2026-01-01T00:00:04Z planted@stream ONLY seq=9 run=r mono=9"]
+        c = log_agent.accounting(log, [])
+        assert c["group_headers"] == 3 and c["annotations"] == 1, c
+        assert c["action_output"] == 2 and c["uncovered"] == 1, c
+        assert c["post_job"] == 2 and c["total"] == c["sum"] == 10, c
+        # interleave: planted@stream non-heartbeat is not evidence either way
+        vals = [[str(a * 10**6), f"{l} seq={i} run=r mono={m}"]
+                for i, (a, l, m) in enumerate(zip(
+                    [0, 5000, 10000, 20000],
+                    ["work line 0", "planted@stream STREAM-ONLY",
+                     "planted@source HEARTBEAT run=r", "work line 1"],
+                    [0, 5000, 10000, 20000]))]
+        vals.append([str(25 * 10**6), "no trailer at all"])
+        inter = log_agent.interleave(vals)
+        assert inter["interleaved"] == "true" and inter["n"] == 3, inter
+        # named_red: unknown control never counts as red
+        assert log_agent.named_red("REJECT reason=x control=bogus", "",
+                                   "bogus") is False
+        # scan_anomalies: duplicate seq named
+        dup = [[str(i), f"work seq=1 run=r mono={i * 1000}"] for i in (1, 2)]
+        kinds = [a["kind"] for a in log_agent.scan_anomalies(dup, "src")]
+        assert "seq-duplicate" in kinds, kinds
+        # owner: lines != 5 refuses; payload mismatch rejects; unreadable
+        # answer rejects after bounded poll (fake sleep)
+        log_agent.time = types.SimpleNamespace(
+            time=lambda: 1_700_000_000.0, monotonic=lambda: 1000.0,
+            time_ns=lambda: 1_700_000_000_000_000_000,
+            sleep=lambda s: None)
+        log_agent.SOURCES = srcs; log_agent.SRC = "github-runner"
+        chal = [[str(1), "planted@source CHALLENGE nonce=abcd1234 seq=1 run=r mono=1"]]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: chal
+        log_agent.expected_last5 = lambda t, ts, run: ["only", "three", "lines"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.owner("w", "r", "abcd1234", "r", "1000000000000000")
+        assert rc == 1 and "REJECT owner-lines lines=3" in out.getvalue(), out.getvalue()
+        five = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
+        log_agent.expected_last5 = lambda t, ts, run: five
+        pushed = []
+        log_agent.push = lambda s, line, tok: pushed.append((s, line))
+        wrong = json.dumps(["different"] * 5)
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: (
+            chal if s != log_agent.AUDIT_SRC else
+            [[str(2), f"ANSWER nonce=abcd1234 lines={wrong} seq=0 run=r mono=2"]])
+        rejects(lambda: log_agent.owner("w", "r", "abcd1234", "r",
+                                        "1000000000000000"),
+                "owner-answer-payload-mismatch")
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: (
+            chal if s != log_agent.AUDIT_SRC else [])
+        rejects(lambda: log_agent.owner("w", "r", "abcd1234", "r",
+                                        "1000000000000000"),
+                "owner-answer-not-readable")
+        # owner_watch report: credential-like anomaly line is redacted,
+        # the secret never reaches the audit stream
+        secret = "ghp_" + "A" * 30
+        recorded = []
+        def guarded_push(s, line, tok):
+            log_agent.guard(line, tok)
+            recorded.append(line)
+        log_agent.push = guarded_push
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+            [str(1), f"ERROR leaked {secret} seq=1 run=r mono=1000"],
+            [str(2), "planted@source HEARTBEAT run=r seq=2 run=r mono=2000"]]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.owner_watch("w", "r", "r", 0)
+        assert any("credential-like-line" in l and "redacted=true" in l
+                   for l in recorded), recorded
+        assert all(secret not in l for l in recorded), recorded
+        assert secret not in out.getvalue(), out.getvalue()
+        # a non-credential push failure in report() re-raises, not redacted
+        def down_push(s, line, tok):
+            raise RuntimeError("push down")
+        log_agent.push = down_push
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+            [str(1), "ERROR boom seq=1 run=r mono=1000"]]
+        rejects(lambda: log_agent.owner_watch("w", "r", "r", 0), "push down")
+        # do_challenge reaches a non-plantable secondary direct (#33)
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "second-src", "plantable": False}]
+        planted = []
+        log_agent.push = lambda s, line, tok: planted.append((s, line))
+        log_agent.dispatch_owner = lambda inputs: None
+        log_agent.expected_last5 = lambda t, ts, run: five
+        # answer echoes the nonce the challenge planted: capture via query
+        def answering_query(s, t, end_ns=None, run=None, **kw):
+            nonce = [l for src_, l in planted
+                     if "CHALLENGE nonce=" in l][0].split("nonce=")[1].split()[0]
+            return [[str(3), f"ANSWER nonce={nonce} lines={json.dumps(five)} "
+                             f"seq=0 run=r mono=3"]]
+        log_agent.query = answering_query
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r = log_agent.do_challenge("w", "r", 1, 1, 0)
+        assert r["ok"] and r["reason"] == "exact", r
+        assert any(s == "second-src" and "planted@stream CHALLENGE" in l
+                   for s, l in planted), planted
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
+def test_prove_diag_tee_branches():
+    # prove() reason branches, diag() poll/hang/incomplete, control_check
+    # unknown/emit-fail, tee heartbeat/reader/flush failures — fake
+    # GitHub/Loki/clock, each red asserted by its named reason.
+    import contextlib, io, os, tempfile, threading, time as real_time, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in (
+        "time", "push", "query", "SOURCES", "SRC", "RUN", "SEQF",
+        "gh_get", "fetch_job_log", "_emit_results", "find_diag_pages",
+        "read_diag_pages")}
+    saved_env = dict(os.environ)
+    saved_stdin = log_agent.sys.stdin
+    os.environ.update({"GITHUB_TOKEN": "ght", "GITHUB_REPOSITORY": "o/r",
+                       "GITHUB_RUN_ID": "42"})
+    log_agent.time = types.SimpleNamespace(
+        time=lambda: 1_700_000_000.0, monotonic=lambda: 1000.0,
+        time_ns=lambda: 1_700_000_000_000_000_000, sleep=lambda s: None)
+    log_agent.gh_get = lambda path, tok: {"jobs": [
+        {"name": "audit", "id": 1, "conclusion": "success"},
+        {"name": "prove", "id": 2, "conclusion": "failure"}]}
+    emitted = []
+    log_agent._emit_results = lambda lines, w, r, c: emitted.extend(lines) or True
+    hb = "planted@source HEARTBEAT run=r seq=1 run=r mono=1000"
+    canary = "planted@source CANARY seq=2 run=r mono=2000"
+    done = "AUDIT done control=none challenges=1 heartbeats=1 seq=3 run=r mono=3000"
+    base_log = "\n".join([
+        "2026-01-01T00:00:00Z AUDIT start control=none duration_s=90",
+        "2026-01-01T00:00:01Z AUDIT schedule challenges=1 offsets=[1]",
+        f"2026-01-01T00:00:02Z {hb}",
+        f"2026-01-01T00:00:03Z {canary}",
+        f"2026-01-01T00:00:04Z {done}"])
+    def run_prove(control="none", log=base_log, src_vals=None,
+                  audit_vals=None, sources=None):
+        log_agent.SOURCES = sources or [
+            {"name": "github-runner", "plantable": True}]
+        log_agent.SRC = log_agent.SOURCES[0]["name"]
+        log_agent.fetch_job_log = lambda repo, tok, jid: log
+        vals = {log_agent.SRC: src_vals if src_vals is not None else
+                [[str(i), l] for i, l in enumerate([hb, canary, done])],
+                log_agent.AUDIT_SRC: audit_vals or []}
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: vals.get(s, [])
+        emitted.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.prove("r", control, "")
+        return rc, out.getvalue()
+    try:
+        # challenge-count + answers-count: scheduled, never exact, and a
+        # stranger's answer that belongs to no challenged nonce
+        rc, out = run_prove(audit_vals=[[str(9),
+            "ANSWER nonce=deadbeef lines=[] seq=0 run=r mono=9"]])
+        assert rc == 1 and "reason=challenge-count" in out, out
+        assert "reason=answers-count" in out, out
+        # not-identical: extra stream line, nothing uncovered
+        rc, out = run_prove(src_vals=[[str(i), l] for i, l in enumerate(
+            [hb, canary, done, "extra seq=4 run=r mono=4000"])])
+        assert "reason=not-identical" in out, out
+        # diag-mismatch from the audit stream reaches prove reasons
+        rc, out = run_prove(audit_vals=[[str(9),
+            "DIAG pages=1 lines=3 stream_lines=3 verdict=FAIL "
+            "reason=diag-mismatch seq=0 run=r mono=9"]])
+        assert "reason=diag-mismatch" in out, out
+        # anomaly control with no error-line in watch kinds
+        rc, out = run_prove(control="anomaly", audit_vals=[[str(9),
+            "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=9"]])
+        assert "reason=anomaly-not-reported" in out, out
+        # secondary source stale heartbeat is named in proof
+        multi = [{"name": "github-runner", "plantable": True},
+                 {"name": "second-src", "plantable": False}]
+        stale = [[str(1), "planted@stream HEARTBEAT source=second-src "
+                           "run=r mono=1000"],
+                 [str(2), "work seq=0 run=r mono=99000"]]
+        log_agent.SOURCES = multi; log_agent.SRC = "github-runner"
+        log_agent.fetch_job_log = lambda repo, tok, jid: base_log
+        vals = {"github-runner": [[str(i), l] for i, l in
+                                  enumerate([hb, canary, done])],
+                "second-src": stale, log_agent.AUDIT_SRC: []}
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: vals.get(s, [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.prove("r", "none", "")
+        assert "secondary_stale=second-src" in out.getvalue(), out.getvalue()
+        assert "reason=heartbeat-stale" in out.getvalue(), out.getvalue()
+        # control_check: unknown control and emit failure both red
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC = "github-runner"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.control_check("bogus", "w", "r")
+        assert rc == 1 and "reason=unknown-control" in out.getvalue(), out.getvalue()
+        log_agent.fetch_job_log = lambda repo, tok, jid: (
+            "2026-01-01T00:00:00Z REJECT reason=not-interleaved control=buffered"
+            if jid == 2 else "2026-01-01T00:00:00Z audit log")
+        log_agent._emit_results = lambda lines, w, r, c: False
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.control_check("buffered", "w", "r")
+        assert rc == 1 and "CONTROL-CHECK PASS" in out.getvalue(), out.getvalue()
+        log_agent._emit_results = lambda lines, w, r, c: True
+        # diag: hung pages read -> diag-hang verdict pushed, rc 1
+        pushed = []
+        log_agent.push = lambda s, line, tok: pushed.append((s, line))
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+            [str(i), l] for i, l in enumerate([hb, canary, done])]
+        with tempfile.TemporaryDirectory() as td:
+            open(f"{td}/page.log", "w").write("x\n")
+            log_agent.find_diag_pages = lambda env=None: td
+            def hang(pdir, control="none", deadline_s=60):
+                raise log_agent.DiagHang("hung")
+            log_agent.read_diag_pages = hang
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.diag("w", "r", "diag-hang")
+            assert rc == 1 and "reason=diag-hang" in out.getvalue(), out.getvalue()
+            # pages complete but stream lacks AUDIT-done seq continuity:
+            # cross-check passes, completeness gate reds it by name
+            log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+                [str(i), l] for i, l in enumerate([hb, canary])]
+            log_agent.read_diag_pages = lambda pdir, control="none", deadline_s=60: [
+                hb, canary, "AUDIT done control=none"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.diag("w", "r", "none", wait_s=0)
+            assert rc == 1 and "reason=diag-stream-incomplete" in out.getvalue(), out.getvalue()
+            # delayed pages heal on poll: tail missing, then complete PASS
+            log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+                [str(i), l] for i, l in enumerate([hb, canary, done])]
+            page_seq = [[hb], [hb, canary, done]]
+            log_agent.read_diag_pages = lambda pdir, control="none", deadline_s=60: page_seq.pop(0)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.diag("w", "r", "none", wait_s=240)
+            assert rc == 0 and "verdict=PASS" in out.getvalue(), out.getvalue()
+            # find_diag_pages walks ancestors of RUNNER_TEMP; read in a
+            # non-main thread (no SIGALRM path) still reads exact
+            os.makedirs(f"{td}/a/b"); os.makedirs(f"{td}/_diag/pages")
+            open(f"{td}/_diag/pages/p.log", "w").write("one\ntwo\n")
+            found = saved["find_diag_pages"](
+                {"HOME": "/nonexistent-xyz", "RUNNER_TEMP": f"{td}/a/b",
+                 "GITHUB_WORKSPACE": ""})
+            assert found == f"{td}/_diag/pages", found
+            got = {}
+            th = threading.Thread(target=lambda: got.update(
+                lines=saved["read_diag_pages"](found)))
+            th.start(); th.join(10)
+            assert got["lines"] == ["one", "two"], got
+        # tee: heartbeat thread failure surfaces named, prompt on silent stdin
+        log_agent.time = real_time
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC = "github-runner"
+        log_agent.SEQF = "/tmp/clean-seq-fixture-tee"
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        pushes = []
+        def fail_after_first(s, line, tok):
+            pushes.append(line)
+            if len(pushes) > 1:
+                raise RuntimeError("push down")
+        log_agent.push = fail_after_first
+        def silent_stdin():
+            real_time.sleep(1.2)
+            yield "late line\n"
+        log_agent.sys.stdin = silent_stdin()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "none", heartbeat_s=0.05)
+            raise AssertionError("dead heartbeat accepted")
+        except RuntimeError as e:
+            assert "heartbeat-failed" in str(e), e
+        # tee: reader exception propagates, never a silent EOF
+        log_agent.push = lambda s, line, tok: None
+        def bad_stdin():
+            yield "ok line\n"
+            raise RuntimeError("reader-boom")
+        log_agent.sys.stdin = bad_stdin()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "none", heartbeat_s=60)
+            raise AssertionError("reader failure swallowed")
+        except RuntimeError as e:
+            assert "reader-boom" in str(e), e
+        # tee buffered: flush failure on the held heartbeat is named
+        def always_fail(s, line, tok):
+            raise RuntimeError("flush down")
+        log_agent.push = always_fail
+        log_agent.sys.stdin = io.StringIO("work\n")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "buffered", heartbeat_s=60)
+            raise AssertionError("buffered flush failure swallowed")
+        except RuntimeError as e:
+            assert "heartbeat-failed" in str(e), e
+        # tee buffered: flush failure on a work line re-raises as-is
+        def fail_work(s, line, tok):
+            if "HEARTBEAT" not in line:
+                raise RuntimeError("work flush down")
+        log_agent.push = fail_work
+        log_agent.sys.stdin = io.StringIO("work\n")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "buffered", heartbeat_s=60)
+            raise AssertionError("work flush failure swallowed")
+        except RuntimeError as e:
+            assert "work flush down" in str(e), e
+    finally:
+        log_agent.sys.stdin = saved_stdin
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches()
     print("fixtures ok")

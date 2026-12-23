@@ -116,7 +116,10 @@ uses the scoped tokens above.
 
 Two types, both necessary (PLAN.md): build-time tests first —
 failing test by name before code, made-to-fail fixtures, fake Loki /
-fixed clock, clean-code coverage target 90% ratcheted — and runtime
+fixed clock, clean-code coverage target 90% ratcheted
+(`python3 clean/coverage_gate.py` from the repo root measures the
+pinned definition in PLAN.md and rejects by name below 90%; it also
+runs in the workflow fixtures step) — and runtime
 tests: controls red by name, planted challenges/heartbeats,
 exact-line/interleaving/accounting proof, the 900 s run
 (15 minutes continuous, `control=none`; proven 2026-12-23, run

@@ -1072,15 +1072,15 @@ def accounting(joblog, streamlines):
     result_stream = sum(1 for l in streamlines if is_result(l))
     streamlines = [l for l in streamlines if not is_result(l)]
     stream = Counter(streamlines)  # exact-line: no stripping either side
-    c = Counter(); seen_run = False; in_echo = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
+    c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
     for l in joblog:
         s = re.sub(r"^\S+Z ", "", l)
         if s.startswith("##[group]Run "):
-            seen_run, in_echo, echo_n = True, True, 0
+            seen_run, in_echo, in_env, echo_n = True, True, False, 0
             action_step = s.startswith("##[group]Run actions/")
             c["action_output" if action_step else "step_echo"] += 1; continue
         if s.startswith("##[endgroup]"):
-            in_echo = False; c["group_headers"] += 1; continue
+            in_echo = in_env = False; c["group_headers"] += 1; continue
         if s.startswith("##[group]"):
             c["group_headers"] += 1; continue
         if s.startswith("##[error]Process completed"):
@@ -1093,6 +1093,10 @@ def accounting(joblog, streamlines):
             c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
         if action_step:  # action step inputs+output: named class, not streamed (no shell)
             c["action_output"] += 1
+        elif in_echo and s.strip() == "env:":  # runner env echo block (#49)
+            in_env = True; c["step_echo"] += 1
+        elif in_env and re.fullmatch(r"\s+[A-Z][A-Z0-9_]*: .*", s):
+            c["step_echo"] += 1  # env vars: runner-generated, inside echo only
         elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo
             echo_n += 1; c["step_echo"] += 1
         elif re.fullmatch(r"LOG TEE lines=\d+ pushed=\d+ control=\S+", s):
@@ -1562,7 +1566,7 @@ def prove(rtoken, control, wtoken=""):
     return 0 if ok else 1
 
 if __name__ == "__main__":
-    cmd = sys.argv[1]
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
         vkind = sys.argv[2]
         vals = ({"control": os.environ.get("CONTROL") or "none",
@@ -1633,19 +1637,26 @@ if __name__ == "__main__":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
                               CONFIG["attempt"], SOURCES, CONFIG["datasource_uid"])
-    elif cmd == "reset-seq":
-        seq_reset(); print(f"SEQ RESET run={RUN}", flush=True)
+        sys.exit(0)
+    if cmd == "reset-seq":
+        seq_reset(); print(f"SEQ RESET run={RUN}", flush=True); sys.exit(0)
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
+        sys.exit(0)
     if cmd == "owner":
         ow, orr = owner_tokens(os.environ)
         sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
     if cmd == "watch":
         ow, orr = owner_tokens(os.environ)
-        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3]))
+        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3])); sys.exit(0)
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
         sys.exit(control_check(control, w, r))
     if cmd == "prove":
         sys.exit(prove(r, control, w))
+    # #49: an unknown/missing command rejects by name, never silent exit 0
+    print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
+          "owner-selector,audit,folder,reset-seq,tee,owner,watch,diag,"
+          "control-check,prove", flush=True)
+    sys.exit(1)

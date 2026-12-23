@@ -301,21 +301,44 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 No unimplemented plan behaviour remains: the last item, new-Action-
 per-runner generation and owner read-selector extension per source
-(#30), is implemented above. Muhammad authorised execution of the
-whole queue 2026-12-23 16:35 EET, in dependency order, under
+(#30), is implemented above, and the 90% build-time coverage target
+(#49) is met and gated in Tests below. Muhammad authorised execution
+of the whole queue 2026-12-23 16:35 EET, in dependency order, under
 leadership + deep inspection; every unimplemented plan item is an
-open issue. The one open item is the 90% build-time coverage target
-in Tests below, not yet met and tracked as #49 — a coverage target,
-not unimplemented behaviour. `AGENTS.md` points to this plan and
-`README.md` describes the clean path (#31).
+open issue, and none remains open. `AGENTS.md` points to this plan
+and `README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage
 
 1. **Build-time tests** (during development): test-first, every issue
    starts with a failing test by name; made-to-fail fixtures; fake
    Loki and fixed clock so audit/owner/prove are testable without
-   real Grafana. Line coverage of the clean code target **90%**
-   (baseline measured 2026-12-23: 42.1%), ratcheted — never drops.
+   real Grafana. Line coverage of the clean code target **90%**,
+   ratcheted — never drops. The definition is pinned (#49): whole-file
+   `clean/log_agent.py`; denominator = distinct lines in its
+   code-object line tables (`co_lines`); numerator = `settrace` +
+   `threading.settrace` line events while running every `test_*` in
+   `clean/test_log_agent.py` in file order except `test_seq_lock`
+   (multiprocessing), import of `log_agent` included. No line is
+   excluded from the denominator and no code is deleted or weakened to
+   buy coverage; tests assert behaviour (made-to-fail where a gate),
+   not mere execution. `clean/coverage_gate.py` measures exactly this
+   and rejects by name below the 90% floor (`REJECT
+   coverage-below-90`) and below the ratchet value measured on main
+   after #49, 99.11% (`REJECT coverage-ratchet-drop`) — a drop that
+   stays above 90% still goes red; it runs
+   in the clean-audit fixtures step (a ~25 s re-run under trace,
+   inside the step timeout), so the ratchet is mechanical, not a
+   claim. Earlier figures (42.1% at the first baseline, 88.2% later)
+   used different denominators and are superseded by this definition:
+   on main `50cadc16` it measured 1062/1349 = 78.72% before #49 and
+   1346/1358 = 99.12% after (the denominator grew by the
+   unknown-command reject and the runner env-echo accounting class); the uncovered remainder is the live
+   command exits (audit/owner/watch/diag/prove/control-check/folder/
+   reset-seq success paths) and one heartbeat-error race line, all
+   exercised by the runtime tests instead. An unknown or missing CLI
+   command rejects by name (`REJECT unknown-command`), never a silent
+   exit 0 (#49).
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage

@@ -87,7 +87,9 @@ go red on its own defect proves nothing.
 Two test types, both necessary, neither substitutes for the other:
 build-time tests first (failing test by name before code, made-to-fail
 fixtures, fake Loki / fixed clock; clean-code line coverage target
-90%, ratcheted, never drops) and runtime tests (controls red by name,
+90% on the definition pinned in PLAN.md, measured by
+`clean/coverage_gate.py` in the fixtures step, ratcheted, never
+drops) and runtime tests (controls red by name,
 planted challenges/heartbeats, exact-line/interleaving/accounting
 proof, the 900 s run). No unexercised path is claimed proven.
 
