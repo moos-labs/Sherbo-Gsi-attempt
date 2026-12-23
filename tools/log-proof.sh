@@ -64,7 +64,7 @@ SEP=$(printf '\x01')
 # one prints n/a rather than leaving it out. Absence reads as both "not applicable" and "not
 # implemented", and a field that is silently missing is a field nobody can audit.
 lines_joblog=n/a; outside=n/a; excepted=n/a; step_echo=n/a; group_headers=n/a; tee_events=n/a
-runner_annotations=n/a
+runner_annotations=n/a; runner_annotations_over=n/a
 outside_unexplained=n/a; steps_all=n/a; steps_action=n/a; steps_shell=n/a
 steps_streamed=n/a; steps_partial=n/a; steps_no_output=n/a; steps_excepted=n/a
 steps_uncovered=n/a; uncovered_set=n/a; excepted_set=n/a
@@ -141,7 +141,7 @@ if [ "$LOCAL" = "--github-job-log" ]; then
   # counter it reconciles against. A hardcoded string that lists a class the counters do not
   # have is the silent-subset defect in miniature: it reads as named coverage while the
   # numbers beside it come from somewhere else.
-  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations)"
+  excepted_set="prove-stream-carries-job-log(excepted step,counted in excepted),actions/*(excepted steps,counted in excepted),runner-preamble+runner-groups+post-job(counted in excepted=$excepted),step-script-echo(counted in step_echo=$step_echo),group-headers(counted in group_headers=$group_headers),tee-events(counted in tee_events=$tee_events),runner-annotations(counted in runner_annotations=$runner_annotations,pattern=##[error]Process completed with exit code N.,bound=one-per-step,seen-in=51218657922)"
 fi
 
 # the chain order: LOG and HEARTBEAT seqs of this run, so the interleaving is judged on the
@@ -211,17 +211,20 @@ numeric() { case "$1" in ''|n/a|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 if numeric "$steps_uncovered"; then
   [ "$steps_uncovered" -eq 0 ] || verdict=FAIL
   [ "$steps_partial" -eq 0 ] || verdict=FAIL
-  # the runner's own annotations are the one class that cannot be streamed at all, so it is
-  # bounded by the structure rather than forgiven: one per shell step is the most the runner
-  # writes, and more than that is not the runner talking.
-  [ "${runner_annotations:-0}" -le "$steps_shell" ] || verdict=FAIL
+  # the annotation class is bounded PER STEP, not over the job: one annotation per step is the
+  # most the runner writes, and two in one step is not the runner talking. An aggregate bound
+  # would let every annotation sit in a single step and still pass, which is the silent-subset
+  # defect reintroduced in a new class.
+  runner_annotations_over=$(awk -F'|' '($2+0)>1 {printf "%s:%s ", $1, $2}' /tmp/proof-annot-per-step.txt 2>/dev/null)
+  [ -n "$runner_annotations_over" ] || runner_annotations_over=none
+  [ "$runner_annotations_over" = "none" ] || verdict=FAIL
   [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
   COVERAGE=measured
 else
   COVERAGE=unmeasured
 fi
 
-EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+EXTRA_FIELDS=" tee_events=$tee_events runner_annotations=$runner_annotations runner_annotations_over=$runner_annotations_over interleaved_step=$interleaved_step step_interleave=$step_interleave hb_between=$hb_between expected_hb=$expected_hb tail_after_hb=$tail_after_hb step_logs=$step_logs burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
 
 # On a mismatch the lines are printed, not only counted: a reader who is given a count has to
 # take the author's word for what the lines are, and that word has been wrong before. The

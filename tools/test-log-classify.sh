@@ -147,6 +147,74 @@ run_case "$T/s4.log" "$T/j4.log"
 cp /tmp/proof-steps.txt "$T/a4.steps"
 check "the measurement step stays excepted and named from its header" "$T/e4.steps" "$T/a4.steps"
 
+# --- case 5: a line a STEP printed that happens to start with ##[, and that the stream does
+# not carry. It must stay compared and read as PARTIAL - the annotation class may not swallow a
+# line the runner did not write. This is the fixture Moos asked for: it must go red.
+cat > "$T/j5.log" <<'E'
+##[group]Run {
+echo "STEP read-control"
+##[endgroup]
+STEP read-control
+a1
+##[foo a line the step itself printed
+##[endgroup]
+E
+cat > "$T/s5.log" <<'E'
+STEP read-control
+a1
+E
+cat > "$T/e5.steps" <<'E'
+read-control|3|2|PARTIAL
+E
+run_case "$T/s5.log" "$T/j5.log"
+cp /tmp/proof-steps.txt "$T/a5.steps"
+check "a step-printed ##[ line the stream lost stays compared" "$T/e5.steps" "$T/a5.steps"
+echo "read-control|0" > "$T/e5.annot"
+check "and it is not counted as an annotation" "$T/e5.annot" /tmp/proof-annot-per-step.txt
+
+# --- case 6: two annotations in ONE step. One per step is the bound, so this is the second
+# fixture that must go red: the per-step count is 2 and log-proof.sh fails the verdict on it.
+cat > "$T/j6.log" <<'E'
+##[group]Run {
+echo "STEP run-audit-cycles"
+##[endgroup]
+STEP run-audit-cycles
+b1
+##[error]Process completed with exit code 1.
+##[error]Process completed with exit code 1.
+E
+cat > "$T/s6.log" <<'E'
+STEP run-audit-cycles
+b1
+E
+run_case "$T/s6.log" "$T/j6.log"
+echo "run-audit-cycles|2" > "$T/e6.annot"
+check "two annotations in one step are counted per step" "$T/e6.annot" /tmp/proof-annot-per-step.txt
+
+# --- case 7: the converse, and the one that matters most. A ##[ line that IS in the stream is
+# a streamed line: counted as compared and matched, not swallowed by the class.
+cat > "$T/j7.log" <<'E'
+##[group]Run {
+echo "STEP check-control"
+##[endgroup]
+STEP check-control
+c1
+##[error]Process completed with exit code 1.
+E
+cat > "$T/s7.log" <<'E'
+STEP check-control
+c1
+##[error]Process completed with exit code 1.
+E
+cat > "$T/e7.steps" <<'E'
+check-control|3|3|streamed
+E
+run_case "$T/s7.log" "$T/j7.log"
+cp /tmp/proof-steps.txt "$T/a7.steps"
+check "a ##[ line the stream carries is counted as streamed" "$T/e7.steps" "$T/a7.steps"
+echo "check-control|0" > "$T/e7.annot"
+check "and it is not excepted as an annotation" "$T/e7.annot" /tmp/proof-annot-per-step.txt
+
 if [ "$bad" -ne 0 ]; then
   echo "LOG-CLASSIFY TEST: a case did not behave"
   exit 1

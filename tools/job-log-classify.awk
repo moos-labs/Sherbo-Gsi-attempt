@@ -5,6 +5,7 @@
 #
 # usage: awk -v SEP="$(printf '\x01')" -f tools/job-log-classify.awk <stream-lines> <job-log>
 #   writes /tmp/proof-local-from-joblog.txt, /tmp/proof-excepted.count, /tmp/proof-steps.txt
+    BEGIN { printf "" > "/tmp/proof-annot-per-step.txt" }
     FNR==1 { f++ }
     f==1 { S[$0]++; next }
     f==2 {
@@ -27,7 +28,14 @@
         # as a line the stream lost is a false finding of exactly the kind this proof exists
         # to stop. Counted as its own class, named on the line, and bounded by the number of
         # shell steps - one annotation per step is the most the runner writes.
-        if (substr($0,1,3)=="##[") { annot++; next }
+        # ONLY the annotation form evidenced in a real job log is excepted, and only when the
+        # stream does not carry the line: ##[error]Process completed with exit code N., seen in
+        # run 51218657922. A line that starts with ##[ and is in the stream is a streamed line
+        # like any other, so it is compared and counted as streamed - the class must never
+        # swallow a line the stream really carries. Anything else that starts with ##[ and is
+        # not in the stream stays compared, and reads as uncovered. New forms are added here by
+        # name with the run they were observed in, never because they look like the runner.
+        if (!($0 in S) && $0 ~ /^##\[error\]Process completed with exit code [0-9]+\.$/) { annot++; annotp[cur]++; next }
         # the step names itself with a streamed banner, so the name comes from a line the
         # stream carries rather than from the runner echo of the script first line - the
         # banner used to be printed before the tee was attached, which is why three steps
@@ -43,6 +51,8 @@
     }
     END {
       printf "%d %d %d %d %d\n", excepted, echoed, hdr, tee_events, annot+0 > "/tmp/proof-excepted.count"
+      # per step, because the bound on this class is per step: a bound aggregated over the job
+      # lets every annotation sit in one step and still pass
       for (i=1;i<=ns;i++) {
         h=nm[i]
         if (i in sname) { name=sname[i] }
@@ -50,6 +60,8 @@
           name=h
           if (substr(h,1,11)=="echo \"STEP ") { name=substr(h,12); if (substr(name,length(name),1)=="\"") name=substr(name,1,length(name)-1) }
         }
+        nmn[i]=name
+        printf "%s|%d\n", nmn[i], annotp[i]+0 >> "/tmp/proof-annot-per-step.txt"
         if (h ~ /^actions\//) { printf "%s|%d|%d|action\n", name, cnt[i]+0, hit[i]+0; continue }
         if (excl[i]) { printf "%s|%d|%d|excepted\n", name, cnt[i]+0, hit[i]+0; continue }
         st = (cnt[i]==0) ? "no-output" : (hit[i]==0 ? "UNCOVERED" : (hit[i]<cnt[i] ? "PARTIAL" : "streamed"))
