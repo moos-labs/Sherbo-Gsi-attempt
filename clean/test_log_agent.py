@@ -443,8 +443,55 @@ def test_folder_per_attempt():
     except RuntimeError as e:
         assert "config-attempt-name" in str(e), e
 
+def test_direct_plant_fallback():
+    # #33: plantable=false -> heartbeat/challenge/canary go direct to that
+    # source's stream as planted@stream, never printed into the job log.
+    import io, contextlib, threading, time
+    import log_agent
+    orig_sources, orig_push = log_agent.SOURCES, log_agent.push
+    pushed = []
+    log_agent.push = lambda src, line, tok: pushed.append((src, line))
+    try:
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": False},
+                             {"name": "ext-log", "plantable": False}]
+        buf = io.StringIO(); stop = threading.Event()
+        with contextlib.redirect_stdout(buf):
+            t = threading.Thread(target=log_agent.producer, args=("none", stop, "tok")); t.start()
+            time.sleep(0.3); stop.set(); t.join(2)
+        assert "HEARTBEAT" not in buf.getvalue(), buf.getvalue()
+        hb = [(s, l) for s, l in pushed if "HEARTBEAT" in l]
+        assert {s for s, _ in hb} == {"github-runner", "ext-log"}, hb
+        assert all(l.startswith("planted@stream HEARTBEAT") and " mono=" in l for _, l in hb), hb
+        # challenge + canary planting follows the same rule, per source
+        pushed.clear(); buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.plant("CHALLENGE nonce=abc cycle=1", "tok")
+            log_agent.plant("CANARY", "tok", log_agent.SOURCES[1])
+        assert buf.getvalue() == "", buf.getvalue()
+        assert pushed[0][0] == "github-runner" and pushed[0][1].startswith(
+            "planted@stream CHALLENGE nonce=abc cycle=1"), pushed
+        assert pushed[1][0] == "ext-log" and pushed[1][1].startswith(
+            "planted@stream CANARY"), pushed
+        # plantable primary still prints planted@source (proven path unchanged)
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        pushed.clear(); buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.plant("HEARTBEAT", "tok")
+        assert buf.getvalue().startswith("planted@source HEARTBEAT"), buf.getvalue()
+        assert pushed == [], pushed
+    finally:
+        log_agent.SOURCES, log_agent.push = orig_sources, orig_push
+    # interleave: direct heartbeats are real heartbeats for hb_between,
+    # but must not carry the arrival/mono ratio (work lines decide that)
+    vals = [[str(a * 10**6), l] for a, l in [
+        (0, "work line 0 seq=1 run=r mono=0"),
+        (10000, "planted@stream HEARTBEAT source=github-runner run=r mono=10000"),
+        (20000, "work line 1 seq=2 run=r mono=20000")]]
+    r = interleave(vals)
+    assert r["heartbeats"] == 1 and r["hb_between"] == 1 and r["interleaved"] is True, r
+
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_direct_plant_fallback()
     print("fixtures ok")
