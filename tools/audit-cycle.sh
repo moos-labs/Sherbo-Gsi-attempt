@@ -31,6 +31,12 @@ CONFIG="${CONFIG:-attempt.config.json}"
 
 # ---- pinned invariants: tools/pins.sh, the one place they are written ----
 VERDICT_DIR="${VERDICT_DIR:-/tmp/audit-verdicts}"
+# Every invocation of this script stamps its verdict files with its own start second. The
+# leak control runs the cycle three times in one step, and a file named by cycle alone let
+# two invocations write verdict-1.json into the same directory and lose one silently: three
+# verdict lines, two files. The name is the fix; a per-invocation directory is only a
+# workaround for it.
+INVOCATION_ID="${INVOCATION_ID:-$(date +%s)}"
 
 # The responder is a stub in this step. It is labelled as one on every line it appears
 # on, and independence is NOT proven - the stub runs inside this same workflow, so it is
@@ -82,7 +88,7 @@ fi
 write_verdict() { # cycle result stop_reason expected received [latency_ms] [canaries] [extra]
   local cycle="$1" result="$2" reason="$3" exp="${4:-null}" rec="${5:-null}"
   local latency="${6:-null}" canaries="${7:-null}" extra="${8:-null}"
-  local f="$VERDICT_DIR/verdict-$cycle.json" tmp="$VERDICT_DIR/verdict-$cycle.json.tmp"
+  local f="$VERDICT_DIR/verdict-$INVOCATION_ID-$cycle.json" tmp="$VERDICT_DIR/verdict-$INVOCATION_ID-$cycle.json.tmp"
   mkdir -p "$VERDICT_DIR" 2>/dev/null || true
   if ! jq -nc --arg run "$RUN_ID" --argjson cycle "$cycle" --arg result "$result" \
        --arg reason "$reason" --argjson exp "$exp" --argjson rec "$rec" \
