@@ -378,14 +378,27 @@ branch/stream.
 is shown to equal the last 5 lines read from Grafana at the challenge instant, by a read the
 answering process makes itself with its own credential; a challenge the agent cannot find in the
 stream is refused by name rather than answered; and the answer is on the `log agent audit` stream.
-**State: open, and two of its four parts are not implemented.** `p5-owner-log-agent.yml` exists and
-is dispatched by the audit at each challenge (`AUDIT OWNER DISPATCHED`), and its credential is
-read-only so it cannot write the stream it answers from. But (a) its read credential does not exist
-yet - the workflow stops with `OWNER_CREDENTIAL_MISSING naming LOKI_OWNER_READ_TOKEN` until the
-access policy is minted - and (b) it writes its answer to `answers/<nonce>.json` on a git branch,
-not to the `log agent audit` stream that the goal names, which is a divergence from G13 and is
-recorded here as one rather than relabelled. (c) The duty to report anything strange to the owner
-has no implementation at all: the workflow answers challenges and does nothing else.
+**State: open. The credential exists and the agent answers; the answer destination and the
+reporting duty do not.** This paragraph was first written from the workflow's own comment that "the
+credential does not exist yet", and that comment is stale - which is the same defect this audit
+exists to catch, a state asserted from a file instead of read from the live source. Read from the
+live source on 2026-12-23: the repository secret `LOKI_OWNER_READ_TOKEN` is set (updated
+2026-12-22T23:32:28Z, one of 8 repo secrets), the vault holds the matching entry `Grafana Cloud
+access policy token (gsi-attempt-owner-read, logs:read only, no expiry, 2026-12-23)`, and the owner
+workflow has 46 runs, all `completed/success`. Run 51223893586 (job 158220366554, head 816cae2)
+printed, in its own words: `owner credential: present`; `AUDIT RESPONDER owner=TRUE
+independence=external workflow=p4-audit sources=github-runner`; `OWNER: answering
+nonce=53e1df078c82629f7d7601fd5d3f9b95 run=p4-51223254508 challenge_ts_ns=1797991261006585158
+reply_by_epoch_s=1797991321`; `owner answer write http=201 nonce=53e1df078c82629f7d7601fd5d3f9b95
+branch=answers`; `OWNER: answered nonce=53e1df078c82629f7d7601fd5d3f9b95`. So G16's independence is
+in place as a separate workflow with its own read-only credential, and it answers. What is open is
+(b) and (c): (b) the answer is written to `answers/<nonce>.json` on the `answers` branch
+(`branch=answers` on the line above), not to the `log agent audit` stream that AGENTS.md:29 names -
+a divergence from G13, recorded as one rather than relabelled, and closing it would remove the
+read-only property that makes independence a credential property, so it is a design decision and not
+a fix; (c) the duty to report anything strange, erroneous or unexpected to the owner (G17) has no
+implementation - the workflow either answers a challenge or prints `OWNER: idle - no open challenge`,
+and reports nothing to anyone.
 
 ### 28. The runner checks every answer, and stops immediately on a mismatch
 **Goal:** G14, G15. Every answer is compared against each source's stream as Grafana holds it at the
