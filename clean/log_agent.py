@@ -65,10 +65,10 @@ def tee(token, control):
     n = pushed = 0; buf = []
     for raw in sys.stdin:
         raw = raw.rstrip("\n"); mono = int(time.monotonic() * 1000)
-        print(raw, flush=True); n += 1
+        line = trailer(raw, mono)
+        print(line, flush=True); n += 1  # suffix printed: job log line == stream line exact
         if control == "lossy" and n % 3 == 0:
             continue
-        line = trailer(raw, mono)
         if control == "buffered":
             buf.append(line)
         else:
@@ -136,7 +136,7 @@ def strip_trailer(line):
     return TRAILER.sub("", line)
 
 def accounting(joblog, streamlines):
-    stream = Counter(strip_trailer(l) for l in streamlines)
+    stream = Counter(streamlines)  # exact-line: no stripping either side
     c = Counter(); seen_run = False; in_echo = False; post = False
     for l in joblog:
         s = re.sub(r"^\S+Z ", "", l)
@@ -215,13 +215,13 @@ def prove(rtoken, control):
     acc = accounting(log.splitlines(), streamlines)
     inter = interleave(vals)
     planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))
-    ok = (acc["total"] == acc["sum"] and acc["uncovered"] == 0
-          and acc["extra_stream"] == planted_stream and inter["interleaved"])
+    identical = acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
+    ok = acc["total"] == acc["sum"] and identical and inter["interleaved"]
     print(f"PROOF control={control} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
           f"annotations={acc['annotations']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} "
-          f"planted_stream={planted_stream} interleaved={str(inter['interleaved']).lower()} "
+          f"planted_stream={planted_stream} identical={str(identical).lower()} interleaved={str(inter['interleaved']).lower()} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} hb_between={inter.get('hb_between')} verdict={'PASS' if ok else 'FAIL'}")
     if not ok:

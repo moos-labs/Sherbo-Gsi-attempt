@@ -6,7 +6,7 @@ def test_accounting():
            "2026-01-01T00:00:01Z ##[group]Run python3 x",
            "2026-01-01T00:00:01Z python3 x",
            "2026-01-01T00:00:01Z ##[endgroup]",
-           "2026-01-01T00:00:02Z hello",
+           "2026-01-01T00:00:02Z hello seq=1 run=r mono=1",
            "2026-01-01T00:00:03Z LOG TEE lines=1 pushed=1 control=none",
            "2026-01-01T00:00:04Z mystery"]
     c = accounting(log, ["hello seq=1 run=r mono=1", "planted@stream X seq=2 run=r mono=2"])
@@ -29,6 +29,21 @@ def test_controls_real():
     for name in ["plant-off", "lossy", "buffered"]:
         assert f'control == "{name}"' in src or f'control != "{name}"' in src, name
 
+
+
+def test_seq_lock():
+    # cross-process: concurrent claimants get unique seqs (flock in seq())
+    import multiprocessing as mp, os
+    os.environ["RUN_ID"] = "fixture"
+    import log_agent
+    try: os.remove(log_agent.SEQF)
+    except FileNotFoundError: pass
+    with mp.Pool(4) as pool:
+        got = pool.map(_claim, range(40))
+    assert sorted(got) == list(range(1, 41)), got
+def _claim(_):
+    import log_agent; return log_agent.seq()
+
 if __name__ == "__main__":
-    test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real()
+    test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock()
     print("fixtures ok")
