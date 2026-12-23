@@ -13,10 +13,15 @@
 #   lines_stream  the LOG lines this run has in its source stream
 #   identical     the two lists are equal element for element, in order - not "the same
 #                 count", and not "a sample matched"
-#   interleaved   at least one of the producer's HEARTBEAT seqs falls between two adjacent
-#                 LOG seqs. A tee that holds its lines back and writes them in one burst at
-#                 the end produces the right lines in the wrong relationship to the
-#                 heartbeats, and this is the field that says so.
+#   interleaved   measured on the streamed step's own lines, not on the whole run: the number
+#                 of heartbeats whose seq falls between two adjacent LOG seqs of that step
+#                 (hb_between), and the longest heartbeat-free burst of that step's lines
+#                 measured on their mono= (max_burst_ms). interleaved is true only when
+#                 hb_between >= 1 and max_burst_ms < the heartbeat cadence: a live tee's lines
+#                 can never run longer than one heartbeat interval without a heartbeat landing
+#                 between them, and a tee that holds its lines and writes them in one burst
+#                 produces exactly such a run. Too few lines to judge is `undecidable`, which
+#                 fails the verdict - never a pass by default.
 #   uncovered     local lines with no identical counterpart at the same position. Any
 #                 number above zero is a line the run printed and the stream does not carry.
 #   malformed     LOG-shaped lines in the stream that do not match the LOG shape
@@ -72,12 +77,12 @@ jq -r '[.data.result[] | .values[]] | sort_by(.[0]) | .[][1]' /tmp/proof-q.json 
 # line that carries seq=/run= fields of its own. A greedy parse would read a field out of
 # the text and judge the line by what it quoted.
 log_total=$(grep -c '^LOG ' /tmp/proof-lines.txt || true)
-sed -nE 's/^LOG source=[^ ]+ run=([^ ]+) seq=([0-9]+) off=([0-9]+) mono=([0-9]+) writer=producer text=(.*)$/\1\x01\2\x01LOG\x01\4\x01\5/p' \
+sed -nE 's/^LOG source=[^ ]+ run=([^ ]+) step=([^ ]+) seq=([0-9]+) off=([0-9]+) mono=([0-9]+) writer=producer text=(.*)$/\1\x01\2\x01LOG\x01\3\x01\4\x01\6/p' \
   /tmp/proof-lines.txt > /tmp/proof-log-fields.txt
 log_parsed=$(wc -l < /tmp/proof-log-fields.txt | tr -d ' ')
 malformed=$(( log_total - log_parsed ))
 
-awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $5}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
+awk -F"$SEP" -v run="$RUN_ID" '$1==run && $3=="LOG" {print $6}' /tmp/proof-log-fields.txt > /tmp/proof-stream.txt
 
 # The GitHub job log, when that is the basis. The stream is the subset that was teed, so the
 # comparison is made against the section of the job log that the stream covers, and the
@@ -190,29 +195,47 @@ uncovered=$(awk '
 identical=false
 if [ "$lines_local" -eq "$lines_stream" ] && [ "$mismatched" -eq 0 ]; then identical=true; fi
 
-# interleaved is judged on the lines' own mono= (when the counter was claimed), not on the
-# seq numbers alone. A tee that holds its lines back claims every one of them in a burst at the
-# end, so the median LOG line sits after the last heartbeat - while a live tee's median sits in
-# the middle of the heartbeat range. Judging on seq alone was not enough: the first step's log
-# lines are claimed before the producer starts, so they always sit below every heartbeat and
-# made a buffered run read as interleaved.
-interleaved=$(awk -F"$SEP" -v run="$RUN_ID" '
-  $1==run && $3=="LOG" { nl++; lm[nl]=$4+0 }
-  $1==run && $3=="HB"  { nh++; if (hmin==0 || $4+0<hmin) hmin=$4+0; if ($4+0>hmax) hmax=$4+0 }
+# Interleaving is measured per step, on that step's own lines. A median over the whole run
+# could be carried by another step's live lines while every line of the step under test landed
+# in one burst at the end - a shortcut that answers a different question. The step measured is
+# the one with the most LOG lines in this run, and it is named on the line.
+read -r interleaved interleaved_step hb_between max_burst_ms step_logs < <(awk -F"$SEP" -v run="$RUN_ID" -v cadence="$(( PIN_HEARTBEAT_S * 1000 ))" '
+  $1==run && $3=="LOG" { nl++; st=$2; cnt[st]++; key=st SUBSEP cnt[st]; lseq[key]=$4+0; lmono[key]=$5+0 }
+  $1==run && $3=="HB"  { nh++; hs[nh]=$2+0 }
   END {
-    # Too few lines to judge is not a pass: a run with two log lines and one heartbeat has no
-    # median worth reading, and answering "true" by default is how a small run would certify
-    # itself. undecidable is its own answer and the verdict treats it as a failure.
-    if (nl < 3 || nh < 2) { print "undecidable"; exit }
-    for (i=1;i<=nl;i++) for (j=i+1;j<=nl;j++) if (lm[j]<lm[i]) { t=lm[i]; lm[i]=lm[j]; lm[j]=t }
-    med = (nl%2) ? lm[(nl+1)/2] : int((lm[nl/2]+lm[nl/2+1])/2)
-    if (med > hmin && med < hmax) { print "true" } else { print "false" }
+    best=""; bn=0
+    for (st in cnt) if (cnt[st] > bn) { bn=cnt[st]; best=st }
+    if (best=="" || bn < 3 || nh < 2) { print "undecidable", (best==""?"none":best), 0, "n/a", (best==""?0:bn); exit }
+    # this step'"'"'s lines in seq order
+    n=0
+    for (i=1;i<=cnt[best];i++) { k=best SUBSEP i; n++; sq[n]=lseq[k]; mo[n]=lmono[k] }
+    for (i=1;i<=n;i++) for (j=i+1;j<=n;j++) if (sq[j]<sq[i]) { t=sq[i];sq[i]=sq[j];sq[j]=t; t=mo[i];mo[i]=mo[j];mo[j]=t }
+    # heartbeats strictly between two adjacent lines of this step
+    hb=0
+    for (h=1;h<=nh;h++) for (i=1;i<n;i++) if (hs[h] > sq[i] && hs[h] < sq[i+1]) { hb++; break }
+    # the longest heartbeat-free burst of this step'"'"'s lines, in mono ms
+    burst=0; runmin=mo[1]; runmax=mo[1]; hbptr=1
+    for (i=2;i<=n;i++) {
+      between=0
+      for (h=1;h<=nh;h++) if (hs[h] > sq[i-1] && hs[h] < sq[i]) { between=1; break }
+      if (between) {
+        span=(runmax-runmin)/1000; if (span>burst) burst=span
+        runmin=mo[i]; runmax=mo[i]
+      } else {
+        if (mo[i]<runmin) runmin=mo[i]; if (mo[i]>runmax) runmax=mo[i]
+      }
+    }
+    span=(runmax-runmin)/1000; if (span>burst) burst=span
+    printf "%s %s %d %.0f %d\n", ((hb>=1 && burst<cadence) ? "true" : "false"), best, hb, burst, n
   }
 ' /tmp/proof-log-fields.txt /tmp/proof-hb-fields.txt)
 
 verdict=PASS
 [ "$identical" = "true" ] || verdict=FAIL
 [ "$interleaved" = "true" ] || verdict=FAIL
+# interleaved is measured per step and bounded by the heartbeat cadence; both numbers are on
+# the line, so the gate can be read rather than trusted
+[ "${hb_between:-0}" -ge 1 ] 2>/dev/null || verdict=FAIL
 [ "$uncovered" -eq 0 ] || verdict=FAIL
 [ "$malformed" -eq 0 ] || verdict=FAIL
 # a line in the stream that the job log does not contain is a line nobody's log explains
@@ -229,15 +252,10 @@ if numeric "$steps_uncovered"; then
   [ "$outside_unexplained" -eq 0 ] || verdict=FAIL
   COVERAGE=measured
 else
-  # What the code does, stated as the code does it: on this basis coverage cannot be measured,
-  # every coverage field prints n/a, and the verdict is decided by identical, interleaved,
-  # uncovered, extra and malformed alone - so a local-capture PASS is possible and it closes
-  # nothing. The merge evidence is the whole run green, including the runner-log-proof job,
-  # whose line carries the measured coverage fields. coverage=unmeasured says so on the line.
   COVERAGE=unmeasured
 fi
 
-EXTRA_FIELDS=" lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
+EXTRA_FIELDS=" interleaved_step=$interleaved_step hb_between=$hb_between max_burst_ms=$max_burst_ms burst_bound_ms=$(( PIN_HEARTBEAT_S * 1000 )) step_logs=$step_logs lines_joblog=$lines_joblog outside=$outside excepted=$excepted step_echo=$step_echo group_headers=$group_headers outside_unexplained=$outside_unexplained steps_all=$steps_all steps_action=$steps_action steps_shell=$steps_shell steps_streamed=$steps_streamed steps_partial=$steps_partial steps_no_output=$steps_no_output steps_excepted=$steps_excepted steps_uncovered=$steps_uncovered uncovered_set=$uncovered_set excepted_set=$excepted_set coverage=$COVERAGE"
 
 line="RUNNER LOG PROOF basis=$BASIS scope=$SCOPE control=${AUDIT_CONTROL:-none} run=$RUN_ID source=$SOURCE lines_local=$lines_local lines_stream=$lines_stream identical=$identical interleaved=$interleaved uncovered=$uncovered extra=$extra malformed=$malformed verdict=$verdict$EXTRA_FIELDS"
 echo "$line"

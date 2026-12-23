@@ -162,7 +162,7 @@ jobs:
           echo "RESPONDER_MODE=$MODE" >> "$GITHUB_ENV"
           echo "AUDIT RESPONDER stub=TRUE independence=NOT-PROVEN (it runs inside this same workflow)"
 
-          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID"
+          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" read-control
           exit ${PIPESTATUS[0]}
       - name: Run the audit cycles
         env:
@@ -304,7 +304,7 @@ jobs:
           tail -20 /tmp/stream.log || true
           exit "$rc"
 
-          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID"
+          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" run-audit-cycles
           exit ${PIPESTATUS[0]}
       - name: Prove the stream carries the run's own log
         # every control that streams its log is proved, including the two made-to-fail ones:
@@ -558,7 +558,7 @@ jobs:
           fi
           echo "CONTROL MATCHED: control=$CONTROL produced exactly the evidence it exists to produce"
 
-          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID"
+          } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" check-control
           exit ${PIPESTATUS[0]}
       - name: Upload the per-cycle verdict artifacts
         if: always()

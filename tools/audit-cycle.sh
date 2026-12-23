@@ -447,7 +447,7 @@ RE_END='^attempt end source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ wr
 # a seq= out of the text the line carries and judge the line by what it quoted. The shape
 # is anchored at the end for the same reason: a line that ends with a field of its own is
 # not this shape.
-RE_LOG='^LOG source=[^ ]+ run=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer text=.*$'
+RE_LOG='^LOG source=[^ ]+ run=[^ ]+ step=[^ ]+ seq=[0-9]+ off=[0-9]+ mono=[0-9]+ writer=producer text=.*$'
 
 stop_producer() { # source cycle nonce rule offending_line expected_text
   local src="$1" cycle="$2" nonce="$3" rule="$4" line="$5" want="$6"
@@ -532,11 +532,11 @@ producer_contract_check() { # source cycle nonce
     case "$line" in
       LOG*)
         if ! [[ "$line" =~ $RE_LOG ]]; then
-          stop_producer "$src" "$cycle" "$nonce" log-shape "$line" "LOG source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>"
+          stop_producer "$src" "$cycle" "$nonce" log-shape "$line" "LOG source=<s> run=<r> step=<name> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>"
         fi
         lr=$(sed -n 's/^LOG source=[^ ]* run=\([^ ]*\) .*/\1/p' <<<"$line")
         [ "$lr" = "$RUN_ID" ] || continue
-        lseq=$(sed -n 's/^LOG source=[^ ]* run=[^ ]* seq=\([0-9]*\) .*/\1/p' <<<"$line")
+        lseq=$(sed -n 's/^LOG source=[^ ]* run=[^ ]* step=[^ ]* seq=\([0-9]*\) .*/\1/p' <<<"$line")
         if [ -z "$lseq" ]; then
           stop_producer "$src" "$cycle" "$nonce" seq "$line" "a seq=<n> the producer would have written"
         fi

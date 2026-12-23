@@ -99,7 +99,7 @@ Every line in a source stream must be one of four shapes, each carrying `source=
 attempt start source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer
 HEARTBEAT     source=<s> run=<r> age_s=<k> seq=<n> off=<b> mono=<us> writer=producer
 attempt end   source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer
-LOG           source=<s> run=<r> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>
+LOG           source=<s> run=<r> step=<name> seq=<n> off=<b> mono=<us> writer=producer text=<the line the run printed>
 ```
 
 `seq` increases by exactly 1 within a run. The audit checks that chain at every challenge,
@@ -145,13 +145,23 @@ RUNNER LOG PROOF basis=local-capture run=<id> source=<s> lines_local=<n> lines_s
 
 `interleaved` is the field that catches a tee which holds its lines back and writes them in
 one burst at the end: the right lines, in the right order, in the wrong relationship to the
-heartbeats written while they were being held. It is judged on the lines' own `mono=` field -
-when the counter was claimed - not on `seq` alone: the median `LOG` line must sit between the
-first and the last heartbeat's `mono`. A live tee's median sits in the middle of the run; a
-buffering tee claims every line in one burst at the end, so its median sits after the last
-heartbeat. Judging on `seq` was not enough: the first step's lines are claimed before the
-producer starts, so they always sit below every heartbeat, and a buffered run read as
-interleaved because of them. `uncovered` is the count
+heartbeats written while they were being held. It is measured **per step**, on that step's own
+lines - every `LOG` line carries `step=<name>`, so a line another step streamed live can never
+carry the answer for a buffered one. The step measured is the one with the most lines in the
+run, and it is named on the line as `interleaved_step`.
+
+Two numbers decide it, and both are on the proof line: `hb_between`, the number of heartbeats
+whose `seq` falls between two adjacent `LOG` seqs of that step, and `max_burst_ms`, the longest
+heartbeat-free run of that step's lines measured on their own `mono=`. `interleaved` is true
+only when `hb_between >= 1` **and** `max_burst_ms < burst_bound_ms` (the heartbeat cadence). A
+live tee cannot run longer than one heartbeat interval without a heartbeat landing between its
+lines; a tee that holds everything and writes it at the end produces exactly such a run, and
+no heartbeat inside it. Too few lines to judge is `undecidable`, which fails the verdict -
+never a pass by default.
+
+An earlier version judged on the median `mono=` of every `LOG` line in the run. That was a
+shortcut with a hole: the median could be carried by another step's live lines, so the answer
+was about the run and not about the step under test. `uncovered` is the count
 of lines the run printed that the stream does not carry, and it must be zero. `basis` names
 what the local side actually is, inside the line, so a proof made against a weaker local
 capture can never pass itself off as the GitHub job log.

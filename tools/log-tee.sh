@@ -22,6 +22,10 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 SOURCE="${1:-}"
 RUN_ID="${2:-}"
+# The step that is printing these lines. Without it the stream has no per-step attribution at
+# all, and a proof cannot say which step a line came from - which is how a live step's lines
+# could be read as evidence about a buffered one.
+STEP="${3:-unknown}"
 
 if [ -z "$SOURCE" ] || [ -z "$RUN_ID" ]; then
   echo "REJECT: usage: log-tee.sh <source> <run-id> (reads the lines to stream on stdin)"
@@ -77,7 +81,7 @@ stream_one() { # the local line, verbatim
     event "LOG TEE DROPPED control=$AUDIT_CONTROL line_no=$lines_in"
     return 0
   fi
-  line=$(seq_claim producer "LOG source=$SOURCE run=$RUN_ID" 0 " text=$l") || return 1
+  line=$(seq_claim producer "LOG source=$SOURCE run=$RUN_ID step=$STEP" 0 " text=$l") || return 1
   if ! loki_push "$SOURCE" "$line" /tmp/log-tee-push.out >>/tmp/log-tee-push.txt 2>&1; then
     echo "REJECT: the log tee could not write line $lines_in to source '$SOURCE'"
     return 1
