@@ -4,8 +4,23 @@ on:
     branches: [clean-log-agent]
   workflow_dispatch:
     inputs:
-      control: {default: none}
-      duration_s: {default: '90'}
+      control:
+        type: choice
+        default: none
+        options:
+          - none
+          - plant-off
+          - lossy
+          - buffered
+          - diag-tail-broken
+          - diag-hang
+          - heartbeat-stale
+          - plant-source-direct
+          - plant-source-lost
+          - anomaly
+      duration_s:
+        type: number
+        default: 90
       attempt_config: {default: ''}
 concurrency:
   group: clean-audit-${{ github.ref }}
@@ -24,15 +39,23 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}
-      CONTROL: ${{ inputs.control || 'none' }}
-      DURATION_S: ${{ inputs.duration_s || '90' }}
+      CONTROL: ${{ inputs.control }}
+      DURATION_S: ${{ inputs.duration_s }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: seq reset
+        timeout-minutes: 2
         run: |
           set -o pipefail
           python3 clean/log_agent.py tee reset < /dev/null
+      - name: validate dispatch inputs (#42)
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py validate audit 2>&1 | python3 clean/log_agent.py tee
       - name: attempt folder
+        timeout-minutes: 5
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
           GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
@@ -40,12 +63,14 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py folder 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
+        timeout-minutes: 5
         run: |
           set -o pipefail
           # fixtures assert template defaults; tee keeps dispatch config
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit
+        timeout-minutes: 40  # 1200s cap + retry windows, under 45m job
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -73,11 +98,13 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}
-      CONTROL: ${{ inputs.control || 'none' }}
+      CONTROL: ${{ inputs.control }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: whole-log accounting and interleaving proof
+        timeout-minutes: 8
         run: python3 clean/log_agent.py prove
   control-check:
     needs: [audit, prove]
@@ -88,6 +115,8 @@ jobs:
       CONTROL: ${{ inputs.control }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: control red by name
+        timeout-minutes: 8
         run: python3 clean/log_agent.py control-check

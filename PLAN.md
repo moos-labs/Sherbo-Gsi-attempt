@@ -228,6 +228,25 @@ fail by their own name, for their own reason:
   (`anomaly-not-reported`).
 
 Step and job timeouts are bounded and named in the workflow.
+Implemented (#38): every step in clean-audit, clean-owner and pr-agent
+carries its own `timeout-minutes` (checkout/validate/reset 2, folder/
+fixtures 5, diag 6, prove/control-check 8, audit 40 — above the 900 s
+goal and the 1200 s duration cap, under the 45 m job — owner/watch 27
+above the 1500 s watch cap under the 30 m job, PR-Agent 14 under a 15 m
+job); a fixture asserts no step in those workflows is unbounded.
+
+Dispatch inputs are hardened (#42): `control` and owner `mode` are typed
+choice inputs (control options exactly the controls in the clean code),
+`duration_s` is a number input, and an in-workflow validation gate plus
+the audit entry itself reject an unknown control/mode or an out-of-range
+duration by name before any work — choice inputs cannot be dispatched
+invalid via the API, so the code gate is what an env/code path hits.
+Inputs reach shell only through env, never interpolation.
+
+Every action reference is pinned to a full 40-character commit SHA with
+its version in a comment (#43) — `actions/checkout` v4.4.0 and
+`the-pr-agent/pr-agent` v0.51.0, SHAs resolved and verified through the
+GitHub API; a fixture asserts no mutable ref survives in any workflow.
 
 ## Done means
 
@@ -242,12 +261,10 @@ challenges exact, `identical=true`, `interleaved=true`,
 ## Known gaps — authorised, in execution
 
 New-Action-per-runner
-generation and owner read-selector extension per source (#30 remainder),
-dispatch-input
-hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
+generation and owner read-selector extension per source (#30 remainder). Muhammad authorised
 execution of the whole queue 2026-12-23 16:35 EET, in dependency
 order, under leadership + deep inspection; every unimplemented plan
-item is an open issue (#29, #30, #34-#43, #49). `AGENTS.md` points to
+item is an open issue. `AGENTS.md` points to
 this plan and `README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage

@@ -1255,7 +1255,77 @@ def test_interleave_undecidable_and_max_work_run():
     r4 = interleave(vals(ev4))
     assert r4["interleaved"] == "false" and r4["max_work_run_ms"] == 13000, r4
 
+def test_workflow_hardening_42_43_38():
+    # #42/#43/#38: dispatch inputs typed+validated by name, every action
+    # pinned to a full SHA, every clean/pr-agent step timeout-bounded.
+    import glob, re
+    import log_agent
+    assert set(log_agent.CONTROLS) == {"none"} | set(log_agent.EXPECTED_RED)
+    for bad, name in [({"control": "bogus", "duration_s": "90"}, "unknown-control"),
+                      ({"control": "none", "duration_s": "abc"}, "duration-invalid"),
+                      ({"control": "none", "duration_s": "99999"}, "duration-invalid"),
+                      ({"control": "none", "duration_s": "-5"}, "duration-invalid"),
+                      ({"control": "none", "duration_s": "0"}, "duration-invalid")]:
+        try:
+            log_agent.validate_dispatch("audit", bad); raise AssertionError(bad)
+        except RuntimeError as e:
+            assert name in str(e), (bad, e)
+    assert log_agent.validate_dispatch("audit", {"control": "lossy", "duration_s": "900"}) == 900
+    for bad, name in [({"mode": "bogus", "run": "clean-1"}, "unknown-mode"),
+                      ({"mode": "watch", "run": "clean-1", "duration_s": "x"}, "duration-invalid"),
+                      ({"mode": "answer", "run": "clean-1", "nonce": "zz", "challenge_ts": "1"}, "nonce-invalid"),
+                      ({"mode": "answer", "run": "a;rm", "nonce": "abcd1234", "challenge_ts": "1"}, "run-invalid"),
+                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "x"}, "challenge-ts-invalid"),
+                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "0"}, "challenge-ts-invalid")]:
+        try:
+            log_agent.validate_dispatch("owner", bad); raise AssertionError(bad)
+        except RuntimeError as e:
+            assert name in str(e), (bad, e)
+    assert log_agent.validate_dispatch("owner", {"mode": "watch", "run": "clean-1", "duration_s": "1140"}) == 1140
+    try:
+        log_agent.validate_dispatch("bogus", {}); raise AssertionError("kind")
+    except RuntimeError as e:
+        assert "unknown-kind" in str(e), e
+
+    wf = {f: open(f).read() for f in sorted(glob.glob(".github/workflows/*.yml"))}
+    for f, text in wf.items():  # #43: no mutable refs anywhere
+        for line in text.splitlines():
+            if "uses:" in line:
+                assert re.search(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\S+", line), (f, line)
+    audit_wf, owner_wf = wf[".github/workflows/clean-audit.yml"], wf[".github/workflows/clean-owner.yml"]
+    opts = re.search(r"control:\n(?:.*\n)*?\s+options:\n((?:\s+- \S+\n)+)", audit_wf)
+    assert opts and [l.split("- ")[1].strip() for l in opts.group(1).splitlines()] == list(log_agent.CONTROLS), audit_wf[:600]
+    assert re.search(r"control:\n\s+type: choice", audit_wf)
+    assert re.search(r"duration_s:\n\s+type: number", audit_wf)
+    assert re.search(r"mode:\n\s+type: choice\n(?:\s+\w+:.*\n)*?\s+options: \[answer, watch\]", owner_wf)
+    assert re.search(r"duration_s:\n\s+type: number", owner_wf)
+    for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml"):
+        in_run = False
+        for line in wf[f].splitlines():  # inputs via env/if only, never in run shell
+            if re.match(r"\s+run: \|", line): in_run = True; continue
+            if in_run and line.strip() and len(line) - len(line.lstrip()) <= 8: in_run = False
+            if "inputs." in line:
+                assert not in_run and "run:" not in line, (f, line)
+        assert "validate" in wf[f], f  # in-workflow validation gate step
+    assert "|| '90'" not in audit_wf  # zero duration must reach validation, not default
+    assert audit_wf.index("validate dispatch inputs") < audit_wf.index("attempt folder")
+    assert "validate audit 2>&1 | python3 clean/log_agent.py tee" in audit_wf  # streamed, else uncovered
+    for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml",
+              ".github/workflows/pr-agent.yml"):  # #38: every step bounded
+        lines = wf[f].splitlines(); steps = []
+        for i, line in enumerate(lines):
+            if re.match(r"\s+- (uses:|name:|run:)", line):
+                steps.append(i)
+        assert steps, f
+        for j, i in enumerate(steps):
+            end = steps[j + 1] if j + 1 < len(steps) else len(lines)
+            block = lines[i:end]
+            # stop block at next job (2-space key) so a later job's timeout cannot cover this step
+            block = block[:next((k for k, l in enumerate(block[1:], 1)
+                                 if re.match(r"  \S", l)), len(block))]
+            assert any("timeout-minutes:" in l for l in block), (f, lines[i])
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38()
     print("fixtures ok")

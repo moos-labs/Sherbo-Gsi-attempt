@@ -2,11 +2,18 @@ name: clean-owner
 on:
   workflow_dispatch:
     inputs:
-      mode: {required: false, default: answer}
+      mode:
+        type: choice
+        required: false
+        default: answer
+        options: [answer, watch]
       nonce: {required: false, default: ''}
       run: {required: true}
       challenge_ts: {required: false, default: ''}
-      duration_s: {required: false, default: '600'}
+      duration_s:
+        type: number
+        required: false
+        default: 600
       config: {required: false, default: ''}
 jobs:
   owner:
@@ -19,8 +26,19 @@ jobs:
       LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
       LOKI_OWNER_WRITE_TOKEN: ${{ secrets.LOKI_OWNER_WRITE_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate dispatch inputs (#42)
+        timeout-minutes: 2
+        env:
+          MODE: ${{ inputs.mode }}
+          NONCE: ${{ inputs.nonce }}
+          RUN_IN: ${{ inputs.run }}
+          CHALLENGE_TS: ${{ inputs.challenge_ts }}
+          DURATION_S: ${{ inputs.duration_s }}
+        run: python3 clean/log_agent.py validate owner
       - name: owner answer or live watch (#36)
+        timeout-minutes: 27  # watch max 1500s (#42) + margin, under 30m job
         env:
           MODE: ${{ inputs.mode }}
           NONCE: ${{ inputs.nonce }}
