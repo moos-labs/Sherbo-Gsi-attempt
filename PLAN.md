@@ -516,3 +516,41 @@ answering path, and a call site that stops reading the list. It gates in the rea
 `tee-broken-pages-intact`, `plant-off`, `plant-source-direct`, `plant-source-lost` and `diag-hang`
 were in no responder list at all. That is read from the code, not from a run: the only run evidence
 is plant-off's, 51228263286, which is the shape all eleven would have taken.
+
+### 32. A script that dies is a silence, so no branch may die of an unbound name
+**Goal:** item 3's whole-log accounting, and the shape this audit keeps finding - a path that
+produces no work and still completes. Run 51229893527 printed
+`RUNNER LOG PROOF basis=local-capture wait_s=10`, then
+`tools/log-proof.sh: line 293: whole_log_unaccounted: unbound variable`, then `proof_exit=1`: a
+basis line and no proof line, which reads like a pending result rather than a failure.
+**Cause:** `whole_log_unaccounted`, `class_sum`, `pre_job`, `post_job`, `measurement_step`,
+`compared_matched`, `log_lines_mismatch`, `steps_action_streamed`, `steps_action_uncovered` and
+`action_output` were assigned only inside the `--github-job-log` branch, and the line that prints
+them runs on every basis. The file already had an initialisation block; these names were missing
+from it.
+**Fix:** they are added to that one block, with `n/a` rather than `0` - on a basis that never
+measured the whole log, `0` would read as "zero unaccounted lines". `tools/log-proof.sh:78-88`.
+**Verification:** `tools/test-log-proof-setu.sh` executes the script under `set -u` on every branch
+it has, with Loki and the GitHub API shimmed by a `curl` on PATH, and requires that no branch dies
+of an unbound name; it gates in the read-control step. The branches and the variables each one
+touches:
+
+| branch | sets | prints |
+|---|---|---|
+| usage-error (no arguments) | nothing | `REJECT: usage: ...`, exit 2 |
+| local-missing (`$LOCAL` not a file) | nothing | `REJECT: the local log ... does not exist`, exit 1 |
+| query-failed (Loki query non-200) | `lines_local`, `lines_stream`, `identical`, `interleaved`, `uncovered`, `extra`, `malformed` | the FAIL line with `reason=query-failed` |
+| local-capture | `lines_local`, `lines_stream`, `mismatched`, `extra`, `uncovered`, `identical`, `interleaved`, `interleave_*`, `step_interleave`, `hb_between`, `expected_hb`, `tail_after_hb`, `step_logs`, `verdict`, `arithmetic` | the proof line, with every whole-log field `n/a` from the initialisation block |
+| github-job-log | all of the above plus `lines_joblog`, `class_sum`, `pre_job`, `post_job`, `measurement_step`, `compared_matched`, `whole_log_unaccounted`, `log_lines_mismatch`, `outside_unexplained`, `steps_*`, `uncovered_set`, `excepted_set`, `action_output` | the proof line with the whole-log accounting filled |
+| job-log-missing (`--github-job-log`, no job log) | nothing beyond the initialisation | the FAIL line with `reason=job-log-missing` and every field `n/a` inline |
+
+**It bites:** the mutation removes the initialisation line and the fixture requires the original
+death to come back by name - `line 302: whole_log_unaccounted: unbound variable` - so a fixture that
+only ever prints ok cannot pass. **State: implemented at this head.**
+**And the silence behind it, which matters more than the fix:** the proof step now converts a
+non-zero exit with no proof line into a named line in the proof's own shape, in
+`.github/workflows/p4-audit.yml` right after the `job-log-proof.sh` call:
+`RUNNER LOG PROOF basis=none run=<id> source=github-runner lines_local=0 lines_stream=0
+identical=false interleaved=undecidable uncovered=n/a extra=n/a malformed=n/a verdict=FAIL
+reason=proof-died-without-a-line proof_exit=<n>`. A step that dies now says so on the line the
+verdict reads, instead of leaving an exit code to be inferred from.

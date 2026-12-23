@@ -70,6 +70,16 @@ runner_annotations=n/a; runner_annotations_over=n/a
 outside_unexplained=n/a; steps_all=n/a; steps_action=n/a; steps_shell=n/a
 steps_streamed=n/a; steps_partial=n/a; steps_no_output=n/a; steps_excepted=n/a
 steps_uncovered=n/a; uncovered_set=n/a; excepted_set=n/a
+# The whole-log accounting fields belong in THIS block and were missing from it. Assigned only
+# inside the --github-job-log branch, they were unbound on every other basis, and `set -u` killed
+# the script at the line that prints them: run 51229893527 printed its basis line and then
+# "tools/log-proof.sh: line 293: whole_log_unaccounted: unbound variable", proof_exit=1. A script
+# that dies is a silence, and a silence reads like a pending result - which is why this defect
+# reached a run instead of being caught. `n/a` and not 0: on a basis that never measured the whole
+# log, 0 would read as "zero unaccounted lines".
+class_sum=n/a; pre_job=n/a; post_job=n/a; measurement_step=n/a; compared_matched=n/a
+whole_log_unaccounted=n/a; log_lines_mismatch=n/a
+steps_action_streamed=n/a; steps_action_uncovered=n/a; action_output=n/a
 now=$(date +%s%N)
 start=$(( now - 86400000000000 ))
 

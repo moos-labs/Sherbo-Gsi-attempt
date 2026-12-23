@@ -90,6 +90,13 @@ jobs:
           set +e
           bash tools/job-log-proof.sh github-runner 2>&1 | tee -a /tmp/joblog-proof.log
           prc=${PIPESTATUS[0]}
+          # A script that dies is a silence, and a silence reads like a pending result: run
+          # 51229893527 printed its basis line, then "whole_log_unaccounted: unbound variable",
+          # then proof_exit=1, and the step carried on to the next proof. A non-zero exit with no
+          # proof line is now a NAMED failure on the line itself, in the proof's own shape.
+          if [ "$prc" -ne 0 ] && ! grep -q '^RUNNER LOG PROOF ' /tmp/joblog-proof.log; then
+            echo "RUNNER LOG PROOF basis=none run=${RUN_ID:-unknown} source=github-runner lines_local=0 lines_stream=0 identical=false interleaved=undecidable uncovered=n/a extra=n/a malformed=n/a verdict=FAIL reason=proof-died-without-a-line proof_exit=$prc"
+          fi
           # the pages capture is compared against the same job log, here, because this is the
           # only job that holds one: the audit job's own log does not exist while it runs. Its
           # line is printed whether or not the tee proof passed, so the two captures can be
@@ -200,6 +207,13 @@ jobs:
           # disagreed pairwise is what stopped plant-off before cycle 1 (run 51228263286).
           if ! bash tools/test-controls.sh; then
             echo "REJECT: the control list disagrees with a call site - refusing to run a control whose answering path is not the one this run will use"
+            exit 1
+          fi
+          # log-proof.sh executes under set -u on every branch here, because a script that dies of
+          # an unbound name prints no proof line and a silence reads like a pending result (run
+          # 51229893527: whole_log_unaccounted: unbound variable, proof_exit=1)
+          if ! bash tools/test-log-proof-setu.sh; then
+            echo "REJECT: log-proof.sh dies of an unbound name on a branch - refusing to run a proof that can print a basis line and no proof"
             exit 1
           fi
           set -euo pipefail
