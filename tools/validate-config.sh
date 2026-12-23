@@ -23,16 +23,12 @@ if ! jq -e . "$cfg" >/dev/null 2>&1; then
   exit 1
 fi
 
-# ---- pinned invariants (AGENTS.md "P0 pins", main 182ff696) ----
-PIN_LABELS="job source"
-PIN_HEARTBEAT_S="10"
-PIN_HEARTBEAT_DEAD_S="15"
-PIN_COUNTDOWN_FIRST="1"
-PIN_COUNTDOWN_MIN="60"
-PIN_COUNTDOWN_MAX="600"
-PIN_LAST_N="5"
-PIN_REPLY_TIMEOUT_S="60"
-PIN_VERDICT="exact-match"
+# ---- pinned invariants: one place, shared with the writers and the audit cycle ----
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pins.sh"
+PIN_COUNTDOWN_FIRST="$PIN_COUNTDOWN_FIRST_S"
+PIN_COUNTDOWN_MIN="$PIN_COUNTDOWN_MIN_S"
+PIN_COUNTDOWN_MAX="$PIN_COUNTDOWN_MAX_S"
+PIN_REPLY_TIMEOUT_S="$PIN_REPLY_WINDOW_S"
 
 fails=0
 reject() { echo "REJECT: $*"; fails=$((fails + 1)); }
@@ -74,7 +70,15 @@ else
   [ "${bad:-0}" != "0" ] && reject "sources contains empty or non-string entries: $bad"
   dup=$(jq -r '[.sources[]] | group_by(.) | map(select(length > 1) | .[0]) | join(",")' "$cfg" 2>/dev/null)
   [ -n "$dup" ] && reject "duplicate source names: $dup"
+  # a source the writer will refuse is a config that validates and then dies at runtime
+  bad_src=$(jq -r --arg pin " $PIN_SOURCES " '[.sources[] as $s | select($pin | index(" " + $s + " ") == null) | $s] | join(",")' "$cfg" 2>/dev/null)
+  [ -n "$bad_src" ] && reject "source not in the pinned source set ($PIN_SOURCES): $bad_src"
 fi
+
+# 3. credentials never live in the config: they come from the environment (README).
+# A key that looks like one is refused by name, so a token cannot be added quietly.
+leaky=$(jq -r '[paths(scalars) as $p | select((($p[-1]|tostring) | test("(?i)token|password|secret|apikey|api_key"))) | ($p|join("."))] | join(",")' "$cfg" 2>/dev/null)
+[ -n "$leaky" ] && reject "credential-shaped key in config: $leaky (credentials come from the environment, never the config)"
 
 if [ "$fails" -ne 0 ]; then
   echo "CONFIG REJECTED: $fails problem(s) in $cfg"
