@@ -1,11 +1,7 @@
 name: probe-runner-diag
-# A probe, not a step of the attempt: what is actually on a hosted runner under _diag, whether
-# its pages are per step, and - the question this head answers - whether the content of those
-# pages is the SAME LINES the job log shows for the step that printed them.
-#
-# The last head grepped only the newest page, which was the 0-byte one, and established nothing.
-# This head greps EVERY page file, by content and not by position, and prints the whole page
-# content so the comparison can be made line for line against the job log from outside the run.
+# The one run that answers two questions about the runner's page file, which decide whether the
+# pages capture can be realtime at all: how long after a step starts its page appears, and
+# whether the file is buffered (lines visible only when the runner flushes) or appended live.
 on:
   push:
     branches: [probe-diag]
@@ -15,87 +11,52 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Which candidate _diag paths exist on this image
+      - name: Page creation latency, and whether the page is live or buffered
         run: |
           set +e
           set -uo pipefail
-          # no full-depth find here: it is what held the last head on this step for minutes, and
-          # the path it turns up is already known from 87e9efc. The identity question does not
-          # need the discovery, only the pages, so this step checks the candidates it has.
-          for d in /home/runner/actions-runner/extracted/_diag /home/runner/actions-runner/_diag "${RUNNER_WORKSPACE:-/nonexistent}/../_diag" "${RUNNER_TEMP:-/nonexistent}/_diag" /opt/actions-runner/_diag /home/runner/_diag; do
-            if [ -d "$d/pages" ]; then
-              echo "PROBE PAGES dir=$d/pages files=$(ls -1 "$d/pages" 2>/dev/null | wc -l)"
-            elif [ -d "$d" ]; then
-              echo "PROBE EXISTS no-pages dir=$d"
-            else
-              echo "PROBE ABSENT dir=$d"
-            fi
-          done
-          true
-
-      - name: Emit known lines, and keep the exact list this step printed
-        run: |
-          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
-          # (find | head, grep with no match) would abort the step before it printed what it
-          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
-          # page and then died on a grep that matched nothing.
-          set +e
-          set -uo pipefail
-          # the content is fixed and carries no timestamp, so the same text can be looked for in
-          # a page and in the job log without normalising anything away
-          : > /tmp/emitted.txt
-          for i in $(seq 1 20); do
-            line="PROBE LINE $i of 20 token=diag-identity-$i"
-            printf '%s\n' "$line" | tee -a /tmp/emitted.txt
+          D=/home/runner/actions-runner/extracted/_diag/pages
+          echo "PROBE2 start_ms=$(date +%s%3N) pages_dir=$D"
+          # the follower starts BEFORE the work, which is the only way to see the page appear
+          (
+            t0=$(date +%s%3N); seen=""
+            while :; do
+              now=$(date +%s%3N)
+              [ $(( now - t0 )) -lt 25000 ] || break
+              f=$(ls -t "$D"/*_1.log 2>/dev/null | head -1)
+              if [ -n "$f" ] && [ "$f" != "$seen" ]; then
+                seen="$f"
+                echo "PROBE2 FIRST-SEEN file=$(basename "$f") at_ms=$(( now - t0 )) size=$(wc -c < "$f" 2>/dev/null)"
+              fi
+              if [ -n "$seen" ]; then
+                echo "PROBE2 SIZE at_ms=$(( now - t0 )) bytes=$(wc -c < "$seen" 2>/dev/null)"
+              fi
+              sleep 0.2
+            done
+            echo "PROBE2 follower-end at_ms=$(( $(date +%s%3N) - t0 ))"
+          ) > /tmp/probe2-follow.log 2>&1 &
+          FOLLOWER=$!
+          sleep 1
+          for i in $(seq 1 12); do
+            echo "PROBE2 LINE $i at_ms=$(date +%s%3N)"
             sleep 1
           done
-          echo "PROBE EMITTED count=$(wc -l < /tmp/emitted.txt)"
+          wait $FOLLOWER
+          echo "PROBE2 ---- follower observations ----"
+          cat /tmp/probe2-follow.log
+          echo "PROBE2 ---- end ----"
           true
 
-      - name: Diff EVERY page against the lines this job's steps printed
+      - name: When each written line became visible in the page
         if: always()
         run: |
-          # the runner runs this step under bash -e. A pipeline that legitimately exits non-zero
-          # (find | head, grep with no match) would abort the step before it printed what it
-          # found - which is what happened on 51218889111, where the diff step found a 4096-byte
-          # page and then died on a grep that matched nothing.
           set +e
           set -uo pipefail
-          D=""
-          for d in /home/runner/actions-runner/extracted/_diag "${RUNNER_WORKSPACE:-/x}/../_diag" "${RUNNER_TEMP:-/x}/_diag" /opt/actions-runner/_diag; do
-            if [ -d "$d/pages" ]; then D="$d/pages"; break; fi
-          done
-          echo "PROBE DIFF pages_dir=${D:-none}"
-          if [ -z "$D" ]; then
-            echo "PROBE DIFF no pages dir on this image"
-            exit 0
-          fi
-          ls -la --time-style=full-iso "$D" 2>&1 | head -40
-          : > /tmp/page-lines.txt
-          for f in "$D"/*; do
-            [ -f "$f" ] || continue
-            echo "PROBE PAGE FILE $(basename "$f") bytes=$(wc -c < "$f") lines=$(wc -l < "$f")"
-            grep -h '^PROBE LINE ' "$f" 2>/dev/null | sed 's/[[:space:]]*$//' >> /tmp/page-lines.txt
-          done
-          echo "PROBE PAGE MATCH count=$(wc -l < /tmp/page-lines.txt)"
-          echo "PROBE EMITTED count=$(wc -l < /tmp/emitted.txt 2>/dev/null || echo 0)"
-          echo "PROBE SET DIFF in pages but not emitted:"
-          comm -23 <(sort -u /tmp/page-lines.txt) <(sort -u /tmp/emitted.txt 2>/dev/null) | sed 's/^/PROBE ONLYPAGE /' | head -40
-          echo "PROBE SET DIFF emitted but not in pages:"
-          comm -13 <(sort -u /tmp/page-lines.txt) <(sort -u /tmp/emitted.txt 2>/dev/null) | sed 's/^/PROBE ONLYLOG /' | head -40
-          if diff -q <(grep -h '^PROBE LINE ' /tmp/page-lines.txt) /tmp/emitted.txt >/dev/null 2>&1; then
-            echo "PROBE ORDER equal=yes"
-          else
-            echo "PROBE ORDER equal=no"
-            echo "PROBE ORDER first difference:"
-            diff <(grep -h '^PROBE LINE ' /tmp/page-lines.txt) /tmp/emitted.txt 2>&1 | head -20 | sed 's/^/PROBE ORDER | /'
-          fi
-          # the whole content of every page, prefixed so a line that starts with ##[ cannot be
-          # read by the runner as a command instead of being printed
-          for f in "$D"/*; do
-            [ -f "$f" ] || continue
-            echo "PROBE RAW BEGIN $(basename "$f")"
-            sed 's/^/PROBE RAW | /' "$f" 2>&1 | head -300
-            echo "PROBE RAW END $(basename "$f")"
-          done
+          D=/home/runner/actions-runner/extracted/_diag/pages
+          f=$(grep -o 'file=[^ ]*' /tmp/probe2-follow.log 2>/dev/null | head -1 | cut -d= -f2)
+          echo "PROBE3 page=${f:-none}"
+          if [ -z "$f" ]; then echo "PROBE3 no page was seen by the follower"; exit 0; fi
+          echo "PROBE3 final size=$(wc -c < "$D/$f" 2>/dev/null) lines=$(wc -l < "$D/$f" 2>/dev/null)"
+          echo "PROBE3 line-in-page | its own timestamp | visible-in-file-now"
+          grep -n 'PROBE2 LINE' "$D/$f" 2>/dev/null | head -20 | while IFS= read -r l; do echo "PROBE3 $l"; done
           true
