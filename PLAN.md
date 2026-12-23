@@ -494,3 +494,25 @@ goal would have to change the enumeration, which is quoted from `AGENTS.md` with
 with an item, none dropped. It stays open because an item cannot be "proven" by the plan asserting
 it about itself; what closes it is the goal-proven claim at item 29, which cannot be made while any
 item in the table is open.
+
+### 31. One control list, one file, one answering path per control
+**Goal:** G11, G12, G15 and item 17. A control is a claim's made-to-fail shape, so a control that
+cannot run is a gate that reports success while doing nothing. Before this item there were four
+control lists in three files, disagreeing pairwise: the workflow's accepted list at
+`.github/workflows/p4-audit.yml:236`, `control_declared()` and `responder_present()` in
+`tools/audit-cycle.sh:181` and `:191`, and the responder's own gate at `tools/audit-responder.sh:44`.
+plant-off was in the first and in none of the others, so run 51228263286 stopped on the responder
+contract before cycle 1 and its planted assertion had nothing to read.
+**Verification:** `tools/controls.sh` is the only file that carries a control list; every control
+carries exactly one answering path - `in-workflow` (the fixture responder), `owner-stream` (the owner
+log agent), or `none` (the control exists to prove no responder exists); the four call sites read it
+and none repeats a literal; `tools/test-controls.sh` parses the tree for a hand-written list and
+requires none outside `tools/controls.sh`, prints the list with each control's path, and carries
+three mutations that each red by name - a call site regrowing its own list, a control with no
+answering path, and a call site that stops reading the list. It gates in the read-control step.
+**State: implemented at this head.** Eleven controls were dead before it: `no-own-lines`,
+`foreign-only`, `canary`, `runner-log-lossy` and `runner-log-buffered` were permitted by
+`responder_present()` and refused by the responder's gate, and `diag-tail-broken`,
+`tee-broken-pages-intact`, `plant-off`, `plant-source-direct`, `plant-source-lost` and `diag-hang`
+were in no responder list at all. That is read from the code, not from a run: the only run evidence
+is plant-off's, 51228263286, which is the shape all eleven would have taken.

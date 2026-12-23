@@ -196,6 +196,12 @@ jobs:
             echo "REJECT: the two captures strip differently - refusing to compare them"
             exit 1
           fi
+          # one control list, and every call site reading it. Four lists in three files that
+          # disagreed pairwise is what stopped plant-off before cycle 1 (run 51228263286).
+          if ! bash tools/test-controls.sh; then
+            echo "REJECT: the control list disagrees with a call site - refusing to run a control whose answering path is not the one this run will use"
+            exit 1
+          fi
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
@@ -233,7 +239,14 @@ jobs:
             diag-hang)           DURATION=30; MODE=answer; ANSWER_SRC=loki; PAGES_HANG=1 ;;
             none)     DURATION=900; MODE=answer ;;
             none-no-answer) DURATION=150; MODE=answer; ANSWER_SRC=github; OWNER_DISPATCH_DISABLED=1 ;;
-            *) echo "REJECT: p4/control holds '$CONTROL', which is not one of mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|answer-fetch|seq-gap|writer-spoof|canary|runner-log-lossy|runner-log-buffered|diag-tail-broken|tee-broken-pages-intact|plant-off|plant-source-direct|plant-source-lost|diag-hang|none|none-no-answer"
+            *)
+              # the accepted list lives in tools/controls.sh and nowhere else; this arm asks it
+              # rather than repeating it, so a control added there cannot be missing here
+              if bash tools/control-accepted.sh "$CONTROL"; then
+                echo "REJECT: p4/control holds '$CONTROL', which tools/controls.sh accepts but this workflow has no arm for - the workflow and the list disagree"
+              else
+                echo "REJECT: p4/control holds '$CONTROL', which is not in tools/controls.sh"
+              fi
                exit 1 ;;
           esac
           echo "control=$CONTROL duration_s=$DURATION responder_mode=$MODE producer_inject=${PRODUCER_INJECT:-none} owner_dispatch_disabled=${OWNER_DISPATCH_DISABLED:-0}"

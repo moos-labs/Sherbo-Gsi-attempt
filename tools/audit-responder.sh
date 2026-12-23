@@ -20,6 +20,7 @@
 # LLM-free: plain bash + curl + jq.
 set -uo pipefail
 . "$(dirname "$0")/loki.sh"
+. "$(dirname "$0")/controls.sh"
 
 MODE="${1:-answer}"
 RUN_ID="${RUN_ID:-}"
@@ -40,14 +41,12 @@ case "$MODE" in answer|mismatch|silent) ;; *) say "REJECT: unknown responder mod
 # answer with. 'seam' is deliberately NOT in the list; that control exists to prove this
 # refusal.
 # ---------------------------------------------------------------------------
-case "${AUDIT_CONTROL:-}" in
-  mismatch|timeout|leak|producer|seq-gap|writer-spoof) ;;
-  *)
-    say "REJECT: the in-workflow responder is a control fixture and will not start for AUDIT_CONTROL='${AUDIT_CONTROL:-}'"
-    say "REJECT: a run that is not a control must be answered by a responder outside this workflow (p5/RESPONDER-CONTRACT.md); this run has none, and there is no fallback"
-    exit 1
-    ;;
-esac
+if ! control_answered_in_workflow "${AUDIT_CONTROL:-}"; then
+  say "REJECT: the in-workflow responder is a control fixture and will not start for AUDIT_CONTROL='${AUDIT_CONTROL:-}'"
+  say "REJECT: a run that is not a control must be answered by a responder outside this workflow (p5/RESPONDER-CONTRACT.md); this run has none, and there is no fallback"
+  say "REJECT: the controls it answers are $(controls_answered_in_workflow) (from tools/controls.sh)"
+  exit 1
+fi
 
 fail=0
 if [ -z "$RUN_ID" ]; then say "REJECT: RUN_ID is not set - the responder answers this run's challenges only"; fail=1; fi

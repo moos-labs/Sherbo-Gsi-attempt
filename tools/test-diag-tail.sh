@@ -102,6 +102,7 @@ check "a 701-line page ships in full" "701" "$(wc -l < "$T/pushed.txt" | tr -d '
 check "in 4 chunks of at most 200, not 701 requests" "4" "$(wc -l < "$T/chunks.txt" | tr -d ' ')"
 check "and the summary line carries the chunk count" "1" "$(grep -c 'DIAG TAIL shipped=701 read=701 empty_line=0 step=read-control' <<<"$out")"
 echo "         measured: 701 lines, $(wc -l < "$T/chunks.txt" | tr -d ' ') chunks, ${elapsed}s with the transport stubbed"
+[ "$rc" -eq 0 ] || printf '%s\n' "$out" | head -4 | sed 's/^/         diag-tail said: /'
 check "the run returns 0" "0" "$rc"
 
 # --- case 6: a chunk POST that stalls reds BY NAME inside the per-request deadline, rather than

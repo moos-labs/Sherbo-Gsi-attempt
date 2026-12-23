@@ -25,6 +25,7 @@
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/loki.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pins.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/controls.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/anchor.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/plant.sh"
 
@@ -176,22 +177,12 @@ stream_age_ms() { # source -> ms since the newest producer line's mono, or empty
 # declared, so it cannot leak into a normal run: a normal run that has it set is
 # refused here, by name, instead of silently running at the override.
 # ---------------------------------------------------------------------------
-control_declared() {
-  case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|seam|no-own-lines|foreign-only|canary|runner-log-lossy|runner-log-buffered) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+control_declared() { control_may_override_interval "${AUDIT_CONTROL:-}"; }
 
 # whether an in-workflow responder is permitted to exist for this run at all. The stub
 # refuses to start for 'seam' and for no control, which is the whole point of the seam:
 # a run that is not a control has no responder inside this workflow to fall back to.
-responder_present() {
-  case "$AUDIT_CONTROL" in
-    mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only|writer-spoof|canary|runner-log-lossy|runner-log-buffered) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+responder_present() { control_answered_in_workflow "${AUDIT_CONTROL:-}"; }
 # two more control-only inputs, same fence: which source the audit checks, and whether
 # the producer stamps its lines with this run's id. Both exist only to make the two
 # contract failures reachable in a control, and neither is reachable in a normal run.
@@ -253,7 +244,7 @@ case "$ANSWER_SOURCE" in
         say "REJECT: ANSWER_SOURCE=loki but no control is declared (AUDIT_CONTROL is empty)"
       else
         say "REJECT: ANSWER_SOURCE=loki but control '$AUDIT_CONTROL' is not one the in-workflow responder runs for"
-        say "REJECT: it runs for mismatch|timeout|leak|producer|seq-gap|no-own-lines|foreign-only|writer-spoof|canary|runner-log-lossy|runner-log-buffered"
+        say "REJECT: it runs for $(controls_answered_in_workflow) (from tools/controls.sh)"
       fi
       say "REJECT: reading the answer from the audit stream is a control-only path; a normal run reads it from GitHub, where this workflow cannot write as the responder"
       exit 1
