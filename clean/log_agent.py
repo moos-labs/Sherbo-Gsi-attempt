@@ -12,11 +12,21 @@ RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
 SRC, AUDIT_SRC = "github-runner", "log agent audit"
 
+def seq_reset():
+    with open(SEQF + ".lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        open(SEQF, "w").write("0")
+    print(f"SEQ RESET run={RUN}", flush=True)
+
 def seq():
     with open(SEQF + ".lock", "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        try: n = int(open(SEQF).read())
-        except Exception: n = 0
+        try:
+            n = int(open(SEQF).read())
+        except FileNotFoundError:
+            raise RuntimeError("REJECT seq-state-missing: seq_reset not run")
+        except ValueError:
+            raise RuntimeError("REJECT seq-state-corrupt")
         n += 1
         open(SEQF, "w").write(str(n))
         return n
@@ -32,6 +42,8 @@ def push(source, line, token):
     for a in range(3):
         try:
             with urllib.request.urlopen(_req(PUSH, token, body), timeout=30) as r:
+                if r.status not in (200, 204):
+                    raise RuntimeError(f"push http={r.status} unexpected")
                 return r.status
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503) or a == 2:
@@ -46,10 +58,24 @@ def trailer(raw, mono_ms):
 def query(source, token, end_ns=None, run=None, limit=1000):
     end = end_ns or time.time_ns(); start = end - 3600 * 10**9
     q = f'{{job="clean-log-agent",source="{source}"}}'
-    url = f"{QUERY}?query=" + urllib.parse.quote(q) + f"&start={start}&end={end}&limit={limit}&direction=backward"
-    with urllib.request.urlopen(_req(url, token), timeout=30) as r:
-        d = json.load(r)
-    vals = [v for s in d["data"]["result"] for v in s["values"]]
+    vals, seen, cursor = [], set(), end
+    for _ in range(100):  # paginate backward; a full page is never truncation
+        url = (f"{QUERY}?query=" + urllib.parse.quote(q)
+               + f"&start={start}&end={cursor}&limit={limit}&direction=backward")
+        with urllib.request.urlopen(_req(url, token), timeout=30) as r:
+            d = json.load(r)
+        page = [v for s in d["data"]["result"] for v in s["values"]]
+        fresh = [v for v in page if (v[0], v[1]) not in seen]
+        for v in fresh: seen.add((v[0], v[1]))
+        vals += fresh
+        if len(page) < limit:
+            break
+        nxt = min(int(v[0]) for v in page) - 1
+        if nxt >= cursor:
+            raise RuntimeError("REJECT query-page-cursor")
+        cursor = nxt
+    else:
+        raise RuntimeError("REJECT query-page-cap")
     vals.sort(key=lambda x: int(x[0]))
     if run:
         vals = [v for v in vals if f" run={run} " in v[1]]
@@ -129,7 +155,13 @@ def owner(wtoken, rtoken, nonce, run, ts):
     lines = last5(SRC, rtoken, int(ts), run)
     global RUN; RUN = run
     push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=1 run={run} mono=0", wtoken)
-    print(f"OWNER answered nonce={nonce} lines={len(lines)}")
+    for _ in range(12):  # readback: answer must be readable in Grafana
+        if any(f"ANSWER nonce={nonce}" in v[1] for v in query(AUDIT_SRC, rtoken, run=run)):
+            break
+        time.sleep(5)
+    else:
+        raise RuntimeError("REJECT owner-answer-not-readable")
+    print(f"OWNER answered nonce={nonce} lines={len(lines)} readback=ok")
 
 TRAILER = re.compile(r" seq=\d+ run=\S+ mono=\d+$")
 def strip_trailer(line):
@@ -169,6 +201,15 @@ def accounting(joblog, streamlines):
     classes["sum"] = sum(classes.values())
     classes["total"] = len(joblog)
     classes["extra_stream"] = sum(stream.values())
+    # ordered exact after defined strip only (runner timestamp prefix, above):
+    # compared job-log lines in order must equal stream order minus planted@stream
+    stream_seq = [l for l in streamlines if not l.startswith("planted@stream")]
+    avail = Counter(stream_seq); ordered = []
+    for l in joblog:
+        s2 = re.sub(r"^\S+Z ", "", l)
+        if avail[s2] > 0:
+            avail[s2] -= 1; ordered.append(s2)
+    classes["ordered_identical"] = ordered == stream_seq
     return classes
 
 def interleave(vals):
@@ -215,8 +256,9 @@ def prove(rtoken, control):
     acc = accounting(log.splitlines(), streamlines)
     inter = interleave(vals)
     planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))
-    identical = acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
-    ok = acc["total"] == acc["sum"] and identical and inter["interleaved"]
+    identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
+                 and acc["ordered_identical"])
+    ok = acc["total"] == acc["sum"] and identical and inter["interleaved"] and control == "none"
     print(f"PROOF control={control} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
@@ -224,6 +266,8 @@ def prove(rtoken, control):
           f"planted_stream={planted_stream} identical={str(identical).lower()} interleaved={str(inter['interleaved']).lower()} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} hb_between={inter.get('hb_between')} verdict={'PASS' if ok else 'FAIL'}")
+    if control != "none":
+        print(f"REJECT control-cannot-be-goal control={control}")
     if not ok:
         print(f"REJECT proof control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}")
     return 0 if ok else 1
@@ -234,6 +278,8 @@ if __name__ == "__main__":
     control = os.environ.get("CONTROL", "none")
     if cmd == "audit":
         sys.exit(audit(w, r, control, int(os.environ.get("DURATION_S", "90"))))
+    if cmd == "reset-seq":
+        seq_reset()
     if cmd == "tee":
         tee(w, control)
     if cmd == "owner":

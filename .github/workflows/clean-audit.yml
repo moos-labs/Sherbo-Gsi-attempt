@@ -26,6 +26,8 @@ jobs:
       DURATION_S: ${{ inputs.duration_s || '90' }}
     steps:
       - uses: actions/checkout@v4
+      - name: seq reset
+        run: python3 clean/log_agent.py reset-seq
       - name: fixtures
         run: python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
       - name: audit

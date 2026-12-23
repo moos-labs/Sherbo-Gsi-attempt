@@ -12,7 +12,7 @@ def test_accounting():
     c = accounting(log, ["hello seq=1 run=r mono=1", "planted@stream X seq=2 run=r mono=2"])
     assert c["compared"] == 1 and c["pre_job"] == 1 and c["step_echo"] == 2, c
     assert c["measurement"] == 1 and c["uncovered"] == 1 and c["total"] == c["sum"] == 7, c
-    assert c["extra_stream"] == 1, c
+    assert c["extra_stream"] == 1 and c["ordered_identical"] is True, c
 
 def test_interleave_realtime_vs_buffered():
     def vals(arr):
@@ -38,6 +38,11 @@ def test_seq_lock():
     import log_agent
     try: os.remove(log_agent.SEQF)
     except FileNotFoundError: pass
+    try:
+        log_agent.seq(); raise AssertionError("silent zero")
+    except RuntimeError as e:
+        assert "seq-state-missing" in str(e)
+    log_agent.seq_reset()
     with mp.Pool(4) as pool:
         got = pool.map(_claim, range(40))
     assert sorted(got) == list(range(1, 41)), got
