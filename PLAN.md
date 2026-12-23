@@ -125,6 +125,15 @@ Proof, computed from the artefacts, never asserted:
 ## Challenges and the log agent
 
 - Countdown: first after 1 second, then random 60–600 seconds.
+  Implemented (#40): the schedule starts at exactly 1 s for every
+  source set (secondary streams are seeded at audit start so their
+  last-5 exists then; the canary check runs after the first challenge
+  instead of delaying it), each gap is drawn uniformly from the
+  feasible narrowed bound rather than capped after drawing, a
+  challenge never starts before its scheduled offset or before the
+  previous actual start plus its gap, and the proof rejects a
+  schedule or actual start that is not exact by name
+  (`countdown-inexact`).
 - When the countdown hits zero, the runner sends a challenge into the
   log source's own stream, asking for the last 5 lines of every
   source to be put in the audit branch by the log agent.

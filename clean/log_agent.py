@@ -404,18 +404,35 @@ def check_liveness(rtoken, control, bound_s, phase, now_ns=None):
     return True
 
 def challenge_schedule(dur, rng=random):
-    """First challenge ~1s, then random gaps in [60,600] capped only so the
-    target count fits the run (cap stays >=60). Returns offsets (s)."""
+    """Exact countdown (#40): first challenge at 1s, then gaps drawn
+    uniformly from [lo, min(hi, latest feasible)] so the target count
+    fits without cap pile-up. Returns offsets (s)."""
     target = 3 if dur >= 600 else 2 if dur >= 180 else 1
-    times, t = [], 1 if len(SOURCES) == 1 else 41
+    times, t = [], 1
     while len(times) < target and t <= dur - 30:
         times.append(t)
         left = target - len(times)
         if not left: break
-        latest = dur - 30 - CONFIG['inspection']['challenge_gap_min_s'] * (left - 1)
         lo, hi = CONFIG['inspection']['challenge_gap_min_s'], CONFIG['inspection']['challenge_gap_max_s']
-        t += min(rng.randint(lo, hi), max(lo, latest - t))
+        latest = dur - 30 - lo * (left - 1)
+        if latest - t < lo: break  # cannot fit: audit rejects by name
+        t += rng.randint(lo, min(hi, latest - t))
     return times
+
+def countdown_inexact(log):
+    """Proof gate (#40): streamed schedule must start at 1s with every
+    gap in the pinned 60-600s, and actual challenge starts must not be
+    early (first within 3s: plant/liveness work after countdown zero)."""
+    m = re.search(r"AUDIT schedule challenges=\d+ offsets=\[([0-9, ]*)\]", log)
+    if not m: return True
+    offs = [int(x) for x in m.group(1).split(",") if x.strip()]
+    if not offs or offs[0] != 1: return True
+    if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True
+    actual = [(int(a), float(b)) for a, b in
+              re.findall(r"AUDIT challenge cycle=\d+ nonce=\S+ offset_s=(\d+) actual_offset_s=([0-9.]+)", log)]
+    if actual and (actual[0][1] > 3 or any(act < off - 1 for off, act in actual)):
+        return True
+    return False
 
 def expected_last5(rtoken, ts, run):
     """Last-5 of every configured source. Single source keeps the legacy
@@ -435,7 +452,7 @@ def payload_ok(payload):
 RESPONSE_WINDOW_S = 180  # bounded window (PLAN: 3 minutes)
 
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
-                 window_s=RESPONSE_WINDOW_S, poll_s=5):
+                 window_s=RESPONSE_WINDOW_S, poll_s=5, actual_offset_s=None):
     nonce = random.randbytes(8).hex()
     for _ in range(3):  # lossy drops every 3rd push; nonce must survive in source
         plant(f"CHALLENGE nonce={nonce} cycle={cycle}", wtoken)
@@ -454,7 +471,7 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
         data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
     dispatched = time.monotonic()  # response time: dispatch -> answer observed
     urllib.request.urlopen(req, timeout=30)
-    print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
+    print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
     deadline = time.time() + window_s
     while time.time() < deadline:
         ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]
@@ -501,16 +518,9 @@ def audit(wtoken, rtoken, control, dur):
     for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
         push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     plant_canaries(wtoken)
-    time.sleep(2)
-    vals = query(SRC, rtoken, run=RUN)
-    if control != "buffered" and not any("CANARY" in v[1] for v in vals[-5:]):
-        print("REJECT canary-absent-in-expected", flush=True); return 1
-    if control != "buffered":
-        for src in SOURCES[1:]:
-            if not src["plantable"] and not any(
-                    "CANARY" in v[1] for v in query(src["name"], rtoken, run=RUN)):
-                print(f"REJECT canary-absent source={src['name']}", flush=True)
-                return 1
+    for s in SOURCES[1:]:  # seed so last-5 exists at the 1s first challenge
+        for i in range(4):
+            push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
     sched = challenge_schedule(dur)
@@ -519,20 +529,32 @@ def audit(wtoken, rtoken, control, dur):
         print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)
         return 1
     print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)
-    i = 0; prev = None
+    i = 0; prev = None; prev_actual = None
     for cycle, off in enumerate(sched, 1):
-        while time.time() - t0 < off:
+        gap = off - prev if prev is not None else 0
+        due = max(off, prev_actual + gap) if prev_actual is not None else off
+        while time.time() - t0 < due:
             print(f"work line {i}", flush=True); i += 1
-            time.sleep(min(5, max(0, off - (time.time() - t0))))
+            time.sleep(min(5, max(0, due - (time.time() - t0))))
+        actual = round(time.time() - t0, 1)
         if control != "buffered":
-            gap = off - prev if prev is not None else 0
             if not check_liveness(rtoken, control, 60, "cycle-start"):
                 return 1
-            if not challenge_with_retry(wtoken, rtoken, cycle, off, gap):
+            if not challenge_with_retry(wtoken, rtoken, cycle, off, gap,
+                                        actual_offset_s=actual):
                 return 1
+            if cycle == 1:  # canary proof after first challenge: checking
+                # before it would delay the exact 1s countdown (#40)
+                if not any("CANARY" in v[1] for v in query(SRC, rtoken, run=RUN)):
+                    print("REJECT canary-absent-in-expected", flush=True); return 1
+                for src in SOURCES[1:]:
+                    if not src["plantable"] and not any(
+                            "CANARY" in v[1] for v in query(src["name"], rtoken, run=RUN)):
+                        print(f"REJECT canary-absent source={src['name']}", flush=True)
+                        return 1
             if not check_liveness(rtoken, control, 15, "verdict"):
                 return 1
-        prev = off
+        prev, prev_actual = off, actual
     deadline = t0 + dur
     while time.time() < deadline:
         print(f"work line {i}", flush=True); i += 1
@@ -768,6 +790,7 @@ def prove(rtoken, control):
     if not seq_continuous: reasons.append("seq-gap")
     if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
         reasons.append("challenge-count")
+    if countdown_inexact(log): reasons.append("countdown-inexact")
     if control != "buffered" and not answers_match_challenges(log, answers):
         reasons.append("answers-count")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
