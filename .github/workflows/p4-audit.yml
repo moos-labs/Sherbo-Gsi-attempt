@@ -111,7 +111,12 @@ jobs:
           # the gate is tested before the run it gates: four synthetic shapes, no Loki, no
           # round trip. A gate that can only be exercised by a 30 s control gets rewritten
           # without evidence, which is what happened twice tonight.
-          bash tools/test-interleave.sh
+          # and it GATES: a test whose failure is ignored is counted as coverage and is
+          # worse than no test at all
+          if ! bash tools/test-interleave.sh; then
+            echo "REJECT: the interleaving gate failed its own unit test - refusing to run it"
+            exit 1
+          fi
           set -euo pipefail
           if [ ! -f p4/control ]; then
             echo "REJECT: p4/control is missing - this run has no declared control and will not guess one"
@@ -221,8 +226,10 @@ jobs:
             rc=0
             [ "$wrc" -eq 0 ] || rc=1
             [ "$trc" -eq 0 ] || rc=1
-            echo "===== source writer log (tail) ====="
-            tail -20 /tmp/stream.log || true
+            # the source writer's lines are already in the stream and in this step's own
+            # output; reprinting them here would put them in the job log twice, and the
+            # job-log basis counts a second copy as a line the stream lost.
+            echo "LOG PATH source writer lines_streamed=$(grep -c '^push http=' /tmp/stream.log 2>/dev/null || echo 0) (already streamed; not reprinted)"
             exit "$rc"
           fi
 
@@ -304,8 +311,10 @@ jobs:
 
           echo "===== responder log (stub, independence NOT proven) ====="
           cat /tmp/responder.log || true
-          echo "===== source writer log (tail) ====="
-          tail -20 /tmp/stream.log || true
+          # the source writer's lines are already in the stream and in this step's output;
+          # reprinting them would put them in the job log twice and the job-log basis would
+          # count the second copy as a line the stream lost.
+          echo "source writer lines_streamed=$(grep -c '^push http=' /tmp/stream.log 2>/dev/null || echo 0) (already streamed; not reprinted)"
           exit "$rc"
 
           } 2>&1 | tee -a /tmp/joblog.txt | bash tools/log-tee.sh github-runner "$RUN_ID" run-audit-cycles
