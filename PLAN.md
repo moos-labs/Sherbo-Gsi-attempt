@@ -98,13 +98,18 @@ cost 175-350 s, which is why both `diag-tail.sh` invocations in 51228263286 prin
 and then died at `bound_s=180` (steps 4 and 8, verbatim in that run's log). The capture is batched
 now: `seq_claim` still claims one seq per line through the one claim function, and `loki_push_batch`
 POSTs the claimed lines in chunks of `DIAG_TAIL_CHUNK` (200), so the transport is O(chunks). Each
-request carries a hard deadline, `LOKI_PUSH_MAX_TIME_S` (10 s) with `LOKI_CONNECT_TIMEOUT_S` (5 s),
-and a timeout reds by name - `REJECT: batch push timed out after 10s source=<source> lines=<n>
-reason=request-timed-out` - distinct from the step bound. Measured by `tools/test-diag-tail.sh`:
+request carries a hard deadline, and a timeout reds by name, distinct from the step bound. The
+deadlines and the retry budget were re-set at this head (item 35): `LOKI_CONNECT_TIMEOUT_S` 20,
+`LOKI_PUSH_MAX_TIME_S` 30, `LOKI_PUSH_ATTEMPTS` 3, `LOKI_PUSH_RETRY_SLEEP_S` 2, in
+`tools/loki.sh:36-45` (the numbers) and `tools/loki.sh:47-84` (`loki_post`). The 5 s connect deadline
+this paragraph used to state is the bound that killed step 3 on head b9f1610 (run 51231847740,
+`REJECT: the log tee could not write line 1 to source 'github-runner'` 5.04 s after the step started)
+- it turned a slow cold handshake into a dead run. Measured by `tools/test-diag-tail.sh`:
 `a 701-line page ships in full` (701 lines), `in 4 chunks of at most 200, not 701 requests`, and a
 real stalling socket returning `stalled POST returned in 2s with LOKI_PUSH_MAX_TIME_S=2` with the
-named red. The step bound stays as the backstop (item 16); it is no longer the only thing between a
-stalled request and a dead job.
+named red `REJECT: batch push failed source=diag-pages lines=1 attempts=1 reason=request-timed-out
+max_time_s=2 elapsed_s=2`. Worst case before a red is one chunk, because the capture aborts on the
+first failed chunk: 3 attempts x 30 s + 2 sleeps = 94 s, inside the 180 s step bound (item 16).
 
 ### 7. Superseded: the tailer ships action pages into the stream
 This was ordered: the tailer streams action pages into `github-runner` with `writer=producer`, so
@@ -648,3 +653,42 @@ the outcome expression replaced by `failure` and by `success`). Three mutations 
 uploader.
 **State: implemented at this head.** The named reds are distinct from any pages verdict on purpose: a
 cross-check that lost its input must not read as a cross-check that disagreed.
+
+### 35. The push path: the deadline that fires is named, a saved retry does not red a step, and the cause reaches the job log
+**Goal:** the push is the only way a line reaches the stream, so a push that fails silently about its
+own cause takes the whole check with it. Run 51231847740 (head b9f1610) died at step 3 with one line,
+`REJECT: the log tee could not write line 1 to source 'github-runner'`, 5.04 s after the step started,
+and every control after it was skipped. Three defects sat behind that one line: the cause was
+discarded to `/tmp/log-tee-push.txt` and never printed (`tools/log-tee.sh:118-121` before this head);
+a connect-deadline timeout printed the *max-time* value (`tools/loki.sh`, rc 28 ->
+`push timed out after 10s ... reason=request-timed-out`), sending the next reader to the wrong bound;
+and a 5 s connect deadline on a cold runner made a slow first handshake fatal with no retry.
+**Ruling applied (parent, 2026-12-23 04:53): name the deadline, make the cause visible, and survive a
+cold start.** The choice of mechanism is a bounded retry with a named reason on final failure, not a
+longer deadline alone.
+**Implemented:** `tools/loki.sh:49-84` `loki_post` is the one POST for both push functions; the two
+deadlines are separate and each timeout names itself with its own value -
+`reason=connect-timed-out connect_s=<n> elapsed_s=<n>` versus
+`reason=request-timed-out max_time_s=<n> elapsed_s=<n>`; retries are bounded at
+`LOKI_PUSH_ATTEMPTS` 3 with `LOKI_PUSH_RETRY_SLEEP_S` 2, retryable = timeout / 5xx / 429, permanent =
+any other http (not retried); final failure prints
+`REJECT: push failed source=<s> attempts=<n> reason=<reason> body=<300 bytes>` and a saved retry is
+visible as `push http=204 attempts=2`. The cause reaches the job log at every site that used to
+discard it: `tools/log-tee.sh:127-136`, `tools/diag-tail.sh:129-137`, `tools/diag-follow.sh:47-55`,
+`tools/plant.sh:52-60` and `:105-112`. `log-tee.sh` also counts the saved pushes on its summary line
+(`push_ok=<n> last_push='<line>'`), so a success is not discarded either.
+**Verification:** `tools/test-loki-push.sh` (13 checks, all green at this head) drives a scripted curl:
+`a first attempt that times out and a second that succeeds returns 0` and
+`push http=204 attempts=2`; a connect timeout prints `connect-timed-out connect_s=7` and does *not*
+print `max_time_s=`; a max-time timeout prints `request-timed-out max_time_s=1`; three timeouts print
+`REJECT: push failed source=github-runner attempts=3 reason=connect-timed-out`; a 401 prints
+`reason=http-401 (permanent, not retried)` and is not retried; a 503 is retried and succeeds; and the
+tee itself prints `LOKI PUSH FAILED REJECT: push failed source=github-runner attempts=1
+reason=connect-timed-out ...` on its own stdout. Mutation: with `LOKI_PUSH_ATTEMPTS=1` the fixture
+reds four checks including `a first attempt that times out and a second that succeeds returns 0`.
+`tools/test-diag-tail.sh` was corrected to `LOKI_PUSH_ATTEMPTS=1` for its per-request-deadline case
+(otherwise it measures the retry) and to the new message.
+**State: implemented at this head.** The numbers are chosen, not inherited: 20 s connect covers a cold
+handshake that a 5 s deadline called a failure; 30 s max-time sits above it so the two deadlines
+cannot be confused; 3 attempts at 2 s sleep cost at most 94 s for one chunk, under the 180 s step
+bound.

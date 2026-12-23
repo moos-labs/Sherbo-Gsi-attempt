@@ -96,6 +96,8 @@ event() { printf '%s\n' "$*"; printf '%s\n' "$*" >> "$EVENTS"; }
 lines_in=0
 lines_streamed=0
 dropped=0
+push_ok=0
+last_push=none
 declare -a buffered=()
 
 stream_one() { # the local line, verbatim
@@ -115,10 +117,22 @@ stream_one() { # the local line, verbatim
     return 0
   fi
   line=$(seq_claim producer "LOG source=$SOURCE run=$RUN_ID step=$STEP" 0 " text=$l") || return 1
-  if ! loki_push "$SOURCE" "$line" /tmp/log-tee-push.out >>/tmp/log-tee-push.txt 2>&1; then
+  # The cause goes to the JOB LOG, not only to a file on the runner. Writing loki_push's diagnosis
+  # to /tmp/log-tee-push.txt and printing only "could not write line 1" is how the failure that
+  # stopped every control on head b9f1610 (run 51231847740, step 3) came to have no diagnosis at
+  # all: the http code, the deadline that fired and the attempt count were all in the file nobody
+  # reads. On success the same line is kept in the file and counted on the summary line below, so
+  # nothing is discarded either way.
+  local push_out
+  if ! push_out=$(loki_push "$SOURCE" "$line" /tmp/log-tee-push.out 2>&1); then
+    printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /' >> /tmp/log-tee-push.txt
+    printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /'
     echo "REJECT: the log tee could not write line $lines_in to source '$SOURCE'"
     return 1
   fi
+  printf '%s\n' "$push_out" >> /tmp/log-tee-push.txt
+  push_ok=$((push_ok + 1))
+  last_push=$(printf '%s\n' "$push_out" | sed -n '1p')
   lines_streamed=$((lines_streamed + 1))
   printf '%s\n' "$l"
 }
@@ -141,4 +155,4 @@ if [ -n "${LOG_TEE_BUFFER:-}" ]; then
   done
 fi
 
-event "LOG TEE lines_in=$lines_in lines_streamed=$lines_streamed dropped=$dropped buffered=${LOG_TEE_BUFFER:-0} source=$SOURCE run=$RUN_ID"
+event "LOG TEE lines_in=$lines_in lines_streamed=$lines_streamed dropped=$dropped buffered=${LOG_TEE_BUFFER:-0} push_ok=$push_ok last_push='$last_push' source=$SOURCE run=$RUN_ID"

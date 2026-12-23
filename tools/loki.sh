@@ -30,6 +30,59 @@ loki_query_url() {
   printf '%s' "${LOKI_PUSH_URL%/loki/api/v1/push}/loki/api/v1/query_range"
 }
 
+# loki_post <source> <outfile> <body> -> sets LOKI_CODE, LOKI_ATTEMPT_REASON, LOKI_ATTEMPTS
+#
+# One POST, with both deadlines named separately, and a bounded retry. The three numbers are
+# chosen, not inherited:
+#   LOKI_CONNECT_TIMEOUT_S 20  a cold GitHub runner's TLS handshake to logs-prod-012 can exceed
+#                              5 s, and a 5 s connect deadline turned "slow" into "broken" on the
+#                              first push of a step (run 51231847740, step 3, REJECT 5.04 s after
+#                              the step started, and the control never ran).
+#   LOKI_PUSH_MAX_TIME_S   30  the whole request, above the connect deadline so the two cannot be
+#                              confused, and still a hard ceiling.
+#   LOKI_PUSH_ATTEMPTS      3  a first push that fails and succeeds on retry must not red a step;
+#                              a push that exhausts the attempts must red by name. Sleep between
+#                              attempts is LOKI_PUSH_RETRY_SLEEP_S (2), fixed.
+# A timeout says WHICH deadline fired and with what value: the earlier message printed the
+# max-time value when the connect deadline was the one that fired, which sends the next reader to
+# the wrong bound.
+loki_post() {
+  local source="$1" out="$2" body="$3"
+  local attempt=1 rc code started elapsed max_s connect_s reason
+  max_s="${LOKI_PUSH_MAX_TIME_S:-30}"
+  connect_s="${LOKI_CONNECT_TIMEOUT_S:-20}"
+  LOKI_CODE=""; LOKI_ATTEMPT_REASON=""; LOKI_ATTEMPTS=0
+  while [ "$attempt" -le "${LOKI_PUSH_ATTEMPTS:-3}" ]; do
+    LOKI_ATTEMPTS=$attempt
+    rc=0
+    started=$(date +%s)
+    code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "$connect_s" --max-time "$max_s" \
+      -X POST "$LOKI_PUSH_URL" \
+      -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
+    elapsed=$(( $(date +%s) - started ))
+    LOKI_CODE="$code"
+    if [ "$rc" -eq 28 ]; then
+      if [ "$elapsed" -ge "$max_s" ]; then
+        LOKI_ATTEMPT_REASON="request-timed-out max_time_s=$max_s elapsed_s=$elapsed"
+      else
+        LOKI_ATTEMPT_REASON="connect-timed-out connect_s=$connect_s elapsed_s=$elapsed"
+      fi
+    elif [ "$rc" -ne 0 ]; then
+      LOKI_ATTEMPT_REASON="curl-error rc=$rc"
+    elif [ "$code" = "204" ]; then
+      return 0
+    elif [ "$code" -ge 500 ] 2>/dev/null || [ "$code" = "429" ]; then
+      LOKI_ATTEMPT_REASON="http-$code (retryable)"
+    else
+      LOKI_ATTEMPT_REASON="http-$code (permanent, not retried)"
+      return 1
+    fi
+    attempt=$((attempt + 1))
+    [ "$attempt" -le "${LOKI_PUSH_ATTEMPTS:-3}" ] && sleep "${LOKI_PUSH_RETRY_SLEEP_S:-2}"
+  done
+  return 1
+}
+
 # loki_push <source> <line> [outfile]
 # Prints the http status and the line pushed; returns 1 on anything but 204, so a caller
 # can never mistake a rejected push for a written line.
@@ -45,24 +98,11 @@ loki_push() {
   ts="$(date +%s%N)"
   body=$(jq -nc --arg ts "$ts" --arg line "$text" --arg job "$JOB_LABEL" --arg src "$source" \
     '{streams:[{stream:{job:$job,source:$src},values:[[$ts,$line]]}]}')
-  # A request with no deadline hangs for as long as the far end holds the socket open, and one
-  # stalled request is enough to hold a whole step: the capture was bounded at the step and the
-  # single POST inside it was not. LOKI_PUSH_MAX_TIME_S is the hard per-request deadline, and a
-  # timeout reds BY NAME with the deadline in it, distinct from a slow capture overall.
-  local rc=0
-  code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "${LOKI_CONNECT_TIMEOUT_S:-5}" \
-    --max-time "${LOKI_PUSH_MAX_TIME_S:-10}" \
-    -X POST "$LOKI_PUSH_URL" \
-    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
-  if [ "$rc" -eq 28 ]; then
-    echo "REJECT: push timed out after ${LOKI_PUSH_MAX_TIME_S:-10}s source=$source reason=request-timed-out"
+  if ! loki_post "$source" "$out" "$body"; then
+    echo "REJECT: push failed source=$source attempts=$LOKI_ATTEMPTS reason=$LOKI_ATTEMPT_REASON body=$(head -c 300 "$out" 2>/dev/null)"
     return 1
   fi
-  echo "push http=$code line=$text"
-  if [ "$code" != "204" ]; then
-    echo "REJECT: push failed http=$code source=$source body=$(head -c 300 "$out" 2>/dev/null)"
-    return 1
-  fi
+  echo "push http=$LOKI_CODE attempts=$LOKI_ATTEMPTS line=$text"
   return 0
 }
 
@@ -86,19 +126,11 @@ loki_push_batch() {
   ts="$(date +%s%N)"
   body=$(jq -nc --arg job "$JOB_LABEL" --arg src "$source" --argjson v "$values" \
     '{streams:[{stream:{job:$job,source:$src},values:$v}]}')
-  code=$(curl -sS -o "$out" -w '%{http_code}' --connect-timeout "${LOKI_CONNECT_TIMEOUT_S:-5}" \
-    --max-time "${LOKI_PUSH_MAX_TIME_S:-10}" \
-    -X POST "$LOKI_PUSH_URL" \
-    -u "${LOKI_USER_ID}:${LOKI_WRITE_TOKEN}" -H 'Content-Type: application/json' --data-binary "$body") || rc=$?
-  if [ "$rc" -eq 28 ]; then
-    echo "REJECT: batch push timed out after ${LOKI_PUSH_MAX_TIME_S:-10}s source=$source lines=$# reason=request-timed-out"
+  if ! loki_post "$source" "$out" "$body"; then
+    echo "REJECT: batch push failed source=$source lines=$# attempts=$LOKI_ATTEMPTS reason=$LOKI_ATTEMPT_REASON body=$(head -c 300 "$out" 2>/dev/null)"
     return 1
   fi
-  if [ "$code" != "204" ]; then
-    echo "REJECT: batch push failed http=$code source=$source lines=$# body=$(head -c 300 "$out" 2>/dev/null)"
-    return 1
-  fi
-  echo "push batch http=$code lines=$# source=$source"
+  echo "push batch http=$LOKI_CODE attempts=$LOKI_ATTEMPTS lines=$# source=$source"
   return 0
 }
 

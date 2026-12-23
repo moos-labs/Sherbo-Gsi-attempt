@@ -125,15 +125,19 @@ if [ "$port" = "0" ]; then
   bad=1
 else
   started=$(date +%s)
+  # LOKI_PUSH_ATTEMPTS=1 on purpose: this case measures the PER-REQUEST deadline. The retry
+  # budget is measured by tools/test-loki-push.sh, and with the default 3 attempts a 2 s deadline
+  # costs 6 s plus two sleeps, which would turn this into a measurement of the retry instead.
   sout=$( ( . "$HERE/loki.sh"; JOB_LABEL=fixture LOKI_PUSH_URL="http://127.0.0.1:$port/loki/api/v1/push" \
-      LOKI_USER_ID=x LOKI_WRITE_TOKEN=y LOKI_PUSH_MAX_TIME_S=2 \
+      LOKI_USER_ID=user_7d21 LOKI_WRITE_TOKEN=tokw_4f81ba LOKI_PUSH_MAX_TIME_S=2 LOKI_PUSH_ATTEMPTS=1 \
       loki_push_batch diag-pages /tmp/stall.out "a line" ) 2>&1 ); src=$?
   elapsed=$(( $(date +%s) - started ))
   kill "$stall_pid" 2>/dev/null
   check "a stalled chunk fails, it does not hang" "1" "$src"
   check "inside the per-request deadline, not the step bound" "1" "$([ "$elapsed" -le 6 ] && echo 1 || echo 0)"
-  check "and names the deadline it died under" "1" "$(grep -c 'REJECT: batch push timed out after 2s source=diag-pages lines=1 reason=request-timed-out' <<<"$sout")"
+  check "and names the deadline it died under, with its value" "1" "$(grep -c 'REJECT: batch push failed source=diag-pages lines=1 attempts=1 reason=request-timed-out max_time_s=2' <<<"$sout")"
   echo "         measured: stalled POST returned in ${elapsed}s with LOKI_PUSH_MAX_TIME_S=2"
+  echo "         output  : $(printf '%s' "$sout" | tr '\n' '|' | cut -c1-220)"
 fi
 
 # --- case 7: THE PAGE LOOKUP, BY SIZE. The capture failed once at 02:44:54Z and then passed four

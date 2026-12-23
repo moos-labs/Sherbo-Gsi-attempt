@@ -124,10 +124,17 @@ diag_tail_ship_page() { # <run> <step> <page>
   echo "DIAG TAIL page=$(basename "$page") step=$step run=$run chunk=$chunk"
   flush_batch() {
     [ "${#batch[@]}" -gt 0 ] || return 0
-    if ! loki_push_batch "$SOURCE" /tmp/diag-tail-push.out "${batch[@]}" >>/tmp/diag-tail-push.txt 2>&1; then
+    # The cause goes to the job log. Writing it only to /tmp/diag-tail-push.txt is how the same
+    # failure on head b9f1610 (run 51231847740, step 3) reached the log with no diagnosis at all:
+    # the http code, the deadline that fired and the attempt count were in a file nobody reads.
+    local push_out
+    if ! push_out=$(loki_push_batch "$SOURCE" /tmp/diag-tail-push.out "${batch[@]}" 2>&1); then
+      printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /' >>/tmp/diag-tail-push.txt
+      printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /'
       echo "REJECT: diag-tail could not write chunk $((chunks + 1)) of step=$step to source '$SOURCE'"
       return 1
     fi
+    printf '%s\n' "$push_out" >>/tmp/diag-tail-push.txt
     chunks=$((chunks + 1))
     shipped=$((shipped + ${#batch[@]}))
     batch=()

@@ -44,10 +44,15 @@ diag_follow() {
       echo "REJECT: diag-follow could not claim a seq for line $seen of step=$step"
       return 1
     fi
-    if ! loki_push "$SOURCE" "$claimed" /tmp/diag-follow-push.out >>/tmp/diag-follow-push.txt 2>&1; then
+    # the cause reaches the job log, not only a file on the runner (tools/log-tee.sh:127 note)
+    local push_out
+    if ! push_out=$(loki_push "$SOURCE" "$claimed" /tmp/diag-follow-push.out 2>&1); then
+      printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /' >>/tmp/diag-follow-push.txt
+      printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /'
       echo "REJECT: diag-follow could not write line $seen of step=$step to source '$SOURCE'"
       return 1
     fi
+    printf '%s\n' "$push_out" >>/tmp/diag-follow-push.txt
     shipped=$((shipped + 1))
     echo "DIAG FOLLOW shipped=$shipped step=$step content=$line"
     [ "$(date +%s)" -lt "$deadline" ] || break

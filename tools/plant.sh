@@ -49,10 +49,15 @@ plant_emit() { # <source|stream> <run> <kind> <text>
       return 0
       ;;
     stream)
-      if ! loki_push "$SOURCE" "$line" /tmp/plant-push.out >>/tmp/plant-push.txt 2>&1; then
+      # the cause reaches the job log, not only a file on the runner (tools/log-tee.sh:127 note)
+      local push_out
+      if ! push_out=$(loki_push "$SOURCE" "$line" /tmp/plant-push.out 2>&1); then
+        printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /' >>/tmp/plant-push.txt
+        printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /'
         echo "REJECT: planted@stream could not be written to source '$SOURCE'"
         return 1
       fi
+      printf '%s\n' "$push_out" >>/tmp/plant-push.txt
       return 0
       ;;
     *)
@@ -100,10 +105,14 @@ plant_branch() { # <run> <text>
     echo "REJECT: planted@stream could not claim a seq"
     return 1
   fi
-  if ! loki_push "$SOURCE" "$claimed" /tmp/plant-push.out >>/tmp/plant-push.txt 2>&1; then
+  local push_out
+  if ! push_out=$(loki_push "$SOURCE" "$claimed" /tmp/plant-push.out 2>&1); then
+    printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /' >>/tmp/plant-push.txt
+    printf '%s\n' "$push_out" | sed 's/^/LOKI PUSH FAILED /'
     echo "REJECT: planted@stream could not be written to source '$SOURCE'"
     return 1
   fi
+  printf '%s\n' "$push_out" >>/tmp/plant-push.txt
   # what went to the stream is what is returned: the shape asserted in the fixture must be the
   # shape the stream received, not the label before the writer dressed it
   printf '%s\n' "$claimed"
