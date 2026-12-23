@@ -141,6 +141,15 @@ Proof, computed from the artefacts, never asserted:
   communication between owner agent and his log subagent is direct and guaranteed.
 - The log agent reads the logs live, line by line, moment by moment, and
   reports anything strange, erroneous or unexpected to its owner.
+  Implemented (#36): the audit dispatches the owner's log agent in watch
+  mode at attempt start; it polls every source stream (2 s, deduped
+  catch-up so a late start misses nothing) with the owner's own tokens,
+  reports error/reject/warning/challenge-mismatch lines to the
+  `log agent audit` stream and its own job log as they appear, then a
+  structural scan (seq gap/duplicate, heartbeat gap over the 15 s pin,
+  malformed trailer) and a `WATCH-REPORT` accounting for every line
+  read. A `control=none` run without that report fails the proof by
+  name (`watch-absent`); credential-like lines are reported redacted.
 - The log agent puts its answers on the `log agent audit` stream. Only
   the answers go there; challenges never do. Implemented (#41): the
   owner answers with its own dedicated `logs:write` policy
@@ -177,6 +186,9 @@ fail by their own name, for their own reason:
   hung.
 - `plant-source-direct` — source line pushed direct, not printed.
 - `plant-source-lost` — tee drops `planted@source` lines.
+- `anomaly` — a planted error line must be reported by name
+  (`error-line`) by the owner's live watch; unreported is red by name
+  (`anomaly-not-reported`).
 
 Step and job timeouts are bounded and named in the workflow.
 
@@ -192,7 +204,7 @@ challenges exact, `identical=true`, `interleaved=true`,
 
 ## Known gaps — authorised, in execution
 
-Attempt-scoped stream labels + datasource/token management (#29 remainder), anomaly reporting (#36), new-Action-per-runner
+Attempt-scoped stream labels + datasource/token management (#29 remainder), new-Action-per-runner
 generation and owner read-selector extension per source (#30 remainder),
 dispatch-input
 hardening (#42), mutable PR-Agent ref (#43). Muhammad authorised
