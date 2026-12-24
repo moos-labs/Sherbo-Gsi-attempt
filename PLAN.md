@@ -887,10 +887,11 @@ cross-check success, prove success, i.e. `verdict=PASS`,
 head (template self-explanation + embedded runtime tests
 #104/#105/#106, parallel-mutmut template #107, survivor kills
 #99/#100/#101, traceability #115), so current main is
-not final-proved. The final-head re-proof — nine controls red by
-name, then the 900 s run, on the final head after all merges — is
-#141 and the full 4x8 fresh mutmut rerun is #121
-(handoff re-proof #120 landed 2026-12-24, run 51609092337). Until those land, no green claim
+not final-proved. The full 4x8 fresh mutmut rerun landed 2026-12-24
+(run 51629316403, merge 51639525067; survivor queue #172-#176 below).
+The final-head re-proof — nine controls red by name, then the 900 s
+run, on the final head after all merges — is #141
+(handoff re-proof #120 landed 2026-12-24, run 51609092337). Until it lands, no green claim
 covers current main.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
@@ -923,18 +924,22 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `ea769db`, #158 folder-create fix): the
-2026-12-24 audit queue below is open and authorised. Every
-unimplemented or unproven plan item is one of these issues; a PR
-that closes one removes its line here and updates the pinned list
-in `test_docs_live_state_140` in the same motion — docs and issues
-must never drift apart again. Final proofs (#121, #141) run
-only after all other merges land; #160 guard lands before the
-#121 fresh rerun it protects.
+Live state read 2026-12-24 (main `71f03667`, #165 group-kill guard;
+#121 fresh rerun merged exact, survivor queue filed): the queue
+below is open and authorised. Every unimplemented or unproven plan
+item is one of these issues; a PR that closes one removes its line
+here and updates the pinned list in `test_docs_live_state_140` in
+the same motion — docs and issues must never drift apart again.
+Survivor kills (#172-#176) land first, then a fresh 4x8 rerun, then
+the #141 final-head controls + 900 s proof last.
 
-- #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 - #160 mutmut-parallel per-shard memory + runner-timeout guard (group0 OOM death, shard17 hang in #121 run 51604536279).
+- #172 mutmut #121 survivors: string-literal class (218 survived + 1 suspicious) exact-assertion kills.
+- #173 mutmut #121 survivors: condition/boundary class (95 survived + 1 suspicious) exact-assertion kills.
+- #174 mutmut #121 survivors: numeric-constant class (68 survived) exact-assertion kills.
+- #175 mutmut #121 survivors: arithmetic class (39 survived + 1 suspicious) exact-assertion kills.
+- #176 mutmut #121 survivors: other-logic class (67 survived + 1 suspicious) exact-assertion kills.
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1121,7 +1126,16 @@ are never embedded in the template.
    (AUDIT/REJECT/OWNER/WATCH/DIAG/PROOF/CONTROL-CHECK/CLI lines
    and their flush behaviour), none cosmetic display; artifact
    docs/mutmut-retriage-122-124.md), because
-   part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
+   part of each is protocol, not display. Full fresh 4x8 rerun (#121, closed 2026-12-24): run 51629316403
+(head `71f03667`, resume=false) merged exact in run 51639525067 —
+total 3708 = killed 3217 + survived 487 + suspicious 4, timeout 0,
+untested 0, conflicts [] (kill rate 86.8%). Every non-killed mutant
+is named with its class in docs/mutmut-survivors-121.md:
+string-literal 218+1 (#172), condition/boundary 95+1 (#173),
+numeric-constant 68 (#174), arithmetic 39+1 (#175), other-logic
+67+1 (#176); 4 proven equivalents (281, 288, 1026, 2779), none
+cosmetic. The class issues are worked with exact assertions, then
+a fresh 4x8 rerun proves the kills before #141. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
    original), 3 proven equivalent and documented in the tests
@@ -1169,7 +1183,13 @@ are never embedded in the template.
    wrapper (pytest in its own session, process-group
    SIGTERM/SIGKILL at 300 s; `timeout` alone froze shard11 at
    mutant 2250 in run 51618541026 while a grandchild held the
-   pipe); the live-progress comment states the guard.
+   pipe); the live-progress comment states the guard. Live proof:
+   fresh run 51629316403 completed all 32 shards under the 3 GiB cap
+   + group-kill wrapper (RAM 6-13% per group, timeouts 0) and merged
+   exact in run 51639525067; shard11 froze at 2249/3708 then broke
+   through 17:52Z with no wrapper trace, so #160 stays open until
+   the wrapper names its kill (stderr line + behavioural test) and
+   a live subset dispatch proves it.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
