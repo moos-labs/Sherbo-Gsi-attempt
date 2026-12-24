@@ -58,7 +58,7 @@ def test_controls_real():
     # plant-off producer emits no heartbeat.
     import io, contextlib, threading, time
     import log_agent
-    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
     with contextlib.redirect_stdout(io.StringIO()):
         log_agent.seq_reset()
     pushed = []
@@ -91,7 +91,7 @@ def test_seq_lock():
     import multiprocessing as mp, os
     os.environ["RUN_ID"] = "fixture"
     import log_agent
-    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))  # tee claims live seq concurrently
+    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))  # tee claims live seq concurrently
     try: os.remove(log_agent.SEQF)
     except FileNotFoundError: pass
     try:
@@ -107,7 +107,7 @@ def test_seq_lock():
     assert len(pids) > 1, f"claims not from distinct processes: {pids}"
     assert sorted(n for _, n in got) == list(range(1, 41)), got
 def _init_claim():
-    import log_agent; log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+    import log_agent; log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
 def _claim(_):
     import log_agent, os; return (os.getpid(), log_agent.seq())
 
@@ -645,7 +645,7 @@ def test_direct_plant_fallback():
     try:
         log_agent.SOURCES = [{"name": "github-runner", "plantable": False},
                              {"name": "ext-log", "plantable": False}]
-        log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+        log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
         orig_stdin = log_agent.sys.stdin
         log_agent.sys.stdin = io.StringIO("")
         buf = io.StringIO()
@@ -730,7 +730,7 @@ def test_tee_heartbeats_every_streamed_step():
     # push failure fails tee by name, never silent thread death.
     import io, contextlib, re, time
     import log_agent
-    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
     orig_push, orig_stdin, orig_sources = log_agent.push, log_agent.sys.stdin, log_agent.SOURCES
     log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
                          {"name": "ext-log", "plantable": False}]
@@ -1162,7 +1162,7 @@ def test_plant_source_controls():
     # control behaviour: tee drops planted@source pushes under lost (still
     # printed), and heartbeats go direct under direct (pushed, not printed);
     # plant() challenge/canary follow direct too.
-    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
     orig = (log_agent.push, log_agent.sys.stdin, log_agent.SOURCES)
     log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
     pushed = []
@@ -1964,7 +1964,7 @@ def test_audit_fake_clock():
         srcs = sources or [{"name": "github-runner", "plantable": True}]
         log_agent.time = clock
         log_agent.SOURCES = srcs; log_agent.SRC = srcs[0]["name"]
-        log_agent.SEQF = ("/tmp/clean-seq-fixture-audit-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+        log_agent.SEQF = ("/tmp/clean-seq-fixture-audit-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
         log_agent.dispatch_owner = lambda inputs: dispatched.append(inputs)
         log_agent.push = lambda s, line, tok: pushed.append((s, line))
         def fake_challenge(w, r, cycle, off, gap, actual_offset_s=None):
@@ -2586,7 +2586,7 @@ def test_prove_diag_tee_branches():
         log_agent.time = real_time
         log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
         log_agent.SRC = "github-runner"
-        log_agent.SEQF = ("/tmp/clean-seq-fixture-tee-" + os.environ.get("MUTMUT_SHARD","0").replace("/","-"))
+        log_agent.SEQF = ("/tmp/clean-seq-fixture-tee-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.seq_reset()
         pushes = []
