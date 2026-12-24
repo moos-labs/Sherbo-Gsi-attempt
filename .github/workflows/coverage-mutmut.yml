@@ -55,8 +55,9 @@ jobs:
       - name: mutmut baseline (pytest collection must pass unmutated)
         run: |
           set -o pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1"
-          timeout 600 python3 -m pytest -q -p no:cacheprovider clean/test_log_agent.py 2>&1 | tail -20
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0"
+          timeout 600 python3 -m pytest -q -p no:cacheprovider --cov=clean/log_agent --cov-context=test clean/test_log_agent.py 2>&1 | tail -20
+          ls -la .coverage
       - name: mutmut run
         env:
           GH_TOKEN: ${{ github.token }}
