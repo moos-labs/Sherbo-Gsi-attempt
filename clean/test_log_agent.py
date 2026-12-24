@@ -7397,6 +7397,8 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
         assert f["run_kind"] == "goal" and f["duration_s"] == "900", f
         assert f["planted_stream"] == "2" and f["heartbeats"] == "1", f
         assert f["challenges_scheduled"] == "3", f
+        assert f["identical"] == "false" and f["uncovered"] != "0", f
+        assert f["verdict"] == "FAIL", f
         f, _ = prove_with(899, 3, 3)
         assert f["run_kind"] == "rehearsal", f
         f, out = prove_with(600, 2, 2)
