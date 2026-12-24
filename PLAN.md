@@ -416,7 +416,21 @@ and `README.md` describes the clean path (#31).
    REJECT merge-conflict, untested in any shard is incomplete,
    skipped in every shard is the uncovered-line class), posting the
    merged accounting and survivors; honest red on incomplete or
-   survivors. Mutation results are folded in here when the run lands.
+   survivors. Mutation result (#71, terminal): 16-shard run
+   51497339318 plus rerun 51508410397 of the six shards whose
+   checkpoints a later 32-shard attempt overwrote (1,3,7,9,11,12),
+   merged run 51514897917 with exact accounting — total 2776 =
+   killed 1754 + survived 996 + timeout 19 + suspicious 7,
+   untested 0, conflicts 0 (kill rate 63.2%). Every non-killed
+   mutant is named with its class in docs/mutmut-survivors-71.md:
+   cosmetic/default classes (numeric 361, string 330, output 73)
+   documented by name; real-weakness classes (condition/boundary
+   95, arithmetic 77, other-logic 60) are the named
+   test-improvement queue, densest at run_kind/challenge-count/
+   gap-bound lines. Merge defects found and fixed on the way:
+   reserved-word sqlite column quoting, volatile
+   baseline_time_elapsed excluded from schema identity, ok_/bad_
+   status normalization.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage

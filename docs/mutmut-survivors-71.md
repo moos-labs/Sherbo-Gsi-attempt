@@ -1,0 +1,1039 @@
+# Mutmut survivors — issue #71 terminal accounting
+
+Merge run 51514897917, 16 shards (trusted run 51497339318 shards 0,2,4,5,6,8,10,13,14,15 + rerun 51508410397 shards 1,3,7,9,11,12), code_hash e006142dfe9ede6960add74303aaba5611ee10ce08f9dd1079a5587098bc5b96.
+Exact accounting: total 2776 = killed 1754 + survived 996 + timeout 19 + suspicious 7; untested 0, conflicts 0, skipped_all 0. Kill rate 1754/2776 = 63.2% (66.5% counting timeout+suspicious as detected).
+
+## Survivor classes (996 survived)
+- numeric-constant (cosmetic/default): 361
+- string-literal (cosmetic/default): 330
+- condition/boundary (real weakness class): 95
+- arithmetic (real weakness class): 77
+- output/exit-text (cosmetic): 73
+- other-logic (real weakness class): 60
+
+Real-weakness classes (condition/boundary, arithmetic, other-logic) are the test-improvement queue: boundary assertions at the named lines (densest: L1486 run_kind, L111 challenge_ts, L77 gap bounds, L1485/L712 challenge count, L732 gap spacing). Cosmetic/default classes are documented by name below; defaults are pinned by config tests, string/output mutants do not change behaviour.
+
+## Every non-killed mutant by name (id, line, index, status, class, source line)
+
+- mutant 1 L7 idx0 bad_survived [numeric-constant (cosmetic/default)] `PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")`
+- mutant 2 L7 idx1 bad_survived [numeric-constant (cosmetic/default)] `PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")`
+- mutant 3 L7 idx2 bad_survived [numeric-constant (cosmetic/default)] `PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")`
+- mutant 4 L8 idx0 bad_survived [arithmetic (real weakness class)] `QUERY = PUSH.replace("/push", "/query_range")`
+- mutant 5 L8 idx1 bad_survived [arithmetic (real weakness class)] `QUERY = PUSH.replace("/push", "/query_range")`
+- mutant 7 L9 idx0 bad_survived [numeric-constant (cosmetic/default)] `UID = os.environ.get("LOKI_USER_ID", "1929518")`
+- mutant 8 L9 idx1 bad_survived [numeric-constant (cosmetic/default)] `UID = os.environ.get("LOKI_USER_ID", "1929518")`
+- mutant 9 L9 idx2 bad_survived [numeric-constant (cosmetic/default)] `UID = os.environ.get("LOKI_USER_ID", "1929518")`
+- mutant 10 L10 idx0 bad_survived [other-logic (real weakness class)] `RUN = os.environ.get("RUN_ID", "local")`
+- mutant 11 L10 idx1 bad_survived [other-logic (real weakness class)] `RUN = os.environ.get("RUN_ID", "local")`
+- mutant 12 L10 idx2 bad_survived [other-logic (real weakness class)] `RUN = os.environ.get("RUN_ID", "local")`
+- mutant 13 L11 idx0 bad_survived [arithmetic (real weakness class)] `SEQF = "/tmp/clean-seq"`
+- mutant 14 L11 idx1 bad_survived [arithmetic (real weakness class)] `SEQF = "/tmp/clean-seq"`
+- mutant 24 L14 idx2 bad_survived [string-literal (cosmetic/default)] `"inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}`
+- mutant 30 L20 idx2 bad_survived [string-literal (cosmetic/default)] `if path is None and os.environ.get("ATTEMPT_CONFIG_JSON"):`
+- mutant 33 L26 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-unreadable env=ATTEMPT_CONFIG_JSON: {e}")`
+- mutant 35 L28 idx1 bad_survived [condition/boundary (real weakness class)] `path = path or os.environ.get("ATTEMPT_CONFIG", "attempt.config.json")`
+- mutant 36 L28 idx2 bad_survived [condition/boundary (real weakness class)] `path = path or os.environ.get("ATTEMPT_CONFIG", "attempt.config.json")`
+- mutant 37 L28 idx3 bad_survived [condition/boundary (real weakness class)] `path = path or os.environ.get("ATTEMPT_CONFIG", "attempt.config.json")`
+- mutant 40 L31 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-missing path={path}")`
+- mutant 42 L35 idx0 bad_survived [other-logic (real weakness class)] `cfg = json.load(open(path))`
+- mutant 43 L37 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-unreadable path={path}: {e}")`
+- mutant 44 L41 idx0 bad_survived [condition/boundary (real weakness class)] `if not isinstance(cfg, dict):`
+- mutant 45 L42 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-not-object")`
+- mutant 46 L43 idx0 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 47 L43 idx1 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 48 L43 idx2 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 49 L43 idx3 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 50 L43 idx4 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 51 L43 idx5 bad_survived [arithmetic (real weakness class)] `unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}`
+- mutant 54 L45 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")`
+- mutant 56 L46 idx1 bad_survived [arithmetic (real weakness class)] `attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")`
+- mutant 57 L46 idx2 bad_survived [arithmetic (real weakness class)] `attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")`
+- mutant 58 L47 idx0 bad_survived [string-literal (cosmetic/default)] `if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):`
+- mutant 59 L47 idx1 bad_survived [string-literal (cosmetic/default)] `if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):`
+- mutant 60 L47 idx2 bad_survived [string-literal (cosmetic/default)] `if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):`
+- mutant 62 L48 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-attempt-name attempt={attempt!r}")`
+- mutant 63 L49 idx0 bad_survived [other-logic (real weakness class)] `grafana = cfg.get("grafana", {})`
+- mutant 64 L49 idx1 bad_survived [other-logic (real weakness class)] `grafana = cfg.get("grafana", {})`
+- mutant 66 L50 idx1 bad_survived [condition/boundary (real weakness class)] `ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)`
+- mutant 68 L50 idx3 bad_survived [condition/boundary (real weakness class)] `ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)`
+- mutant 69 L50 idx4 bad_survived [condition/boundary (real weakness class)] `ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)`
+- mutant 70 L51 idx0 bad_survived [string-literal (cosmetic/default)] `if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):`
+- mutant 71 L51 idx1 bad_survived [string-literal (cosmetic/default)] `if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):`
+- mutant 72 L51 idx2 bad_survived [string-literal (cosmetic/default)] `if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):`
+- mutant 74 L52 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")`
+- mutant 75 L53 idx0 bad_survived [other-logic (real weakness class)] `raw = cfg.get("sources")`
+- mutant 76 L53 idx1 bad_survived [other-logic (real weakness class)] `raw = cfg.get("sources")`
+- mutant 77 L54 idx0 bad_survived [condition/boundary (real weakness class)] `if not isinstance(raw, list) or not raw:`
+- mutant 78 L54 idx1 bad_survived [condition/boundary (real weakness class)] `if not isinstance(raw, list) or not raw:`
+- mutant 80 L55 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-sources-empty")`
+- mutant 81 L56 idx0 bad_survived [other-logic (real weakness class)] `sources, seen = [], set()`
+- mutant 86 L60 idx0 bad_survived [condition/boundary (real weakness class)] `if not isinstance(item, dict) or set(item) - {"name", "plantable"}:`
+- mutant 87 L60 idx1 bad_survived [condition/boundary (real weakness class)] `if not isinstance(item, dict) or set(item) - {"name", "plantable"}:`
+- mutant 88 L60 idx2 bad_survived [condition/boundary (real weakness class)] `if not isinstance(item, dict) or set(item) - {"name", "plantable"}:`
+- mutant 89 L60 idx3 bad_survived [condition/boundary (real weakness class)] `if not isinstance(item, dict) or set(item) - {"name", "plantable"}:`
+- mutant 91 L61 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-source-shape item={item!r}")`
+- mutant 92 L62 idx0 bad_survived [other-logic (real weakness class)] `name, plantable = item.get("name"), item.get("plantable", True)`
+- mutant 94 L62 idx2 bad_survived [other-logic (real weakness class)] `name, plantable = item.get("name"), item.get("plantable", True)`
+- mutant 95 L62 idx3 bad_survived [other-logic (real weakness class)] `name, plantable = item.get("name"), item.get("plantable", True)`
+- mutant 96 L63 idx0 bad_survived [string-literal (cosmetic/default)] `if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", name):`
+- mutant 97 L63 idx1 bad_survived [string-literal (cosmetic/default)] `if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", name):`
+- mutant 98 L63 idx2 bad_survived [string-literal (cosmetic/default)] `if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", name):`
+- mutant 100 L64 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-source-name name={name!r}")`
+- mutant 101 L65 idx0 bad_survived [condition/boundary (real weakness class)] `if name == AUDIT_SRC:`
+- mutant 102 L66 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-source-is-audit-stream")`
+- mutant 103 L67 idx0 bad_survived [condition/boundary (real weakness class)] `if name in seen:`
+- mutant 104 L68 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-source-duplicate name={name}")`
+- mutant 105 L69 idx0 bad_survived [condition/boundary (real weakness class)] `if not isinstance(plantable, bool):`
+- mutant 106 L70 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-source-plantable name={name}")`
+- mutant 107 L71 idx0 bad_survived [string-literal (cosmetic/default)] `seen.add(name); sources.append({"name": name, "plantable": plantable})`
+- mutant 110 L72 idx1 bad_survived [other-logic (real weakness class)] `insp = cfg.get("inspection", {})`
+- mutant 111 L73 idx0 bad_survived [condition/boundary (real weakness class)] `if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:`
+- mutant 112 L73 idx1 bad_survived [condition/boundary (real weakness class)] `if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:`
+- mutant 113 L73 idx2 bad_survived [condition/boundary (real weakness class)] `if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:`
+- mutant 114 L73 idx3 bad_survived [condition/boundary (real weakness class)] `if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:`
+- mutant 116 L74 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-inspection-shape")`
+- mutant 119 L75 idx2 bad_survived [numeric-constant (cosmetic/default)] `lo = insp.get("challenge_gap_min_s", 60); hi = insp.get("challenge_gap_max_s", 600)`
+- mutant 122 L75 idx5 bad_survived [numeric-constant (cosmetic/default)] `lo = insp.get("challenge_gap_min_s", 60); hi = insp.get("challenge_gap_max_s", 600)`
+- mutant 123 L77 idx0 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 124 L77 idx1 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 125 L77 idx2 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 126 L77 idx3 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 127 L77 idx4 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 128 L77 idx5 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 129 L77 idx6 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 130 L77 idx7 bad_survived [numeric-constant (cosmetic/default)] `if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):`
+- mutant 132 L78 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-inspection-gaps min={lo!r} max={hi!r}")`
+- mutant 133 L79 idx0 bad_survived [string-literal (cosmetic/default)] `return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,`
+- mutant 135 L79 idx2 bad_survived [string-literal (cosmetic/default)] `return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,`
+- mutant 147 L89 idx3 bad_survived [condition/boundary (real weakness class)] `if not re.fullmatch(r"\d+", str(v)) or not lo <= int(v) <= hi:`
+- mutant 148 L89 idx4 bad_survived [condition/boundary (real weakness class)] `if not re.fullmatch(r"\d+", str(v)) or not lo <= int(v) <= hi:`
+- mutant 150 L90 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT duration-invalid duration_s={v!r} allowed={lo}..{hi}")`
+- mutant 154 L99 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-kind kind={kind!r}")`
+- mutant 159 L102 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-control control={v.get('control')!r} allowed={','.join(CONTROLS)}")`
+- mutant 160 L102 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-control control={v.get('control')!r} allowed={','.join(CONTROLS)}")`
+- mutant 161 L102 idx2 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-control control={v.get('control')!r} allowed={','.join(CONTROLS)}")`
+- mutant 163 L103 idx1 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "90"), 10, 1200)`
+- mutant 164 L103 idx2 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "90"), 10, 1200)`
+- mutant 165 L103 idx3 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "90"), 10, 1200)`
+- mutant 170 L105 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=answer,watch")`
+- mutant 171 L105 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=answer,watch")`
+- mutant 175 L106 idx3 bad_survived [string-literal (cosmetic/default)] `if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", v.get("run") or ""):`
+- mutant 177 L107 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT run-invalid run={v.get('run')!r}")`
+- mutant 178 L107 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT run-invalid run={v.get('run')!r}")`
+- mutant 185 L109 idx3 bad_survived [string-literal (cosmetic/default)] `if not re.fullmatch(r"[0-9a-f]{8,32}", v.get("nonce") or ""):`
+- mutant 187 L110 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT nonce-invalid nonce={v.get('nonce')!r}")`
+- mutant 188 L110 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT nonce-invalid nonce={v.get('nonce')!r}")`
+- mutant 190 L111 idx1 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 191 L111 idx2 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 192 L111 idx3 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 193 L111 idx4 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 195 L111 idx6 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 196 L111 idx7 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 197 L111 idx8 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 198 L111 idx9 bad_survived [numeric-constant (cosmetic/default)] `if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:`
+- mutant 200 L112 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT challenge-ts-invalid challenge_ts={v.get('challenge_ts')!r}")`
+- mutant 201 L112 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT challenge-ts-invalid challenge_ts={v.get('challenge_ts')!r}")`
+- mutant 203 L113 idx1 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "600"), 1, 1500)`
+- mutant 204 L113 idx2 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "600"), 1, 1500)`
+- mutant 205 L113 idx3 bad_survived [string-literal (cosmetic/default)] `return _duration(v.get("duration_s", "600"), 1, 1500)`
+- mutant 206 L115 idx0 bad_survived [other-logic (real weakness class)] `CONTROL = "none"  # set by audit() only; fixtures importing this module`
+- mutant 207 L115 idx1 bad_survived [other-logic (real weakness class)] `CONTROL = "none"  # set by audit() only; fixtures importing this module`
+- mutant 208 L117 idx0 bad_survived [other-logic (real weakness class)] `CONFIG = load_config()`
+- mutant 209 L118 idx0 bad_survived [other-logic (real weakness class)] `SOURCES = CONFIG["sources"]`
+- mutant 210 L118 idx1 bad_survived [other-logic (real weakness class)] `SOURCES = CONFIG["sources"]`
+- mutant 211 L119 idx0 bad_survived [numeric-constant (cosmetic/default)] `SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven`
+- mutant 212 L119 idx1 bad_survived [numeric-constant (cosmetic/default)] `SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven`
+- mutant 214 L120 idx0 bad_survived [other-logic (real weakness class)] `ATTEMPT = CONFIG["attempt"]`
+- mutant 218 L130 idx0 bad_survived [string-literal (cosmetic/default)] `return v.replace("\\", "\\\\").replace('"', '\\"')`
+- mutant 219 L130 idx1 bad_survived [string-literal (cosmetic/default)] `return v.replace("\\", "\\\\").replace('"', '\\"')`
+- mutant 220 L130 idx2 bad_survived [string-literal (cosmetic/default)] `return v.replace("\\", "\\\\").replace('"', '\\"')`
+- mutant 221 L130 idx3 bad_survived [string-literal (cosmetic/default)] `return v.replace("\\", "\\\\").replace('"', '\\"')`
+- mutant 232 L149 idx1 bad_survived [numeric-constant (cosmetic/default)] `if not isinstance(slug, str) or len(slug) > 40 or not re.fullmatch(`
+- mutant 237 L151 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT runner-slug-invalid slug={slug!r}")`
+- mutant 245 L154 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT runner-slug-collision slug={slug}")`
+- mutant 251 L161 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT runner-template-drift anchor={a.strip()!r}")`
+- mutant 256 L164 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT runner-template-drift anchor=attempt-config-env")`
+- mutant 263 L166 idx2 bad_survived [numeric-constant (cosmetic/default)] `out = template.replace("name: clean-audit\n", f"name: runner-{slug}\n", 1)`
+- mutant 267 L167 idx2 bad_survived [numeric-constant (cosmetic/default)] `out = out.replace(anchors[1], "", 1)  # dispatch-only, no push trigger`
+- mutant 271 L168 idx2 bad_survived [numeric-constant (cosmetic/default)] `out = out.replace(anchors[2], "", 1)  # config pinned, not an input`
+- mutant 275 L169 idx2 bad_survived [numeric-constant (cosmetic/default)] `out = out.replace("group: clean-audit-", f"group: runner-{slug}-", 1)`
+- mutant 279 L171 idx2 bad_survived [arithmetic (real weakness class)] `"ATTEMPT_CONFIG_JSON: '" + pinned.replace("'", "''") + "'")`
+- mutant 280 L171 idx3 bad_survived [arithmetic (real weakness class)] `"ATTEMPT_CONFIG_JSON: '" + pinned.replace("'", "''") + "'")`
+- mutant 294 L176 idx1 bad_survived [arithmetic (real weakness class)] `out = header + out.rstrip("\n") + "\n"`
+- mutant 300 L179 idx0 bad_survived [condition/boundary (real weakness class)] `if line.strip().strip("\"'") == "on:" and not line.startswith(" "):`
+- mutant 304 L179 idx4 bad_survived [condition/boundary (real weakness class)] `if line.strip().strip("\"'") == "on:" and not line.startswith(" "):`
+- mutant 321 L187 idx0 bad_survived [string-literal (cosmetic/default)] `or "inputs.attempt_config" in out \`
+- mutant 331 L191 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT runner-generated-invalid slug={slug} "`
+- mutant 332 L192 idx0 bad_survived [string-literal (cosmetic/default)] `f"triggers={triggers}")`
+- mutant 341 L204 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-source-name name={name!r}")`
+- mutant 343 L207 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-sources-empty")`
+- mutant 362 L216 idx3 bad_survived [condition/boundary (real weakness class)] `or not (parts.path == base or parts.path.startswith(base + "/")):`
+- mutant 365 L217 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-url url={url!r}")`
+- mutant 366 L219 idx0 bad_survived [condition/boundary (real weakness class)] `data=json.dumps(body).encode() if body is not None else None,`
+- mutant 369 L221 idx0 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json"})`
+- mutant 370 L221 idx1 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json"})`
+- mutant 372 L223 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(req, timeout=30) as r:`
+- mutant 373 L224 idx0 bad_survived [string-literal (cosmetic/default)] `return r.status, json.loads(r.read() or b"{}")`
+- mutant 375 L226 idx0 bad_survived [string-literal (cosmetic/default)] `return e.code, e.read()[:200].decode("utf-8", "replace")`
+- mutant 377 L226 idx2 bad_survived [string-literal (cosmetic/default)] `return e.code, e.read()[:200].decode("utf-8", "replace")`
+- mutant 380 L232 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-policy-id id={p.get('id')!r}")`
+- mutant 381 L232 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-policy-id id={p.get('id')!r}")`
+- mutant 385 L234 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-scopes scopes={p.get('scopes')!r}")`
+- mutant 386 L234 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-scopes scopes={p.get('scopes')!r}")`
+- mutant 390 L236 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-status status={p.get('status')!r}")`
+- mutant 391 L236 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-status status={p.get('status')!r}")`
+- mutant 405 L240 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-realm realms={realms!r}")`
+- mutant 412 L243 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-label-policies count="`
+- mutant 413 L244 idx0 bad_survived [string-literal (cosmetic/default)] `f"{len(label)}")`
+- mutant 417 L255 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-token-missing "`
+- mutant 431 L262 idx3 bad_survived [numeric-constant (cosmetic/default)] `if status != 200 or not isinstance(data, dict):`
+- mutant 432 L263 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-http op=list status={status}")`
+- mutant 437 L265 idx2 bad_survived [condition/boundary (real weakness class)] `if isinstance(p, dict) and p.get("name") == OWNER_READ_POLICY]`
+- mutant 440 L267 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-policy-missing "`
+- mutant 441 L268 idx0 bad_survived [string-literal (cosmetic/default)] `f"name={OWNER_READ_POLICY}")`
+- mutant 444 L270 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-policy-duplicate "`
+- mutant 445 L271 idx0 bad_survived [string-literal (cosmetic/default)] `f"name={OWNER_READ_POLICY}")`
+- mutant 458 L280 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-current-shape "`
+- mutant 459 L281 idx0 bad_survived [string-literal (cosmetic/default)] `f"selector={current!r}")`
+- mutant 460 L282 idx0 bad_survived [numeric-constant (cosmetic/default)] `have = {re.sub(r"\\(.)", r"\1", a) for a in m.group(1).split("|") if a}`
+- mutant 461 L282 idx1 bad_survived [numeric-constant (cosmetic/default)] `have = {re.sub(r"\\(.)", r"\1", a) for a in m.group(1).split("|") if a}`
+- mutant 470 L286 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-widened extra={extra}")`
+- mutant 486 L293 idx1 bad_survived [arithmetic (real weakness class)] `status, _ = http("POST", f"{base}/{OWNER_READ_POLICY_ID}{q}", token, body)`
+- mutant 490 L295 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-selector-http op=update status={status}")`
+- mutant 492 L296 idx1 bad_survived [arithmetic (real weakness class)] `status, back = http("GET", f"{base}/{OWNER_READ_POLICY_ID}{q}", token)`
+- mutant 495 L298 idx0 bad_survived [string-literal (cosmetic/default)] `("displayName", "status", "conditions")) \`
+- mutant 496 L298 idx1 bad_survived [string-literal (cosmetic/default)] `("displayName", "status", "conditions")) \`
+- mutant 498 L299 idx0 bad_survived [other-logic (real weakness class)] `if isinstance(back, dict) else False`
+- mutant 507 L302 idx1 bad_survived [condition/boundary (real weakness class)] `or _verify_owner_policy(back) != selector:`
+- mutant 508 L303 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-selector-readback-mismatch "`
+- mutant 509 L304 idx0 bad_survived [string-literal (cosmetic/default)] `f"status={status} selector={selector}")`
+- mutant 513 L306 idx0 bad_survived [string-literal (cosmetic/default)] `"policy_id": OWNER_READ_POLICY_ID}`
+- mutant 514 L310 idx0 bad_survived [arithmetic (real weakness class)] `req = urllib.request.Request(url.rstrip("/") + path, method=method,`
+- mutant 516 L311 idx0 bad_survived [condition/boundary (real weakness class)] `data=json.dumps(body).encode() if body is not None else None,`
+- mutant 517 L312 idx0 bad_survived [other-logic (real weakness class)] `headers={"Authorization": f"Bearer {token}",`
+- mutant 518 L312 idx1 bad_survived [other-logic (real weakness class)] `headers={"Authorization": f"Bearer {token}",`
+- mutant 519 L313 idx0 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json"})`
+- mutant 520 L313 idx1 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json"})`
+- mutant 521 L313 idx2 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json"})`
+- mutant 522 L315 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(req, timeout=30) as r:`
+- mutant 523 L318 idx0 bad_survived [string-literal (cosmetic/default)] `return e.code, e.read()[:200].decode("utf-8", "replace")`
+- mutant 525 L318 idx2 bad_survived [string-literal (cosmetic/default)] `return e.code, e.read()[:200].decode("utf-8", "replace")`
+- mutant 526 L322 idx0 bad_survived [numeric-constant (cosmetic/default)] `slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")`
+- mutant 527 L322 idx1 bad_survived [numeric-constant (cosmetic/default)] `slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")`
+- mutant 528 L322 idx2 bad_survived [numeric-constant (cosmetic/default)] `slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")`
+- mutant 531 L323 idx1 bad_survived [numeric-constant (cosmetic/default)] `if slug == attempt.lower() and len(slug) <= 40:`
+- mutant 532 L323 idx2 bad_survived [numeric-constant (cosmetic/default)] `if slug == attempt.lower() and len(slug) <= 40:`
+- mutant 534 L325 idx0 bad_survived [numeric-constant (cosmetic/default)] `return slug[:31] + "-" + hashlib.sha256(attempt.encode()).hexdigest()[:8]`
+- mutant 536 L325 idx2 bad_survived [numeric-constant (cosmetic/default)] `return slug[:31] + "-" + hashlib.sha256(attempt.encode()).hexdigest()[:8]`
+- mutant 538 L325 idx4 bad_survived [numeric-constant (cosmetic/default)] `return slug[:31] + "-" + hashlib.sha256(attempt.encode()).hexdigest()[:8]`
+- mutant 541 L335 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT folder-url-missing")`
+- mutant 543 L337 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT folder-token-missing")`
+- mutant 550 L340 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-wrong-stack url={url}")`
+- mutant 553 L344 idx0 bad_survived [arithmetic (real weakness class)] `code, me = http("GET", "/api/user")`
+- mutant 563 L346 idx1 bad_survived [string-literal (cosmetic/default)] `or me.get("isGrafanaAdmin"):`
+- mutant 564 L347 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-token-wrong-identity http={code}")`
+- mutant 565 L351 idx0 bad_survived [arithmetic (real weakness class)] `code, ds = http("GET", f"/api/datasources/uid/{ds_uid}")`
+- mutant 576 L353 idx3 bad_survived [condition/boundary (real weakness class)] `or ds.get("type") != "loki":`
+- mutant 577 L354 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT datasource-uid-unverified uid={ds_uid} http={code}")`
+- mutant 584 L356 idx3 bad_survived [numeric-constant (cosmetic/default)] `if code != 200 or not isinstance(folders, list):`
+- mutant 585 L357 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-list-failed http={code}")`
+- mutant 591 L360 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-duplicate title={attempt} count={len(mine)}")`
+- mutant 602 L364 idx4 bad_survived [numeric-constant (cosmetic/default)] `if code != 200 or not made.get("uid"):`
+- mutant 603 L365 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-create-failed http={code}")`
+- mutant 616 L372 idx2 bad_survived [numeric-constant (cosmetic/default)] `if code == 200 and isinstance(folders, list) else []`
+- mutant 620 L374 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-duplicate title={attempt} count={len(mine)}")`
+- mutant 630 L376 idx6 bad_survived [numeric-constant (cosmetic/default)] `if code != 200 or back.get("uid") != uid or back.get("title") != attempt:`
+- mutant 631 L377 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")`
+- mutant 633 L379 idx0 bad_survived [numeric-constant (cosmetic/default)] `panels = [{"id": i + 1, "type": "logs", "title": name,`
+- mutant 634 L379 idx1 bad_survived [numeric-constant (cosmetic/default)] `panels = [{"id": i + 1, "type": "logs", "title": name,`
+- mutant 635 L379 idx2 bad_survived [numeric-constant (cosmetic/default)] `panels = [{"id": i + 1, "type": "logs", "title": name,`
+- mutant 636 L379 idx3 bad_survived [numeric-constant (cosmetic/default)] `panels = [{"id": i + 1, "type": "logs", "title": name,`
+- mutant 637 L379 idx4 bad_survived [numeric-constant (cosmetic/default)] `panels = [{"id": i + 1, "type": "logs", "title": name,`
+- mutant 644 L381 idx1 bad_survived [string-literal (cosmetic/default)] `"targets": [{"refId": "A", "expr":`
+- mutant 645 L381 idx2 bad_survived [string-literal (cosmetic/default)] `"targets": [{"refId": "A", "expr":`
+- mutant 647 L383 idx0 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 648 L383 idx1 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 649 L383 idx2 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 650 L383 idx3 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 651 L383 idx4 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 652 L383 idx5 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 653 L383 idx6 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 654 L383 idx7 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 655 L383 idx8 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 656 L383 idx9 bad_survived [numeric-constant (cosmetic/default)] `"gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}`
+- mutant 664 L386 idx0 bad_survived [string-literal (cosmetic/default)] `"schemaVersion": 39, "version": 0},`
+- mutant 665 L386 idx1 bad_survived [string-literal (cosmetic/default)] `"schemaVersion": 39, "version": 0},`
+- mutant 666 L386 idx2 bad_survived [string-literal (cosmetic/default)] `"schemaVersion": 39, "version": 0},`
+- mutant 667 L386 idx3 bad_survived [string-literal (cosmetic/default)] `"schemaVersion": 39, "version": 0},`
+- mutant 669 L387 idx1 bad_survived [string-literal (cosmetic/default)] `"folderUid": uid, "overwrite": True}`
+- mutant 670 L387 idx2 bad_survived [string-literal (cosmetic/default)] `"folderUid": uid, "overwrite": True}`
+- mutant 679 L389 idx4 bad_survived [numeric-constant (cosmetic/default)] `if code != 200 or made.get("uid") != dash_uid:`
+- mutant 680 L390 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT dashboard-create-failed http={code}")`
+- mutant 717 L406 idx3 bad_survived [condition/boundary (real weakness class)] `or got != [p["title"] for p in panels] or got_expr != want_expr:`
+- mutant 718 L407 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")`
+- mutant 719 L408 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "`
+- mutant 720 L409 idx0 bad_survived [string-literal (cosmetic/default)] `f"dashboard_uid={dash_uid} panels={len(panels)} datasource_uid={ds_uid} "`
+- mutant 721 L410 idx0 bad_survived [arithmetic (real weakness class)] `f"attempt_label={attempt} token_identity=gsi-attempt-folder readback=exact", flush=True)`
+- mutant 722 L410 idx1 bad_survived [arithmetic (real weakness class)] `f"attempt_label={attempt} token_identity=gsi-attempt-folder readback=exact", flush=True)`
+- mutant 728 L415 idx1 bad_survived [arithmetic (real weakness class)] `with open(SEQF + ".lock", "a+") as lk:`
+- mutant 733 L420 idx1 bad_survived [arithmetic (real weakness class)] `with open(SEQF + ".lock", "a+") as lk:`
+- mutant 736 L425 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT seq-state-missing: seq_reset not run")`
+- mutant 737 L427 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT seq-state-corrupt")`
+- mutant 742 L434 idx0 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json",`
+- mutant 743 L434 idx1 bad_survived [string-literal (cosmetic/default)] `"Content-Type": "application/json",`
+- mutant 744 L435 idx0 bad_survived [arithmetic (real weakness class)] `"Authorization": "Basic " + base64.b64encode(f"{UID}:{token}".encode()).decode()})`
+- mutant 745 L435 idx1 bad_survived [arithmetic (real weakness class)] `"Authorization": "Basic " + base64.b64encode(f"{UID}:{token}".encode()).decode()})`
+- mutant 747 L435 idx3 bad_survived [arithmetic (real weakness class)] `"Authorization": "Basic " + base64.b64encode(f"{UID}:{token}".encode()).decode()})`
+- mutant 750 L450 idx0 bad_survived [numeric-constant (cosmetic/default)] `for frag in v.splitlines() if len(frag) >= 8]`
+- mutant 751 L450 idx1 bad_survived [numeric-constant (cosmetic/default)] `for frag in v.splitlines() if len(frag) >= 8]`
+- mutant 754 L454 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT credential-in-line reason=secret-env-value")`
+- mutant 755 L456 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT credential-in-line reason=credential-pattern")`
+- mutant 762 L462 idx0 bad_survived [string-literal (cosmetic/default)] `"values": [[str(time.time_ns()), line]]}]}).encode()`
+- mutant 764 L463 idx0 bad_survived [numeric-constant (cosmetic/default)] `for a in range(3):`
+- mutant 765 L465 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(_req(PUSH, token, body), timeout=30) as r:`
+- mutant 769 L467 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"push http={r.status} unexpected")`
+- mutant 772 L470 idx2 bad_survived [numeric-constant (cosmetic/default)] `if e.code not in (429, 500, 502, 503) or a == 2:`
+- mutant 773 L470 idx3 bad_survived [numeric-constant (cosmetic/default)] `if e.code not in (429, 500, 502, 503) or a == 2:`
+- mutant 774 L470 idx4 bad_survived [numeric-constant (cosmetic/default)] `if e.code not in (429, 500, 502, 503) or a == 2:`
+- mutant 776 L470 idx6 bad_survived [numeric-constant (cosmetic/default)] `if e.code not in (429, 500, 502, 503) or a == 2:`
+- mutant 777 L470 idx7 bad_survived [numeric-constant (cosmetic/default)] `if e.code not in (429, 500, 502, 503) or a == 2:`
+- mutant 778 L471 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"push http={e.code} body={e.read()[:200]!r}")`
+- mutant 779 L471 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"push http={e.code} body={e.read()[:200]!r}")`
+- mutant 780 L473 idx0 bad_survived [numeric-constant (cosmetic/default)] `if a == 2: raise RuntimeError(f"push failed {e}")`
+- mutant 782 L473 idx2 bad_survived [numeric-constant (cosmetic/default)] `if a == 2: raise RuntimeError(f"push failed {e}")`
+- mutant 786 L485 idx0 bad_survived [numeric-constant (cosmetic/default)] `def stream_results(lines, wtoken, rtoken, attempts=7):`
+- mutant 789 L488 idx2 bad_survived [condition/boundary (real weakness class)] `if not wtoken or not rtoken:`
+- mutant 790 L489 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT result-not-streamed reason=token-missing")`
+- mutant 793 L492 idx1 bad_survived [string-literal (cosmetic/default)] `if not re.search(r" seq=0 run=\S+ mono=\d+$", line):`
+- mutant 794 L493 idx0 bad_survived [numeric-constant (cosmetic/default)] `line = f"{line} seq=0 run={RUN} mono={int(time.monotonic()*1000)}"`
+- mutant 795 L493 idx1 bad_survived [numeric-constant (cosmetic/default)] `line = f"{line} seq=0 run={RUN} mono={int(time.monotonic()*1000)}"`
+- mutant 802 L501 idx0 bad_survived [numeric-constant (cosmetic/default)] `if attempt < attempts - 1:`
+- mutant 803 L501 idx1 bad_survived [numeric-constant (cosmetic/default)] `if attempt < attempts - 1:`
+- mutant 804 L501 idx2 bad_survived [numeric-constant (cosmetic/default)] `if attempt < attempts - 1:`
+- mutant 805 L502 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(5)`
+- mutant 806 L503 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT result-not-streamed reason=readback-missing "`
+- mutant 807 L504 idx0 bad_survived [string-literal (cosmetic/default)] `f"want={len(wrapped)} source={SRC}")`
+- mutant 812 L514 idx1 bad_survived [numeric-constant (cosmetic/default)] `n = int(m.group(1)) if m else 0`
+- mutant 815 L517 idx0 bad_survived [numeric-constant (cosmetic/default)] `def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):`
+- mutant 816 L517 idx1 bad_survived [numeric-constant (cosmetic/default)] `def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):`
+- mutant 821 L520 idx4 bad_survived [numeric-constant (cosmetic/default)] `end = end_ns or time.time_ns(); start = end - window_s * 10**9`
+- mutant 822 L520 idx5 bad_survived [numeric-constant (cosmetic/default)] `end = end_ns or time.time_ns(); start = end - window_s * 10**9`
+- mutant 823 L520 idx6 bad_survived [numeric-constant (cosmetic/default)] `end = end_ns or time.time_ns(); start = end - window_s * 10**9`
+- mutant 827 L523 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(100):  # paginate backward; a full page is never truncation`
+- mutant 833 L526 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(_req(url, token), timeout=30) as r:`
+- mutant 839 L529 idx0 bad_survived [numeric-constant (cosmetic/default)] `fresh = [v for v in page if (v[0], v[1]) not in seen]`
+- mutant 843 L530 idx0 bad_survived [numeric-constant (cosmetic/default)] `for v in fresh: seen.add((v[0], v[1]))`
+- mutant 851 L535 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT query-window-truncated")`
+- mutant 853 L536 idx1 bad_survived [numeric-constant (cosmetic/default)] `nxt = min(int(v[0]) for v in page) - 1`
+- mutant 854 L536 idx2 bad_survived [numeric-constant (cosmetic/default)] `nxt = min(int(v[0]) for v in page) - 1`
+- mutant 856 L537 idx0 bad_survived [condition/boundary (real weakness class)] `if nxt >= cursor:`
+- mutant 857 L538 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT query-page-cursor")`
+- mutant 859 L541 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT query-page-cap")`
+- mutant 868 L548 idx2 bad_survived [numeric-constant (cosmetic/default)] `return [v[1] for v in query(source, token, end_ns, run)[-5:]]`
+- mutant 869 L550 idx0 bad_survived [numeric-constant (cosmetic/default)] `def tee(token, control, heartbeat_s=10, reset=False):`
+- mutant 878 L566 idx0 bad_survived [output/exit-text (cosmetic)] `guard(f"{raw} run={RUN}", token)  # trailer too, before print/seq`
+- mutant 879 L567 idx0 bad_survived [numeric-constant (cosmetic/default)] `line = trailer(raw, int(time.monotonic() * 1000))`
+- mutant 880 L567 idx1 bad_survived [numeric-constant (cosmetic/default)] `line = trailer(raw, int(time.monotonic() * 1000))`
+- mutant 882 L569 idx0 bad_survived [output/exit-text (cosmetic)] `print(line, flush=True); n += 1  # job log line == stream line exact`
+- mutant 884 L569 idx2 bad_survived [output/exit-text (cosmetic)] `print(line, flush=True); n += 1  # job log line == stream line exact`
+- mutant 885 L569 idx3 bad_survived [output/exit-text (cosmetic)] `print(line, flush=True); n += 1  # job log line == stream line exact`
+- mutant 899 L577 idx0 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 900 L577 idx1 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 901 L577 idx2 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 919 L594 idx0 bad_timeout [numeric-constant (cosmetic/default)] `while not stop.wait(max(0, deadline - time.monotonic())):`
+- mutant 922 L595 idx0 bad_survived [arithmetic (real weakness class)] `deadline += heartbeat_s`
+- mutant 923 L595 idx1 bad_survived [arithmetic (real weakness class)] `deadline += heartbeat_s`
+- mutant 926 L606 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT heartbeat-failed: {e}")`
+- mutant 927 L607 idx0 bad_survived [other-logic (real weakness class)] `beat = threading.Thread(target=heartbeat, daemon=True); beat.start()`
+- mutant 930 L616 idx0 bad_survived [other-logic (real weakness class)] `threading.Thread(target=reader, daemon=True).start()`
+- mutant 933 L620 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT heartbeat-failed: {hb_error[0]}")`
+- mutant 936 L624 idx0 bad_survived [other-logic (real weakness class)] `continue`
+- mutant 938 L626 idx0 bad_timeout [other-logic (real weakness class)] `break`
+- mutant 939 L629 idx0 bad_survived [string-literal (cosmetic/default)] `emit(raw.rstrip("\n"))`
+- mutant 940 L636 idx0 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 941 L636 idx1 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 942 L636 idx2 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, line, token); pushed += 1`
+- mutant 943 L639 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT heartbeat-failed: {e}")`
+- mutant 944 L641 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)`
+- mutant 945 L641 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)`
+- mutant 955 L650 idx2 bad_survived [other-logic (real weakness class)] `suffix = "" if body.startswith("CHALLENGE") else f" run={RUN}"`
+- mutant 961 L654 idx0 bad_survived [numeric-constant (cosmetic/default)] `int(time.monotonic() * 1000)), wtoken)`
+- mutant 962 L654 idx1 bad_survived [numeric-constant (cosmetic/default)] `int(time.monotonic() * 1000)), wtoken)`
+- mutant 964 L656 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"planted@source {body}{suffix}", flush=True)`
+- mutant 968 L659 idx0 bad_survived [string-literal (cosmetic/default)] `f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 970 L659 idx2 bad_survived [string-literal (cosmetic/default)] `f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 971 L662 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(3):`
+- mutant 972 L663 idx0 bad_survived [string-literal (cosmetic/default)] `plant("CANARY", wtoken)`
+- mutant 982 L672 idx0 bad_survived [numeric-constant (cosmetic/default)] `def heartbeat_stats(vals, bound_s=15):`
+- mutant 1045 L712 idx1 bad_survived [numeric-constant (cosmetic/default)] `target = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1046 L712 idx2 bad_survived [numeric-constant (cosmetic/default)] `target = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1048 L712 idx4 bad_survived [numeric-constant (cosmetic/default)] `target = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1049 L712 idx5 bad_survived [numeric-constant (cosmetic/default)] `target = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1050 L712 idx6 bad_survived [numeric-constant (cosmetic/default)] `target = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1054 L714 idx0 bad_survived [numeric-constant (cosmetic/default)] `while len(times) < target and t <= dur - 30:`
+- mutant 1056 L714 idx2 bad_survived [numeric-constant (cosmetic/default)] `while len(times) < target and t <= dur - 30:`
+- mutant 1058 L714 idx4 bad_survived [numeric-constant (cosmetic/default)] `while len(times) < target and t <= dur - 30:`
+- mutant 1062 L717 idx1 bad_survived [condition/boundary (real weakness class)] `if not left: break`
+- mutant 1070 L719 idx2 bad_survived [numeric-constant (cosmetic/default)] `latest = dur - 30 - lo * (left - 1)`
+- mutant 1075 L720 idx0 bad_survived [arithmetic (real weakness class)] `if latest - t < lo: break  # cannot fit: audit rejects by name`
+- mutant 1076 L720 idx1 bad_survived [arithmetic (real weakness class)] `if latest - t < lo: break  # cannot fit: audit rejects by name`
+- mutant 1095 L732 idx1 bad_survived [numeric-constant (cosmetic/default)] `if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True`
+- mutant 1096 L732 idx2 bad_survived [numeric-constant (cosmetic/default)] `if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True`
+- mutant 1097 L732 idx3 bad_survived [numeric-constant (cosmetic/default)] `if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True`
+- mutant 1098 L732 idx4 bad_survived [numeric-constant (cosmetic/default)] `if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True`
+- mutant 1099 L732 idx5 bad_survived [numeric-constant (cosmetic/default)] `if any(not 60 <= b - a <= 600 for a, b in zip(offs, offs[1:])): return True`
+- mutant 1106 L735 idx2 bad_survived [numeric-constant (cosmetic/default)] `if actual and (actual[0][1] > 3 or any(act < off - 1 for off, act in actual)):`
+- mutant 1107 L735 idx3 bad_survived [numeric-constant (cosmetic/default)] `if actual and (actual[0][1] > 3 or any(act < off - 1 for off, act in actual)):`
+- mutant 1108 L735 idx4 bad_survived [numeric-constant (cosmetic/default)] `if actual and (actual[0][1] > 3 or any(act < off - 1 for off, act in actual)):`
+- mutant 1110 L735 idx6 bad_survived [numeric-constant (cosmetic/default)] `if actual and (actual[0][1] > 3 or any(act < off - 1 for off, act in actual)):`
+- mutant 1126 L754 idx0 bad_survived [numeric-constant (cosmetic/default)] `RESPONSE_WINDOW_S = 180  # bounded window (PLAN: 3 minutes)`
+- mutant 1133 L758 idx2 bad_survived [arithmetic (real weakness class)] `body = json.dumps({"ref": os.environ.get("GITHUB_REF_NAME", "clean-log-agent"),`
+- mutant 1137 L762 idx0 bad_survived [arithmetic (real weakness class)] `data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})`
+- mutant 1138 L762 idx1 bad_survived [arithmetic (real weakness class)] `data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})`
+- mutant 1139 L762 idx2 bad_survived [arithmetic (real weakness class)] `data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})`
+- mutant 1140 L762 idx3 bad_survived [arithmetic (real weakness class)] `data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})`
+- mutant 1142 L763 idx0 bad_survived [numeric-constant (cosmetic/default)] `urllib.request.urlopen(req, timeout=30)`
+- mutant 1143 L766 idx0 bad_survived [numeric-constant (cosmetic/default)] `window_s=RESPONSE_WINDOW_S, poll_s=5, actual_offset_s=None):`
+- mutant 1144 L767 idx0 bad_survived [numeric-constant (cosmetic/default)] `nonce = random.randbytes(8).hex()`
+- mutant 1145 L767 idx1 bad_survived [numeric-constant (cosmetic/default)] `nonce = random.randbytes(8).hex()`
+- mutant 1146 L768 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(3):  # lossy drops every 3rd push; nonce must survive in source`
+- mutant 1152 L773 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(2)`
+- mutant 1153 L774 idx0 bad_survived [other-logic (real weakness class)] `ts = time.time_ns()`
+- mutant 1156 L777 idx0 bad_survived [string-literal (cosmetic/default)] `dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,`
+- mutant 1157 L777 idx1 bad_survived [string-literal (cosmetic/default)] `dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,`
+- mutant 1159 L777 idx3 bad_survived [string-literal (cosmetic/default)] `dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,`
+- mutant 1160 L778 idx0 bad_survived [string-literal (cosmetic/default)] `"challenge_ts": str(ts), "config": json.dumps(CONFIG)})`
+- mutant 1161 L778 idx1 bad_survived [string-literal (cosmetic/default)] `"challenge_ts": str(ts), "config": json.dumps(CONFIG)})`
+- mutant 1162 L779 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)`
+- mutant 1163 L779 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)`
+- mutant 1166 L781 idx0 bad_survived [other-logic (real weakness class)] `while time.time() < deadline:`
+- mutant 1168 L782 idx1 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1169 L782 idx2 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1171 L782 idx4 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1172 L784 idx0 bad_survived [numeric-constant (cosmetic/default)] `response_time_s = round(time.monotonic() - dispatched, 1)`
+- mutant 1173 L784 idx1 bad_survived [numeric-constant (cosmetic/default)] `response_time_s = round(time.monotonic() - dispatched, 1)`
+- mutant 1178 L785 idx3 bad_survived [numeric-constant (cosmetic/default)] `got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])`
+- mutant 1188 L790 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s}", flush=True)`
+- mutant 1189 L790 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s}", flush=True)`
+- mutant 1198 L795 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received=0 exact=false reason=answer-timeout window_s={window_s}", flush=True)`
+- mutant 1199 L795 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received=0 exact=false reason=answer-timeout window_s={window_s}", flush=True)`
+- mutant 1212 L806 idx1 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1214 L806 idx3 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1215 L806 idx4 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1216 L806 idx5 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1219 L807 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT WARNING cycle={cycle} nonce={r['nonce']} reason={r['reason']}{rt} "`
+- mutant 1220 L808 idx0 bad_survived [other-logic (real weakness class)] `f"retrying another challenge now", flush=True)`
+- mutant 1221 L808 idx1 bad_survived [other-logic (real weakness class)] `f"retrying another challenge now", flush=True)`
+- mutant 1226 L812 idx1 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1229 L812 idx4 bad_survived [condition/boundary (real weakness class)] `rt = f" response_time_s={r['response_time_s']}" if r["response_time_s"] is not None else ""`
+- mutant 1240 L815 idx1 bad_survived [other-logic (real weakness class)] `f"expected={r['expected']} received={received}{rt}", flush=True)`
+- mutant 1241 L815 idx2 bad_survived [other-logic (real weakness class)] `f"expected={r['expected']} received={received}{rt}", flush=True)`
+- mutant 1245 L819 idx2 bad_survived [string-literal (cosmetic/default)] `validate_dispatch("audit", {"control": control, "duration_s": str(dur)})`
+- mutant 1246 L820 idx0 bad_survived [other-logic (real weakness class)] `global CONTROL; CONTROL = control`
+- mutant 1248 L823 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT start control={control} duration_s={dur}", flush=True)`
+- mutant 1249 L823 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT start control={control} duration_s={dur}", flush=True)`
+- mutant 1257 L829 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)`
+- mutant 1258 L829 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)`
+- mutant 1259 L829 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)`
+- mutant 1260 L829 idx3 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)`
+- mutant 1263 L831 idx0 bad_survived [output/exit-text (cosmetic)] `print("ERROR anomaly-control planted error line", flush=True)`
+- mutant 1264 L831 idx1 bad_survived [output/exit-text (cosmetic)] `print("ERROR anomaly-control planted error line", flush=True)`
+- mutant 1265 L832 idx0 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)`
+- mutant 1266 L832 idx1 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)`
+- mutant 1267 L832 idx2 bad_survived [numeric-constant (cosmetic/default)] `push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)`
+- mutant 1270 L834 idx1 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1271 L834 idx2 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1272 L834 idx3 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1273 L835 idx0 bad_survived [other-logic (real weakness class)] `plant_canaries(wtoken)`
+- mutant 1277 L838 idx1 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1278 L838 idx2 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1279 L838 idx3 bad_survived [string-literal (cosmetic/default)] `push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)`
+- mutant 1282 L840 idx0 bad_survived [output/exit-text (cosmetic)] `print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)`
+- mutant 1283 L840 idx1 bad_survived [output/exit-text (cosmetic)] `print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)`
+- mutant 1285 L842 idx0 bad_survived [numeric-constant (cosmetic/default)] `want = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1286 L842 idx1 bad_survived [numeric-constant (cosmetic/default)] `want = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1287 L842 idx2 bad_survived [numeric-constant (cosmetic/default)] `want = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1288 L842 idx3 bad_survived [numeric-constant (cosmetic/default)] `want = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 1294 L843 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and len(sched) < want:`
+- mutant 1297 L844 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)`
+- mutant 1298 L844 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)`
+- mutant 1300 L846 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)`
+- mutant 1301 L846 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)`
+- mutant 1302 L847 idx0 bad_survived [numeric-constant (cosmetic/default)] `i = 0; prev = None; prev_actual = None`
+- mutant 1307 L849 idx0 bad_survived [numeric-constant (cosmetic/default)] `gap = off - prev if prev is not None else 0`
+- mutant 1309 L849 idx2 bad_survived [numeric-constant (cosmetic/default)] `gap = off - prev if prev is not None else 0`
+- mutant 1310 L849 idx3 bad_survived [numeric-constant (cosmetic/default)] `gap = off - prev if prev is not None else 0`
+- mutant 1311 L850 idx0 bad_survived [condition/boundary (real weakness class)] `due = max(off, prev_actual + gap) if prev_actual is not None else off`
+- mutant 1314 L851 idx0 bad_survived [arithmetic (real weakness class)] `while time.time() - t0 < due:`
+- mutant 1315 L851 idx1 bad_timeout [arithmetic (real weakness class)] `while time.time() - t0 < due:`
+- mutant 1316 L852 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1317 L852 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1318 L852 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1319 L852 idx3 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1320 L852 idx4 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1321 L853 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, due - (time.time() - t0))))`
+- mutant 1322 L853 idx1 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, due - (time.time() - t0))))`
+- mutant 1323 L853 idx2 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, due - (time.time() - t0))))`
+- mutant 1324 L853 idx3 bad_timeout [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, due - (time.time() - t0))))`
+- mutant 1325 L854 idx0 bad_survived [numeric-constant (cosmetic/default)] `actual = round(time.time() - t0, 1)`
+- mutant 1326 L854 idx1 bad_survived [numeric-constant (cosmetic/default)] `actual = round(time.time() - t0, 1)`
+- mutant 1327 L854 idx2 bad_survived [numeric-constant (cosmetic/default)] `actual = round(time.time() - t0, 1)`
+- mutant 1331 L856 idx1 bad_survived [string-literal (cosmetic/default)] `if not check_liveness(rtoken, control, 60, "cycle-start"):`
+- mutant 1342 L864 idx0 bad_survived [output/exit-text (cosmetic)] `print("REJECT canary-absent-in-expected", flush=True); return 1`
+- mutant 1343 L864 idx1 bad_survived [output/exit-text (cosmetic)] `print("REJECT canary-absent-in-expected", flush=True); return 1`
+- mutant 1355 L868 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT canary-absent source={src['name']}", flush=True)`
+- mutant 1356 L868 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT canary-absent source={src['name']}", flush=True)`
+- mutant 1359 L870 idx1 bad_survived [string-literal (cosmetic/default)] `if not check_liveness(rtoken, control, 15, "verdict"):`
+- mutant 1365 L874 idx0 bad_timeout [other-logic (real weakness class)] `while time.time() < deadline:`
+- mutant 1366 L875 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1367 L875 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1368 L875 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1369 L875 idx3 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1370 L875 idx4 bad_survived [output/exit-text (cosmetic)] `print(f"work line {i}", flush=True); i += 1`
+- mutant 1371 L876 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, deadline - time.time())))`
+- mutant 1372 L876 idx1 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, deadline - time.time())))`
+- mutant 1373 L876 idx2 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(min(5, max(0, deadline - time.time())))`
+- mutant 1374 L877 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(2)`
+- mutant 1379 L880 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and not hb:`
+- mutant 1382 L881 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1`
+- mutant 1383 L881 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1`
+- mutant 1386 L882 idx1 bad_survived [string-literal (cosmetic/default)] `if control not in ("buffered", "lossy", "plant-off"):`
+- mutant 1387 L882 idx2 bad_survived [string-literal (cosmetic/default)] `if control not in ("buffered", "lossy", "plant-off"):`
+- mutant 1388 L882 idx3 bad_survived [string-literal (cosmetic/default)] `if control not in ("buffered", "lossy", "plant-off"):`
+- mutant 1391 L885 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT heartbeat-stale source={SRC} phase=final "`
+- mutant 1394 L886 idx2 bad_survived [string-literal (cosmetic/default)] `f"max_gap_s={stats['max_gap_s']} tail_gap_s={stats['tail_gap_s']} "`
+- mutant 1395 L887 idx0 bad_survived [numeric-constant (cosmetic/default)] `f"bound_s=15 control={control}", flush=True); return 1`
+- mutant 1396 L887 idx1 bad_survived [numeric-constant (cosmetic/default)] `f"bound_s=15 control={control}", flush=True); return 1`
+- mutant 1399 L888 idx1 bad_survived [string-literal (cosmetic/default)] `if not check_liveness(rtoken, control, 15, "final"):`
+- mutant 1402 L890 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)`
+- mutant 1403 L890 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)`
+- mutant 1407 L895 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(30):`
+- mutant 1408 L896 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(5)`
+- mutant 1420 L901 idx3 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch lines_read={m.group(1)} anomalies={m.group(2)} kinds={m.group(3)}", flush=True)`
+- mutant 1421 L901 idx4 bad_survived [output/exit-text (cosmetic)] `print(f"AUDIT watch lines_read={m.group(1)} anomalies={m.group(2)} kinds={m.group(3)}", flush=True)`
+- mutant 1428 L903 idx0 bad_survived [output/exit-text (cosmetic)] `print("REJECT anomaly-not-reported kinds=" + m.group(3), flush=True)`
+- mutant 1431 L903 idx3 bad_survived [output/exit-text (cosmetic)] `print("REJECT anomaly-not-reported kinds=" + m.group(3), flush=True)`
+- mutant 1434 L906 idx0 bad_survived [output/exit-text (cosmetic)] `print("REJECT watch-absent: no WATCH-REPORT within 150s of AUDIT done", flush=True)`
+- mutant 1435 L906 idx1 bad_survived [output/exit-text (cosmetic)] `print("REJECT watch-absent: no WATCH-REPORT within 150s of AUDIT done", flush=True)`
+- mutant 1445 L920 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-write-token-missing")`
+- mutant 1447 L922 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-read-token-missing")`
+- mutant 1449 L927 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-push-not-audit-stream source={source}")`
+- mutant 1455 L935 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT bogus-nonce nonce={nonce} run={run}: not in source stream, no answer")`
+- mutant 1459 L939 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT owner-lines lines={payload_count(lines)} sources={len(SOURCES)} nonce={nonce}: expected 5 per source, no answer")`
+- mutant 1461 L941 idx0 bad_survived [other-logic (real weakness class)] `global RUN; RUN = run`
+- mutant 1462 L942 idx0 bad_survived [string-literal (cosmetic/default)] `owner_push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1463 L942 idx1 bad_survived [string-literal (cosmetic/default)] `owner_push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1464 L942 idx2 bad_survived [string-literal (cosmetic/default)] `owner_push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1465 L943 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(12):  # readback: payload in Grafana must equal payload sent`
+- mutant 1467 L944 idx1 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1468 L944 idx2 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1470 L944 idx4 ok_suspicious [numeric-constant (cosmetic/default)] `ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]`
+- mutant 1474 L946 idx3 bad_survived [numeric-constant (cosmetic/default)] `got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])`
+- mutant 1481 L948 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT owner-answer-payload-mismatch nonce={nonce}")`
+- mutant 1483 L950 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(5)`
+- mutant 1484 L952 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT owner-answer-not-readable")`
+- mutant 1485 L953 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"OWNER answered nonce={nonce} lines={payload_count(lines)} sources={len(SOURCES)} readback=payload-equal nonce_verified=true")`
+- mutant 1500 L981 idx0 bad_survived [numeric-constant (cosmetic/default)] `missing = sorted(set(range(min(seqs), max(seqs) + 1)) - set(seqs))`
+- mutant 1508 L984 idx1 bad_survived [string-literal (cosmetic/default)] `"detail": f"missing={missing[:20]} count={len(missing)}"})`
+- mutant 1509 L984 idx2 bad_survived [string-literal (cosmetic/default)] `"detail": f"missing={missing[:20]} count={len(missing)}"})`
+- mutant 1515 L987 idx2 bad_survived [string-literal (cosmetic/default)] `out.append({"kind": "seq-duplicate", "source": source,`
+- mutant 1516 L988 idx0 bad_survived [string-literal (cosmetic/default)] `"detail": f"seqs={dups[:20]} count={len(dups)}"})`
+- mutant 1517 L988 idx1 bad_survived [string-literal (cosmetic/default)] `"detail": f"seqs={dups[:20]} count={len(dups)}"})`
+- mutant 1518 L988 idx2 bad_survived [string-literal (cosmetic/default)] `"detail": f"seqs={dups[:20]} count={len(dups)}"})`
+- mutant 1521 L990 idx1 bad_survived [string-literal (cosmetic/default)] `if vals and stats["stale"]:`
+- mutant 1528 L992 idx3 bad_survived [string-literal (cosmetic/default)] `"detail": f"max_gap_s={stats['max_gap_s']} tail_gap_s={stats['tail_gap_s']} bound_s=15"})`
+- mutant 1534 L995 idx2 bad_survived [string-literal (cosmetic/default)] `out.append({"kind": "malformed-trailer", "source": source,`
+- mutant 1535 L996 idx0 bad_survived [string-literal (cosmetic/default)] `"detail": f"count={len(bad)} first={bad[0][:80]!r}"})`
+- mutant 1537 L996 idx2 bad_survived [string-literal (cosmetic/default)] `"detail": f"count={len(bad)} first={bad[0][:80]!r}"})`
+- mutant 1538 L996 idx3 bad_survived [string-literal (cosmetic/default)] `"detail": f"count={len(bad)} first={bad[0][:80]!r}"})`
+- mutant 1539 L999 idx0 bad_survived [numeric-constant (cosmetic/default)] `def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):`
+- mutant 1540 L1008 idx0 bad_survived [other-logic (real weakness class)] `RUN = run`
+- mutant 1543 L1010 idx0 bad_survived [other-logic (real weakness class)] `def report(kind, source, detail="", line=None):`
+- mutant 1549 L1014 idx2 bad_survived [numeric-constant (cosmetic/default)] `body += f" line={json.dumps(line[:200])}"`
+- mutant 1550 L1014 idx3 bad_survived [numeric-constant (cosmetic/default)] `body += f" line={json.dumps(line[:200])}"`
+- mutant 1553 L1015 idx2 bad_survived [numeric-constant (cosmetic/default)] `body += f" seq=0 run={run} mono={int(time.monotonic()*1000)}"`
+- mutant 1554 L1015 idx3 bad_survived [numeric-constant (cosmetic/default)] `body += f" seq=0 run={run} mono={int(time.monotonic()*1000)}"`
+- mutant 1555 L1015 idx4 bad_survived [numeric-constant (cosmetic/default)] `body += f" seq=0 run={run} mono={int(time.monotonic()*1000)}"`
+- mutant 1558 L1021 idx0 bad_survived [string-literal (cosmetic/default)] `owner_push(AUDIT_SRC, f"ANOMALY kind=credential-like-line source={source} "`
+- mutant 1559 L1022 idx0 bad_survived [string-literal (cosmetic/default)] `f"redacted=true seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1560 L1022 idx1 bad_survived [string-literal (cosmetic/default)] `f"redacted=true seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1561 L1022 idx2 bad_survived [string-literal (cosmetic/default)] `f"redacted=true seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1562 L1023 idx0 bad_survived [arithmetic (real weakness class)] `body = f"ANOMALY kind=credential-like-line source={source} redacted=true"`
+- mutant 1563 L1023 idx1 bad_survived [arithmetic (real weakness class)] `body = f"ANOMALY kind=credential-like-line source={source} redacted=true"`
+- mutant 1564 L1024 idx0 bad_survived [output/exit-text (cosmetic)] `print(body, flush=True)`
+- mutant 1569 L1027 idx1 bad_survived [other-logic (real weakness class)] `done = False`
+- mutant 1570 L1030 idx0 bad_timeout [other-logic (real weakness class)] `vals = query(src["name"], rtoken, run=run)`
+- mutant 1573 L1032 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"WATCH query-failed source={src['name']} error={e}", flush=True)`
+- mutant 1574 L1032 idx2 bad_survived [output/exit-text (cosmetic)] `print(f"WATCH query-failed source={src['name']} error={e}", flush=True)`
+- mutant 1575 L1033 idx0 bad_survived [arithmetic (real weakness class)] `continue  # deadline bounds it; no report -> watch-absent red`
+- mutant 1577 L1035 idx1 bad_timeout [string-literal (cosmetic/default)] `if (src["name"], ts, line) in seen:`
+- mutant 1578 L1036 idx0 bad_timeout [other-logic (real weakness class)] `continue`
+- mutant 1582 L1039 idx1 bad_timeout [condition/boundary (real weakness class)] `if src["name"] == SRC and line.startswith("AUDIT done "):`
+- mutant 1583 L1039 idx2 bad_timeout [condition/boundary (real weakness class)] `if src["name"] == SRC and line.startswith("AUDIT done "):`
+- mutant 1585 L1040 idx0 bad_timeout [other-logic (real weakness class)] `done = True`
+- mutant 1586 L1040 idx1 bad_timeout [other-logic (real weakness class)] `done = True`
+- mutant 1589 L1044 idx0 bad_timeout [condition/boundary (real weakness class)] `if done or time.monotonic() >= deadline:`
+- mutant 1590 L1044 idx1 bad_timeout [condition/boundary (real weakness class)] `if done or time.monotonic() >= deadline:`
+- mutant 1591 L1045 idx0 bad_timeout [other-logic (real weakness class)] `break`
+- mutant 1597 L1050 idx0 bad_survived [condition/boundary (real weakness class)] `kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"`
+- mutant 1598 L1050 idx1 bad_survived [condition/boundary (real weakness class)] `kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"`
+- mutant 1599 L1050 idx2 bad_survived [condition/boundary (real weakness class)] `kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"`
+- mutant 1600 L1050 idx3 bad_survived [condition/boundary (real weakness class)] `kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"`
+- mutant 1601 L1050 idx4 bad_survived [condition/boundary (real weakness class)] `kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"`
+- mutant 1603 L1052 idx0 bad_survived [string-literal (cosmetic/default)] `f"kinds={kinds} sources={len(SOURCES)} seq=0 run={run} "`
+- mutant 1604 L1053 idx0 bad_survived [string-literal (cosmetic/default)] `f"mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1605 L1053 idx1 bad_survived [string-literal (cosmetic/default)] `f"mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1606 L1053 idx2 bad_survived [string-literal (cosmetic/default)] `f"mono={int(time.monotonic()*1000)}", wtoken)`
+- mutant 1607 L1054 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} kinds={kinds} run={run}", flush=True)`
+- mutant 1608 L1054 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} kinds={kinds} run={run}", flush=True)`
+- mutant 1611 L1055 idx2 bad_survived [string-literal (cosmetic/default)] `return {"lines_read": len(seen), "anomalies": len(anomalies), "kinds": kinds}`
+- mutant 1629 L1074 idx2 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1631 L1074 idx4 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1632 L1074 idx5 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1633 L1074 idx6 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1635 L1074 idx8 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1636 L1074 idx9 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1637 L1074 idx10 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1640 L1074 idx13 bad_survived [numeric-constant (cosmetic/default)] `c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`
+- mutant 1647 L1078 idx2 bad_survived [numeric-constant (cosmetic/default)] `seen_run, in_echo, in_env, echo_n = True, True, False, 0`
+- mutant 1648 L1078 idx3 bad_survived [numeric-constant (cosmetic/default)] `seen_run, in_echo, in_env, echo_n = True, True, False, 0`
+- mutant 1654 L1080 idx2 bad_survived [numeric-constant (cosmetic/default)] `c["action_output" if action_step else "step_echo"] += 1; continue`
+- mutant 1660 L1082 idx1 bad_survived [numeric-constant (cosmetic/default)] `in_echo = in_env = False; c["group_headers"] += 1; continue`
+- mutant 1668 L1084 idx1 bad_survived [numeric-constant (cosmetic/default)] `c["group_headers"] += 1; continue`
+- mutant 1674 L1086 idx1 bad_survived [numeric-constant (cosmetic/default)] `c["annotations"] += 1; continue`
+- mutant 1679 L1087 idx1 bad_survived [string-literal (cosmetic/default)] `if s.startswith("Post job cleanup") or s.startswith("Cleaning up orphan"):`
+- mutant 1689 L1090 idx4 bad_survived [numeric-constant (cosmetic/default)] `stream[s] -= 1; c["compared"] += 1; continue`
+- mutant 1695 L1092 idx1 bad_survived [numeric-constant (cosmetic/default)] `c["uncovered"] += 1; uncovered_set.append(s[:80]); continue`
+- mutant 1698 L1092 idx4 bad_survived [numeric-constant (cosmetic/default)] `c["uncovered"] += 1; uncovered_set.append(s[:80]); continue`
+- mutant 1699 L1092 idx5 bad_survived [numeric-constant (cosmetic/default)] `c["uncovered"] += 1; uncovered_set.append(s[:80]); continue`
+- mutant 1704 L1095 idx0 bad_survived [numeric-constant (cosmetic/default)] `elif in_echo and s.strip() == "env:":  # runner env echo block (#49)`
+- mutant 1706 L1095 idx2 bad_survived [numeric-constant (cosmetic/default)] `elif in_echo and s.strip() == "env:":  # runner env echo block (#49)`
+- mutant 1719 L1099 idx0 bad_survived [numeric-constant (cosmetic/default)] `elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo`
+- mutant 1720 L1099 idx1 bad_survived [numeric-constant (cosmetic/default)] `elif in_echo and echo_n < 15:  # script echo is a few lines; excess is not echo`
+- mutant 1722 L1100 idx0 bad_survived [numeric-constant (cosmetic/default)] `echo_n += 1; c["step_echo"] += 1`
+- mutant 1723 L1100 idx1 bad_survived [numeric-constant (cosmetic/default)] `echo_n += 1; c["step_echo"] += 1`
+- mutant 1744 L1108 idx1 bad_survived [numeric-constant (cosmetic/default)] `c["uncovered"] += 1; uncovered_set.append(s[:80])`
+- mutant 1747 L1108 idx4 bad_survived [numeric-constant (cosmetic/default)] `c["uncovered"] += 1; uncovered_set.append(s[:80])`
+- mutant 1770 L1122 idx0 bad_survived [numeric-constant (cosmetic/default)] `avail[s2] -= 1; ordered.append(s2)`
+- mutant 1771 L1122 idx1 bad_survived [numeric-constant (cosmetic/default)] `avail[s2] -= 1; ordered.append(s2)`
+- mutant 1772 L1122 idx2 bad_survived [numeric-constant (cosmetic/default)] `avail[s2] -= 1; ordered.append(s2)`
+- mutant 1777 L1124 idx1 bad_survived [numeric-constant (cosmetic/default)] `classes["uncovered_sample"] = uncovered_set[:10]`
+- mutant 1791 L1138 idx0 bad_survived [other-logic (real weakness class)] `continue`
+- mutant 1795 L1141 idx0 bad_survived [other-logic (real weakness class)] `continue`
+- mutant 1799 L1146 idx0 bad_survived [numeric-constant (cosmetic/default)] `pts.append((int(ts) // 10**6, int(m.group(1)), line))`
+- mutant 1805 L1149 idx1 bad_survived [numeric-constant (cosmetic/default)] `mono_span = (max(p[1] for p in pts) - min(p[1] for p in pts)) if pts else 0`
+- mutant 1807 L1149 idx3 bad_survived [numeric-constant (cosmetic/default)] `mono_span = (max(p[1] for p in pts) - min(p[1] for p in pts)) if pts else 0`
+- mutant 1814 L1150 idx5 bad_survived [numeric-constant (cosmetic/default)] `if len(pts) < 2 or len(pts) + len(hb_mono) < 3 or mono_span < 10000:`
+- mutant 1815 L1150 idx6 bad_survived [numeric-constant (cosmetic/default)] `if len(pts) < 2 or len(pts) + len(hb_mono) < 3 or mono_span < 10000:`
+- mutant 1816 L1150 idx7 bad_survived [numeric-constant (cosmetic/default)] `if len(pts) < 2 or len(pts) + len(hb_mono) < 3 or mono_span < 10000:`
+- mutant 1821 L1151 idx4 bad_survived [string-literal (cosmetic/default)] `return {"interleaved": "undecidable", "reason": "too-few", "n": len(pts),`
+- mutant 1822 L1152 idx0 bad_survived [string-literal (cosmetic/default)] `"mono_span_ms": mono_span, "max_work_run_ms": None}`
+- mutant 1823 L1152 idx1 bad_survived [string-literal (cosmetic/default)] `"mono_span_ms": mono_span, "max_work_run_ms": None}`
+- mutant 1824 L1153 idx0 bad_survived [numeric-constant (cosmetic/default)] `arr_span = max(p[0] for p in pts) - min(p[0] for p in pts)`
+- mutant 1828 L1154 idx0 bad_survived [numeric-constant (cosmetic/default)] `offsets = sorted(p[0] - p[1] for p in pts)  # realtime: ~constant; buffered/two-burst: spread ~span`
+- mutant 1833 L1155 idx1 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1835 L1155 idx3 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1836 L1155 idx4 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1837 L1155 idx5 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1838 L1155 idx6 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1839 L1155 idx7 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1840 L1155 idx8 bad_survived [numeric-constant (cosmetic/default)] `spread = offsets[int(0.95 * (len(offsets) - 1))] - offsets[int(0.05 * (len(offsets) - 1))]`
+- mutant 1851 L1158 idx1 bad_survived [numeric-constant (cosmetic/default)] `hb_between = sum(1 for h in hb if work and min(work) < h < max(work))`
+- mutant 1852 L1158 idx2 bad_survived [numeric-constant (cosmetic/default)] `hb_between = sum(1 for h in hb if work and min(work) < h < max(work))`
+- mutant 1853 L1158 idx3 bad_survived [numeric-constant (cosmetic/default)] `hb_between = sum(1 for h in hb if work and min(work) < h < max(work))`
+- mutant 1856 L1159 idx1 bad_survived [numeric-constant (cosmetic/default)] `hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density`
+- mutant 1857 L1159 idx2 bad_survived [numeric-constant (cosmetic/default)] `hb_need = max(1, mono_span // 20000)  # heartbeat every 10s; require at least half density`
+- mutant 1860 L1160 idx1 bad_survived [numeric-constant (cosmetic/default)] `ratio = (arr_span / mono_span) if mono_span else 0`
+- mutant 1867 L1167 idx2 bad_survived [condition/boundary (real weakness class)] `events += [(m, len(pts) + i, True) for i, m in enumerate(hb_mono)]`
+- mutant 1869 L1168 idx0 bad_survived [numeric-constant (cosmetic/default)] `max_work_run = 0; seg = []; prev_hb = None`
+- mutant 1872 L1168 idx3 bad_survived [numeric-constant (cosmetic/default)] `max_work_run = 0; seg = []; prev_hb = None`
+- mutant 1873 L1173 idx0 bad_survived [numeric-constant (cosmetic/default)] `run = mono - seg[0] if prev_hb is None else seg[-1] - seg[0]`
+- mutant 1875 L1173 idx2 bad_survived [numeric-constant (cosmetic/default)] `run = mono - seg[0] if prev_hb is None else seg[-1] - seg[0]`
+- mutant 1888 L1180 idx4 bad_survived [numeric-constant (cosmetic/default)] `run = seg[-1] - prev_hb if prev_hb is not None else seg[-1] - seg[0]`
+- mutant 1889 L1180 idx5 bad_survived [numeric-constant (cosmetic/default)] `run = seg[-1] - prev_hb if prev_hb is not None else seg[-1] - seg[0]`
+- mutant 1890 L1180 idx6 bad_survived [numeric-constant (cosmetic/default)] `run = seg[-1] - prev_hb if prev_hb is not None else seg[-1] - seg[0]`
+- mutant 1891 L1180 idx7 bad_survived [numeric-constant (cosmetic/default)] `run = seg[-1] - prev_hb if prev_hb is not None else seg[-1] - seg[0]`
+- mutant 1894 L1182 idx0 bad_survived [numeric-constant (cosmetic/default)] `ok = (ratio >= 0.8 and hb_between >= hb_need and spread <= 15000`
+- mutant 1897 L1182 idx3 bad_survived [numeric-constant (cosmetic/default)] `ok = (ratio >= 0.8 and hb_between >= hb_need and spread <= 15000`
+- mutant 1898 L1182 idx4 bad_survived [numeric-constant (cosmetic/default)] `ok = (ratio >= 0.8 and hb_between >= hb_need and spread <= 15000`
+- mutant 1900 L1183 idx1 bad_survived [numeric-constant (cosmetic/default)] `and max_work_run <= 10000)`
+- mutant 1903 L1184 idx0 bad_survived [numeric-constant (cosmetic/default)] `reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"`
+- mutant 1905 L1184 idx2 bad_survived [numeric-constant (cosmetic/default)] `reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"`
+- mutant 1906 L1184 idx3 bad_survived [numeric-constant (cosmetic/default)] `reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"`
+- mutant 1907 L1184 idx4 bad_survived [numeric-constant (cosmetic/default)] `reason = "ok" if ok else "work-run-too-long" if max_work_run > 10000 else "not-interleaved"`
+- mutant 1913 L1186 idx0 bad_survived [string-literal (cosmetic/default)] `"mono_span_ms": mono_span, "arrival_span_ms": arr_span,`
+- mutant 1914 L1186 idx1 bad_survived [string-literal (cosmetic/default)] `"mono_span_ms": mono_span, "arrival_span_ms": arr_span,`
+- mutant 1916 L1187 idx1 bad_survived [string-literal (cosmetic/default)] `"ratio": round(ratio, 3), "offset_spread_ms": spread,`
+- mutant 1920 L1189 idx1 bad_survived [string-literal (cosmetic/default)] `"hb_between": hb_between, "hb_need": hb_need, "heartbeats": len(hb), "n": len(pts)}`
+- mutant 1923 L1192 idx0 bad_survived [arithmetic (real weakness class)] `req = urllib.request.Request(f"https://api.github.com{path}", headers={`
+- mutant 1926 L1193 idx2 bad_survived [string-literal (cosmetic/default)] `"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1927 L1193 idx3 bad_survived [string-literal (cosmetic/default)] `"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1929 L1194 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(req, timeout=30) as r:`
+- mutant 1930 L1199 idx0 bad_survived [string-literal (cosmetic/default)] `f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",`
+- mutant 1931 L1200 idx0 bad_survived [arithmetic (real weakness class)] `headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1932 L1200 idx1 bad_survived [arithmetic (real weakness class)] `headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1933 L1200 idx2 bad_survived [arithmetic (real weakness class)] `headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1934 L1200 idx3 bad_survived [arithmetic (real weakness class)] `headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1935 L1200 idx4 bad_survived [arithmetic (real weakness class)] `headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})`
+- mutant 1936 L1203 idx0 bad_survived [numeric-constant (cosmetic/default)] `for attempt in range(6):`
+- mutant 1937 L1205 idx0 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.build_opener(NoRedir).open(req, timeout=30) as r:`
+- mutant 1939 L1206 idx1 bad_survived [string-literal (cosmetic/default)] `return r.read().decode("utf-8", "replace")`
+- mutant 1941 L1208 idx1 bad_survived [numeric-constant (cosmetic/default)] `if e.code in (301, 302, 303, 307, 308):`
+- mutant 1943 L1208 idx3 bad_survived [numeric-constant (cosmetic/default)] `if e.code in (301, 302, 303, 307, 308):`
+- mutant 1944 L1208 idx4 bad_survived [numeric-constant (cosmetic/default)] `if e.code in (301, 302, 303, 307, 308):`
+- mutant 1945 L1208 idx5 bad_survived [numeric-constant (cosmetic/default)] `if e.code in (301, 302, 303, 307, 308):`
+- mutant 1947 L1209 idx1 bad_survived [numeric-constant (cosmetic/default)] `with urllib.request.urlopen(e.headers["Location"], timeout=30) as r:`
+- mutant 1949 L1210 idx1 bad_survived [string-literal (cosmetic/default)] `return r.read().decode("utf-8", "replace")`
+- mutant 1963 L1226 idx1 bad_survived [string-literal (cosmetic/default)] `for base in [env.get("HOME", "") or "/home/runner"]:`
+- mutant 1964 L1226 idx2 bad_survived [string-literal (cosmetic/default)] `for base in [env.get("HOME", "") or "/home/runner"]:`
+- mutant 1968 L1228 idx2 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1969 L1228 idx3 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1970 L1228 idx4 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1971 L1228 idx5 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1972 L1228 idx6 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(base, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1973 L1230 idx0 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "extracted", "_diag", "pages"))`
+- mutant 1974 L1230 idx1 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "extracted", "_diag", "pages"))`
+- mutant 1975 L1230 idx2 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "extracted", "_diag", "pages"))`
+- mutant 1976 L1230 idx3 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "extracted", "_diag", "pages"))`
+- mutant 1977 L1231 idx0 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "_diag", "pages"))`
+- mutant 1978 L1231 idx1 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "_diag", "pages"))`
+- mutant 1979 L1231 idx2 bad_survived [string-literal (cosmetic/default)] `cands.append(os.path.join(base, "actions-runner", "_diag", "pages"))`
+- mutant 1981 L1232 idx1 bad_survived [string-literal (cosmetic/default)] `for start in [env.get("RUNNER_TEMP", ""), env.get("GITHUB_WORKSPACE", "")]:`
+- mutant 1982 L1232 idx2 bad_survived [string-literal (cosmetic/default)] `for start in [env.get("RUNNER_TEMP", ""), env.get("GITHUB_WORKSPACE", "")]:`
+- mutant 1983 L1232 idx3 bad_survived [string-literal (cosmetic/default)] `for start in [env.get("RUNNER_TEMP", ""), env.get("GITHUB_WORKSPACE", "")]:`
+- mutant 1985 L1234 idx0 bad_survived [numeric-constant (cosmetic/default)] `for _ in range(5):`
+- mutant 1987 L1236 idx0 bad_survived [other-logic (real weakness class)] `break`
+- mutant 1992 L1238 idx2 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1993 L1238 idx3 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1994 L1238 idx4 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1995 L1238 idx5 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1996 L1238 idx6 bad_survived [arithmetic (real weakness class)] `cands += sorted(glob.glob(os.path.join(d, "actions-runner", "cached", "*", "_diag", "pages")))`
+- mutant 1999 L1241 idx1 bad_survived [string-literal (cosmetic/default)] `if os.path.isdir(c) and glob.glob(os.path.join(c, "*.log")):`
+- mutant 2000 L1245 idx0 bad_survived [numeric-constant (cosmetic/default)] `def read_diag_pages(pdir, control="none", deadline_s=60):`
+- mutant 2001 L1245 idx1 bad_survived [numeric-constant (cosmetic/default)] `def read_diag_pages(pdir, control="none", deadline_s=60):`
+- mutant 2002 L1250 idx0 ok_suspicious [condition/boundary (real weakness class)] `if control == "diag-hang":  # simulated hung pages read`
+- mutant 2005 L1252 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(3600)`
+- mutant 2009 L1255 idx1 bad_survived [numeric-constant (cosmetic/default)] `with open(f, encoding="utf-8", errors="replace") as fh:`
+- mutant 2014 L1258 idx0 bad_survived [condition/boundary (real weakness class)] `cut = [i for i, l in enumerate(lines) if "AUDIT done " in l]`
+- mutant 2015 L1258 idx1 bad_survived [condition/boundary (real weakness class)] `cut = [i for i, l in enumerate(lines) if "AUDIT done " in l]`
+- mutant 2016 L1258 idx2 bad_survived [condition/boundary (real weakness class)] `cut = [i for i, l in enumerate(lines) if "AUDIT done " in l]`
+- mutant 2018 L1259 idx1 bad_survived [numeric-constant (cosmetic/default)] `lines = lines[:cut[0]] if cut else lines[:max(0, len(lines) - 50)]`
+- mutant 2019 L1259 idx2 bad_survived [numeric-constant (cosmetic/default)] `lines = lines[:cut[0]] if cut else lines[:max(0, len(lines) - 50)]`
+- mutant 2020 L1259 idx3 bad_survived [numeric-constant (cosmetic/default)] `lines = lines[:cut[0]] if cut else lines[:max(0, len(lines) - 50)]`
+- mutant 2022 L1261 idx0 bad_timeout [condition/boundary (real weakness class)] `if threading.current_thread() is threading.main_thread():`
+- mutant 2023 L1263 idx0 bad_survived [string-literal (cosmetic/default)] `raise DiagHang(f"diag pages read exceeded {deadline_s}s")`
+- mutant 2025 L1269 idx0 bad_survived [numeric-constant (cosmetic/default)] `signal.setitimer(signal.ITIMER_REAL, 0)`
+- mutant 2054 L1291 idx2 bad_survived [string-literal (cosmetic/default)] `"missing": len(missing), "missing_sample": missing[:3], "tail_ok": tail_ok}`
+- mutant 2068 L1302 idx1 bad_survived [string-literal (cosmetic/default)] `return f.get("reason", "diag-mismatch")`
+- mutant 2069 L1304 idx0 bad_survived [numeric-constant (cosmetic/default)] `def diag(wtoken, rtoken, control, wait_s=240):`
+- mutant 2075 L1313 idx1 bad_survived [numeric-constant (cosmetic/default)] `result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,`
+- mutant 2079 L1313 idx5 bad_survived [numeric-constant (cosmetic/default)] `result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,`
+- mutant 2084 L1315 idx2 bad_survived [string-literal (cosmetic/default)] `"missing_sample": [], "tail_ok": False}`
+- mutant 2086 L1316 idx0 bad_survived [numeric-constant (cosmetic/default)] `pages = 0`
+- mutant 2087 L1316 idx1 bad_survived [numeric-constant (cosmetic/default)] `pages = 0`
+- mutant 2088 L1318 idx0 bad_survived [arithmetic (real weakness class)] `pages = len(glob.glob(os.path.join(pdir, "*.log")))`
+- mutant 2089 L1318 idx1 bad_survived [arithmetic (real weakness class)] `pages = len(glob.glob(os.path.join(pdir, "*.log")))`
+- mutant 2093 L1323 idx0 bad_survived [numeric-constant (cosmetic/default)] `deadline_s=10 if control == "diag-hang" else 60)`
+- mutant 2094 L1323 idx1 bad_survived [numeric-constant (cosmetic/default)] `deadline_s=10 if control == "diag-hang" else 60)`
+- mutant 2095 L1323 idx2 bad_survived [numeric-constant (cosmetic/default)] `deadline_s=10 if control == "diag-hang" else 60)`
+- mutant 2096 L1323 idx3 bad_survived [numeric-constant (cosmetic/default)] `deadline_s=10 if control == "diag-hang" else 60)`
+- mutant 2099 L1325 idx1 bad_survived [numeric-constant (cosmetic/default)] `result = {"verdict": "FAIL", "reason": "diag-hang", "lines": 0,`
+- mutant 2103 L1325 idx5 bad_survived [numeric-constant (cosmetic/default)] `result = {"verdict": "FAIL", "reason": "diag-hang", "lines": 0,`
+- mutant 2106 L1326 idx2 bad_survived [string-literal (cosmetic/default)] `"stream_lines": len(streamlines), "missing": 0,`
+- mutant 2109 L1327 idx2 bad_survived [string-literal (cosmetic/default)] `"missing_sample": [], "tail_ok": False}`
+- mutant 2111 L1328 idx0 bad_timeout [other-logic (real weakness class)] `break`
+- mutant 2119 L1335 idx2 bad_survived [numeric-constant (cosmetic/default)] `expected_seq = done_seq[-1] if done_seq else 0`
+- mutant 2121 L1336 idx0 bad_survived [numeric-constant (cosmetic/default)] `complete = bool(done_seq) and set(range(1, expected_seq + 1)) <= seqs`
+- mutant 2122 L1336 idx1 bad_survived [numeric-constant (cosmetic/default)] `complete = bool(done_seq) and set(range(1, expected_seq + 1)) <= seqs`
+- mutant 2127 L1341 idx0 bad_survived [condition/boundary (real weakness class)] `if (n := trailer_seq(l)) and n <= expected_seq])`
+- mutant 2128 L1341 idx1 bad_survived [condition/boundary (real weakness class)] `if (n := trailer_seq(l)) and n <= expected_seq])`
+- mutant 2130 L1342 idx0 bad_survived [other-logic (real weakness class)] `result["expected_seq"] = expected_seq`
+- mutant 2131 L1342 idx1 bad_survived [other-logic (real weakness class)] `result["expected_seq"] = expected_seq`
+- mutant 2132 L1343 idx0 bad_survived [other-logic (real weakness class)] `result["stream_complete"] = complete`
+- mutant 2133 L1343 idx1 bad_survived [other-logic (real weakness class)] `result["stream_complete"] = complete`
+- mutant 2140 L1345 idx2 bad_survived [arithmetic (real weakness class)] `result["verdict"], result["reason"] = "FAIL", "diag-stream-incomplete"`
+- mutant 2144 L1347 idx1 bad_survived [string-literal (cosmetic/default)] `if control in ("diag-tail-broken", "diag-hang") \`
+- mutant 2145 L1347 idx2 bad_survived [string-literal (cosmetic/default)] `if control in ("diag-tail-broken", "diag-hang") \`
+- mutant 2150 L1349 idx0 bad_timeout [condition/boundary (real weakness class)] `or time.monotonic() >= deadline:`
+- mutant 2152 L1350 idx0 bad_timeout [other-logic (real weakness class)] `break`
+- mutant 2153 L1351 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(2)`
+- mutant 2158 L1353 idx2 bad_survived [other-logic (real weakness class)] `line = (f"DIAG pages={pages} lines={result['lines']} stream_lines={result['stream_lines']} "`
+- mutant 2159 L1354 idx0 bad_survived [string-literal (cosmetic/default)] `f"expected_seq={result.get('expected_seq', 0)} "`
+- mutant 2160 L1354 idx1 bad_survived [string-literal (cosmetic/default)] `f"expected_seq={result.get('expected_seq', 0)} "`
+- mutant 2161 L1354 idx2 bad_survived [string-literal (cosmetic/default)] `f"expected_seq={result.get('expected_seq', 0)} "`
+- mutant 2162 L1355 idx0 bad_survived [string-literal (cosmetic/default)] `f"stream_complete={str(result.get('stream_complete', False)).lower()} "`
+- mutant 2163 L1355 idx1 bad_survived [string-literal (cosmetic/default)] `f"stream_complete={str(result.get('stream_complete', False)).lower()} "`
+- mutant 2164 L1355 idx2 bad_survived [string-literal (cosmetic/default)] `f"stream_complete={str(result.get('stream_complete', False)).lower()} "`
+- mutant 2167 L1356 idx2 bad_survived [string-literal (cosmetic/default)] `f"missing={result['missing']} tail_ok={str(result['tail_ok']).lower()} "`
+- mutant 2169 L1357 idx1 bad_survived [string-literal (cosmetic/default)] `f"verdict={result['verdict']}"`
+- mutant 2172 L1358 idx2 bad_survived [arithmetic (real weakness class)] `+ (f" reason={result['reason']}" if result["reason"] else "")`
+- mutant 2174 L1358 idx4 bad_survived [arithmetic (real weakness class)] `+ (f" reason={result['reason']}" if result["reason"] else "")`
+- mutant 2176 L1359 idx1 bad_survived [numeric-constant (cosmetic/default)] `+ f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2177 L1359 idx2 bad_survived [numeric-constant (cosmetic/default)] `+ f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2178 L1359 idx3 bad_survived [numeric-constant (cosmetic/default)] `+ f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2180 L1361 idx0 bad_survived [output/exit-text (cosmetic)] `print(line, flush=True)`
+- mutant 2185 L1363 idx1 bad_survived [arithmetic (real weakness class)] `detail = (f"DIAG-DETAIL missing_sample={result['missing_sample']} "`
+- mutant 2186 L1364 idx0 bad_survived [string-literal (cosmetic/default)] `f"seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2187 L1364 idx1 bad_survived [string-literal (cosmetic/default)] `f"seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2188 L1364 idx2 bad_survived [string-literal (cosmetic/default)] `f"seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2189 L1364 idx3 bad_survived [string-literal (cosmetic/default)] `f"seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2190 L1366 idx0 bad_survived [output/exit-text (cosmetic)] `print(detail, flush=True)`
+- mutant 2197 L1369 idx1 bad_survived [arithmetic (real weakness class)] `EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered": "not-interleaved",`
+- mutant 2228 L1401 idx1 bad_survived [arithmetic (real weakness class)] `f = dict(re.findall(r"(\w+)=(\S+)", re.sub(r"^\S+Z ", "", raw)))`
+- mutant 2229 L1401 idx2 bad_survived [arithmetic (real weakness class)] `f = dict(re.findall(r"(\w+)=(\S+)", re.sub(r"^\S+Z ", "", raw)))`
+- mutant 2232 L1402 idx1 bad_survived [numeric-constant (cosmetic/default)] `if raw.split("Z ", 1)[-1].startswith(("REJECT ", "CONTROL-EXPECTED-RED ")) \`
+- mutant 2251 L1417 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT reason=result-not-streamed control={control} detail={e}")`
+- mutant 2253 L1420 idx0 bad_survived [other-logic (real weakness class)] `def control_check(control, wtoken="", rtoken=""):`
+- mutant 2254 L1420 idx1 bad_survived [other-logic (real weakness class)] `def control_check(control, wtoken="", rtoken=""):`
+- mutant 2259 L1424 idx1 bad_survived [arithmetic (real weakness class)] `jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]`
+- mutant 2266 L1428 idx0 bad_survived [arithmetic (real weakness class)] `line = f"CONTROL-CHECK FAIL control={control} reason=unknown-control"`
+- mutant 2275 L1433 idx2 bad_survived [other-logic (real weakness class)] `audit_log = fetch_job_log(repo, gh, by["audit"]["id"])`
+- mutant 2279 L1437 idx0 bad_survived [string-literal (cosmetic/default)] `and "audit-result-not-streamed" not in prove_log)`
+- mutant 2292 L1440 idx0 bad_survived [string-literal (cosmetic/default)] `f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "`
+- mutant 2295 L1440 idx3 bad_survived [string-literal (cosmetic/default)] `f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "`
+- mutant 2298 L1441 idx2 bad_survived [string-literal (cosmetic/default)] `f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()} "`
+- mutant 2299 L1442 idx0 bad_survived [string-literal (cosmetic/default)] `f"result_streamed={str(result_streamed).lower()}")`
+- mutant 2306 L1449 idx0 bad_survived [other-logic (real weakness class)] `def prove(rtoken, control, wtoken=""):`
+- mutant 2311 L1451 idx1 bad_survived [arithmetic (real weakness class)] `jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]`
+- mutant 2321 L1456 idx0 bad_survived [numeric-constant (cosmetic/default)] `for attempt in range(13):`
+- mutant 2325 L1460 idx0 bad_survived [numeric-constant (cosmetic/default)] `if (seqs_now == list(range(1, len(seqs_now) + 1))`
+- mutant 2326 L1460 idx1 bad_survived [numeric-constant (cosmetic/default)] `if (seqs_now == list(range(1, len(seqs_now) + 1))`
+- mutant 2327 L1460 idx2 bad_survived [numeric-constant (cosmetic/default)] `if (seqs_now == list(range(1, len(seqs_now) + 1))`
+- mutant 2328 L1460 idx3 bad_survived [numeric-constant (cosmetic/default)] `if (seqs_now == list(range(1, len(seqs_now) + 1))`
+- mutant 2331 L1462 idx2 bad_survived [numeric-constant (cosmetic/default)] `[v[1] for v in vals])["lost"] == 0) \`
+- mutant 2332 L1462 idx3 bad_survived [numeric-constant (cosmetic/default)] `[v[1] for v in vals])["lost"] == 0) \`
+- mutant 2333 L1462 idx4 bad_survived [numeric-constant (cosmetic/default)] `[v[1] for v in vals])["lost"] == 0) \`
+- mutant 2334 L1463 idx0 bad_survived [numeric-constant (cosmetic/default)] `or attempt == 12:`
+- mutant 2335 L1463 idx1 bad_survived [numeric-constant (cosmetic/default)] `or attempt == 12:`
+- mutant 2336 L1463 idx2 bad_survived [numeric-constant (cosmetic/default)] `or attempt == 12:`
+- mutant 2337 L1464 idx0 bad_survived [other-logic (real weakness class)] `break`
+- mutant 2338 L1465 idx0 bad_survived [numeric-constant (cosmetic/default)] `time.sleep(5)`
+- mutant 2343 L1469 idx0 bad_survived [numeric-constant (cosmetic/default)] `planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))`
+- mutant 2344 L1469 idx1 bad_survived [numeric-constant (cosmetic/default)] `planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))`
+- mutant 2345 L1469 idx2 bad_survived [numeric-constant (cosmetic/default)] `planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))`
+- mutant 2347 L1470 idx1 bad_survived [numeric-constant (cosmetic/default)] `identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream`
+- mutant 2348 L1470 idx2 bad_survived [numeric-constant (cosmetic/default)] `identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream`
+- mutant 2350 L1470 idx4 bad_survived [numeric-constant (cosmetic/default)] `identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream`
+- mutant 2353 L1471 idx2 bad_survived [string-literal (cosmetic/default)] `and acc["ordered_identical"])`
+- mutant 2354 L1472 idx0 bad_survived [numeric-constant (cosmetic/default)] `hb_stream = sum(1 for l in streamlines if is_heartbeat(l))`
+- mutant 2355 L1472 idx1 bad_survived [numeric-constant (cosmetic/default)] `hb_stream = sum(1 for l in streamlines if is_heartbeat(l))`
+- mutant 2356 L1473 idx0 bad_survived [numeric-constant (cosmetic/default)] `canary_stream = sum(1 for l in streamlines if "CANARY" in l)`
+- mutant 2357 L1473 idx1 bad_survived [numeric-constant (cosmetic/default)] `canary_stream = sum(1 for l in streamlines if "CANARY" in l)`
+- mutant 2358 L1473 idx2 bad_survived [numeric-constant (cosmetic/default)] `canary_stream = sum(1 for l in streamlines if "CANARY" in l)`
+- mutant 2359 L1473 idx3 bad_survived [numeric-constant (cosmetic/default)] `canary_stream = sum(1 for l in streamlines if "CANARY" in l)`
+- mutant 2361 L1475 idx0 bad_survived [numeric-constant (cosmetic/default)] `seq_continuous = seqs == list(range(1, len(seqs) + 1))`
+- mutant 2362 L1475 idx1 bad_survived [numeric-constant (cosmetic/default)] `seq_continuous = seqs == list(range(1, len(seqs) + 1))`
+- mutant 2363 L1475 idx2 bad_survived [numeric-constant (cosmetic/default)] `seq_continuous = seqs == list(range(1, len(seqs) + 1))`
+- mutant 2364 L1475 idx3 bad_survived [numeric-constant (cosmetic/default)] `seq_continuous = seqs == list(range(1, len(seqs) + 1))`
+- mutant 2365 L1475 idx4 bad_survived [numeric-constant (cosmetic/default)] `seq_continuous = seqs == list(range(1, len(seqs) + 1))`
+- mutant 2366 L1476 idx0 bad_survived [arithmetic (real weakness class)] `m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)`
+- mutant 2367 L1476 idx1 bad_survived [arithmetic (real weakness class)] `m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)`
+- mutant 2369 L1477 idx1 bad_survived [numeric-constant (cosmetic/default)] `dur = int(m_dur.group(1)) if m_dur else 0`
+- mutant 2371 L1478 idx0 bad_survived [arithmetic (real weakness class)] `m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)`
+- mutant 2372 L1478 idx1 bad_survived [arithmetic (real weakness class)] `m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)`
+- mutant 2374 L1479 idx1 bad_survived [numeric-constant (cosmetic/default)] `sched_n = int(m_sched.group(1)) if m_sched else 0`
+- mutant 2376 L1480 idx0 bad_survived [numeric-constant (cosmetic/default)] `exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", log))`
+- mutant 2377 L1480 idx1 bad_survived [numeric-constant (cosmetic/default)] `exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", log))`
+- mutant 2381 L1483 idx0 bad_survived [condition/boundary (real weakness class)] `watch = [l for l in audit_stream if l.startswith("WATCH-REPORT ")]`
+- mutant 2382 L1483 idx1 bad_survived [condition/boundary (real weakness class)] `watch = [l for l in audit_stream if l.startswith("WATCH-REPORT ")]`
+- mutant 2383 L1484 idx0 bad_survived [numeric-constant (cosmetic/default)] `wm = re.search(r"lines_read=(\d+) anomalies=(\d+) kinds=(\S+)", watch[-1]) if watch else None`
+- mutant 2386 L1484 idx3 bad_survived [numeric-constant (cosmetic/default)] `wm = re.search(r"lines_read=(\d+) anomalies=(\d+) kinds=(\S+)", watch[-1]) if watch else None`
+- mutant 2387 L1485 idx0 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2388 L1485 idx1 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2389 L1485 idx2 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2390 L1485 idx3 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2391 L1485 idx4 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2392 L1485 idx5 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2393 L1485 idx6 bad_survived [numeric-constant (cosmetic/default)] `want_ch = 3 if dur >= 600 else 2 if dur >= 180 else 1`
+- mutant 2395 L1486 idx0 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2396 L1486 idx1 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2397 L1486 idx2 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2398 L1486 idx3 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2399 L1486 idx4 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2400 L1486 idx5 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2401 L1486 idx6 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2402 L1486 idx7 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2403 L1486 idx8 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2404 L1486 idx9 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2405 L1486 idx10 bad_survived [numeric-constant (cosmetic/default)] `run_kind = "goal" if control == "none" and dur >= 900 else "rehearsal" if control == "none" else "control"`
+- mutant 2410 L1489 idx2 bad_survived [string-literal (cosmetic/default)] `if control in ("plant-source-direct", "plant-source-lost") \`
+- mutant 2414 L1490 idx3 bad_survived [string-literal (cosmetic/default)] `and not SOURCES[0]["plantable"]:`
+- mutant 2416 L1493 idx0 bad_survived [condition/boundary (real weakness class)] `if audit_job.get("conclusion") != "success": reasons.append("audit-failed")`
+- mutant 2417 L1493 idx1 bad_survived [condition/boundary (real weakness class)] `if audit_job.get("conclusion") != "success": reasons.append("audit-failed")`
+- mutant 2418 L1493 idx2 bad_survived [condition/boundary (real weakness class)] `if audit_job.get("conclusion") != "success": reasons.append("audit-failed")`
+- mutant 2419 L1493 idx3 bad_survived [condition/boundary (real weakness class)] `if audit_job.get("conclusion") != "success": reasons.append("audit-failed")`
+- mutant 2424 L1496 idx0 bad_survived [numeric-constant (cosmetic/default)] `if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")`
+- mutant 2425 L1496 idx1 bad_survived [numeric-constant (cosmetic/default)] `if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")`
+- mutant 2426 L1496 idx2 bad_survived [numeric-constant (cosmetic/default)] `if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")`
+- mutant 2428 L1496 idx4 bad_survived [numeric-constant (cosmetic/default)] `if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")`
+- mutant 2429 L1496 idx5 bad_survived [numeric-constant (cosmetic/default)] `if canary_stream == 0 and not psm["lost"]: reasons.append("canary-absent")`
+- mutant 2430 L1497 idx0 bad_survived [string-literal (cosmetic/default)] `if not seq_continuous: reasons.append("seq-gap")`
+- mutant 2431 L1497 idx1 bad_survived [string-literal (cosmetic/default)] `if not seq_continuous: reasons.append("seq-gap")`
+- mutant 2433 L1498 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):`
+- mutant 2434 L1498 idx2 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):`
+- mutant 2437 L1498 idx5 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):`
+- mutant 2439 L1500 idx0 bad_survived [string-literal (cosmetic/default)] `if countdown_inexact(log): reasons.append("countdown-inexact")`
+- mutant 2441 L1501 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and not answers_match_challenges(log, answers):`
+- mutant 2443 L1501 idx3 bad_survived [condition/boundary (real weakness class)] `if control != "buffered" and not answers_match_challenges(log, answers):`
+- mutant 2446 L1503 idx1 bad_survived [numeric-constant (cosmetic/default)] `if acc["uncovered"] > 0: reasons.append("uncovered-lines")`
+- mutant 2447 L1503 idx2 bad_survived [numeric-constant (cosmetic/default)] `if acc["uncovered"] > 0: reasons.append("uncovered-lines")`
+- mutant 2448 L1503 idx3 bad_survived [numeric-constant (cosmetic/default)] `if acc["uncovered"] > 0: reasons.append("uncovered-lines")`
+- mutant 2451 L1504 idx2 bad_survived [condition/boundary (real weakness class)] `if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")`
+- mutant 2452 L1504 idx3 bad_survived [condition/boundary (real weakness class)] `if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")`
+- mutant 2455 L1505 idx2 bad_survived [condition/boundary (real weakness class)] `elif inter["interleaved"] != "true": reasons.append("not-interleaved")`
+- mutant 2457 L1506 idx0 bad_survived [numeric-constant (cosmetic/default)] `if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")`
+- mutant 2458 L1506 idx1 bad_survived [numeric-constant (cosmetic/default)] `if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")`
+- mutant 2459 L1506 idx2 bad_survived [numeric-constant (cosmetic/default)] `if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")`
+- mutant 2461 L1506 idx4 bad_survived [numeric-constant (cosmetic/default)] `if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")`
+- mutant 2462 L1506 idx5 bad_survived [numeric-constant (cosmetic/default)] `if hb_stream == 0 and not psm["lost"]: reasons.append("plant-off")`
+- mutant 2464 L1508 idx0 bad_survived [numeric-constant (cosmetic/default)] `if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")`
+- mutant 2465 L1508 idx1 bad_survived [numeric-constant (cosmetic/default)] `if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")`
+- mutant 2466 L1508 idx2 bad_survived [numeric-constant (cosmetic/default)] `if any(n == 0 for n in sec_hb.values()): reasons.append("secondary-heartbeat-absent")`
+- mutant 2474 L1512 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):`
+- mutant 2476 L1512 idx3 bad_survived [condition/boundary (real weakness class)] `if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):`
+- mutant 2478 L1512 idx5 bad_survived [condition/boundary (real weakness class)] `if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):`
+- mutant 2480 L1512 idx7 bad_survived [condition/boundary (real weakness class)] `if control != "lossy" and (sec_stale or (hb_stats["stale"] and not psm["lost"])):`
+- mutant 2488 L1514 idx6 bad_survived [numeric-constant (cosmetic/default)] `if not identical and acc["uncovered"] == 0 and not psm["direct"]:`
+- mutant 2491 L1516 idx1 bad_survived [condition/boundary (real weakness class)] `if acc["total"] != acc["sum"]: reasons.append("accounting-sum")`
+- mutant 2493 L1516 idx3 bad_survived [condition/boundary (real weakness class)] `if acc["total"] != acc["sum"]: reasons.append("accounting-sum")`
+- mutant 2494 L1517 idx0 bad_survived [numeric-constant (cosmetic/default)] `if control == "none" and not wm: reasons.append("watch-absent")  # #36`
+- mutant 2495 L1517 idx1 bad_survived [numeric-constant (cosmetic/default)] `if control == "none" and not wm: reasons.append("watch-absent")  # #36`
+- mutant 2496 L1517 idx2 bad_survived [numeric-constant (cosmetic/default)] `if control == "none" and not wm: reasons.append("watch-absent")  # #36`
+- mutant 2497 L1517 idx3 bad_survived [numeric-constant (cosmetic/default)] `if control == "none" and not wm: reasons.append("watch-absent")  # #36`
+- mutant 2498 L1517 idx4 bad_survived [numeric-constant (cosmetic/default)] `if control == "none" and not wm: reasons.append("watch-absent")  # #36`
+- mutant 2501 L1519 idx1 bad_survived [string-literal (cosmetic/default)] `if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \`
+- mutant 2502 L1519 idx2 bad_survived [string-literal (cosmetic/default)] `if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \`
+- mutant 2503 L1519 idx3 bad_survived [string-literal (cosmetic/default)] `if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \`
+- mutant 2504 L1519 idx4 bad_survived [string-literal (cosmetic/default)] `if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \`
+- mutant 2505 L1519 idx5 bad_survived [string-literal (cosmetic/default)] `if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \`
+- mutant 2507 L1520 idx1 bad_survived [condition/boundary (real weakness class)] `and not (dr == "diag-mismatch" and psm["direct"]):`
+- mutant 2508 L1520 idx2 bad_survived [condition/boundary (real weakness class)] `and not (dr == "diag-mismatch" and psm["direct"]):`
+- mutant 2515 L1522 idx3 bad_survived [numeric-constant (cosmetic/default)] `if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):`
+- mutant 2519 L1522 idx7 bad_survived [numeric-constant (cosmetic/default)] `if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):`
+- mutant 2522 L1524 idx1 bad_survived [condition/boundary (real weakness class)] `ok = not reasons and control == "none"`
+- mutant 2523 L1524 idx2 bad_survived [condition/boundary (real weakness class)] `ok = not reasons and control == "none"`
+- mutant 2525 L1524 idx4 bad_survived [condition/boundary (real weakness class)] `ok = not reasons and control == "none"`
+- mutant 2526 L1525 idx0 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2527 L1525 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2528 L1525 idx2 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2529 L1525 idx3 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2530 L1525 idx4 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2531 L1525 idx5 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2532 L1525 idx6 bad_survived [condition/boundary (real weakness class)] `if control != "none" and not (control == "anomaly" and reasons):`
+- mutant 2533 L1526 idx0 bad_survived [string-literal (cosmetic/default)] `reasons.append("control-cannot-be-goal")`
+- mutant 2534 L1527 idx0 bad_survived [other-logic (real weakness class)] `proof_line = (f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "`
+- mutant 2535 L1527 idx1 bad_survived [other-logic (real weakness class)] `proof_line = (f"PROOF control={control} duration_s={dur} run_kind={run_kind} audit_conclusion={audit_job.get('conclusion')} "`
+- mutant 2536 L1528 idx0 bad_survived [string-literal (cosmetic/default)] `f"challenges_scheduled={sched_n} challenges_exact={exact_n} answers={len(answers)} "`
+- mutant 2539 L1529 idx2 bad_survived [string-literal (cosmetic/default)] `f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "`
+- mutant 2542 L1529 idx5 bad_survived [string-literal (cosmetic/default)] `f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "`
+- mutant 2546 L1530 idx3 bad_survived [string-literal (cosmetic/default)] `f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "`
+- mutant 2550 L1531 idx3 bad_survived [string-literal (cosmetic/default)] `f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "`
+- mutant 2556 L1532 idx5 bad_survived [string-literal (cosmetic/default)] `f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} result_stream={acc['result_stream']} "`
+- mutant 2560 L1533 idx3 bad_survived [string-literal (cosmetic/default)] `f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={inter['interleaved']} max_work_run_ms={inter.get('max_work_run_ms')} "`
+- mutant 2561 L1533 idx4 bad_survived [string-literal (cosmetic/default)] `f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={inter['interleaved']} max_work_run_ms={inter.get('max_work_run_ms')} "`
+- mutant 2562 L1534 idx0 bad_survived [string-literal (cosmetic/default)] `f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "`
+- mutant 2563 L1534 idx1 bad_survived [string-literal (cosmetic/default)] `f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "`
+- mutant 2564 L1534 idx2 bad_survived [string-literal (cosmetic/default)] `f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "`
+- mutant 2565 L1535 idx0 bad_survived [string-literal (cosmetic/default)] `f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "`
+- mutant 2566 L1535 idx1 bad_survived [string-literal (cosmetic/default)] `f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "`
+- mutant 2567 L1535 idx2 bad_survived [string-literal (cosmetic/default)] `f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "`
+- mutant 2568 L1536 idx0 bad_survived [string-literal (cosmetic/default)] `f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "`
+- mutant 2569 L1536 idx1 bad_survived [string-literal (cosmetic/default)] `f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "`
+- mutant 2570 L1536 idx2 bad_survived [string-literal (cosmetic/default)] `f"hb_between={inter.get('hb_between')} hb_need={inter.get('hb_need')} heartbeats={hb_stream} "`
+- mutant 2573 L1537 idx2 bad_survived [string-literal (cosmetic/default)] `f"hb_max_gap_s={hb_stats['max_gap_s']} hb_tail_gap_s={hb_stats['tail_gap_s']} "`
+- mutant 2574 L1538 idx0 bad_survived [string-literal (cosmetic/default)] `f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "`
+- mutant 2575 L1538 idx1 bad_survived [string-literal (cosmetic/default)] `f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "`
+- mutant 2576 L1538 idx2 bad_survived [string-literal (cosmetic/default)] `f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "`
+- mutant 2577 L1538 idx3 bad_survived [string-literal (cosmetic/default)] `f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "`
+- mutant 2578 L1538 idx4 bad_survived [string-literal (cosmetic/default)] `f"secondary_heartbeats={','.join(f'{k}:{v}' for k, v in sec_hb.items()) or 'none'} "`
+- mutant 2579 L1539 idx0 bad_survived [string-literal (cosmetic/default)] `f"secondary_stale={','.join(sec_stale) or 'none'} "`
+- mutant 2580 L1539 idx1 bad_survived [string-literal (cosmetic/default)] `f"secondary_stale={','.join(sec_stale) or 'none'} "`
+- mutant 2582 L1539 idx3 bad_survived [string-literal (cosmetic/default)] `f"secondary_stale={','.join(sec_stale) or 'none'} "`
+- mutant 2583 L1540 idx0 bad_survived [string-literal (cosmetic/default)] `f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "`
+- mutant 2584 L1540 idx1 bad_survived [string-literal (cosmetic/default)] `f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "`
+- mutant 2585 L1540 idx2 bad_survived [string-literal (cosmetic/default)] `f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "`
+- mutant 2586 L1540 idx3 bad_survived [string-literal (cosmetic/default)] `f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "`
+- mutant 2587 L1540 idx4 bad_survived [string-literal (cosmetic/default)] `f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "`
+- mutant 2589 L1541 idx1 bad_survived [string-literal (cosmetic/default)] `f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "`
+- mutant 2590 L1541 idx2 bad_survived [string-literal (cosmetic/default)] `f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "`
+- mutant 2591 L1541 idx3 bad_survived [string-literal (cosmetic/default)] `f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "`
+- mutant 2592 L1541 idx4 bad_survived [string-literal (cosmetic/default)] `f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "`
+- mutant 2593 L1542 idx0 bad_survived [string-literal (cosmetic/default)] `f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "`
+- mutant 2594 L1542 idx1 bad_survived [string-literal (cosmetic/default)] `f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "`
+- mutant 2596 L1542 idx3 bad_survived [string-literal (cosmetic/default)] `f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "`
+- mutant 2598 L1543 idx1 bad_survived [string-literal (cosmetic/default)] `f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"`
+- mutant 2599 L1543 idx2 bad_survived [string-literal (cosmetic/default)] `f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"`
+- mutant 2600 L1543 idx3 bad_survived [string-literal (cosmetic/default)] `f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"`
+- mutant 2601 L1544 idx0 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2602 L1544 idx1 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2603 L1544 idx2 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2604 L1544 idx3 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2605 L1544 idx4 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2606 L1544 idx5 bad_survived [string-literal (cosmetic/default)] `f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")`
+- mutant 2612 L1548 idx2 bad_survived [other-logic (real weakness class)] `line = f"REJECT reason={r} control={control} uncovered={acc['uncovered']} interleaved={inter['interleaved']}"`
+- mutant 2615 L1550 idx1 bad_survived [condition/boundary (real weakness class)] `if control != "none" and EXPECTED_RED.get(control) in reasons:`
+- mutant 2617 L1550 idx3 bad_survived [condition/boundary (real weakness class)] `if control != "none" and EXPECTED_RED.get(control) in reasons:`
+- mutant 2618 L1551 idx0 bad_survived [arithmetic (real weakness class)] `line = f"CONTROL-EXPECTED-RED control={control} reason={EXPECTED_RED[control]}"`
+- mutant 2622 L1563 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT reason=audit-result-not-streamed control={control} detail={e}")`
+- mutant 2624 L1565 idx0 bad_survived [numeric-constant (cosmetic/default)] `return 0 if ok else 1`
+- mutant 2626 L1567 idx0 bad_survived [condition/boundary (real weakness class)] `if __name__ == "__main__":`
+- mutant 2631 L1568 idx3 bad_survived [numeric-constant (cosmetic/default)] `cmd = sys.argv[1] if len(sys.argv) > 1 else ""`
+- mutant 2639 L1571 idx2 bad_survived [condition/boundary (real weakness class)] `vals = ({"control": os.environ.get("CONTROL") or "none",`
+- mutant 2641 L1572 idx0 bad_survived [numeric-constant (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"`
+- mutant 2642 L1572 idx1 bad_survived [numeric-constant (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"`
+- mutant 2643 L1572 idx2 bad_survived [numeric-constant (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"`
+- mutant 2644 L1572 idx3 bad_survived [numeric-constant (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"`
+- mutant 2648 L1573 idx1 bad_survived [string-literal (cosmetic/default)] `else {"mode": os.environ.get("MODE", "answer"),`
+- mutant 2649 L1573 idx2 bad_survived [string-literal (cosmetic/default)] `else {"mode": os.environ.get("MODE", "answer"),`
+- mutant 2650 L1574 idx0 bad_survived [string-literal (cosmetic/default)] `"nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),`
+- mutant 2651 L1574 idx1 bad_survived [string-literal (cosmetic/default)] `"nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),`
+- mutant 2652 L1574 idx2 bad_survived [string-literal (cosmetic/default)] `"nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),`
+- mutant 2655 L1574 idx5 bad_survived [string-literal (cosmetic/default)] `"nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),`
+- mutant 2656 L1575 idx0 bad_survived [string-literal (cosmetic/default)] `"challenge_ts": os.environ.get("CHALLENGE_TS", ""),`
+- mutant 2657 L1575 idx1 bad_survived [string-literal (cosmetic/default)] `"challenge_ts": os.environ.get("CHALLENGE_TS", ""),`
+- mutant 2658 L1575 idx2 bad_survived [string-literal (cosmetic/default)] `"challenge_ts": os.environ.get("CHALLENGE_TS", ""),`
+- mutant 2659 L1576 idx0 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "600"})`
+- mutant 2660 L1576 idx1 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "600"})`
+- mutant 2661 L1576 idx2 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "600"})`
+- mutant 2662 L1576 idx3 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "600"})`
+- mutant 2665 L1580 idx0 bad_survived [output/exit-text (cosmetic)] `print(e, flush=True); sys.exit(1)`
+- mutant 2667 L1581 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)`
+- mutant 2668 L1581 idx1 bad_survived [output/exit-text (cosmetic)] `print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)`
+- mutant 2679 L1587 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-required "`
+- mutant 2683 L1590 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-missing path={sys.argv[3]}")`
+- mutant 2696 L1605 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"RUNNER generated path={path} slug={slug} "`
+- mutant 2698 L1606 idx1 bad_survived [string-literal (cosmetic/default)] `f"attempt={cfg['attempt']} "`
+- mutant 2699 L1607 idx0 bad_survived [string-literal (cosmetic/default)] `f"sources={','.join(s['name'] for s in cfg['sources'])}",`
+- mutant 2702 L1607 idx3 bad_survived [string-literal (cosmetic/default)] `f"sources={','.join(s['name'] for s in cfg['sources'])}",`
+- mutant 2703 L1608 idx0 bad_survived [other-logic (real weakness class)] `flush=True)`
+- mutant 2706 L1611 idx0 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError("REJECT config-required "`
+- mutant 2710 L1614 idx1 bad_survived [string-literal (cosmetic/default)] `raise RuntimeError(f"REJECT config-missing path={sys.argv[2]}")`
+- mutant 2714 L1617 idx1 bad_survived [string-literal (cosmetic/default)] `cfg["sources"], os.environ.get("GRAFANA_CLOUD_TOKEN", ""))`
+- mutant 2717 L1622 idx0 bad_survived [output/exit-text (cosmetic)] `print(e if str(e).startswith("REJECT") else`
+- mutant 2718 L1623 idx0 bad_survived [arithmetic (real weakness class)] `f"REJECT {cmd}-failed detail={e}", flush=True)`
+- mutant 2719 L1623 idx1 bad_survived [arithmetic (real weakness class)] `f"REJECT {cmd}-failed detail={e}", flush=True)`
+- mutant 2722 L1626 idx0 bad_survived [other-logic (real weakness class)] `w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")`
+- mutant 2723 L1626 idx1 bad_survived [other-logic (real weakness class)] `w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")`
+- mutant 2724 L1626 idx2 bad_survived [other-logic (real weakness class)] `w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")`
+- mutant 2725 L1626 idx3 bad_survived [other-logic (real weakness class)] `w, r = os.environ.get("LOKI_WRITE_TOKEN", ""), os.environ.get("LOKI_READ_TOKEN", "")`
+- mutant 2728 L1627 idx1 bad_survived [condition/boundary (real weakness class)] `control = os.environ.get("CONTROL") or "none"`
+- mutant 2734 L1630 idx1 bad_survived [other-logic (real weakness class)] `dur = validate_dispatch("audit", {"control": control,`
+- mutant 2735 L1631 idx0 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"})`
+- mutant 2736 L1631 idx1 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"})`
+- mutant 2737 L1631 idx2 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"})`
+- mutant 2738 L1631 idx3 bad_survived [string-literal (cosmetic/default)] `"duration_s": os.environ.get("DURATION_S") or "90"})`
+- mutant 2740 L1633 idx0 bad_survived [output/exit-text (cosmetic)] `print(e, flush=True); sys.exit(1)`
+- mutant 2744 L1636 idx0 bad_survived [string-literal (cosmetic/default)] `ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),`
+- mutant 2746 L1637 idx0 bad_survived [string-literal (cosmetic/default)] `os.environ.get("GRAFANA_FOLDER_TOKEN", ""),`
+- mutant 2747 L1637 idx1 bad_survived [string-literal (cosmetic/default)] `os.environ.get("GRAFANA_FOLDER_TOKEN", ""),`
+- mutant 2751 L1640 idx1 bad_survived [condition/boundary (real weakness class)] `if cmd == "reset-seq":`
+- mutant 2755 L1643 idx1 bad_survived [numeric-constant (cosmetic/default)] `tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")`
+- mutant 2756 L1643 idx2 bad_survived [numeric-constant (cosmetic/default)] `tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")`
+- mutant 2757 L1643 idx3 bad_survived [numeric-constant (cosmetic/default)] `tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")`
+- mutant 2758 L1643 idx4 bad_survived [numeric-constant (cosmetic/default)] `tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")`
+- mutant 2768 L1651 idx1 bad_survived [condition/boundary (real weakness class)] `if cmd == "diag":`
+- mutant 2770 L1653 idx1 bad_survived [condition/boundary (real weakness class)] `if cmd == "control-check":`
+- mutant 2772 L1655 idx1 bad_survived [condition/boundary (real weakness class)] `if cmd == "prove":`
+- mutant 2773 L1658 idx0 bad_survived [output/exit-text (cosmetic)] `print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"`
+- mutant 2774 L1660 idx0 bad_survived [arithmetic (real weakness class)] `"control-check,prove", flush=True)`
+- mutant 2775 L1660 idx1 bad_survived [arithmetic (real weakness class)] `"control-check,prove", flush=True)`
