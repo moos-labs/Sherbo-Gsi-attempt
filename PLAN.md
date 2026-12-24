@@ -353,7 +353,9 @@ and `README.md` describes the clean path (#31).
    exercised by the runtime tests instead. An unknown or missing CLI
    command rejects by name (`REJECT unknown-command`), never a silent
    exit 0 (#49). Independent cross-check (#71, Muhammad's order):
-   coverage.py --branch over the same file and fixtures (run
+   coverage.py --branch over the same file, fixtures via the script
+   entrypoint (which includes test_seq_lock; the pinned gate excludes
+   it, the one named delta between the two measurements) (run
    51481187008, head 81b23d08) measures 1172 statements, 10 missed,
    546 branches, 18 partial = 98% branch coverage, consistent with
    the settrace gate's 1346/1358 = 99.12% line figure on the same
