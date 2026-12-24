@@ -174,5 +174,6 @@ exact-line/interleaving/accounting proof, the 900 s run
 (15 minutes continuous, `control=none`). The 2026-12-23 run
 51257752843 (PR #22) and the 2026-12-24 queue proof are
 historical, superseded heads; current main is not final-proved
-(final re-proof #141, handoff re-proof #120, mutmut rerun #121,
-all after the open queue merges).
+(final re-proof #141, mutmut rerun #121, after the open
+queue merges; handoff re-proof #120 landed 2026-12-24,
+run 51609092337).
