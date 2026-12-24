@@ -935,9 +935,10 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `9a264406`, #185 exit-map fix
-merged in PR #186; #166-#171 survivor classes all closed
-2026-12-24, accounting in docs/mutmut-survivors-121.md): the
+Live state read 2026-12-24 (main `6e92d324`, #184/#185 fixes merged
+in PR #186/#187; fresh 4x8 rerun 51664326384 + exact merge
+51670384428: total 3723 = killed 3638 + survived 54 + suspicious
+31, classified in docs/mutmut-survivors-188.md under #188): the
 queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
@@ -946,7 +947,8 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #183 Fresh 4x8 mutmut rerun after survivor kills (order restored; rerun after #185 fix).
+- #183 Fresh 4x8 mutmut rerun after survivor kills (rerun 51664326384 + exact merge done on 6e92d324; closes when #188 survivors are terminal and a fresh rerun + exact merge on the final head shows only documented equivalents).
+- #188 Mutmut rerun remaining 54 survived + 31 suspicious: kill or prove equivalent (37 killed by test_mutmut188_* fast fake-clock tests, 48 equivalent proven individually in docs/mutmut-survivors-188.md; fresh rerun + exact merge still owed before close).
 - #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
 - #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix merged PR #186; cubic P2 `mr.main()` exit-2 test added; acceptance amended 2026-12-24: shard-11 run 51659712992 proves the exit-map lane live on a runner shard, not mutant 1 (shard 1) — a subset proof on the final head, mutant-1/shard-1 or coordinator-accepted equivalent, is still owed before close).
 
