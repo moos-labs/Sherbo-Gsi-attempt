@@ -7,14 +7,16 @@ on:
         required: false
         default: answer
         options: [answer, watch]
-      nonce: {required: false, default: ''}
-      run: {required: true}
-      challenge_ts: {required: false, default: ''}
+      nonce: {type: string, required: false, default: ''}
+      run: {type: string, required: true}
+      challenge_ts: {type: string, required: false, default: ''}
       duration_s:
         type: number
         required: false
         default: 600
-      config: {required: false, default: ''}
+      config: {type: string, required: false, default: ''}
+permissions:
+  contents: read
 jobs:
   owner:
     runs-on: ubuntu-latest

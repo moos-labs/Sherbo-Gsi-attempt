@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, glob, hashlib, json, os, queue, random, re, signal, sys, threading, time
+import base64, fcntl, glob, hashlib, http.client, json, os, queue, random, re, signal, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -183,6 +183,22 @@ OWNER_READ_POLICY = "clean-owner-read"
 OWNER_READ_POLICY_ID = "d4fb800d-018d-45a1-afe3-f5d7e2a79850"
 GRAFANA_CLOUD_REGION = "prod-eu-central-0"  # stack pinkimpatiens2422
 GRAFANA_STACK_ID = "1971745"
+# #134 token registry (docs/grafana-tokens.md): every day-to-day Grafana
+# Cloud access policy by name -> (id, exact scopes). The bootstrap audit
+# reads each back by name before use; a widened/extra/missing policy
+# rejects by name. Loki tokens have no identity endpoint, so policy
+# read-back by the bootstrap (never a runner secret) is the named
+# exception to in-runner scope proof; the folder SA is verified in-runner.
+GRAFANA_POLICIES = {
+    "clean-log-write": ("1c182715-3980-44e4-88f8-c2005e941557",
+                        ("logs:write",)),
+    "clean-log-read": ("83d4d805-3856-401b-a8ae-ea9e8a0dc858",
+                       ("logs:read",)),
+    "clean-owner-read": (OWNER_READ_POLICY_ID, ("logs:read",)),
+    "clean-owner-write": ("35cea444-0b22-4319-9039-424e00be6668",
+                          ("logs:write",)),
+}
+RETENTION_FLOOR_DAYS = 14  # Grafana Cloud free-tier floor; live value read back
 
 def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     """Derive .github/workflows/runner-<slug>.yml from clean-audit.yml with
@@ -198,7 +214,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
         raise RuntimeError(f"REJECT runner-slug-collision slug={slug}")
     conf = _validate_config(cfg)  # bad attempt/source names reject by name
     anchors = ["name: clean-audit\n", "  push:\n    branches: [clean-log-agent]\n",
-               "      attempt_config: {default: ''}\n",
+               "      attempt_config: {type: string, required: false, default: ''}\n",
                "group: clean-audit-${{ github.ref }}"]
     for a in anchors:
         if audit_workflow.count(a) != 1:
@@ -263,11 +279,17 @@ def _cloud_http(method, url, token, body=None):
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}",
                  "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()[:200].decode("utf-8", "replace")
+    for attempt in range(5):  # bounded retry, idempotent GET only (#134)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()[:200].decode("utf-8", "replace")
+        except (http.client.IncompleteRead, ConnectionError,
+                urllib.error.URLError):
+            if method != "GET" or attempt == 4:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 def _verify_owner_policy(p):
     """Identity of the one policy this ensure may touch; anything else is
@@ -355,12 +377,138 @@ def _grafana_http(url, token):
             data=json.dumps(body).encode() if body is not None else None,
             headers={"Authorization": f"Bearer {token}",
                      "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return r.status, json.load(r)
-        except urllib.error.HTTPError as e:
-            return e.code, e.read()[:200].decode("utf-8", "replace")
+        for attempt in range(5):  # bounded retry, GET only (#134)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()[:200].decode("utf-8", "replace")
+            except (http.client.IncompleteRead, ConnectionError,
+                    urllib.error.URLError):
+                if method != "GET" or attempt == 4:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
     return call
+
+def _retention_days(http):
+    """#134: live logs retention from the usage datasource limit metric
+    (retention_period, nanoseconds, pinned stack) — asserted, never
+    assumed from the plan name. Below the free-tier floor rejects."""
+    q = urllib.parse.quote(
+        'grafanacloud_logs_instance_limits{limit_name="retention_period",'
+        f'stack_id="{GRAFANA_STACK_ID}"}}')
+    code, data = http("GET", "/api/datasources/proxy/uid/grafanacloud-usage"
+                             f"/api/v1/query?query={q}")
+    result = (data.get("data") or {}).get("result") \
+        if code == 200 and isinstance(data, dict) else None
+    if not result or len(result) != 1:
+        raise RuntimeError(f"REJECT retention-unreadable http={code}")
+    try:
+        days = int(float(result[0]["value"][1])) // (86400 * 10**9)
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise RuntimeError("REJECT retention-unreadable shape=bad-value")
+    if days < RETENTION_FLOOR_DAYS:
+        raise RuntimeError(f"REJECT retention-below-floor days={days} "
+                           f"floor={RETENTION_FLOOR_DAYS}")
+    return days
+
+def _folder_permissions(back, uid):
+    """#134: permission state read back exact — no ACL, editable by the
+    folder SA, never admin. Anything else is a widened folder."""
+    if back.get("hasAcl") is not False or back.get("canAdmin") is not False \
+            or back.get("canEdit") is not True:
+        raise RuntimeError(f"REJECT folder-permissions-mismatch uid={uid} "
+                           f"hasAcl={back.get('hasAcl')} "
+                           f"canAdmin={back.get('canAdmin')} "
+                           f"canEdit={back.get('canEdit')}")
+
+def audit_grafana(cloud_token, url, folder_token, attempt, sources, ds_uid,
+                  cloud_http=None, stack_http=None):
+    """#134 bootstrap audit, run before dispatch (bootstrap token env-only,
+    never a runner secret): every access policy read back by name with
+    exact id/scopes/status/realm/selector, folder SA identity, datasource,
+    retention, folder/dashboard permission state and alert-rule state
+    read back exact. Any widening rejects by name."""
+    if not cloud_token:
+        raise RuntimeError("REJECT grafana-audit-token-missing "
+                           "env=GRAFANA_CLOUD_TOKEN")
+    if not folder_token:
+        raise RuntimeError("REJECT grafana-audit-token-missing "
+                           "env=GRAFANA_FOLDER_TOKEN")
+    cloud_http = cloud_http or _cloud_http
+    base = "https://grafana.com/api/v1/accesspolicies"
+    status, data = cloud_http(
+        "GET", f"{base}?region={GRAFANA_CLOUD_REGION}", cloud_token)
+    items = data.get("items") if status == 200 and isinstance(data, dict) \
+        else None
+    if items is None:
+        raise RuntimeError(f"REJECT grafana-policy-http status={status}")
+    by_name = {p.get("name"): p for p in items if isinstance(p, dict)}
+    if set(by_name) != set(GRAFANA_POLICIES) or len(items) != len(by_name):
+        raise RuntimeError("REJECT grafana-policy-set "
+                           f"got={sorted(str(n) for n in by_name)}")
+    for name, (pid, scopes) in GRAFANA_POLICIES.items():
+        p = by_name[name]
+        if p.get("id") != pid:
+            raise RuntimeError(f"REJECT grafana-policy-id name={name}")
+        if tuple(p.get("scopes") or ()) != scopes:
+            raise RuntimeError(f"REJECT grafana-policy-scopes name={name} "
+                               f"scopes={p.get('scopes')!r}")
+        realms = p.get("realms") or []
+        if p.get("status") != "active" or len(realms) != 1 \
+                or realms[0].get("type") != "stack" \
+                or str(realms[0].get("identifier")) != GRAFANA_STACK_ID:
+            raise RuntimeError(f"REJECT grafana-policy-realm name={name}")
+        label = realms[0].get("labelPolicies") or []
+        want = owner_read_selector(sources) \
+            if name == OWNER_READ_POLICY else None
+        got = label[0].get("selector") if len(label) == 1 else None
+        if len(label) != (1 if want is not None else 0) or got != want:
+            raise RuntimeError(f"REJECT grafana-policy-selector name={name}")
+    http = stack_http or _grafana_http(url, folder_token)
+    code, me = http("GET", "/api/user")
+    if code != 200 or not isinstance(me, dict) \
+            or me.get("name") != "gsi-attempt-folder" \
+            or me.get("isGrafanaAdmin"):
+        raise RuntimeError(f"REJECT folder-token-wrong-identity http={code}")
+    code, ds = http("GET", f"/api/datasources/uid/{ds_uid}")
+    if code != 200 or not isinstance(ds, dict) or ds.get("uid") != ds_uid \
+            or ds.get("type") != "loki":
+        raise RuntimeError(f"REJECT datasource-uid-unverified uid={ds_uid} "
+                           f"http={code}")
+    retention = _retention_days(http)
+    code, folders = http("GET", "/api/folders")
+    mine = [f for f in folders if f.get("title") == attempt] \
+        if code == 200 and isinstance(folders, list) else []
+    if len(mine) != 1:
+        raise RuntimeError(f"REJECT folder-duplicate title={attempt} "
+                           f"count={len(mine)}")
+    uid = mine[0]["uid"]
+    code, back = http("GET", f"/api/folders/{uid}")
+    if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
+        raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} "
+                           f"http={code}")
+    _folder_permissions(back, uid)
+    dash_uid = dash_uid_for(attempt)
+    code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
+    dash = back.get("dashboard", {}) if code == 200 else {}
+    meta = back.get("meta", {}) if code == 200 else {}
+    if code != 200 or meta.get("folderUid") != uid \
+            or dash.get("uid") != dash_uid or dash.get("title") != attempt:
+        raise RuntimeError(f"REJECT dashboard-readback-mismatch "
+                           f"uid={dash_uid} http={code}")
+    if meta.get("canAdmin") is not False or meta.get("canEdit") is not True:
+        raise RuntimeError("REJECT dashboard-permissions-mismatch "
+                           f"canAdmin={meta.get('canAdmin')} "
+                           f"canEdit={meta.get('canEdit')}")
+    code, alerts = http("GET", "/api/v1/provisioning/alert-rules")
+    if code != 200 or alerts != []:
+        raise RuntimeError(f"REJECT alert-rules-unexpected http={code} "
+                           f"count={len(alerts) if isinstance(alerts, list) else '?'}")
+    return {"policies": sorted(GRAFANA_POLICIES),
+            "retention_days": retention, "alert_rules": 0,
+            "folder_uid": uid, "dashboard_uid": dash_uid,
+            "dashboard_version": dash.get("version")}
 
 def dash_uid_for(attempt):
     slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")
@@ -396,6 +544,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     if code != 200 or not isinstance(ds, dict) or ds.get("uid") != ds_uid \
             or ds.get("type") != "loki":
         raise RuntimeError(f"REJECT datasource-uid-unverified uid={ds_uid} http={code}")
+    retention = _retention_days(http)  # #134: asserted live every run
     code, folders = http("GET", "/api/folders")
     if code != 200 or not isinstance(folders, list):
         raise RuntimeError(f"REJECT folder-list-failed http={code}")
@@ -419,6 +568,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
+    _folder_permissions(back, uid)  # #134: permission state exact
     dash_uid = dash_uid_for(attempt)
     panels = [{"id": i + 1, "type": "logs", "title": name,
                "datasource": {"type": "loki", "uid": ds_uid},
@@ -426,11 +576,26 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
                    stream_selector(name, attempt)}],
                "gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8}}
               for i, name in enumerate([s["name"] for s in sources] + [AUDIT_SRC])]
+    # #134: version-checked save — read the current version and save
+    # against it with overwrite off, so a concurrent edit 412s by name
+    # instead of being silently clobbered by a blind overwrite
+    code, existing = http("GET", f"/api/dashboards/uid/{dash_uid}")
+    if code == 200:
+        version = (existing.get("dashboard") or {}).get("version")
+        if not isinstance(version, int) or version < 0:
+            raise RuntimeError("REJECT dashboard-version-unreadable "
+                               f"uid={dash_uid}")
+    elif code == 404:
+        version = 0
+    else:
+        raise RuntimeError(f"REJECT dashboard-read-failed uid={dash_uid} "
+                           f"http={code}")
     body = {"dashboard": {"uid": dash_uid, "title": attempt, "panels": panels,
-                          "schemaVersion": 39, "version": 0},
-            "folderUid": uid, "overwrite": True}
+                          "schemaVersion": 39, "version": version},
+            "folderUid": uid, "overwrite": False}
     code, made = http("POST", "/api/dashboards/db", body)
-    if code != 200 or made.get("uid") != dash_uid:
+    if code != 200 or made.get("uid") != dash_uid \
+            or not isinstance(made.get("version"), int):
         raise RuntimeError(f"REJECT dashboard-create-failed http={code}")
     code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
     dash = back.get("dashboard", {}) if code == 200 else {}
@@ -445,15 +610,24 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
                       for t in p.get("targets") or []))
     got_expr = [panel_shape(p) for p in dash.get("panels", [])]
     want_expr = [panel_shape(p) for p in panels]
-    if code != 200 or back.get("meta", {}).get("folderUid") != uid \
+    meta = back.get("meta", {}) if code == 200 else {}
+    if code != 200 or meta.get("folderUid") != uid \
             or dash.get("uid") != dash_uid or dash.get("title") != attempt \
+            or dash.get("version") != made["version"] \
             or got != [p["title"] for p in panels] or got_expr != want_expr:
         raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
+    if meta.get("canAdmin") is not False or meta.get("canEdit") is not True:
+        raise RuntimeError("REJECT dashboard-permissions-mismatch "
+                           f"canAdmin={meta.get('canAdmin')} "
+                           f"canEdit={meta.get('canEdit')}")
     print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "
           f"dashboard_uid={dash_uid} panels={len(panels)} datasource_uid={ds_uid} "
-          f"attempt_label={attempt} token_identity=gsi-attempt-folder readback=exact", flush=True)
+          f"attempt_label={attempt} token_identity=gsi-attempt-folder "
+          f"retention_days={retention} dashboard_version={made['version']} "
+          f"permissions=exact readback=exact", flush=True)
     return {"folder_uid": uid, "created": created, "dashboard_uid": dash_uid,
-            "datasource_uid": ds_uid}
+            "datasource_uid": ds_uid, "retention_days": retention,
+            "dashboard_version": made["version"]}
 
 def seq_reset():
     with open(SEQF + ".lock", "a+") as lk:
@@ -1768,9 +1942,24 @@ if __name__ == "__main__":
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
         print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)
-    if cmd in ("new-runner", "owner-selector"):  # #30 bootstrap work
+    if cmd in ("new-runner", "owner-selector", "grafana-audit"):
+        # #30/#134 bootstrap/template work, never inside a runner
         try:
-            if cmd == "new-runner":
+            if cmd == "grafana-audit":
+                cfg = load_config(sys.argv[2]) if len(sys.argv) > 2 else CONFIG
+                res = audit_grafana(
+                    os.environ.get("GRAFANA_CLOUD_TOKEN", ""),
+                    os.environ.get("GRAFANA_URL",
+                                   "https://pinkimpatiens2422.grafana.net"),
+                    os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
+                    cfg["attempt"], cfg["sources"], cfg["datasource_uid"])
+                print(f"GRAFANA-AUDIT policies={','.join(res['policies'])} "
+                      f"retention_days={res['retention_days']} "
+                      f"alert_rules={res['alert_rules']} "
+                      f"folder_uid={res['folder_uid']} "
+                      f"dashboard_version={res['dashboard_version']} "
+                      f"permissions=exact readback=exact", flush=True)
+            elif cmd == "new-runner":
                 slug = sys.argv[2]
                 if len(sys.argv) < 4:
                     raise RuntimeError("REJECT config-required "
@@ -1847,6 +2036,6 @@ if __name__ == "__main__":
         sys.exit(prove(r, control, w))
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
-          "owner-selector,audit,folder,reset-seq,tee,owner,watch,diag,"
+          "owner-selector,grafana-audit,audit,folder,reset-seq,tee,owner,watch,diag,"
           "control-check,prove,runtime-tests", flush=True)
     sys.exit(1)

@@ -1,0 +1,32 @@
+name: ci
+# #135: required status check on main (ruleset). Build-time fixtures on
+# every PR + push to main; no Grafana, no secrets, LLM-free.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  fixtures:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ATTEMPT_CONFIG_JSON: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: build-time fixtures
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          python3 clean/test_log_agent.py 2>&1 | tee /tmp/fixtures.out
+          python3 tools/test_mutmut_parallel_plan.py 2>&1 | tee /tmp/parallel-plan.out
+      - name: coverage ratchet gate
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 clean/coverage_gate.py 2>&1 | tee /tmp/coverage.out

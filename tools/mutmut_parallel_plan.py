@@ -22,6 +22,10 @@ def parse_template(path):
 def plan(cfg):
     def get(k, env):
         v = os.environ.get(env, "").strip()
+        # typed number dispatch inputs default 0 = template value (#135)
+        if v == "0" and k in ("total_shards", "runners",
+                              "parallel_per_runner", "checkpoint_interval_s"):
+            v = ""
         return v if v else str(cfg.get(k, "")).strip()
     try:
         total = int(get("total_shards", "TOTAL_SHARDS"))

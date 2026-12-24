@@ -426,18 +426,25 @@ def test_folder_per_attempt():
             return 200, {"name": "gsi-attempt-folder"}
         if path.startswith("/api/datasources/uid/"):
             return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
+        if path.startswith("/api/datasources/proxy/"):
+            return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
         if method == "GET" and path == "/api/folders":
             return 200, state["folders"]
         if method == "POST" and path == "/api/folders":
-            f = {"uid": "f1", "title": body["title"]}; state["folders"].append(f)
+            f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}; state["folders"].append(f)
             return 200, f
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
-            state["dash"] = body; return 200, {"uid": body["dashboard"]["uid"]}
+            assert body["overwrite"] is False, body
+            body["dashboard"]["version"] += 1
+            state["dash"] = body
+            return 200, {"uid": body["dashboard"]["uid"],
+                         "version": body["dashboard"]["version"]}
         if method == "GET" and path.startswith("/api/dashboards/uid/"):
+            if state["dash"] is None: return 404, {}
             d = state["dash"]
-            return 200, {"dashboard": d["dashboard"], "meta": {"folderUid": d["folderUid"]}}
+            return 200, {"dashboard": d["dashboard"], "meta": {"folderUid": d["folderUid"], "canAdmin": False, "canEdit": True}}
         raise AssertionError((method, path))
     srcs = [{"name": "github-runner", "plantable": True},
             {"name": "gsi-logcat", "plantable": False}]
@@ -446,7 +453,8 @@ def test_folder_per_attempt():
         srcs, "grafanacloud-logs", http=fake)
     assert out == {"folder_uid": "f1", "created": True,
                    "dashboard_uid": "sherbo-gsi-attempt",
-                   "datasource_uid": "grafanacloud-logs"}, out
+                   "datasource_uid": "grafanacloud-logs",
+                   "retention_days": 31, "dashboard_version": 1}, out
     panels = state["dash"]["dashboard"]["panels"]
     assert [p["title"] for p in panels] == ["github-runner", "gsi-logcat", "log agent audit"], panels
     assert all(p["datasource"] == {"type": "loki", "uid": "grafanacloud-logs"} for p in panels)
@@ -561,19 +569,26 @@ def test_attempt_scoped_streams_and_datasource():
     def fake(method, path, body=None):
         if path == "/api/user": return state["user"]
         if path.startswith("/api/datasources/uid/"): return state["ds"]
+        if path.startswith("/api/datasources/proxy/"):
+            return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
         if method == "GET" and path == "/api/folders":
             return 200, state["folders"]
         if method == "POST" and path == "/api/folders":
-            f = {"uid": "f1", "title": body["title"]}
+            f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}
             state["folders"].append(f); return 200, f
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
-            state["dash"] = body; return 200, {"uid": body["dashboard"]["uid"]}
+            assert body["overwrite"] is False, body
+            body["dashboard"]["version"] += 1
+            state["dash"] = body
+            return 200, {"uid": body["dashboard"]["uid"],
+                         "version": body["dashboard"]["version"]}
         if method == "GET" and path.startswith("/api/dashboards/uid/"):
+            if state["dash"] is None: return 404, {}
             d = state["dash"]
             return 200, {"dashboard": d["dashboard"],
-                         "meta": {"folderUid": d["folderUid"]}}
+                         "meta": {"folderUid": d["folderUid"], "canAdmin": False, "canEdit": True}}
         raise AssertionError((method, path))
     srcs = [{"name": "github-runner", "plantable": True}]
     out = log_agent.ensure_attempt_folder(
@@ -611,7 +626,7 @@ def test_attempt_scoped_streams_and_datasource():
     rejects("folder-duplicate")
     # dashboard read-back with widened (attempt-less) expr must reject:
     # titles alone were theatre
-    state["folders"] = [{"uid": "f1", "title": "Sherbo-Gsi-attempt"}]
+    state["folders"] = [{"uid": "f1", "title": "Sherbo-Gsi-attempt", "hasAcl": False, "canAdmin": False, "canEdit": True}]
     real_fake = fake
     def widening(method, path, body=None):
         code, d = real_fake(method, path, body)
@@ -1347,7 +1362,9 @@ def test_workflow_hardening_42_43_38():
     except RuntimeError as e:
         assert "unknown-kind" in str(e), e
 
-    wf = {f: open(f).read() for f in sorted(glob.glob(".github/workflows/*.yml"))}
+    wf = {f: open(f).read() for f in sorted(
+        glob.glob(".github/workflows/*.yml")
+        + glob.glob(".github/workflows/*.yaml"))}
     for f, text in wf.items():  # #43: no mutable refs anywhere
         for line in text.splitlines():
             if "uses:" in line:
@@ -1607,7 +1624,7 @@ def test_new_runner_and_owner_selector_30():
                    "${{ inputs.attempt_config }}\n" for i in range(3))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
-                "    inputs:\n      attempt_config: {default: ''}\n"
+                "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: clean-audit-${{ github.ref }}\n"
                 "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt","datasource_uid":"grafanacloud-logs",'
@@ -2337,6 +2354,8 @@ def test_small_reject_table():
                 if path == "/api/user":
                     return 200, {"name": "gsi-attempt-folder",
                                  "isGrafanaAdmin": False}
+                if path.startswith("/api/datasources/proxy/"):
+                    return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
                 if path.startswith("/api/datasources/"):
                     return 200, {"uid": "grafanacloud-logs", "type": "loki"}
                 if path == "/api/folders" and method == "GET":
@@ -2344,7 +2363,9 @@ def test_small_reject_table():
                 if path == "/api/folders":
                     return create
                 if path.startswith("/api/folders/"):
-                    return 200, {"uid": "f1", "title": "Attempt X"}
+                    return 200, {"uid": "f1", "title": "Attempt X", "hasAcl": False, "canAdmin": False, "canEdit": True}
+                if path.startswith("/api/dashboards/uid/"):
+                    return 404, {}
                 if path == "/api/dashboards/db":
                     return dash
                 raise AssertionError(path)
@@ -3456,7 +3477,7 @@ def test_mutmut99_arithmetic_exact_a():
                    "${{ inputs.attempt_config }}\n" % i for i in range(3))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
-                "    inputs:\n      attempt_config: {default: ''}\n"
+                "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: clean-audit-${{ github.ref }}\n"
                 "jobs:\n" + env3)
     cfg = {"attempt": "My Attempt", "sources": [{"name": "github-runner"}]}
@@ -3530,19 +3551,26 @@ def test_mutmut99_arithmetic_exact_a():
             return 200, {"name": "gsi-attempt-folder"}
         if path.startswith("/api/datasources/uid/"):
             return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
+        if path.startswith("/api/datasources/proxy/"):
+            return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
         if method == "GET" and path == "/api/folders":
             return 200, state["folders"]
         if method == "POST" and path == "/api/folders":
-            f = {"uid": "f1", "title": body["title"]}
+            f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}
             state["folders"].append(f); return 200, f
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
-            state["dash"] = body; return 200, {"uid": body["dashboard"]["uid"]}
+            assert body["overwrite"] is False, body
+            body["dashboard"]["version"] += 1
+            state["dash"] = body
+            return 200, {"uid": body["dashboard"]["uid"],
+                         "version": body["dashboard"]["version"]}
         if method == "GET" and path.startswith("/api/dashboards/uid/"):
+            if state["dash"] is None: return 404, {}
             d = state["dash"]
             return 200, {"dashboard": d["dashboard"],
-                         "meta": {"folderUid": d["folderUid"]}}
+                         "meta": {"folderUid": d["folderUid"], "canAdmin": False, "canEdit": True}}
         raise AssertionError((method, path))
     printed = []
     saved_print = builtins.print
@@ -3556,10 +3584,12 @@ def test_mutmut99_arithmetic_exact_a():
     finally:
         builtins.print = saved_print
     assert out["folder_uid"] == "f1", out
-    assert calls == [("GET", "/api/user"),
-                     ("GET", "/api/datasources/uid/grafanacloud-logs"),
-                     ("GET", "/api/folders"), ("POST", "/api/folders"),
+    assert calls[0] == ("GET", "/api/user"), calls
+    assert calls[1] == ("GET", "/api/datasources/uid/grafanacloud-logs"), calls
+    assert calls[2][0] == "GET" and "/api/datasources/proxy/" in calls[2][1], calls
+    assert calls[3:] == [("GET", "/api/folders"), ("POST", "/api/folders"),
                      ("GET", "/api/folders"), ("GET", "/api/folders/f1"),
+                     ("GET", "/api/dashboards/uid/sherbo-gsi-attempt"),
                      ("POST", "/api/dashboards/db"),
                      ("GET", "/api/dashboards/uid/sherbo-gsi-attempt")], calls
     assert printed == [((
@@ -3567,7 +3597,8 @@ def test_mutmut99_arithmetic_exact_a():
         "dashboard_uid=sherbo-gsi-attempt panels=2 "
         "datasource_uid=grafanacloud-logs "
         "attempt_label=Sherbo-Gsi-attempt "
-        "token_identity=gsi-attempt-folder readback=exact",),
+        "token_identity=gsi-attempt-folder retention_days=31 "
+        "dashboard_version=1 permissions=exact readback=exact",),
         {"flush": True})], printed
     # seq lock file is exactly SEQF + ".lock" for reset and claim
     # (subprocess: earlier fixtures may stub log_agent.seq in-process)
@@ -3954,7 +3985,7 @@ def test_mutmut99_arithmetic_exact_c():
         printed = run_cli(["log_agent.py", "bogus"])
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
-            "owner-selector,audit,folder,reset-seq,tee,owner,watch,diag,"
+            "owner-selector,grafana-audit,audit,folder,reset-seq,tee,owner,watch,diag,"
             "control-check,prove,runtime-tests",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
@@ -4194,20 +4225,27 @@ def test_mutmut100_http_owner_folder_query_results():
             def http(method, path, body=None):
                 if path == "/api/user":
                     return 200, {"name": "gsi-attempt-folder"}
+                if path.startswith("/api/datasources/proxy/"):
+                    return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
                 if path.startswith("/api/datasources/uid/"):
                     return ds_code, {"uid": "ds-100", "type": "loki"}
                 if path == "/api/folders":
                     return 200, [{"title": "Mut100", "uid": "fold1"}]
                 if path == "/api/folders/fold1":
-                    return 200, {"uid": "fold1", "title": "Mut100"}
+                    return 200, {"uid": "fold1", "title": "Mut100", "hasAcl": False, "canAdmin": False, "canEdit": True}
                 if path == "/api/dashboards/db":
+                    body["dashboard"]["version"] += 1
                     state["body"] = body
-                    return 200, {"uid": body["dashboard"]["uid"]}
+                    return 200, {"uid": body["dashboard"]["uid"],
+                                 "version": body["dashboard"]["version"]}
                 if path.startswith("/api/dashboards/uid/"):
+                    if "body" not in state:
+                        return (404, {}) if dash_code == 200 else (dash_code, {})
                     dash = state["body"]["dashboard"]
                     return dash_code, {
                         "dashboard": dash,
-                        "meta": {"folderUid": meta_uid}}
+                        "meta": {"folderUid": meta_uid, "canAdmin": False,
+                                 "canEdit": True}}
                 raise AssertionError(path)
             return http
         sources = [{"name": "github-runner", "plantable": True}]
@@ -4219,7 +4257,7 @@ def test_mutmut100_http_owner_folder_query_results():
         assert res["folder_uid"] == "fold1" and res["created"] is False, res
         for kw, want in (({"ds_code": 500}, "datasource-uid-unverified"),
                          ({"dash_code": 500},
-                          "dashboard-readback-mismatch"),
+                          "dashboard-read-failed"),
                          ({"meta_uid": "other-fold"},
                           "dashboard-readback-mismatch")):
             try:
@@ -5147,6 +5185,497 @@ def test_audit_128_129_130():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-034~1,req~req-040~1]
+def test_legacy_p1_p5_removed_136():
+    # #136: legacy p1-p5 must not run beside clean-owner (p5 cron */5 was a
+    # second owner). Deleted, not disabled-in-place; history pointer only.
+    import glob, re
+    wf = sorted(glob.glob(".github/workflows/*.yml")
+                + glob.glob(".github/workflows/*.yaml"))
+    assert not [f for f in wf if re.search(r"/p[1-5]-", f)], wf
+    for f in wf:
+        text = open(f).read()
+        assert not re.search(r"^\s*schedule:", text, re.M), f
+        assert "owner-responder" not in text and "audit-cycle" not in text, f
+    for gone in ("p2/target-config", "p3/target-source", "p4/control",
+                 "p5/RESPONDER-CONTRACT.md", "tools/audit-cycle.sh",
+                 "tools/audit-responder.sh", "tools/owner-responder.sh",
+                 "tools/stream-writer.sh", "tools/folder-writer.sh",
+                 "tools/dashboard-writer.sh", "tools/query-prover.sh",
+                 "tools/loki.sh", "tools/http.sh", "tools/secret-guard.sh",
+                 "tools/test-secret-guard.sh", "configs/broken.config.json"):
+        assert not os.path.exists(gone), gone
+    pointer = open("docs/legacy-p1-p5.md").read()
+    assert "answers" in pointer and "deleted" in pointer, pointer
+    assert "clean-owner" in pointer, pointer
+    assert "p1" not in open("README.md").read().split("## Credentials")[0] \
+        or "legacy-p1-p5" in open("README.md").read()
+
+# [utest->req~req-040~1,req~req-041~1,req~req-042~1]
+def test_workflow_hardening_all_135():
+    # #135: EVERY workflow (not only clean/pr-agent): explicit permissions,
+    # every step timeout-bounded, dispatch inputs typed + validated by a
+    # gate step before work, actions SHA-pinned, PR fixtures CI exists.
+    import glob, importlib.util, re
+    wf = {f: open(f).read() for f in sorted(
+        glob.glob(".github/workflows/*.yml")
+        + glob.glob(".github/workflows/*.yaml"))}
+    assert ".github/workflows/ci.yml" in wf, sorted(wf)
+    assert "pull_request:" in wf[".github/workflows/ci.yml"]
+    assert "clean/test_log_agent.py" in wf[".github/workflows/ci.yml"]
+    assert "clean/coverage_gate.py" in wf[".github/workflows/ci.yml"]
+    for f, text in wf.items():
+        assert re.search(r"^permissions:", text, re.M), f
+        lines = text.splitlines(); steps = []
+        for i, line in enumerate(lines):
+            if re.match(r"\s+- (uses:|name:|id:)", line):
+                steps.append(i)
+        assert steps, f
+        for j, i in enumerate(steps):
+            end = steps[j + 1] if j + 1 < len(steps) else len(lines)
+            block = lines[i:end]
+            block = block[:next((k for k, l in enumerate(block[1:], 1)
+                                 if re.match(r"  \S", l)), len(block))]
+            assert any("timeout-minutes:" in l for l in block), (f, lines[i])
+        for line in text.splitlines():
+            if "uses:" in line and "./" not in line:
+                assert re.search(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\S+", line), (f, line)
+        # every dispatch input declares a type (no bare string defaults)
+        if "workflow_dispatch:" in text and "    inputs:" in text:
+            assert "validate" in text, f
+            in_inputs = False
+            for line in text.splitlines():
+                if re.match(r"    inputs:", line):
+                    in_inputs = True; continue
+                if in_inputs and re.match(r"  \S", line):
+                    in_inputs = False
+                if in_inputs:
+                    m = re.match(r"      (\w+):\s*(\{.*\})?\s*$", line)
+                    if m:
+                        assert m.group(2) and "type:" in m.group(2) or \
+                            re.search(rf"      {m.group(1)}:\n(?:.*\n)*?        type: ",
+                                      text), (f, line)
+    # numeric/boolean inputs are typed as such, never type: string
+    joined = "\n".join(wf.values())
+    for name in ("issue", "shards", "checkpoint_interval_s",
+                 "mutmut_timeout_s", "total_shards", "runners",
+                 "parallel_per_runner", "expected_run_id"):
+        assert not re.search(rf"{name}:[^\n]*type: string", joined), name
+        assert not re.search(
+            rf"{name}:\n(?:[^\n]*\n){{0,3}}?        type: string",
+            joined), name
+    assert "type: boolean" in wf[".github/workflows/coverage-mutmut.yml"]
+    assert "type: boolean" in wf[".github/workflows/mutmut-parallel.yml"]
+    assert re.search(r"^permissions:\n  contents: read",
+                     wf[".github/workflows/clean-owner.yml"], re.M)
+    # validator gate: bad values reject by name, good values pass exact
+    spec = importlib.util.spec_from_file_location(
+        "vdi", "tools/validate_dispatch_inputs.py")
+    vdi = importlib.util.module_from_spec(spec); spec.loader.exec_module(vdi)
+    ok = {"ISSUE": "135", "CHECKPOINT_INTERVAL_S": "300",
+          "MUTMUT_TIMEOUT_S": "0", "RESUME": "true"}
+    assert vdi.validate("coverage-mutmut", ok)["issue"] == 135
+    for kind, env, want in [
+            ("coverage-mutmut", {**ok, "ISSUE": "0"}, "issue-invalid"),
+            ("coverage-mutmut", {**ok, "ISSUE": "1.5"}, "issue-invalid"),
+            ("coverage-mutmut", {**ok, "RESUME": "maybe"}, "resume-invalid"),
+            ("coverage-mutmut", {**ok, "CHECKPOINT_INTERVAL_S": "-1"},
+             "checkpoint-interval-invalid"),
+            ("coverage-mutmut-merge",
+             {"ISSUE": "71", "SHARDS": "0", "EXPECTED_RUN_ID": "0",
+              "CODE_HASH": ""}, "shards-invalid"),
+            ("coverage-mutmut-merge",
+             {"ISSUE": "71", "SHARDS": "32", "EXPECTED_RUN_ID": "x",
+              "CODE_HASH": ""}, "expected-run-id-invalid"),
+            ("coverage-mutmut-merge",
+             {"ISSUE": "71", "SHARDS": "32", "EXPECTED_RUN_ID": "0",
+              "CODE_HASH": "zz"}, "code-hash-invalid"),
+            ("mutmut-parallel",
+             {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "0",
+              "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "0,0",
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+             "shard-subset-invalid"),
+            ("coverage-mutmut", {**ok, "MUTMUT_TIMEOUT_S": "21000"},
+             "mutmut-timeout-invalid"),
+            ("mutmut-parallel",
+             {"ISSUE": "107", "TOTAL_SHARDS": "32", "RUNNERS": "0",
+              "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "32",
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+             "shard-subset-invalid"),
+            ("mutmut-parallel",
+             {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "2",
+              "PARALLEL_PER_RUNNER": "4", "SHARD_SUBSET": "8",
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+             "shard-subset-invalid"),
+            ("bogus", {}, "unknown-kind")]:
+        try:
+            vdi.validate(kind, env); raise AssertionError((kind, env))
+        except RuntimeError as e:
+            assert want in str(e), (kind, env, e)
+    assert vdi.validate("coverage-mutmut-merge",
+                        {"ISSUE": "71", "SHARDS": "32",
+                         "EXPECTED_RUN_ID": "0",
+                         "CODE_HASH": "a" * 64})["shards"] == 32
+    assert vdi.validate("mutmut-parallel",
+                        {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "0",
+                         "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "all",
+                         "RESUME": "false",
+                         "CHECKPOINT_INTERVAL_S": "0"})["issue"] == 107
+    # planner: 0 override means template value (typed number default)
+    spec2 = importlib.util.spec_from_file_location(
+        "mpp", "tools/mutmut_parallel_plan.py")
+    mpp = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(mpp)
+    saved = {k: os.environ.get(k) for k in
+             ("TOTAL_SHARDS", "RUNNERS", "PARALLEL_PER_RUNNER",
+              "SHARD_SUBSET", "RESUME", "CHECKPOINT_INTERVAL_S")}
+    try:
+        os.environ.update(TOTAL_SHARDS="0", RUNNERS="0",
+                          PARALLEL_PER_RUNNER="0", SHARD_SUBSET="all",
+                          RESUME="false", CHECKPOINT_INTERVAL_S="0")
+        p = mpp.plan({"total_shards": "32", "runners": "4",
+                      "parallel_per_runner": "8", "shard_subset": "all",
+                      "resume": "false", "checkpoint_interval_s": "300"})
+        assert (p["total_shards"], p["runners"], p["parallel_per_runner"],
+                p["checkpoint_interval_s"]) == (32, 4, 8, 300), p
+    finally:
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
+# [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
+def test_grafana_audit_134():
+    # #134: every token policy read back by name (id/scopes/realm/selector
+    # exact), retention asserted live, folder/dashboard permission state
+    # read back, alert rules + datasource state named. Widened anything
+    # rejects by name.
+    import copy, log_agent
+    srcs = [{"name": "github-runner", "plantable": True}]
+    def policies():
+        base = {"status": "active",
+                "realms": [{"type": "stack", "identifier": "1971745",
+                            "labelPolicies": []}]}
+        out = []
+        for name, (pid, scopes) in log_agent.GRAFANA_POLICIES.items():
+            p = copy.deepcopy(base)
+            p.update(id=pid, name=name, scopes=list(scopes))
+            if name == "clean-owner-read":
+                p["realms"][0]["labelPolicies"] = [
+                    {"selector": log_agent.owner_read_selector(srcs)}]
+            out.append(p)
+        return out
+    state = {"policies": policies(), "retention_ns": 31 * 86400 * 10**9,
+             "folder": {"uid": "f1", "title": "Sherbo-Gsi-attempt",
+                        "hasAcl": False, "canAdmin": False, "canEdit": True},
+             "meta": {"folderUid": "f1", "canAdmin": False, "canEdit": True},
+             "dash_version": 3, "alerts": [], "cloud_code": 200,
+             "user": {"name": "gsi-attempt-folder", "isGrafanaAdmin": False},
+             "ds": {"uid": "grafanacloud-logs", "type": "loki"},
+             "folders": None, "folder_get": None, "dash_title": None,
+             "retention_result": None}
+    def cloud(method, url, token, body=None):
+        assert token == "bootstrap" and method == "GET", (method, url)
+        return state["cloud_code"], {"items": state["policies"]}
+    def stack(method, path, body=None):
+        if path == "/api/user":
+            return 200, state["user"]
+        if path.startswith("/api/datasources/uid/"):
+            return 200, state["ds"]
+        if path.startswith("/api/datasources/proxy/"):
+            if state["retention_result"] is not None:
+                return 200, {"data": {"result": state["retention_result"]}}
+            return 200, {"data": {"result": [{
+                "metric": {"limit_name": "retention_period",
+                           "stack_id": "1971745"},
+                "value": [0, str(state["retention_ns"])]}]}}
+        if path == "/api/folders":
+            return 200, state["folders"] or [state["folder"]]
+        if path == "/api/folders/f1":
+            return 200, state["folder_get"] or state["folder"]
+        if path.startswith("/api/dashboards/uid/"):
+            return 200, {"dashboard": {"uid": "sherbo-gsi-attempt",
+                                       "title": state["dash_title"]
+                                       or "Sherbo-Gsi-attempt",
+                                       "version": state["dash_version"]},
+                         "meta": state["meta"]}
+        if path == "/api/v1/provisioning/alert-rules":
+            return 200, state["alerts"]
+        raise AssertionError(path)
+    out = log_agent.audit_grafana(
+        "bootstrap", "https://pinkimpatiens2422.grafana.net", "foldertok",
+        "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
+        cloud_http=cloud, stack_http=stack)
+    assert out["policies"] == sorted(log_agent.GRAFANA_POLICIES), out
+    assert out["retention_days"] == 31 and out["alert_rules"] == 0, out
+    assert out["dashboard_version"] == 3, out
+    def rejects(want):
+        try:
+            log_agent.audit_grafana(
+                "bootstrap", "https://pinkimpatiens2422.grafana.net",
+                "foldertok", "Sherbo-Gsi-attempt", srcs,
+                "grafanacloud-logs", cloud_http=cloud, stack_http=stack)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert want in str(e), (want, e)
+    state["policies"][0]["scopes"] = ["logs:write", "logs:read"]
+    rejects("grafana-policy-scopes"); state["policies"] = policies()
+    state["policies"] = state["policies"][:-1]
+    rejects("grafana-policy-set"); state["policies"] = policies()
+    for p in state["policies"]:
+        if p["name"] == "clean-owner-read":
+            p["realms"][0]["labelPolicies"] = [{"selector": "{source=~\".*\"}"}]
+    rejects("grafana-policy-selector"); state["policies"] = policies()
+    for p in state["policies"]:
+        if p["name"] != "clean-owner-read":
+            p["realms"][0]["labelPolicies"] = [{"selector": "{a=\"1\"}"},
+                                              {"selector": "{b=\"2\"}"}]
+            break
+    rejects("grafana-policy-selector"); state["policies"] = policies()
+    state["retention_ns"] = 7 * 86400 * 10**9
+    rejects("retention-below-floor")
+    state["retention_ns"] = 31 * 86400 * 10**9
+    state["folder"] = {**state["folder"], "canAdmin": True}
+    rejects("folder-permissions-mismatch")
+    state["folder"] = {**state["folder"], "canAdmin": False, "hasAcl": True}
+    rejects("folder-permissions-mismatch")
+    state["folder"] = {**state["folder"], "hasAcl": False}
+    state["meta"] = {**state["meta"], "canAdmin": True}
+    rejects("dashboard-permissions-mismatch")
+    state["meta"] = {**state["meta"], "canAdmin": False}
+    state["alerts"] = [{"uid": "x"}]
+    rejects("alert-rules-unexpected"); state["alerts"] = []
+    state["cloud_code"] = 500
+    rejects("grafana-policy-http"); state["cloud_code"] = 200
+    state["policies"][0]["id"] = "wrong"
+    rejects("grafana-policy-id"); state["policies"] = policies()
+    state["policies"][0]["realms"][0]["identifier"] = "999"
+    rejects("grafana-policy-realm"); state["policies"] = policies()
+    state["user"] = {"name": "someone-else"}
+    rejects("folder-token-wrong-identity")
+    state["user"] = {"name": "gsi-attempt-folder", "isGrafanaAdmin": False}
+    state["ds"] = {"uid": "other", "type": "loki"}
+    rejects("datasource-uid-unverified")
+    state["ds"] = {"uid": "grafanacloud-logs", "type": "loki"}
+    state["retention_result"] = []
+    rejects("retention-unreadable")
+    state["retention_result"] = [{"value": [0, "not-a-number"]}]
+    rejects("retention-unreadable"); state["retention_result"] = None
+    state["folders"] = [state["folder"], dict(state["folder"], uid="f2")]
+    rejects("folder-duplicate"); state["folders"] = None
+    state["folder_get"] = dict(state["folder"], title="Other")
+    rejects("folder-readback-mismatch"); state["folder_get"] = None
+    state["dash_title"] = "Other"
+    rejects("dashboard-readback-mismatch"); state["dash_title"] = None
+    # folder step: dashboard permission + version-unreadable reject by name
+    def folder_fake(meta_can_admin=False, dash_version=1):
+        dash = {}
+        def http(method, path, body=None):
+            if path == "/api/user":
+                return 200, {"name": "gsi-attempt-folder"}
+            if path.startswith("/api/datasources/proxy/"):
+                return stack(method, path, body)
+            if path.startswith("/api/datasources/uid/"):
+                return 200, {"uid": "grafanacloud-logs", "type": "loki"}
+            if path == "/api/folders":
+                return 200, [state["folder"]]
+            if path == "/api/folders/f1":
+                return 200, state["folder"]
+            if method == "POST" and path == "/api/dashboards/db":
+                body["dashboard"]["version"] += 1; dash.update(body)
+                return 200, {"uid": body["dashboard"]["uid"],
+                             "version": body["dashboard"]["version"]}
+            if path.startswith("/api/dashboards/uid/"):
+                if not dash:
+                    return 200, {"dashboard": {"version": dash_version},
+                                 "meta": {}}
+                return 200, {"dashboard": dash["dashboard"],
+                             "meta": {"folderUid": "f1",
+                                      "canAdmin": meta_can_admin,
+                                      "canEdit": True}}
+            raise AssertionError(path)
+        return http
+    for fake, want in ((folder_fake(meta_can_admin=True),
+                        "dashboard-permissions-mismatch"),
+                       (folder_fake(dash_version="x"),
+                        "dashboard-version-unreadable")):
+        try:
+            log_agent.ensure_attempt_folder(
+                "https://pinkimpatiens2422.grafana.net", "tok",
+                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs", http=fake)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert want in str(e), (want, e)
+    # CLI grafana-audit end-to-end over a fake urlopen (bootstrap env-only)
+    import contextlib, io, json, runpy, urllib.request
+    def fake_urlopen(req, timeout=30):
+        url = req.full_url
+        if "grafana.com/api/v1/accesspolicies" in url:
+            payload = {"items": policies()}
+        elif url.endswith("/api/user"):
+            payload = {"name": "gsi-attempt-folder", "isGrafanaAdmin": False}
+        elif "/api/datasources/uid/" in url:
+            payload = {"uid": "grafanacloud-logs", "type": "loki"}
+        elif "/api/datasources/proxy/" in url:
+            payload = {"data": {"result": [{"metric": {}, "value":
+                        [0, str(31 * 86400 * 10**9)]}]}}
+        elif url.endswith("/api/folders"):
+            payload = [state["folder"]]
+        elif url.endswith("/api/folders/f1"):
+            payload = state["folder"]
+        elif "/api/dashboards/uid/" in url:
+            payload = {"dashboard": {"uid": "sherbo-gsi-attempt",
+                                     "title": "Sherbo-Gsi-attempt",
+                                     "version": 3}, "meta": state["meta"]}
+        elif url.endswith("/api/v1/provisioning/alert-rules"):
+            payload = []
+        else:
+            raise AssertionError(url)
+        class Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(payload).encode()
+        return Resp()
+    saved_urlopen, saved_argv = urllib.request.urlopen, sys.argv
+    saved_env = {k: os.environ.get(k) for k in
+                 ("GRAFANA_CLOUD_TOKEN", "GRAFANA_FOLDER_TOKEN", "GRAFANA_URL")}
+    urllib.request.urlopen = fake_urlopen
+    sys.argv = ["log_agent.py", "grafana-audit", "attempt.config.json"]
+    os.environ.update(GRAFANA_CLOUD_TOKEN="bootstrap",
+                      GRAFANA_FOLDER_TOKEN="foldertok")
+    os.environ.pop("GRAFANA_URL", None)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            try:
+                runpy.run_path(os.path.abspath("clean/log_agent.py"),
+                               run_name="__main__")
+                raise AssertionError("CLI did not exit")
+            except SystemExit as e:
+                assert e.code == 0, (e.code, buf.getvalue())
+    finally:
+        urllib.request.urlopen, sys.argv = saved_urlopen, saved_argv
+        for k, v in saved_env.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    assert "GRAFANA-AUDIT policies=clean-log-read,clean-log-write" in buf.getvalue(), buf.getvalue()
+    assert "retention_days=31" in buf.getvalue(), buf.getvalue()
+    # CLI owner-selector + folder exits over the same fake transport
+    dash_state = {}
+    def fake_urlopen2(req, timeout=30):
+        url, method = req.full_url, req.get_method()
+        if "grafana.com/api/v1/accesspolicies" in url:
+            payload = {"items": [p for p in policies()
+                                 if p["name"] == "clean-owner-read"]}
+        elif url.endswith("/api/folders") and method == "GET":
+            payload = [state["folder"]]
+        elif "/api/dashboards/db" in url:
+            body = json.loads(req.data)
+            body["dashboard"]["version"] += 1
+            dash_state.update(body)
+            payload = {"uid": body["dashboard"]["uid"],
+                       "version": body["dashboard"]["version"]}
+        elif "/api/dashboards/uid/" in url and dash_state:
+            payload = {"dashboard": dash_state["dashboard"],
+                       "meta": {"folderUid": "f1", "canAdmin": False,
+                                "canEdit": True}}
+        elif "/api/dashboards/uid/" in url:
+            payload = {"dashboard": {"uid": "sherbo-gsi-attempt",
+                                     "title": "Sherbo-Gsi-attempt",
+                                     "version": 3,
+                                     "panels": []}, "meta": state["meta"]}
+        else:
+            return fake_urlopen(req, timeout)
+        class Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(payload).encode()
+        return Resp()
+    urllib.request.urlopen = fake_urlopen2
+    try:
+        for argv, env, want in (
+                (["log_agent.py", "owner-selector", "attempt.config.json"],
+                 {"GRAFANA_CLOUD_TOKEN": "bootstrap"}, "OWNER-SELECTOR"),
+                (["log_agent.py", "folder"],
+                 {"GRAFANA_FOLDER_TOKEN": "foldertok",
+                  "GRAFANA_URL": "https://pinkimpatiens2422.grafana.net"},
+                 "FOLDER attempt=")):
+            sys.argv = argv
+            for k in ("GRAFANA_CLOUD_TOKEN", "GRAFANA_FOLDER_TOKEN",
+                      "GRAFANA_URL"):
+                os.environ.pop(k, None)
+            os.environ.update(env)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                try:
+                    runpy.run_path(os.path.abspath("clean/log_agent.py"),
+                                   run_name="__main__")
+                    raise AssertionError(argv)
+                except SystemExit as e:
+                    assert e.code == 0, (argv, e.code, buf.getvalue())
+            assert want in buf.getvalue(), (argv, buf.getvalue())
+    finally:
+        urllib.request.urlopen, sys.argv = saved_urlopen, saved_argv
+        for k, v in saved_env.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    for cloud_tok, folder_tok in (("", "foldertok"), ("bootstrap", "")):
+        try:
+            log_agent.audit_grafana(
+                cloud_tok, "https://pinkimpatiens2422.grafana.net", folder_tok,
+                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
+                cloud_http=cloud, stack_http=stack)
+            raise AssertionError("missing token")
+        except RuntimeError as e:
+            assert "grafana-audit-token-missing" in str(e), e
+    # bounded GET retry on a dropped connection; POST never retries
+    import http.client as http_client, urllib.request as urlreq
+    attempts = []
+    class OkResp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"ok": true}'
+    def flaky(req, timeout=30):
+        attempts.append(req.get_method())
+        if len(attempts) < 3:
+            raise http_client.IncompleteRead(b"", 10)
+        return OkResp()
+    saved = urlreq.urlopen; urlreq.urlopen = flaky
+    try:
+        call = log_agent._grafana_http("https://example.test", "tok")
+        assert call("GET", "/api/user") == (200, {"ok": True})
+        assert attempts == ["GET"] * 3, attempts
+        attempts.clear()
+        try:
+            call("POST", "/api/folders", {"title": "x"})
+            raise AssertionError("POST retried")
+        except http_client.IncompleteRead:
+            assert attempts == ["POST"], attempts
+        attempts.clear()
+        assert log_agent._cloud_http(
+            "GET", "https://grafana.com/api/v1/accesspolicies?region=x",
+            "tok") == (200, {"ok": True})
+        assert attempts == ["GET"] * 3, attempts
+        attempts.clear()
+        try:
+            log_agent._cloud_http(
+                "POST", "https://grafana.com/api/v1/accesspolicies/x", "tok",
+                {"scopes": []})
+            raise AssertionError("cloud POST retried")
+        except http_client.IncompleteRead:
+            assert attempts == ["POST"], attempts
+    finally:
+        urlreq.urlopen = saved
+    # registry + gitignore: names/scopes recorded, secret shapes ignored
+    registry = open("docs/grafana-tokens.md").read()
+    for name in log_agent.GRAFANA_POLICIES:
+        assert name in registry, name
+    assert "gsi-attempt-folder" in registry and "rotate" in registry
+    ignore = open(".gitignore").read()
+    for pat in (".env", "*.key", "*.pem", ".coverage", ".mutmut-cache"):
+        assert pat in ignore, pat
+
 
 # [utest->req~req-052~1,req~req-061~1]
 def test_traceability_gate():
@@ -5206,8 +5735,7 @@ def test_traceability_gate():
                    "tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py",
                    "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9"):
         assert needle in gate, needle
-    exempt = {"traceability.yml", "pr-agent.yml",
-              "clean-owner.yml", "p5-owner-log-agent.yml"}
+    exempt = {"traceability.yml", "pr-agent.yml", "clean-owner.yml"}
     for fn in sorted(os.listdir(wfdir)):
         if not fn.endswith(".yml"):
             continue
@@ -5255,7 +5783,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = list(range(120, 128)) + list(range(131, 140)) + [141]
+    open_issues = list(range(120, 128)) + [131, 132, 133, 137, 138, 139, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -5288,6 +5816,7 @@ if __name__ == "__main__":
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
+    test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_docs_live_state_140()

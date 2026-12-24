@@ -40,9 +40,9 @@ with the ID(s) it proves; a deterministic mature traceability tool
 the reusable `.github/workflows/traceability.yml` gate fires on every push
 and pull request and every build workflow needs it (clean-audit fixtures
 also run it, so generated runner workflows inherit it); only the runtime
-owner-answer workflows (clean-owner, p5-owner-log-agent — gating them
-would delay live answers) and the review-bot workflow (pr-agent) are
-exempt, named here and in the gate test. It computes requirements
+owner-answer workflow (clean-owner — gating it would delay live
+answers) and the review-bot workflow (pr-agent) are exempt, named
+here and in the gate test. It computes requirements
 coverage, writes the gap list (`-v failures`, gaps named), every
 build-time test function is enumerated and an untagged one fails by name,
 the tagged set must equal the testable set exactly, and the gate fails on
@@ -76,7 +76,7 @@ Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log
 ### REQ-005 Tokens
 `req~req-005~1`
 Verification: inspection
-Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret.
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit), registry in docs/grafana-tokens.md, retention/permissions asserted live.
 
 ### REQ-006 attempt.config.json is THE template
 `req~req-006~1`
@@ -285,13 +285,13 @@ Plant-source multiset job log vs stream generic gate every run.
 `req~req-040~1`
 Verification: test
 Needs: utest
-Every step timeout-minutes bounded named; fixture asserts none unbounded.
+Every step timeout-minutes bounded named in every workflow; fixture asserts none unbounded.
 
 ### REQ-041 Dispatch inputs typed choices, duration number
 `req~req-041~1`
 Verification: test
 Needs: utest
-Dispatch inputs typed choices, duration number; validation gate + entry reject unknown/out-of-range by name; env only no shell interpolation.
+Dispatch inputs typed (choice/number/boolean/string) in every workflow; validation gate + entry reject unknown/out-of-range by name; env only no shell interpolation.
 
 ### REQ-042 Actions pinned full 40-char SHA + version comment
 `req~req-042~1`
@@ -497,6 +497,25 @@ plus one special stream named `log agent audit`.
   as a Loki datasource and that its token is the scoped
   `gsi-attempt-folder` service account — wrong uid, wrong identity,
   duplicate folder or missing token reject by name, no fallback.
+  Implemented (#134): the folder step also asserts live logs retention
+  (`retention_period` limit metric on the pinned stack, 14-day floor,
+  exact value reported), folder permission state (`hasAcl=false`,
+  `canEdit=true`, `canAdmin=false`) and dashboard permission state
+  exact, and saves the dashboard version-checked (`overwrite=false`
+  against the read-back version, so a concurrent edit rejects instead
+  of being clobbered). Token scopes are read back by name before use
+  by the bootstrap audit (`python3 clean/log_agent.py grafana-audit
+  <config>`, bootstrap + folder tokens env-only, never runner
+  secrets): every access policy (`clean-log-write`, `clean-log-read`,
+  `clean-owner-read`, `clean-owner-write`) exact by id/scopes/status/
+  realm/selector, folder SA identity, datasource, retention,
+  folder/dashboard permissions and alert-rule state (exactly none —
+  alerting is the owner watch, not a Grafana alert rule; the
+  `grafanacloud-logs` datasource is Grafana-managed, verified never
+  provisioned). Loki tokens have no identity endpoint, so bootstrap
+  read-back by name is the named exception to in-runner scope proof.
+  Registry + rotation procedure: `docs/grafana-tokens.md` (names/ids/
+  scopes only, never values).
   Minting/rotating Grafana Cloud access policies and extending the
   owner read LBAC selector per new source stay bootstrap work
   outside the runner (the cloud-admin credential is deliberately
@@ -712,25 +731,43 @@ from the stream is uncovered wherever it sits — the step-echo
 allowance never masks a dropped line.
 
 Step and job timeouts are bounded and named in the workflow.
-Implemented (#38): every step in clean-audit, clean-owner and pr-agent
-carries its own `timeout-minutes` (checkout/validate/reset 2, folder/
-fixtures 5, diag 6, prove/control-check 8, audit 40 — above the 900 s
-goal and the 1200 s duration cap, under the 45 m job — owner/watch 27
-above the 1500 s watch cap under the 30 m job, PR-Agent 14 under a 15 m
-job); a fixture asserts no step in those workflows is unbounded.
+Implemented (#38, completed #135): every step in every workflow
+(clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge,
+mutmut-parallel, ci, pr-agent) carries its own `timeout-minutes`
+(checkout/validate/reset 2, folder/fixtures 5, diag 6,
+prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
+duration cap, under the 45 m job — owner/watch 27 above the 1500 s
+watch cap under the 30 m job, PR-Agent 14 under a 15 m job, mutmut
+steps bounded under their 350 m jobs); a fixture asserts no step in
+any workflow is unbounded, and every workflow declares explicit
+top-level `permissions` (clean-owner included).
 
-Dispatch inputs are hardened (#42): `control` and owner `mode` are typed
-choice inputs (control options exactly the controls in the clean code),
-`duration_s` is a number input, and an in-workflow validation gate plus
-the audit entry itself reject an unknown control/mode or an out-of-range
-duration by name before any work — choice inputs cannot be dispatched
-invalid via the API, so the code gate is what an env/code path hits.
-Inputs reach shell only through env, never interpolation.
+Dispatch inputs are hardened (#42, completed #135): `control` and
+owner `mode` are typed choice inputs (control options exactly the
+controls in the clean code), durations/issue/shard/run-id inputs are
+number inputs, resume flags are boolean inputs, and the remaining
+string inputs (config JSON, nonce/run/challenge-ts, shard subset,
+code hash) are declared `type: string` and format-validated — an
+in-workflow validation gate plus the entry itself reject an unknown
+control/mode or an out-of-range value by name before any work in
+every dispatch workflow (`tools/validate_dispatch_inputs.py` for the
+mutmut workflows; 0 means template value for parallel overrides).
+Choice inputs cannot be dispatched invalid via the API, so the code
+gate is what an env/code path hits. Inputs reach shell only through
+env, never interpolation.
 
 Every action reference is pinned to a full 40-character commit SHA with
 its version in a comment (#43) — `actions/checkout` v4.4.0 and
 `the-pr-agent/pr-agent` v0.51.0, SHAs resolved and verified through the
-GitHub API; a fixture asserts no mutable ref survives in any workflow.
+GitHub API; a fixture asserts no mutable ref survives in any workflow,
+and the repo Actions settings require SHA pinning (#135). Main is
+protected by a ruleset (#135): pull request required, the `fixtures`
+CI check (`.github/workflows/ci.yml`, build-time tests on every PR)
+required, force-push and deletion blocked; merged branches are
+deleted on merge and secret scanning + push protection are enabled
+(#134). The legacy p1–p5 workflows/tools are deleted (#136,
+`docs/legacy-p1-p5.md`): no schedule trigger exists in any workflow
+and `clean-owner` is the only owner path.
 
 ## Done means
 
@@ -814,9 +851,6 @@ only after all other merges land.
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
-- #134 Token scopes and Grafana management asserted not verified (retention/permissions/alerts absent).
-- #135 Workflow/repo hardening incomplete: step timeouts, string inputs, main unprotected, SHA pinning unenforced.
-- #136 Legacy p1-p5 workflows/tools still active and contradict PLAN (p5 cron every 5 minutes).
 - #137 Coverage claim stale and scoped to one file: ratchet/numbers predate current code, other code unmeasured.
 - #138 coverage-mutmut workflow broken duplicate: root .coverage copy, unused timeout input, silent resume.
 - #139 mutmut-parallel/merge/planner holes: merge branch naming, truncated survivors, invalid shard env owns all.
@@ -851,8 +885,8 @@ are never embedded in the template.
    not mere execution. `clean/coverage_gate.py` measures exactly this
    and rejects by name below the 90% floor (`REJECT
    coverage-below-90`) and below the ratchet value measured on main
-   after #49, 99.11% (`REJECT coverage-ratchet-drop`; the figure
-   predates current code and re-measurement is #137) — a drop that
+   after #49, ratcheted to 99.50% (1624/1632) after #134
+   (`REJECT coverage-ratchet-drop`) — a drop that
    stays above 90% still goes red; it runs
    in the clean-audit fixtures step (a ~25 s re-run under trace,
    inside the step timeout), so the ratchet is mechanical, not a

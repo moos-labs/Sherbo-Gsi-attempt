@@ -5,22 +5,22 @@ on:
       issue:
         description: "Issue number to post results to"
         required: true
-        type: string
+        type: number
       checkpoint_interval_s:
         description: "Seconds between mutmut checkpoint pushes (0 = final only)"
         required: false
-        default: "300"
-        type: string
+        default: 300
+        type: number
       mutmut_timeout_s:
         description: "Kill mutmut after N seconds (0 = no limit; short values prove checkpoint/resume)"
         required: false
-        default: "0"
-        type: string
+        default: 0
+        type: number
       resume:
         description: "Restore .mutmut-cache checkpoint when the code hash matches"
         required: false
-        default: "true"
-        type: string
+        default: true
+        type: boolean
 permissions:
   contents: read
   issues: write
@@ -35,7 +35,17 @@ jobs:
       ATTEMPT_CONFIG_JSON: ""
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate dispatch inputs (#135)
+        timeout-minutes: 2
+        env:
+          ISSUE: ${{ inputs.issue }}
+          CHECKPOINT_INTERVAL_S: ${{ inputs.checkpoint_interval_s }}
+          MUTMUT_TIMEOUT_S: ${{ inputs.mutmut_timeout_s }}
+          RESUME: ${{ inputs.resume }}
+        run: python3 tools/validate_dispatch_inputs.py coverage-mutmut
       - name: coverage.py --branch cross-check
+        timeout-minutes: 18
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
@@ -78,7 +88,9 @@ jobs:
       SHARD_GROUP: "${{ matrix.shard_group }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: restore mutmut checkpoints (8 shards)
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME: ${{ inputs.resume }}
@@ -101,6 +113,7 @@ jobs:
           done
           echo "checkpoint: group $SHARD_GROUP restored-or-fresh $(date -u +%FT%TZ)" > /tmp/checkpoint.status
       - name: mutmut baseline (pytest collection must pass unmutated)
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
@@ -113,10 +126,12 @@ jobs:
           tail -20 /tmp/baseline.out
           exit $rc
       - name: mutmut run (8 parallel shard processes)
+        timeout-minutes: 340
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
           CHECKPOINT_INTERVAL_S: ${{ inputs.checkpoint_interval_s }}
+          MUTMUT_TIMEOUT_S: ${{ inputs.mutmut_timeout_s }}
         run: |
           set +e
           set -uo pipefail
@@ -180,6 +195,7 @@ jobs:
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
             [ $alive -eq 0 ] && break
             sleep 60; cycles=$((cycles+1))
+            if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null && [ $((cycles * 60)) -ge "$MUTMUT_TIMEOUT_S" ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; kill -TERM $pids 2>/dev/null; break; fi
             if [ $ckpt_every -gt 0 ] && [ $((cycles % ckpt_every)) -eq 0 ]; then
               if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
               if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; kill -TERM $pids 2>/dev/null; exit 1; fi

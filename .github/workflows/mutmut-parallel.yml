@@ -6,13 +6,13 @@ name: mutmut-parallel
 on:
   workflow_dispatch:
     inputs:
-      issue: {description: "Issue number for live/final comments", required: true, type: string}
-      total_shards: {description: "Override total_shards (empty=template)", required: false, default: "", type: string}
-      runners: {description: "Override runners", required: false, default: "", type: string}
-      parallel_per_runner: {description: "Override parallel processes per runner", required: false, default: "", type: string}
-      shard_subset: {description: "all or comma list e.g. 0,1", required: false, default: "", type: string}
-      resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: "", type: string}
-      checkpoint_interval_s: {description: "Override checkpoint interval seconds", required: false, default: "", type: string}
+      issue: {description: "Issue number for live/final comments", required: true, type: number}
+      total_shards: {description: "Override total_shards (0=template)", required: false, default: 0, type: number}
+      runners: {description: "Override runners (0=template)", required: false, default: 0, type: number}
+      parallel_per_runner: {description: "Override parallel processes per runner (0=template)", required: false, default: 0, type: number}
+      shard_subset: {description: "all or comma list e.g. 0,1", required: false, default: "all", type: string}
+      resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: false, type: boolean}
+      checkpoint_interval_s: {description: "Override checkpoint interval seconds (0=template)", required: false, default: 0, type: number}
 permissions:
   contents: read
   issues: write
@@ -30,7 +30,20 @@ jobs:
       checkpoint_interval_s: ${{ steps.plan.outputs.checkpoint_interval_s }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate dispatch inputs (#135)
+        timeout-minutes: 2
+        env:
+          ISSUE: ${{ inputs.issue }}
+          TOTAL_SHARDS: ${{ inputs.total_shards }}
+          RUNNERS: ${{ inputs.runners }}
+          PARALLEL_PER_RUNNER: ${{ inputs.parallel_per_runner }}
+          SHARD_SUBSET: ${{ inputs.shard_subset }}
+          RESUME: ${{ inputs.resume }}
+          CHECKPOINT_INTERVAL_S: ${{ inputs.checkpoint_interval_s }}
+        run: python3 tools/validate_dispatch_inputs.py mutmut-parallel
       - id: plan
+        timeout-minutes: 5
         env:
           TOTAL_SHARDS: ${{ inputs.total_shards }}
           RUNNERS: ${{ inputs.runners }}
@@ -69,7 +82,9 @@ jobs:
       CHECKPOINT_INTERVAL_S: "${{ needs.plan.outputs.checkpoint_interval_s }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
       - name: restore checkpoints (namespaced, hash-guarded)
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -90,12 +105,14 @@ jobs:
             echo "shard $shard checkpoint restored"
           done
       - name: baseline (unmutated suite + coverage contexts)
+        timeout-minutes: 15
         run: |
           set +e; set -uo pipefail
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
           timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=log_agent --cov-context=test clean/test_log_agent.py 2>&1 | tee /tmp/baseline.out
           exit $?
       - name: mutmut parallel shards (live progress + util + checkpoints)
+        timeout-minutes: 320
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
