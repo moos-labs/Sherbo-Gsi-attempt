@@ -25,7 +25,10 @@ permissions:
   contents: read
   issues: write
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   coverage-branch:
+    needs: traceability
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

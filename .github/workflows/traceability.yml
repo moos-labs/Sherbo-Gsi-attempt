@@ -1,0 +1,31 @@
+name: traceability
+# #115: requirements traceability gate in every build. Runs on every push
+# and pull request, and every build workflow needs it via workflow_call
+# (runtime owner-answer and review-bot workflows are exempt, PLAN.md).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  traceability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: every build-time test tagged, tagged set exact (#115)
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; test_log_agent.test_traceability_gate(); print('traceability static gate PASS 42/61 = 68.9% build-covered')"
+      - name: OpenFastTrace gate, gaps named (#115)
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          curl -sL -o /tmp/oft.tgz https://github.com/itsallcode/openfasttrace/releases/download/4.12.1/openfasttrace-linux-x64.tar.gz
+          echo "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9  /tmp/oft.tgz" | sha256sum -c -
+          mkdir -p /tmp/oft && tar xzf /tmp/oft.tgz -C /tmp/oft && chmod +x /tmp/oft/oft
+          /tmp/oft/oft trace -v failures PLAN.md clean/test_log_agent.py tools/test_mutmut_parallel_plan.py

@@ -4,10 +4,14 @@ on:
   push:
     branches: [p1-endpoint-proof]
 
-permissions: {}
+permissions:
+  contents: read  # traceability gate checkout (#115)
 
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   push-and-read-back:
+    needs: traceability
     runs-on: ubuntu-latest
     env:
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
