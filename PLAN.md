@@ -847,7 +847,6 @@ only after all other merges land.
 
 - #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
-- #122 Mutmut survivors re-triage: numeric-constant real subset (369 named, filed cosmetic).
 - #123 Mutmut survivors re-triage: string-literal protocol subset (331 named, filed cosmetic).
 - #124 Mutmut survivors re-triage: output/exit-text protocol subset (73 named, filed cosmetic).
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
@@ -1017,10 +1016,14 @@ are never embedded in the template.
    That accounting is the #71 snapshot: the real-weakness classes
    were then worked as #99 (arithmetic), #100 (condition/boundary)
    and #101 (other-logic), all closed 2026-12-24 (details below);
-   the classes filed cosmetic are under re-triage as #122
-   (numeric-constant), #123 (string-literal) and #124
-   (output/exit-text), because part of each is protocol, not
-   display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
+   the classes filed cosmetic were re-triaged as #122
+   (numeric-constant, closed 2026-12-24: 369 named = 95 already
+   killed on re-apply against main 7a4b0e3 + 5 timeout-detected +
+   244 killed by test_mutmut122_* exact assertions + 17 proven
+   equivalent documented in the tests + 8 superseded by code
+   change since #71 with analogous current behaviour pinned),
+   #123 (string-literal) and #124 (output/exit-text), because
+   part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
    original), 3 proven equivalent and documented in the tests
