@@ -369,7 +369,13 @@ and `README.md` describes the clean path (#31).
    so the step exit stays the producer's), the captured file
    still feeding the existing tail/report posting unchanged —
    output hidden in a /tmp
-   redirect until EOF is a defect (#71). Mutation results are
+   redirect until EOF is a defect (#71; run 51481187008 was
+   cancelled for exactly that). The mutmut step additionally
+   PATCHes one live-progress issue comment every 60 s with the
+   output tail and refuses to launch
+   (`REJECT live-progress-unavailable`) if that comment cannot be
+   posted first — no blind runs, live reading guaranteed before
+   launch and verified advancing after it. Mutation results are
    folded in here when the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
