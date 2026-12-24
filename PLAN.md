@@ -352,7 +352,18 @@ and `README.md` describes the clean path (#31).
    reset-seq success paths) and one heartbeat-error race line, all
    exercised by the runtime tests instead. An unknown or missing CLI
    command rejects by name (`REJECT unknown-command`), never a silent
-   exit 0 (#49).
+   exit 0 (#49). Independent cross-check (#71, Muhammad's order):
+   coverage.py --branch over the same file and fixtures (run
+   51481187008, head 81b23d08) measures 1172 statements, 10 missed,
+   546 branches, 18 partial = 98% branch coverage, consistent with
+   the settrace gate's 1346/1358 = 99.12% line figure on the same
+   head; the missed/partial lines are the live command exits named
+   above. The dispatch-only workflow
+   (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
+   and a mutmut mutation run (covering-test selection by coverage
+   context, survivors re-checked with --rerun-all) and posts both
+   reports to the issue; mutation results are folded in here when
+   the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
