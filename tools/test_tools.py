@@ -21,7 +21,20 @@ def _cache(path, rows):
     con.close()
 
 
+class _Result:
+    def __init__(self, returncode, stdout):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, ""
+
+
 def _merge(caches):
+    # in-process (#137): the coverage gate traces mutmut_merge.py
+    import contextlib
+    import importlib.util
+    import io
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_merge", os.path.join(ROOT, "mutmut_merge.py"))
+    merge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(merge)
     with tempfile.TemporaryDirectory() as td:
         paths = []
         for i, rows in enumerate(caches):
@@ -29,13 +42,20 @@ def _merge(caches):
             _cache(path, rows)
             paths.append(path)
         out = os.path.join(td, "merged.cache")
-        r = subprocess.run(
-            [sys.executable, os.path.join(ROOT, "mutmut_merge.py"),
-             "--out", out] + paths,
-            capture_output=True, text=True, check=False)
-        accounting = json.loads(r.stdout.splitlines()[0]) \
-            if r.stdout.splitlines() else {}
-        return r, accounting
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = merge.main(["mutmut_merge.py", "--out", out] + paths)
+        except SystemExit as e:
+            rc, buf = 2, io.StringIO(str(e))
+        stdout = buf.getvalue()
+        accounting = {}
+        if stdout.splitlines():
+            try:
+                accounting = json.loads(stdout.splitlines()[0])
+            except ValueError:
+                accounting = {}
+        return _Result(rc, stdout), accounting
 
 
 # [utest->req~req-058~1]
@@ -69,8 +89,223 @@ def test_mutmut_merge_accounting_139():
     r, _ = _merge([[(1, "ok_killed", 10)], [(1, "skipped", 99)]])
     assert r.returncode != 0 and "merge-schema-mismatch" in (
         r.stdout + r.stderr), (r.stdout, r.stderr)
+    # usage + unknown status reject by name
+    r, _ = _merge([[(1, "weird_status", 10)], [(1, "skipped", 10)]])
+    assert r.returncode == 1 and "merge-unknown-status" in r.stdout, r.stdout
+
+
+# [utest->req~req-052~1]
+def test_coverage_scope_137():
+    # #137: every shipped python file is in the gate's named
+    # denominator set, and every build test file runs in CI +
+    # clean-audit fixtures (not only some of them).
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate
+    # derived, not hard-coded: a future shipped .py or test file
+    # without gate wiring reds here by name
+    shipped, test_files = set(), set()
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames
+                       if d not in (".git", "__pycache__")]
+        for fn in filenames:
+            if fn.endswith(".py"):
+                rel = os.path.relpath(os.path.join(dirpath, fn), ROOT)
+                (test_files if fn.startswith("test_")
+                 else shipped).add(rel)
+    assert set(coverage_gate.TARGETS) == shipped, (
+        sorted(shipped - set(coverage_gate.TARGETS)),
+        sorted(set(coverage_gate.TARGETS) - shipped))
+    assert set(coverage_gate.TEST_FILES) == test_files, (
+        sorted(test_files - set(coverage_gate.TEST_FILES)),
+        sorted(set(coverage_gate.TEST_FILES) - test_files))
+    # exact ratchet map pinned by PLAN.md: lowering one reds here
+    assert coverage_gate.TARGETS == {
+        "clean/log_agent.py": 99.52,
+        "clean/coverage_gate.py": 99.03,
+        "mutmut_config.py": 100.0,
+        "mutmut_merge.py": 93.91,
+        "tools/governance_gate.py": 94.54,
+        "tools/mutmut_parallel_plan.py": 97.01,
+        "tools/validate_dispatch_inputs.py": 100.0,
+    }, coverage_gate.TARGETS
+    for wf in (".github/workflows/ci.yml",
+               ".github/workflows/clean-audit.yml"):
+        text = open(os.path.join(ROOT, wf)).read()
+        for test_file in sorted(test_files):
+            assert test_file in text, (wf, test_file)
+    # shell denominator is named + pinned in the shell fixture
+    clean_tests = open(os.path.join(
+        ROOT, "clean/test_log_agent.py")).read()
+    assert "test_validate_config_shell_137" in clean_tests
+
+
+# [utest->req~req-052~1]
+def test_coverage_gate_units_137():
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    denom = gate.denominator(os.path.join(ROOT, "mutmut_config.py"))
+    assert len(denom) > 10, denom
+    line, reject = gate.verdict("x.py", 95, 100, 90.0)
+    assert reject is None and "95.00%" in line, line
+    _, reject = gate.verdict("x.py", 50, 100, 90.0)
+    assert "coverage-below-90" in reject, reject
+    _, reject = gate.verdict("x.py", 92, 100, 95.0)
+    assert "coverage-ratchet-drop" in reject, reject
+    # the mechanism itself: synthetic target + test in a temp root
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, "tools"))
+        with open(os.path.join(td, "target.py"), "w") as f:
+            f.write("def f(x):\n    if x:\n        return 1\n"
+                    "    return 2\n")
+        with open(os.path.join(td, "test_target.py"), "w") as f:
+            f.write("import target\n\n\ndef test_f():\n"
+                    "    assert target.f(1) == 1\n\n\n"
+                    "def test_seq_lock():\n"
+                    "    raise AssertionError('excluded')\n")
+        lines, rejects = gate.run({"target.py": 90.0},
+                                  ("test_target.py",), root=td)
+        assert any("target.py" in l for l in lines), lines
+        assert rejects and "coverage-below-90" in rejects[0], rejects
+    # tracer unit: target hit, non-target and non-line ignored, cached
+    import types as _types
+    hits = {"target.py": set()}
+    tracer = gate.make_tracer(
+        {os.path.join(ROOT, "target.py"): "target.py"}, hits)
+    def frame(filename, lineno):
+        return _types.SimpleNamespace(
+            f_code=_types.SimpleNamespace(co_filename=filename),
+            f_lineno=lineno)
+    assert tracer(frame(os.path.join(ROOT, "target.py"), 7),
+                  "line", None) is tracer
+    tracer(frame(os.path.join(ROOT, "target.py"), 8), "line", None)
+    tracer(frame(os.path.join(ROOT, "other.py"), 1), "line", None)
+    tracer(frame(os.path.join(ROOT, "target.py"), 9), "call", None)
+    assert hits == {"target.py": {7, 8}}, hits
+    _, reject = gate.verdict("empty.py", 0, 0, 90.0)
+    assert "coverage-below-90" in reject, reject
+    # main() wiring: prints lines + rejects, exit code follows rejects
+    import contextlib
+    import io
+    saved_run = gate.run
+    try:
+        gate.run = lambda *a: (["COVERAGE x 1/1"], ["REJECT y"])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert gate.main() == 1
+        assert "COVERAGE x" in buf.getvalue()
+        assert "REJECT y" in buf.getvalue()
+        gate.run = lambda *a: (["COVERAGE x 1/1"], [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert gate.main() == 0
+    finally:
+        gate.run = saved_run
+
+
+# [utest->req~req-058~1]
+def test_mutmut_config_pre_mutation_137():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config", os.path.join(ROOT, "mutmut_config.py"))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+
+    class Cfg:
+        coverage_data = None
+        test_command = "pytest"
+
+    class Ctx:
+        def __init__(self, line, filename="clean/log_agent.py"):
+            self.current_line_index = line
+            self.filename = filename
+            self.skip = False
+            self.config = Cfg()
+
+    saved = os.environ.pop("MUTMUT_SHARD", None)
+    try:
+        ctx = Ctx(3)
+        mc.pre_mutation(ctx)
+        assert ctx.skip is False and ctx.config.test_command == "pytest"
+        os.environ["MUTMUT_SHARD"] = "0/32"
+        ctx = Ctx(3)
+        mc.pre_mutation(ctx)
+        assert ctx.skip is True  # line 3 owned by shard 3, not 0
+        os.environ["MUTMUT_SHARD"] = "3/32"
+        ctx = Ctx(3)
+        ctx.config.coverage_data = {
+            os.path.abspath("clean/log_agent.py"): {
+                3: ["clean/test_log_agent.py::test_alpha|run",
+                    "clean/test_log_agent.py::test_beta|run",
+                    "clean/test_log_agent.py::test_alpha|run",
+                    "", "no-context"]}}
+        mc.pre_mutation(ctx)
+        assert ctx.skip is False
+        assert '-k "test_alpha or test_beta"' in \
+            ctx.config.test_command, ctx.config.test_command
+        # shard-copy path falls back to the clean/log_agent.py entry
+        ctx = Ctx(3, filename="/tmp/s3/clean/log_agent.py")
+        ctx.config.coverage_data = {
+            "/elsewhere/clean/log_agent.py": {
+                3: ["clean/test_log_agent.py::test_gamma|run"]}}
+        mc.pre_mutation(ctx)
+        assert "test_gamma" in ctx.config.test_command
+        # invalid shard env rejects through pre_mutation too
+        os.environ["MUTMUT_SHARD"] = "bogus"
+        try:
+            mc.pre_mutation(Ctx(3))
+            raise AssertionError("bogus shard accepted")
+        except ValueError as e:
+            assert "mutmut-shard-invalid" in str(e), e
+    finally:
+        os.environ.pop("MUTMUT_SHARD", None)
+        if saved is not None:
+            os.environ["MUTMUT_SHARD"] = saved
+
+
+# [utest->req~req-041~1]
+def test_dispatch_validator_main_137():
+    import contextlib
+    import io
+    import runpy
+    path = os.path.join(ROOT, "tools/validate_dispatch_inputs.py")
+    saved_argv, saved_env = sys.argv, dict(os.environ)
+    try:
+        sys.argv = [path, "coverage-mutmut"]
+        os.environ.update(ISSUE="137")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            runpy.run_path(path, run_name="__main__")  # success: no exit
+        assert "INPUTS OK kind=coverage-mutmut issue=137" in \
+            buf.getvalue(), buf.getvalue()
+        os.environ.update(ISSUE="0")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                runpy.run_path(path, run_name="__main__")
+                raise AssertionError("no exit")
+            except SystemExit as e:
+                assert e.code == 1, e.code
+        assert "issue-invalid" in buf.getvalue(), buf.getvalue()
+        # planner CLI entry prints the plan JSON
+        sys.argv = [os.path.join(ROOT, "tools/mutmut_parallel_plan.py"),
+                    os.path.join(ROOT, "mutmut-parallel.template.yml")]
+        for k in ("TOTAL_SHARDS", "RUNNERS", "PARALLEL_PER_RUNNER",
+                  "SHARD_SUBSET", "RESUME", "CHECKPOINT_INTERVAL_S"):
+            os.environ.pop(k, None)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            runpy.run_path(sys.argv[0], run_name="__main__")
+        assert json.loads(buf.getvalue())["total_shards"] == 32
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear()
+        os.environ.update(saved_env)
 
 
 if __name__ == "__main__":
     test_mutmut_merge_accounting_139()
+    test_coverage_scope_137()
+    test_coverage_gate_units_137()
+    test_mutmut_config_pre_mutation_137()
+    test_dispatch_validator_main_137()
     print("tools tests PASS")
