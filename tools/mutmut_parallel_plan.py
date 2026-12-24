@@ -8,6 +8,9 @@ Rejects by name on invalid config (REJECT mutmut-parallel-plan ...).
 """
 import json, os, sys
 
+KNOWN_KEYS = ("total_shards", "runners", "parallel_per_runner",
+              "shard_subset", "resume", "checkpoint_interval_s")
+
 def parse_template(path):
     cfg = {}
     with open(path) as fh:
@@ -16,7 +19,15 @@ def parse_template(path):
         if not line or ":" not in line:
             continue
         k, v = line.split(":", 1)
-        cfg[k.strip()] = v.strip()
+        k = k.strip()
+        # #139: unknown/duplicate keys reject by name, never silent
+        if k not in KNOWN_KEYS:
+            raise SystemExit(
+                f"REJECT mutmut-parallel-plan unknown-key {k}")
+        if k in cfg:
+            raise SystemExit(
+                f"REJECT mutmut-parallel-plan duplicate-key {k}")
+        cfg[k] = v.strip()
     return cfg
 
 def plan(cfg):
@@ -31,13 +42,22 @@ def plan(cfg):
         total = int(get("total_shards", "TOTAL_SHARDS"))
         runners = int(get("runners", "RUNNERS"))
         parallel = int(get("parallel_per_runner", "PARALLEL_PER_RUNNER"))
-        ckpt = int(get("checkpoint_interval_s", "CHECKPOINT_INTERVAL_S") or 300)
+        ckpt_raw = get("checkpoint_interval_s", "CHECKPOINT_INTERVAL_S")
+        ckpt = int(ckpt_raw) if ckpt_raw else 300
     except ValueError:
         raise SystemExit("REJECT mutmut-parallel-plan non-integer-field")
     subset_raw = get("shard_subset", "SHARD_SUBSET") or "all"
     resume = (get("resume", "RESUME") or "false").lower()
-    if total <= 0 or runners <= 0 or parallel <= 0:
-        raise SystemExit("REJECT mutmut-parallel-plan non-positive-field")
+    # #139: bounds match the dispatch validator; checkpoint 0/negative
+    # and unbounded fields reject by name instead of silent defaults
+    for name, value, hi in (("total_shards", total, 128),
+                            ("runners", runners, 16),
+                            ("parallel_per_runner", parallel, 16),
+                            ("checkpoint_interval_s", ckpt, 3600)):
+        if not 1 <= value <= hi:
+            raise SystemExit(
+                f"REJECT mutmut-parallel-plan {name}-out-of-range "
+                f"{name}={value} allowed=1..{hi}")
     if resume not in ("true", "false"):
         raise SystemExit("REJECT mutmut-parallel-plan resume-not-bool")
     if subset_raw == "all":

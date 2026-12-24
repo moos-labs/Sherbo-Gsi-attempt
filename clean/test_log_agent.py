@@ -2777,8 +2777,14 @@ def test_mutmut_shard_owns_partition():
             if v is not None: os.environ[k] = v
     assert (plan["total_shards"], plan["runners"],
             plan["parallel_per_runner"]) == (32, 4, 8), plan
-    assert mc.shard_owns(5, "") is True
-    assert mc.shard_owns(5, "bogus") is True
+    assert mc.shard_owns(5, "") is True  # empty = single-runner
+    # #139: non-empty invalid shard env rejects, never owns everything
+    for bad in ("bogus", "99/32", "32/32", "1/0", "-1/32", "1/", "/32",
+                "1/32/2", " 1/32"):
+        try:
+            mc.shard_owns(5, bad); raise AssertionError(bad)
+        except ValueError as e:
+            assert "REJECT mutmut-shard-invalid" in str(e), e
 
 
 # [utest->req~req-006~1,req~req-007~1,req~req-008~1,req~req-010~1]
@@ -5756,7 +5762,8 @@ def test_traceability_gate():
     gate = open(os.path.join(wfdir, "traceability.yml")).read()
     for needle in ("push:", "pull_request:", "workflow_call:",
                    "oft trace -v failures PLAN.md clean/test_log_agent.py "
-                   "tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py",
+                   "tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py "
+                   "tools/test_tools.py",
                    "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9"):
         assert needle in gate, needle
     exempt = {"traceability.yml", "pr-agent.yml", "clean-owner.yml"}
@@ -6087,6 +6094,23 @@ def test_template_fidelity_125_126_127():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-058~1,req~req-060~1]
+def test_mutmut_holes_139():
+    # #139: merge fetched legacy checkpoint-<i> for every total != 32
+    # (a 6-shard run checkpoints checkpoint-6-<i>, never fetched),
+    # survivors truncated at head -200, per-shard baseline tail-only.
+    merge = open(".github/workflows/coverage-mutmut-merge.yml").read()
+    assert 'branch="mutmut-checkpoint-${SHARDS}-${i}"' in merge
+    assert 'legacy_branch="mutmut-checkpoint-${i}"' in merge
+    assert '"$SHARDS" = "16"' in merge  # legacy 16 explicit, only 16
+    assert "head -200" not in merge and "first 200" not in merge
+    assert "survivors part" in merge  # complete, paginated comments
+    assert "REJECT merge-survivors-pagination" in merge
+    mp = open(".github/workflows/mutmut-parallel.yml").read()
+    assert "tee baseline.out" in mp  # baseline streams live, not tail
+    assert "baseline.out 2>&1" not in mp
+
+
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
@@ -6103,7 +6127,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = list(range(120, 125)) + [131, 132, 133, 137, 139, 141]
+    open_issues = list(range(120, 125)) + [131, 132, 133, 137, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -6139,6 +6163,6 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
-    test_coverage_mutmut_retired_138()
+    test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
     test_template_fidelity_125_126_127(); test_docs_live_state_140()
     print("fixtures ok")

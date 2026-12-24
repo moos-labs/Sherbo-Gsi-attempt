@@ -43,7 +43,40 @@ def test_template_file_parses():
     clean_env(); p = plan(cfg)
     assert p["total_shards"] == p["runners"] * p["parallel_per_runner"], p
 
+# [utest->req~req-060~1]
+def test_planner_rejects_139():
+    # #139: unknown/duplicate template keys, checkpoint negative/zero,
+    # and unbounded fields were silently accepted.
+    import tempfile
+    clean_env()
+    for text, want in (
+            ("total_shards: 32\nbogus_key: 1\n", "unknown-key"),
+            ("total_shards: 32\ntotal_shards: 16\n", "duplicate-key")):
+        with tempfile.NamedTemporaryFile("w", suffix=".yml",
+                                         delete=False) as f:
+            f.write(text); path = f.name
+        try:
+            parse_template(path); raise AssertionError(text)
+        except SystemExit as e:
+            assert "REJECT mutmut-parallel-plan" in str(e) and want in str(e), e
+    for cfg, env in (
+            ({**CFG, "checkpoint_interval_s": "0"}, {}),
+            ({**CFG, "checkpoint_interval_s": "-5"}, {}),
+            ({**CFG, "checkpoint_interval_s": "3601"}, {}),
+            ({**CFG, "total_shards": "129"}, {}),
+            ({**CFG, "runners": "17"}, {}),
+            ({**CFG, "parallel_per_runner": "17"}, {}),
+            (CFG, {"CHECKPOINT_INTERVAL_S": "-1"}),
+            (CFG, {"TOTAL_SHARDS": "1000"})):
+        clean_env(); os.environ.update(env)
+        try:
+            plan(cfg); raise AssertionError((cfg, env))
+        except SystemExit as e:
+            assert "REJECT mutmut-parallel-plan" in str(e), e
+    clean_env()
+
 if __name__ == "__main__":
     test_4x8_assignment(); test_1x6_and_subset()
     test_rejects_by_name(); test_template_file_parses()
+    test_planner_rejects_139()
     print("mutmut-parallel-plan tests PASS")
