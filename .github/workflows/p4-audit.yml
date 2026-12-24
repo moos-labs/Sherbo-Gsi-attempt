@@ -32,7 +32,10 @@ permissions:
   actions: write
 
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   audit-cycles:
+    needs: traceability
     runs-on: ubuntu-latest
     env:
       # comes from the running workflow, never from a constant in a script

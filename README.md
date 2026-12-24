@@ -126,6 +126,25 @@ work uses the scoped tokens above. Which token scopes are
 actually read back and verified — and which are only asserted —
 is open as #134.
 
+## Live log watch + governance (#118, #119)
+
+No blind runs: live log reading is guaranteed before launch (output
+streaming to stdout unbuffered through tee, verified advancing);
+Moos reads the live log himself in the browser every 5 minutes —
+delegated summaries and truncated comments are not log reading.
+Rate and ETA are reported as computed; every update carries
+per-core CPU and RAM utilization, or states explicitly that no
+sampler is reporting yet. On failure the FULL untruncated log is
+read before any redispatch, naming the exact failing step/test and
+traceback. Checkpoint/resume is designed in before launch when
+runtime may exceed the job limit. The watch mechanism body is
+[`docs/live-log-watch.md`](docs/live-log-watch.md), instantiated as
+a cron/hook watch for every launch. Every work item is a GitHub
+issue with a real label, starting with a failing test by name
+(TDD); `.github/workflows/governance.yml` +
+`tools/governance_gate.py` (deterministic, LLM-free) gate label
+presence and TDD evidence on issue/PR events, red by name.
+
 ## Tests
 
 Two types, both necessary (PLAN.md): build-time tests first —
@@ -142,6 +161,4 @@ exact-line/interleaving/accounting proof, the 900 s run
 51257752843 (PR #22) and the 2026-12-24 queue proof are
 historical, superseded heads; current main is not final-proved
 (final re-proof #141, handoff re-proof #120, mutmut rerun #121,
-all after the open queue merges). Anything Moos launches is
-watched live in the browser every 5 minutes, full log before any
-redispatch (PLAN.md; enforcement #118).
+all after the open queue merges).

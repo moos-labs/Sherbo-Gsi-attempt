@@ -76,6 +76,40 @@ the vault, never in this repo or a log line.
   are a delayed final cross-check only — not streamed, not a realtime
   claim.
 
+## Live log watch — every 5 minutes (#118)
+
+No blind runs: live log reading is guaranteed before launch (output
+streaming to stdout unbuffered through tee, verified advancing after
+launch). Moos reads the live log himself in the browser every
+5 minutes — delegated summaries and truncated progress comments are
+not log reading. Rate and ETA are reported as soon as computed;
+every update carries per-core CPU and RAM utilization, or states
+explicitly that no sampler is reporting yet. On any failure the
+FULL untruncated log is read before any redispatch, and the exact
+failing step/test and traceback are named from it. Checkpoint/resume
+is designed in before launch when runtime may exceed the job limit.
+The watch mechanism body is [`docs/live-log-watch.md`](docs/live-log-watch.md):
+every launch instantiates it as its watch (cron/hook every
+5 minutes, fired immediately once to verify); an instruction
+without a mechanism is treated as absent. The deterministic gate
+`python3 tools/governance_gate.py docs .` goes red by name if this
+rule or the mechanism body is removed.
+
+## Issue + TDD governance (#119)
+
+Every work item, gap and instruction is a GitHub issue with a real
+label matching its content (not a title prefix, not a review-effort
+label), worked through the issue, closed only when fully done;
+partial merges carry no closing keywords. Every issue starts with a
+failing test by name (TDD): the PR records `Issue:`, `Failing test:`,
+`Red evidence:`, `Acceptance:` and `Live evidence:` (templates in
+`.github/ISSUE_TEMPLATE/work-item.md` and
+`.github/pull_request_template.md`). The deterministic, LLM-free
+gate `.github/workflows/governance.yml` +
+`tools/governance_gate.py` checks label presence and TDD-evidence
+fields on every issue/PR event and goes red by name; models may
+only propose, the tool judges.
+
 ## Controls and tests
 
 Before any green claim, the nine made-to-fail controls in PLAN.md
@@ -99,13 +133,6 @@ tagged tests, OpenFastTrace in fixtures, #115) and runtime tests
 is #127 — plus controls red by name, planted
 challenges/heartbeats, exact-line/interleaving/accounting proof,
 the 900 s run). No unexercised path is claimed proven.
-
-Live log watch (Muhammad, 2026-12-24; enforcement #118): no blind
-runs — live log reading guaranteed before launch, output streaming
-unbuffered, verified advancing; Moos reads the live log himself
-in the browser every 5 minutes, reports rate/ETA and per-core
-CPU/RAM, and reads the full untruncated log before any
-redispatch. PLAN.md carries the full rule.
 
 ## Done means
 

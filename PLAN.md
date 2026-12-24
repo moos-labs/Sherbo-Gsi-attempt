@@ -36,10 +36,17 @@ From the start, no exception: every plan functionality carries a stable
 `REQ-nnn` ID below (`req~req-nnn~1`); every build-time test is tagged
 `[utest->req~req-nnn~1]`
 with the ID(s) it proves; a deterministic mature traceability tool
-(OpenFastTrace, since 2015; immature 0.x tools are trial-only) runs in every build
-(clean-audit fixtures), computes requirements coverage, writes the gap
-list, and the gate fails on any uncovered testable requirement (drop =
-new uncovered, red by name). Models may
+(OpenFastTrace, since 2015; immature 0.x tools are trial-only) runs in every build:
+the reusable `.github/workflows/traceability.yml` gate fires on every push
+and pull request and every build workflow needs it (clean-audit fixtures
+also run it, so generated runner workflows inherit it); only the runtime
+owner-answer workflows (clean-owner, p5-owner-log-agent — gating them
+would delay live answers) and the review-bot workflow (pr-agent) are
+exempt, named here and in the gate test. It computes requirements
+coverage, writes the gap list (`-v failures`, gaps named), every
+build-time test function is enumerated and an untagged one fails by name,
+the tagged set must equal the testable set exactly, and the gate fails on
+any uncovered testable requirement (drop = new uncovered, red by name). Models may
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the
@@ -59,7 +66,7 @@ Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords.
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content.
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
@@ -305,27 +312,27 @@ Final head controls + 900s re-run after queue/coverage.
 ### REQ-045 No blind runs
 `req~req-045~1`
 Verification: inspection
-No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing.
+No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing. Carried in AGENTS.md + README.md and gated by tools/governance_gate.py docs, red by name on removal (#118).
 
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading.
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
 Verification: inspection
-Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler.
+Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-048 Failure
 `req~req-048~1`
 Verification: inspection
-Failure: full untruncated log before redispatch; exact step/test/traceback named.
+Failure: full untruncated log before redispatch; exact step/test/traceback named. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-049 Checkpoint/resume designed before launch if runtime may exceed limit.
 `req~req-049~1`
 Verification: inspection
-Checkpoint/resume designed before launch if runtime may exceed limit.
+Checkpoint/resume designed before launch if runtime may exceed limit. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-050 Two types both necessary, neither substitutes
 `req~req-050~1`
@@ -736,11 +743,21 @@ resume is designed in before launch when runtime may exceed the
 job limit. Every work item, gap and instruction in this plan is
 a GitHub issue with a real label, worked through the issue and
 closed only when fully done; partial merges carry no closing
-keywords.
+keywords. This rule is carried in AGENTS.md and README.md, the watch
+mechanism body is docs/live-log-watch.md (instantiated as a
+cron/hook watch every 5 minutes per launch, fired immediately once
+to verify — an instruction without a mechanism is treated as
+absent), and tools/governance_gate.py docs goes red by name if the
+rule or mechanism text is removed (#118). Issue + TDD governance
+(#119): templates (.github/ISSUE_TEMPLATE/work-item.md,
+.github/pull_request_template.md) require a real label, failing
+test by name + red evidence before code, acceptance and live
+evidence before close; .github/workflows/governance.yml runs the
+deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `58b035f`, #140 docs pass): the
+Live state read 2026-12-24 (main `edbf6f4`, #140 docs pass): the
 2026-12-24 audit queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
@@ -748,9 +765,9 @@ in `test_docs_live_state_140` in the same motion — docs and issues
 must never drift apart again. Final proofs (#120, #121, #141) run
 only after all other merges land.
 
-- #115 Requirements traceability foundation: stable IDs + gate every build (PR #117 merged; cubic findings on it in flight as PR #142).
-- #118 Live-log watch enforcement: browser every 5m, per-core/RAM util, full log before redispatch.
-- #119 Issue + TDD governance gate: real label and failing-test-first evidence on every work item.
+- #115 Requirements traceability foundation: stable IDs + gate every build (PRs #117 and #142 merged; issue still open).
+- #118 Live-log watch enforcement: browser every 5m, per-core/RAM util, full log before redispatch (mechanism merged in PR #144; issue still open).
+- #119 Issue + TDD governance gate: real label and failing-test-first evidence on every work item (gate merged in PR #144; issue still open).
 - #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #122 Mutmut survivors re-triage: numeric-constant real subset (369 named, filed cosmetic).
@@ -786,7 +803,9 @@ in separate files (`clean/test_log_agent.py`, coverage gate) and
 are never embedded in the template.
 
 1. **Build-time tests** (during development): test-first, every issue
-   starts with a failing test by name; made-to-fail fixtures; fake
+   starts with a failing test by name (governance fixtures
+   tools/test_governance_gate.py, gate tools/governance_gate.py,
+   #118/#119); made-to-fail fixtures; fake
    Loki and fixed clock so audit/owner/prove are testable without
    real Grafana. Line coverage of the clean code target **90%**,
    ratcheted — never drops. The definition is pinned (#49): whole-file
