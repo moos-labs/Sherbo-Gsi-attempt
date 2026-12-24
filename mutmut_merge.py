@@ -55,8 +55,10 @@ def load(path):
     for t in tables:
         if t == table:
             continue
-        others[t] = sorted(
-            con.execute("SELECT * FROM %s" % q(t)).fetchall(), key=repr)
+        rows_o = con.execute("SELECT * FROM %s" % q(t)).fetchall()
+        if t == "MiscData":
+            rows_o = [r for r in rows_o if r[0] != "baseline_time_elapsed"]
+        others[t] = sorted(rows_o, key=repr)
     con.close()
     return table, cols, rows, others
 
@@ -99,7 +101,9 @@ def main(argv):
             merged[mid] = real.pop()
         else:
             merged[mid] = SKIPPED
-    counts = Counter(merged.values())
+    def norm(s):
+        return s.split("_",1)[1] if s.startswith(("ok_","bad_")) else s
+    counts = Counter(norm(s) for s in merged.values())
     accounting = {
         "shards": len(paths),
         "total": len(merged),
