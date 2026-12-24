@@ -19,3 +19,22 @@ fresh 4x8 mutmut rerun on the final head remains #121.
 271, 528, 764, 1054, 1629, 1631, 1633, 1635, 1636, 1637, 1640,
 1660, 1860, 1936, 2321) + 8 superseded (263, 679, 1265, 1266,
 1267, 2119, 2121, 2122).
+
+## #123 string-literal — 331 named
+65 already killed + 1 timeout-detected (1577) + 236 killed by
+test_mutmut123_* (verified with test_mutmut122_* merged) + 2
+timeout-detected during verification (2144, 2145: diag control
+set mutants, poll does not break) + 2 equivalent (185 missing
+nonce default '' vs 'XXXX', both fail fullmatch; 2279
+audit-result-not-streamed substring already covered by the
+result-not-streamed clause) + 25 superseded (251, 256, 664-670,
+1270-1272, 1277-1279, 2159-2161, 2169, 2292, 2295, 2501-2505).
+
+Classification by line group (#123): real/protocol — control and
+reason names, selector escaping, env/config keys and defaults,
+regexes, HTTP headers/URLs, diag paths, REJECT/PROOF/CONTROL-CHECK
+field names and values: killed by exact assertions above.
+Cosmetic/default — only the 2 proven equivalents and the
+superseded lines; no surviving string mutant was left filed
+cosmetic without an exact pin, equivalence proof, or superseded
+disposition.

@@ -23,8 +23,13 @@ killed on re-apply against main 7a4b0e3 + 5 timeout-detected +
 244 killed by test_mutmut122_* exact assertions + 17 proven
 equivalent documented in the tests + 8 superseded by code change
 since #71 with analogous current behaviour pinned; method and
-ids in docs/mutmut-retriage-122-124.md), string-literal #123,
-output/exit-text #124. A full fresh 4x8 mutmut rerun on the
+ids in docs/mutmut-retriage-122-124.md), string-literal #123
+closed 2026-12-24 (331 named = 65 already killed on re-apply +
+1 timeout-detected + 236 killed by test_mutmut123_* exact
+assertions (with #122 tests) + 2 timeout-detected during
+verification (2144, 2145) + 2 proven
+equivalent + 25 superseded by code change since #71 with
+analogous current behaviour pinned), output/exit-text #124. A full fresh 4x8 mutmut rerun on the
 final head is #121; until it lands, no survivor count here
 describes current code.
 
