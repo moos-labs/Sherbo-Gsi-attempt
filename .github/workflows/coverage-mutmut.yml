@@ -42,8 +42,8 @@ jobs:
             python3 clean/coverage_gate.py 2>&1 | tail -3
             echo '```'
           } > /tmp/comment.md
-          gh issue comment "$ISSUE" --body-file /tmp/comment.md
-          exit $rc
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          if [ $rc -ne 0 ]; then exit $rc; fi; exit $crc
   mutmut:
     needs: coverage-branch
     runs-on: ubuntu-latest
@@ -80,6 +80,7 @@ jobs:
             head -200 /tmp/mutmut-results.txt
             echo '```'
           } > /tmp/comment.md
-          gh issue comment "$ISSUE" --body-file /tmp/comment.md
-          # honest exit: survivors/infra errors stay visible as red, comment above distinguishes them
-          exit $rc
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          # honest exit: survivors/infra errors stay visible as red, comment above distinguishes them;
+          # a failed result-post is also red, never green-without-report
+          if [ $rc -ne 0 ]; then exit $rc; fi; exit $crc
