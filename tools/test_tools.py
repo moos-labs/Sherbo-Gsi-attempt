@@ -127,6 +127,7 @@ def test_coverage_scope_137():
         "tools/governance_gate.py": 94.54,
         "tools/mutmut_parallel_plan.py": 97.01,
         "tools/validate_dispatch_inputs.py": 100.0,
+        "tools/mutmut_grafana.py": 90.57,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -306,25 +307,53 @@ def test_dispatch_validator_main_137():
 def test_mutmut_parallel_guard_160():
     # #160: an allocating mutant OOM-killed the whole group0 job in
     # #121 run 51604536279 (ram=99%, no final comment, sibling shards
-    # lost) and a hanging mutant held shard17 ~33 min. Each shard
-    # process must run under a per-shard address-space limit and the
-    # test runner under a hard timeout, so both mutant classes are
-    # detected inside their own shard; the live-progress comment
-    # states the guard so live evidence shows it armed.
+    # lost) and a hanging mutant held shard17 ~33 min. Issue #160
+    # specifies a 3 GiB per-shard address-space limit and a hard
+    # test-runner timeout; the live-progress comment states the
+    # guard so live evidence shows it armed. The cap is a
+    # per-process bound only: 8 concurrent shards can still exhaust
+    # runner memory in aggregate, so no text may claim it prevents
+    # a job OOM (review findings, PR #161).
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
-    # exact launch command: the live-progress guard line alone
-    # must not satisfy this gate (review finding, PR #161)
-    assert ("bash -c 'ulimit -v 1572864; mutmut run "
-            "--paths-to-mutate clean/log_agent.py --tests-dir clean "
-            '--runner "python3 /tmp/mutmut_runner.py"'
-            in wf), "per-shard guard launch command missing"
-    assert "guard: per-shard ulimit -v 1572864" in wf, \
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    lines = wf.splitlines()
+    # exact executed launch line: neither the live-progress guard
+    # line nor a comment (elsewhere or same-line) may satisfy this
+    # gate after the real limit is removed
+    launch = [line.strip() for line in lines
+              if "exec setsid" in line and "MUTMUT_SHARD=" in line]
+    assert launch == [
+        '( cd "/tmp/s$shard" && exec setsid env '
+        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
+        "bash -c 'ulimit -v 3145728; mutmut run "
+        "--paths-to-mutate clean/log_agent.py --tests-dir clean "
+        '--runner "python3 /tmp/mutmut_runner.py" '
+        "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
+    ], ("per-shard guard launch command missing", launch)
+    progress = [line for line in lines
+                if line.strip().startswith("progress_body()")]
+    assert len(progress) == 1, ("progress_body line", progress)
+    # anchored in the executed sequence, before the redirect that
+    # ends the function definition: a trailing comment cannot spoof
+    assert ('; echo "guard: per-shard ulimit -v 3145728 (3GiB), '
+            'runner group-kill timeout 300s (#160)"; '
+            'python3 /tmp/util.py 2>/dev/null || '
+            'echo "util: unavailable";'
+            in progress[0]
+            and progress[0].rstrip().endswith(
+                "} > /tmp/progress.md; }")), \
         "live-progress guard line missing"
+    assert "`ulimit -v 3145728`" in plan, "PLAN guard value drift"
+    assert "per-process bound only" in plan, \
+        "PLAN aggregate-memory caveat missing"
+    assert "1572864" not in wf + plan, "stale 1.5 GiB guard value"
+    assert "cannot OOM the job" not in wf + plan, \
+        "guard protection overclaimed"
     # shard11 hang (run 51618541026): `timeout` killed pytest but a
     # grandchild held the stdout pipe and mutmut waited for EOF.
-    # The runner wrapper must start pytest in its own session and
-    # kill the whole process group on timeout.
+    # The runner wrapper starts pytest in its own session and
+    # kills the whole process group on timeout.
     assert "start_new_session=True" in wf, "runner session missing"
     assert "os.killpg(p.pid, signal.SIGTERM)" in wf, \
         "runner group TERM missing"
