@@ -589,7 +589,8 @@ def dash_uid_for(attempt):
 
 dash_uid = dash_uid_for
 
-def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
+def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
+                          wait_s=30, poll_s=2):
     """#29: the attempt's own Grafana folder, dashboard inside it with one
     panel per source plus the audit stream. Create-or-reuse by exact title;
     the read-back is the evidence, never the create response. Home stack is
@@ -629,12 +630,25 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
         uid = made["uid"]
     else:
         uid = mine[0]["uid"]
-    if created:  # a concurrent creator may have made a second folder
-        code, folders = http("GET", "/api/folders")
-        mine = [f for f in folders if f.get("title") == attempt] \
-            if code == 200 and isinstance(folders, list) else []
-        if len(mine) != 1:
-            raise RuntimeError(f"REJECT folder-duplicate title={attempt} count={len(mine)}")
+    if created:
+        # A concurrent creator may have made a second folder, and the
+        # folder list lags a just-created folder on Grafana Cloud
+        # (#120 run 51605371987: create succeeded, immediate re-list
+        # count=0). Poll bounded until the created folder lists exact;
+        # a duplicate rejects at once, a list that never shows it
+        # rejects folder-duplicate count=0 at the deadline.
+        deadline = time.monotonic() + wait_s
+        while True:
+            code, folders = http("GET", "/api/folders")
+            mine = [f for f in folders if f.get("title") == attempt] \
+                if code == 200 and isinstance(folders, list) else []
+            if len(mine) == 1 and mine[0].get("uid") == uid:
+                break
+            if len(mine) > 1 or time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"REJECT folder-duplicate title={attempt} "
+                    f"count={len(mine)}")
+            time.sleep(poll_s)
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
