@@ -1,0 +1,35 @@
+name: governance
+# #118 + #119: deterministic, LLM-free governance gate. Docs/templates
+# carry the live-log-watch rule and TDD fields; every issue/PR event
+# carries a real label and (PRs) failing-test-first evidence.
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, reopened]
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, reopened, synchronize]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  governance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: governance fixtures + docs gate (#118, #119)
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          python3 -u tools/test_governance_gate.py 2>&1 | tee /tmp/governance-fixtures.log
+          python3 -u tools/governance_gate.py docs . 2>&1 | tee /tmp/governance-docs.log
+      - name: issue/PR label + TDD evidence gate (#119)
+        if: github.event_name == 'issues' || github.event_name == 'pull_request'
+        timeout-minutes: 2
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          set -o pipefail
+          python3 -u tools/governance_gate.py event "$EVENT_PATH" 2>&1 | tee /tmp/governance-event.log

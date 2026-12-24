@@ -59,7 +59,7 @@ Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords.
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content.
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
@@ -305,27 +305,27 @@ Final head controls + 900s re-run after queue/coverage.
 ### REQ-045 No blind runs
 `req~req-045~1`
 Verification: inspection
-No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing.
+No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing. Carried in AGENTS.md + README.md and gated by tools/governance_gate.py docs, red by name on removal (#118).
 
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading.
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
 Verification: inspection
-Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler.
+Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-048 Failure
 `req~req-048~1`
 Verification: inspection
-Failure: full untruncated log before redispatch; exact step/test/traceback named.
+Failure: full untruncated log before redispatch; exact step/test/traceback named. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-049 Checkpoint/resume designed before launch if runtime may exceed limit.
 `req~req-049~1`
 Verification: inspection
-Checkpoint/resume designed before launch if runtime may exceed limit.
+Checkpoint/resume designed before launch if runtime may exceed limit. Mandated by the docs/live-log-watch.md watch body (#118).
 
 ### REQ-050 Two types both necessary, neither substitutes
 `req~req-050~1`
@@ -726,7 +726,17 @@ resume is designed in before launch when runtime may exceed the
 job limit. Every work item, gap and instruction in this plan is
 a GitHub issue with a real label, worked through the issue and
 closed only when fully done; partial merges carry no closing
-keywords.
+keywords. This rule is carried in AGENTS.md and README.md, the watch
+mechanism body is docs/live-log-watch.md (instantiated as a
+cron/hook watch every 5 minutes per launch, fired immediately once
+to verify — an instruction without a mechanism is treated as
+absent), and tools/governance_gate.py docs goes red by name if the
+rule or mechanism text is removed (#118). Issue + TDD governance
+(#119): templates (.github/ISSUE_TEMPLATE/work-item.md,
+.github/pull_request_template.md) require a real label, failing
+test by name + red evidence before code, acceptance and live
+evidence before close; .github/workflows/governance.yml runs the
+deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
@@ -752,7 +762,9 @@ in separate files (`clean/test_log_agent.py`, coverage gate) and
 are never embedded in the template.
 
 1. **Build-time tests** (during development): test-first, every issue
-   starts with a failing test by name; made-to-fail fixtures; fake
+   starts with a failing test by name (governance fixtures
+   tools/test_governance_gate.py, gate tools/governance_gate.py,
+   #118/#119); made-to-fail fixtures; fake
    Loki and fixed clock so audit/owner/prove are testable without
    real Grafana. Line coverage of the clean code target **90%**,
    ratcheted — never drops. The definition is pinned (#49): whole-file
