@@ -511,7 +511,21 @@ plus one special stream named `log agent audit`.
   derives it from the dispatched config, generated runners pin it
   literally), queued with `cancel-in-progress: false`; the folder
   duplicate check and version-checked dashboard save (#134) remain
-  the by-name rejects if the lock is ever bypassed; panel exprs and datasource uid are read back
+  the by-name rejects if the lock is ever bypassed; after a folder
+  create the folder list is polled bounded (30 s) until the created
+  folder lists exact, because the Grafana Cloud folder list lags a
+  just-created folder (#120 run 51605371987: create succeeded,
+  immediate re-list `count=0` rejected `folder-duplicate`); a second
+  same-title folder rejects at once and a list that never shows the
+  created folder rejects `folder-duplicate count=0` at the deadline;
+  a folder the folder SA creates itself reads back `canAdmin=true`
+  (creator-admin, #120), so the folder step resets its own folder
+  permission to Edit exact (SA userId from its `service-account:<id>`
+  uid, Editor=Edit, Viewer=View) and reads back `canAdmin=false`
+  before proceeding — a failed reset or unreadable SA uid rejects
+  by name, and a reused folder already at `canAdmin=false` is never
+  touched;
+  panel exprs and datasource uid are read back
   exact (titles alone would pass a widened panel). The folder step
   verifies the configured datasource uid exists on the pinned stack
   as a Loki datasource and that its token is the scoped
