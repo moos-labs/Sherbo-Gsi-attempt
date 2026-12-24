@@ -371,20 +371,27 @@ and `README.md` describes the clean path (#31).
    output hidden in a /tmp
    redirect until EOF is a defect (#71; run 51481187008 was
    cancelled for exactly that). The mutmut step additionally
-   PATCHes one live-progress issue comment every 60 s with the
-   output tail and refuses to launch
+   PATCHes one live-progress issue comment every 60 s with a
+   bounded output tail (last 2000 bytes, carriage returns split —
+   mutmut's progress is one growing line, and an unbounded tail
+   outgrows the comment and kills the run, as runs 51488269038
+   and 51493250580 died near 75 mutants) and refuses to launch
    (`REJECT live-progress-unavailable`) if that comment cannot be
    posted first — no blind runs, live reading guaranteed before
    launch and verified advancing after it. The mutmut step also
    checkpoints `.mutmut-cache` (consistent sqlite snapshot plus a
    meta file carrying the hash of the mutated code, tests and
    mutmut config) to the `mutmut-checkpoint` branch every
-   `checkpoint_interval_s` (default 600) from inside the run —
+   `checkpoint_interval_s` (default 300) from inside the run —
    a post-job cache save does not run on timeout/cancel, so the
    periodic push is the resume guarantee — and a later dispatch
    restores it only when the code hash matches exactly (mismatch,
    missing or corrupt cache rejects by name and starts fresh);
-   the live-progress comment carries the checkpoint status, three
+   the live-progress comment carries the checkpoint status and
+   per-core/RAM utilization, five consecutive progress-PATCH
+   failures reject by name (`REJECT live-progress-lost`) only
+   after a final checkpoint push — a kill path never discards
+   progress since the last periodic checkpoint — three
    consecutive checkpoint failures reject by name
    (`REJECT checkpoint-lost`), and a short `mutmut_timeout_s`
    dispatch proves the save/restore path before a full run relies
