@@ -354,7 +354,11 @@ and `README.md` describes the clean path (#31).
    command rejects by name (`REJECT unknown-command`), never a silent
    exit 0 (#49). Independent cross-check (#71, Muhammad's order):
    coverage.py --branch over the same file, fixtures via the script
-   entrypoint (which includes test_seq_lock; the pinned gate excludes
+   entrypoint (which includes test_seq_lock — four explicit
+   processes released by a Barrier, each claiming 10 seqs, because
+   Pool.map can hand all claims to one worker under parallel load
+   and fail the distinct-pids assert though seq() is correct,
+   proven 2026-12-24; the pinned gate excludes
    it, the one named delta between the two measurements) (run
    51481187008, head 81b23d08) measures 1172 statements, 10 missed,
    546 branches, 18 partial = 98% branch coverage, consistent with

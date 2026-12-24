@@ -103,15 +103,23 @@ def test_seq_lock():
     import io, contextlib
     with contextlib.redirect_stdout(io.StringIO()):
         log_agent.seq_reset()
-    with mp.Pool(4, initializer=_init_claim) as pool:
-        got = pool.map(_claim, range(40))
+    # explicit processes + Barrier: Pool.map can hand all 40 claims to
+    # one worker under parallel load (proven 2026-12-24, 8 pytest on
+    # 4 cores), failing the distinct-pids assert though seq() is fine
+    ctx = mp.get_context("fork")
+    barrier, q = ctx.Barrier(4), ctx.Queue()
+    procs = [ctx.Process(target=_claim_batch, args=(barrier, q, 10)) for _ in range(4)]
+    for pr in procs: pr.start()
+    got = [q.get() for _ in range(40)]
+    for pr in procs: pr.join(30)
+    assert all(pr.exitcode == 0 for pr in procs), [pr.exitcode for pr in procs]
     pids = {pid for pid, _ in got}
     assert len(pids) > 1, f"claims not from distinct processes: {pids}"
     assert sorted(n for _, n in got) == list(range(1, 41)), got
-def _init_claim():
+def _claim_batch(barrier, q, n):
     import log_agent, os; log_agent.SEQF = os.environ["SEQF_FIXTURE"]
-def _claim(_):
-    import log_agent, os; return (os.getpid(), log_agent.seq())
+    barrier.wait(30)
+    for _ in range(n): q.put((os.getpid(), log_agent.seq()))
 
 
 def test_interleave_two_burst_and_schedule():
