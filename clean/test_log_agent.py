@@ -5,7 +5,7 @@
 # (multiprocessing), import of log_agent included. Measured by
 # clean/coverage_gate.py; target >=90%, ratcheted, never drops. No line is
 # excluded from the denominator and no code is deleted to buy coverage.
-import sys; sys.path.insert(0, "clean")
+import os, sys; sys.path.insert(0, "clean")
 from log_agent import accounting, interleave
 
 def test_accounting():
