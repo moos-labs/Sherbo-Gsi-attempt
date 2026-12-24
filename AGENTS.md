@@ -162,7 +162,7 @@ green on that same run and the controls red by name on the same head
 before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 current main is not final-proved. The authorised queue is PLAN.md
-Known gaps (#141/#184/#185; #166-#171 survivor classes all closed 2026-12-24);
+Known gaps (#141/#184; #166-#171 survivor classes all closed 2026-12-24);
 final proof #141 runs after all other merges (handoff
 re-proof #120 landed 2026-12-24, run 51609092337; fresh 4x8
 mutmut #121 landed 2026-12-24, run 51629316403, merge

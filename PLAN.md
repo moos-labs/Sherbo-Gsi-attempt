@@ -935,7 +935,7 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `ba0a833d`, #188 kill batch +
+Live state read 2026-12-24 (accounting head `ba0a833d`, #188 kill batch +
 1008 fast-kill merged in PR #189/#190/#191; final fresh 4x8
 rerun 51681323692 + exact merge 51685169428: total 3723 =
 killed 3675 + survived 48 (exactly the equivalents proven in
@@ -950,7 +950,6 @@ all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 - #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
-- #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix merged PR #186; cubic P2 `mr.main()` exit-2 test added; acceptance amended 2026-12-24: shard-11 run 51659712992 proves the exit-map lane live on a runner shard, not mutant 1 (shard 1) — a subset proof on the final head, mutant-1/shard-1 or coordinator-accepted equivalent, is still owed before close).
 
 ## Tests — two types, both necessary, 90% coverage
 
