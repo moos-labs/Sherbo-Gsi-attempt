@@ -404,7 +404,19 @@ and `README.md` describes the clean path (#31).
    (line-index ownership, identical after resume; partition
    proven by test_mutmut_shard_owns_partition), each shard with
    its own checkpoint branch; each runner aggregates its
-   8 shards in one live-progress comment with per-core/RAM util. Mutation results are folded in here when the run lands.
+   8 shards in one live-progress comment with per-core/RAM util.
+   Shard slices alone prove nothing about the union, so the
+   dispatch-only merge workflow (.github/workflows/coverage-mutmut-merge.yml)
+   fetches every shard checkpoint branch, validates its meta
+   (code hash, shard identity, optional expected run id so branches
+   overwritten by another sharded run reject instead of mixing;
+   missing/meta-mismatch/corrupt shard rejects by name) and merges
+   with exact accounting (mutmut_merge.py: identical non-status rows
+   per mutant id or REJECT merge-schema-mismatch, two real statuses
+   REJECT merge-conflict, untested in any shard is incomplete,
+   skipped in every shard is the uncovered-line class), posting the
+   merged accounting and survivors; honest red on incomplete or
+   survivors. Mutation results are folded in here when the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
