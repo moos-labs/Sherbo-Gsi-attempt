@@ -61,7 +61,7 @@ jobs:
           missing=""
           caches=""
           for i in $(seq 0 $((SHARDS - 1))); do
-            branch="mutmut-checkpoint-${i}"
+            branch="mutmut-checkpoint-32-${i}"
             if ! git fetch --depth=1 origin "$branch" 2>/tmp/fetch-$i.err; then
               missing="$missing $i"; continue
             fi
