@@ -1629,8 +1629,8 @@ if __name__ == "__main__":
                 cfg = load_config(sys.argv[3])
                 wfdir = ".github/workflows"
                 with open(f"{wfdir}/clean-audit.yml") as tf:
-                    audit_workflow = tf.read()
-                out = generate_runner_workflow(slug, cfg, audit_workflow,
+                    audit_text = tf.read()
+                out = generate_runner_workflow(slug, cfg, audit_text,
                                                sorted(os.listdir(wfdir)))
                 path = f"{wfdir}/runner-{slug}.yml"
                 tmp = f"{path}.tmp-{os.getpid()}"
