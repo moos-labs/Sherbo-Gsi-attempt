@@ -306,21 +306,39 @@ def test_dispatch_validator_main_137():
 def test_mutmut_parallel_guard_160():
     # #160: an allocating mutant OOM-killed the whole group0 job in
     # #121 run 51604536279 (ram=99%, no final comment, sibling shards
-    # lost) and a hanging mutant held shard17 ~33 min. Each shard
-    # process must run under a per-shard address-space limit and the
-    # test runner under a hard timeout, so both mutant classes are
-    # detected inside their own shard; the live-progress comment
-    # states the guard so live evidence shows it armed.
+    # lost) and a hanging mutant held shard17 ~33 min. Issue #160
+    # specifies a 3 GiB per-shard address-space limit and a hard
+    # test-runner timeout; the live-progress comment states the
+    # guard so live evidence shows it armed. The cap is a
+    # per-process bound only: 8 concurrent shards can still exhaust
+    # runner memory in aggregate, so no text may claim it prevents
+    # a job OOM (review findings, PR #161).
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
-    # exact launch command: the live-progress guard line alone
-    # must not satisfy this gate (review finding, PR #161)
-    assert ("bash -c 'ulimit -v 1572864; mutmut run "
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    lines = wf.splitlines()
+    # exact command on the shard-launch line itself: neither the
+    # live-progress guard line nor a comment elsewhere may satisfy
+    # this gate after the real limit is removed
+    launch = [line for line in lines
+              if "exec setsid" in line and "MUTMUT_SHARD=" in line]
+    assert len(launch) == 1, ("shard launch line", launch)
+    assert ("bash -c 'ulimit -v 3145728; mutmut run "
             "--paths-to-mutate clean/log_agent.py --tests-dir clean "
             '--runner "timeout -k 10s 300s python3 -m pytest'
-            in wf), "per-shard guard launch command missing"
-    assert "guard: per-shard ulimit -v 1572864" in wf, \
-        "live-progress guard line missing"
+            in launch[0]), "per-shard guard launch command missing"
+    progress = [line for line in lines
+                if line.strip().startswith("progress_body()")]
+    assert len(progress) == 1, ("progress_body line", progress)
+    assert ('echo "guard: per-shard ulimit -v 3145728 (3GiB), '
+            'runner timeout -k 10s 300s (#160)"'
+            in progress[0]), "live-progress guard line missing"
+    assert "`ulimit -v 3145728`" in plan, "PLAN guard value drift"
+    assert "per-process bound only" in plan, \
+        "PLAN aggregate-memory caveat missing"
+    assert "1572864" not in wf + plan, "stale 1.5 GiB guard value"
+    assert "cannot OOM the job" not in wf + plan, \
+        "guard protection overclaimed"
 
 
 if __name__ == "__main__":
