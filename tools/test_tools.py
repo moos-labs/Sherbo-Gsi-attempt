@@ -302,7 +302,29 @@ def test_dispatch_validator_main_137():
         os.environ.update(saved_env)
 
 
+# [utest->req~req-058~1]
+def test_mutmut_parallel_guard_160():
+    # #160: an allocating mutant OOM-killed the whole group0 job in
+    # #121 run 51604536279 (ram=99%, no final comment, sibling shards
+    # lost) and a hanging mutant held shard17 ~33 min. Each shard
+    # process must run under a per-shard address-space limit and the
+    # test runner under a hard timeout, so both mutant classes are
+    # detected inside their own shard; the live-progress comment
+    # states the guard so live evidence shows it armed.
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/mutmut-parallel.yml")).read()
+    # exact launch command: the live-progress guard line alone
+    # must not satisfy this gate (review finding, PR #161)
+    assert ("bash -c 'ulimit -v 1572864; mutmut run "
+            "--paths-to-mutate clean/log_agent.py --tests-dir clean "
+            '--runner "timeout -k 10s 300s python3 -m pytest'
+            in wf), "per-shard guard launch command missing"
+    assert "guard: per-shard ulimit -v 1572864" in wf, \
+        "live-progress guard line missing"
+
+
 if __name__ == "__main__":
+    test_mutmut_parallel_guard_160()
     test_mutmut_merge_accounting_139()
     test_coverage_scope_137()
     test_coverage_gate_units_137()
