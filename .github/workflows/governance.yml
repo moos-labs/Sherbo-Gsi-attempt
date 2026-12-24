@@ -13,7 +13,10 @@ on:
 permissions:
   contents: read
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   governance:
+    needs: traceability
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
