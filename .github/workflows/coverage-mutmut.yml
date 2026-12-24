@@ -1,0 +1,82 @@
+name: coverage-mutmut
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "Issue number to post results to"
+        required: true
+        type: string
+permissions:
+  contents: read
+  issues: write
+jobs:
+  coverage-branch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ATTEMPT_CONFIG_JSON: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: coverage.py --branch cross-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          set -uo pipefail
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4"
+          python3 -m coverage run --branch --include="clean/log_agent.py" clean/test_log_agent.py > /tmp/fixtures.out 2>&1
+          rc=$?
+          tail -5 /tmp/fixtures.out
+          python3 -m coverage report -m > /tmp/cov.txt 2>&1 || true
+          cat /tmp/cov.txt
+          python3 -m coverage json -o /tmp/cov.json || true
+          {
+            echo "### coverage.py --branch cross-check (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
+            echo "fixtures exit=$rc"
+            echo '```'
+            cat /tmp/cov.txt
+            echo '```'
+            echo "Own settrace gate for comparison:"
+            echo '```'
+            python3 clean/coverage_gate.py 2>&1 | tail -3
+            echo '```'
+          } > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md
+          exit $rc
+  mutmut:
+    needs: coverage-branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ATTEMPT_CONFIG_JSON: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: mutmut baseline (pytest collection must pass unmutated)
+        run: |
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1"
+          timeout 600 python3 -m pytest -q -p no:cacheprovider clean/test_log_agent.py 2>&1 | tail -20
+      - name: mutmut run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          set -uo pipefail
+          mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean \
+            --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" \
+            --use-coverage > /tmp/mutmut.out 2>&1
+          rc=$?
+          tail -30 /tmp/mutmut.out
+          mutmut results > /tmp/mutmut-results.txt 2>&1 || true
+          {
+            echo "### mutmut (run $GITHUB_RUN_ID, head $GITHUB_SHA) exit=$rc"
+            echo '```'
+            tail -30 /tmp/mutmut.out
+            echo '```'
+            echo "Survivors / suspicious (first 200 lines of mutmut results):"
+            echo '```'
+            head -200 /tmp/mutmut-results.txt
+            echo '```'
+          } > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md
+          # survivors are findings to triage, not a workflow failure by themselves
+          exit 0
