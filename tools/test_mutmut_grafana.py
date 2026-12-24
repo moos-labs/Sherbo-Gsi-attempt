@@ -51,7 +51,14 @@ def test_mutmut_grafana():
     try:
         assert mg.push_streams(s, "tok") == 4
         assert mg.query_count("42", 1, 8, "runner-1-deep", "tok") == 1
-        mg.log_agent.ensure_attempt_folder = lambda *a, **k: "mutmut-parallel"
+        calls = {"n": 0}
+        def flaky(*a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("REJECT folder-duplicate count=0")
+            return "mutmut-parallel"
+        mg.log_agent.ensure_attempt_folder = flaky
+        mg.time.sleep = lambda s: None
         os.environ.update(RUNNERS="2", GITHUB_RUN_ID="42",
                           LOKI_WRITE_TOKEN="w", LOKI_READ_TOKEN="r",
                           GRAFANA_FOLDER_TOKEN="f", GROUP="0", SHARDS="0 1")

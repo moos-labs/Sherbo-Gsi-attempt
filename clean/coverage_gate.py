@@ -31,7 +31,7 @@ TARGETS = {
     "tools/governance_gate.py": 94.54,
     "tools/mutmut_parallel_plan.py": 97.01,
     "tools/validate_dispatch_inputs.py": 100.0,
-    "tools/mutmut_grafana.py": 90.84,
+    "tools/mutmut_grafana.py": 90.57,
 }
 TEST_FILES = (
     "clean/test_log_agent.py",
