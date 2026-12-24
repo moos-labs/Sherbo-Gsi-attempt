@@ -44,6 +44,20 @@ arrangement is the log-agent system. Muhammad's correction
 system, the config and the workflow; that drift is removed here
 and every other use below carries its real name.
 
+The template file explains itself (Muhammad, 2026-12-24): JSON has
+no comments, so explanation lives in `_comment` fields inside
+`attempt.config.json` (what it is, how to fill it, the exact
+new-runner / owner-selector / dispatch steps, secret names never
+values), stripped by the controller before validation, text only —
+a non-text comment rejects by name. Handoff requirement: another
+agent, internal subagent or a different assistant entirely, given
+only the filled template file + the repo link and no extra
+explanation, must fill it, launch runner(s), and get automatic
+Grafana linking per log source defined in the template (folder,
+dashboard, one stream per source). That handoff is a runtime test
+of the template itself and must pass live before the template is
+claimed reusable; until then reusability is unproven.
+
 ## Behaviour per attempt
 
 Each attempt gets its own folder/group/project in Grafana.
@@ -340,6 +354,16 @@ open issue, and none remains open. `AGENTS.md` points to this plan
 and `README.md` describes the clean path (#31).
 
 ## Tests — two types, both necessary, 90% coverage
+
+Where each type lives (Muhammad, 2026-12-24): the template embeds
+its OWN runtime/operation tests in its `runtime_tests` field
+(folder-readback, heartbeat-liveness, challenge-last5,
+stream-identity, owner-watch), executed automatically by every run
+and announced as `RUNTIME-TEST ... embedded-in-template` lines in
+the source log; an unknown or duplicated runtime test rejects by
+name. Build-time tests, on whose basis the template was built, stay
+in separate files (`clean/test_log_agent.py`, coverage gate) and
+are never embedded in the template.
 
 1. **Build-time tests** (during development): test-first, every issue
    starts with a failing test by name; made-to-fail fixtures; fake
