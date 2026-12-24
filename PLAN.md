@@ -366,8 +366,9 @@ and `README.md` describes the clean path (#31).
    context, survivors re-checked with --rerun-all) and posts both
    reports to the issue; every long step streams its output live
    to the Actions log through tee (unbuffered producer, pipefail
-   so the step exit stays the producer's), the same file feeding
-   the tail in the posted report — output hidden in a /tmp
+   so the step exit stays the producer's), the captured file
+   still feeding the existing tail/report posting unchanged —
+   output hidden in a /tmp
    redirect until EOF is a defect (#71). Mutation results are
    folded in here when the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
