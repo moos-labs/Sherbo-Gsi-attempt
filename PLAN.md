@@ -398,15 +398,19 @@ and `README.md` describes the clean path (#31).
    on it. mutmut 2.5.1 is sequential (one mutant at a time, each
    spawning a fresh pytest whose startup dominates the ~6 s per
    mutant), so a single runner idles at ~7% per core; the job
-   therefore shards across 16 matrix runners, each owning lines
-   `shard mod 16` via `MUTMUT_SHARD` in mutmut_config.py
+   therefore shards across 4 matrix runners x 8 parallel processes
+   (32 shards, ~87 mutants each, Muhammad's design), each owning lines
+   `shard mod 32` via `MUTMUT_SHARD` in mutmut_config.py
    (line-index ownership, identical after resume; partition
    proven by test_mutmut_shard_owns_partition), each shard with
-   its own live-progress comment and `mutmut-checkpoint-<shard>`
-   branch. Shard slices alone prove nothing about the union, so the
+   its own checkpoint branch; each runner aggregates its
+   8 shards in one live-progress comment with per-core/RAM util.
+   Shard slices alone prove nothing about the union, so the
    dispatch-only merge workflow (.github/workflows/coverage-mutmut-merge.yml)
-   fetches every shard checkpoint, validates its code-hash meta
-   (missing/meta-mismatch/corrupt shard rejects by name) and merges
+   fetches every shard checkpoint branch, validates its meta
+   (code hash, shard identity, optional expected run id so branches
+   overwritten by another sharded run reject instead of mixing;
+   missing/meta-mismatch/corrupt shard rejects by name) and merges
    with exact accounting (mutmut_merge.py: identical non-status rows
    per mutant id or REJECT merge-schema-mismatch, two real statuses
    REJECT merge-conflict, untested in any shard is incomplete,
