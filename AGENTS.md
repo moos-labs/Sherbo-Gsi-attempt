@@ -51,7 +51,9 @@ the vault, never in this repo or a log line.
 - Planted lines are labelled by kind: `planted@source` (printed in
   the source log, must travel into the stream) or `planted@stream`
   (sent direct into the stream when a source cannot accept planting,
-  `plantable: false`; absent from the source by design).
+  `plantable: false`; absent from the source by design). Only the
+  primary source may be plantable; a plantable secondary rejects by
+  name (`config-source-plantable-secondary`, #128).
 - Countdown: first challenge after 1 s, then random 60–600 s gaps,
   drawn uniformly from the feasible bound; a challenge never starts
   early. The challenge goes into the log source's own stream, asking

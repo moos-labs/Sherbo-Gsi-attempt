@@ -860,8 +860,9 @@ def test_heartbeat_age_fail():
                 assert log_agent.check_liveness("rtok", c, 15, "verdict", now_ns=now_ns) is True, c
     finally:
         log_agent.query = orig_query
-    # heartbeat-stale control: initial beat only, periodic beats suppressed,
-    # so the age gate has a made-to-fail control red by its own name
+    # heartbeat-stale control: initial beat once per run (reset step,
+    # #129), periodic and later-step initial beats suppressed, so the
+    # age gate has a made-to-fail control red by its own name
     assert log_agent.EXPECTED_RED["heartbeat-stale"] == "heartbeat-stale"
     orig_push, orig_stdin = log_agent.push, log_agent.sys.stdin
     pushed = []
@@ -873,7 +874,7 @@ def test_heartbeat_age_fail():
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "heartbeat-stale", heartbeat_s=0.05)
         hb = [l for l in pushed if "HEARTBEAT" in l]
-        assert len(hb) == 1, pushed
+        assert len(hb) == 0, pushed
     finally:
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
 
@@ -1124,7 +1125,7 @@ def test_diag_pages_cross_check():
     assert log_agent.named_red(ts + "REJECT reason=diag-tail-broken control=diag-tail-broken", "", "diag-tail-broken")
     assert not log_agent.named_red(ts + "REJECT reason=diag-hang control=diag-tail-broken", "", "diag-tail-broken")
     assert log_agent.named_red(ts + "REJECT reason=diag-hang control=diag-hang", "", "diag-hang")
-    assert log_agent.diag_reason(["DIAG pages=2 lines=5 missing=0 tail_ok=true verdict=PASS seq=0 run=r mono=1"], "none") is None
+    assert log_agent.diag_reason(["DIAG pages=2 lines=5 missing=0 tail_ok=true exempted=0 verdict=PASS seq=0 run=r mono=1"], "none") is None
     assert log_agent.diag_reason([], "none") == "diag-absent"
     assert log_agent.diag_reason(["DIAG pages=1 lines=3 missing=1 tail_ok=false verdict=FAIL reason=diag-tail-broken seq=0 run=r mono=1"],
                                  "diag-tail-broken") == "diag-tail-broken"
@@ -1245,7 +1246,7 @@ def test_plant_source_controls():
         {"name": "audit", "id": 7, "conclusion": "success"}]}
     audit_stream = ["ANSWER nonce=abc lines=[] seq=0 run=r mono=1",
                     "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=2",
-                    "DIAG pages=1 lines=3 verdict=PASS seq=0 run=r mono=3"]
+                    "DIAG pages=1 lines=3 exempted=0 verdict=PASS seq=0 run=r mono=3"]
     def run_prove(control, log_lines, stream_lines):
         log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(log_lines)
         vals = [[str(10**18 + i * 10**9), l] for i, l in enumerate(stream_lines)]
@@ -1489,7 +1490,7 @@ def test_result_streaming_39():
                   "work seq=4 run=r mono=30000"]  # arrivals collapsed: buffered
         audit_stream = ["ANSWER nonce=abc lines=[] seq=0 run=r mono=1",
                         "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=2",
-                        "DIAG pages=1 lines=3 verdict=PASS seq=0 run=r mono=3"]
+                        "DIAG pages=1 lines=3 exempted=0 verdict=PASS seq=0 run=r mono=3"]
         store.clear()
         store += [("github-runner", l) for l in stream]
         store += [("log agent audit", l) for l in audit_stream]
@@ -3187,7 +3188,7 @@ def test_mutmut101_interleave_diag_find_pages():
             line = pushed[-1][1]
             assert line.startswith(
                 "DIAG pages=1 lines=2 stream_lines=2 expected_seq=2 "
-                "stream_complete=true missing=0 tail_ok=true "
+                "stream_complete=true missing=0 tail_ok=true exempted=0 "
                 "verdict=PASS seq=0 run=run-101 mono="), line
             assert pushed[-1][0] == log_agent.AUDIT_SRC
             assert pushed[-1][2] == "wtok", pushed
@@ -3288,7 +3289,7 @@ def test_mutmut101_control_check_prove_cli():
                                 "run=run-101 mono=1"],
                       [str(2), "WATCH-REPORT lines_read=9 anomalies=0 "
                                 "kinds=none seq=0 run=run-101 mono=2"],
-                      [str(3), "DIAG pages=1 verdict=PASS seq=0 "
+                      [str(3), "DIAG pages=1 exempted=0 verdict=PASS seq=0 "
                                 "run=run-101 mono=3"]]
         log = "\n".join(f"2026-01-01T00:00:0{i}Z {l}"
                         for i, l in enumerate(lines))
@@ -3829,15 +3830,15 @@ def test_mutmut99_arithmetic_exact_c():
                 assert log_agent.diag("w", "r", "none", wait_s=0) == 0
             assert re.fullmatch(
                 r"DIAG pages=2 lines=5 stream_lines=3 expected_seq=3 "
-                r"stream_complete=true missing=0 tail_ok=true verdict=PASS "
+                r"stream_complete=true missing=0 tail_ok=true exempted=0 verdict=PASS "
                 r"seq=0 run=\S+ mono=\d+", pushed[-1][1]), pushed
             log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
                 [str(i), l] for i, l in enumerate([hb, canary])]
             with contextlib.redirect_stdout(io.StringIO()):
                 assert log_agent.diag("w", "r", "none", wait_s=0) == 1
             assert re.fullmatch(
-                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=0 "
-                r"stream_complete=false missing=0 tail_ok=true verdict=FAIL "
+                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=2 "
+                r"stream_complete=false missing=0 tail_ok=true exempted=0 verdict=FAIL "
                 r"reason=diag-stream-incomplete seq=0 run=\S+ mono=\d+",
                 pushed[-2][1]), pushed
             assert re.fullmatch(
@@ -4054,7 +4055,8 @@ def test_mutmut100_config_duration_workflow_boundaries():
             dict(base, sources=[{"name": "dup"}, {"name": "dup"}])),
             "config-source-duplicate")
         two = log_agent._validate_config(
-            dict(base, sources=[{"name": "a"}, {"name": "b"}]))
+            dict(base, sources=[{"name": "a"},
+                                {"name": "b", "plantable": False}]))
         assert [s["name"] for s in two["sources"]] == ["a", "b"]
         # plantable must be a real bool: 1/0/"yes" reject, True/False
         # pass (105)
@@ -4622,7 +4624,7 @@ def test_mutmut100_prove_boundaries():
         lines.append(f"WATCH-REPORT lines_read=9 anomalies="
                      f"{0 if kinds == 'none' else 1} kinds={kinds} "
                      "seq=0 run=run-100 mono=2")
-        lines.append(f"DIAG pages=1 verdict={diag}"
+        lines.append(f"DIAG pages=1 exempted=0 verdict={diag}"
                      + ("" if diag == "PASS" else " reason=diag-mismatch")
                      + " seq=0 run=run-100 mono=3")
         return lines
@@ -4793,7 +4795,7 @@ def test_mutmut100_cli_boundaries():
         "ANSWER nonce=abc100 lines=[] seq=0 run=run-100 mono=1",
         "WATCH-REPORT lines_read=9 anomalies=0 kinds=none seq=0 "
         "run=run-100 mono=2",
-        "DIAG pages=1 verdict=PASS seq=0 run=run-100 mono=3"])]
+        "DIAG pages=1 exempted=0 verdict=PASS seq=0 run=run-100 mono=3"])]
     pushed = []
     def fake_urlopen(req, timeout=None):
         url = req.full_url
@@ -4896,6 +4898,253 @@ def test_mutmut100_cli_boundaries():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+# [utest->req~req-023~1,req~req-027~1,req~req-038~1]
+def test_audit_128_129_130():
+    # #128: a plantable secondary can never plant in its own source (tee
+    # streams the primary job log only) — config rejects it by name in
+    # both validators until per-source planting exists. #129: controls
+    # pass only on the exact expected reason set; a second defect
+    # injected into a control reds control-check; plant-off plants
+    # nothing at all; heartbeat-stale beats once per run, not per step;
+    # buffered holds direct planted@stream pushes too. #130: diag
+    # cross-checks every seq issued before the diag step's own lines,
+    # which are a named, counted exemption on the verdict and proof.
+    import contextlib, io, json, os, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for sources in ([{"name": "a", "plantable": True},
+                     {"name": "b", "plantable": True}],
+                    ["a", "b"],
+                    [{"name": "a", "plantable": False}, "b"]):
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump({"sources": sources}, f); path = f.name
+        try:
+            log_agent.load_config(path)
+            raise AssertionError(f"plantable secondary accepted {sources}")
+        except RuntimeError as e:
+            assert "config-source-plantable-secondary" in str(e), e
+            assert "name=b" in str(e), e
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    base["sources"] = [{"name": "a", "plantable": True},
+                       {"name": "b", "plantable": True}]
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(base, f); path = f.name
+    r = subprocess.run(["bash", "tools/validate-config.sh", path], cwd=root,
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 1 and "plantable-secondary" in r.stdout, r.stdout
+    # accounting: a trailer-shaped (streamed-format) line inside the echo
+    # block is uncovered, never masked as step_echo; compared is also
+    # computed by independent multiset intersection, remainder explicit
+    log = ["2026-01-01T00:00:00Z ##[group]Run python3 x",
+           "2026-01-01T00:00:00Z python3 x",
+           "2026-01-01T00:00:00Z dropped seq=7 run=r mono=7",
+           "2026-01-01T00:00:01Z ##[endgroup]",
+           "2026-01-01T00:00:02Z hello seq=1 run=r mono=1"]
+    c = log_agent.accounting(log, ["hello seq=1 run=r mono=1"])
+    assert c["uncovered"] == 1 and c["step_echo"] == 2, c  # group+script only
+    assert c["compared"] == c["compared_intersection"] == 1, c
+    assert c["remainder"] == 0 and c["total"] == c["sum"], c
+    # exact reason set: presence of the expected red is not enough
+    ts = "2026-01-01T00:00:00Z "
+    exact = (ts + "REJECT reason=anomaly-not-reported control=anomaly\n"
+             + ts + "REJECT reason=control-cannot-be-goal control=anomaly")
+    assert log_agent.prove_reasons(exact, "", "anomaly") == \
+        {"anomaly-not-reported", "control-cannot-be-goal"}
+    assert log_agent.prove_reasons(
+        ts + "REJECT reason=uncovered-lines control=lossy\n"
+        + ts + "note reason=seq-gap control=lossy\n"
+        + ts + "REJECT reason=seq-gap control=none", "", "lossy") == \
+        {"uncovered-lines"}
+    assert log_agent.prove_reasons(
+        "prove log", ts + "REJECT plant-off heartbeats=0 control=plant-off",
+        "plant-off") == {"plant-off"}
+    saved = {k: getattr(log_agent, k) for k in (
+        "gh_get", "fetch_job_log", "_emit_results", "query", "push",
+        "SOURCES", "SRC", "RUN", "time", "dispatch_owner",
+        "challenge_with_retry", "CONTROL", "SEQF")}
+    saved_env = dict(os.environ)
+    saved_stdin = log_agent.sys.stdin
+    try:
+        os.environ.update({"GITHUB_TOKEN": "ght",
+                           "GITHUB_REPOSITORY": "o/r",
+                           "GITHUB_RUN_ID": "42"})
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 1, "conclusion": "failure"},
+            {"name": "prove", "id": 2, "conclusion": "failure"}]}
+        log_agent._emit_results = lambda lines, w, r, c: True
+        def control_check(control, prove_log, audit_log="audit log"):
+            log_agent.fetch_job_log = lambda repo, tok, jid: (
+                prove_log if jid == 2 else audit_log)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.control_check(control, "w", "r")
+            return rc, out.getvalue()
+        # second defect injected into a control -> red, named as extra
+        rc, out = control_check("anomaly", exact)
+        assert rc == 1 and "CONTROL-CHECK FAIL" in out, out
+        assert "extra=anomaly-not-reported" in out, out
+        rc, out = control_check(
+            "lossy", ts + "REJECT reason=uncovered-lines control=lossy\n"
+            + ts + "REJECT reason=seq-gap control=lossy\n"
+            + ts + "REJECT reason=control-cannot-be-goal control=lossy")
+        assert rc == 1 and "extra=seq-gap" in out, out
+        # exact set passes; expected red alone (no cannot-be-goal) passes
+        rc, out = control_check(
+            "lossy", ts + "REJECT reason=uncovered-lines control=lossy\n"
+            + ts + "REJECT reason=control-cannot-be-goal control=lossy")
+        assert rc == 0 and "CONTROL-CHECK PASS" in out, out
+        assert "reasons_found=control-cannot-be-goal,uncovered-lines" in out, out
+        rc, out = control_check(
+            "anomaly",
+            ts + "REJECT reason=control-cannot-be-goal control=anomaly")
+        assert rc == 0, out
+        # plant-off audit: nothing planted printed or pushed, no
+        # challenge, still completes and reds by its own name
+        class Clock:
+            def __init__(self): self.now = 1_700_000_000.0
+            def time(self): return self.now
+            def monotonic(self): return self.now
+            def time_ns(self): return int(self.now * 10**9)
+            def sleep(self, s): self.now += s
+        clock = Clock()
+        log_agent.time = clock
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "second-src", "plantable": False}]
+        log_agent.SRC = "github-runner"
+        log_agent.dispatch_owner = lambda inputs: None
+        pushed, challenged = [], []
+        log_agent.push = lambda s, line, tok: pushed.append((s, line))
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: []
+        log_agent.challenge_with_retry = \
+            lambda *a, **kw: challenged.append(a) or True
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.audit("w", "r", "plant-off", 90)
+        assert rc == 1 and "REJECT plant-off heartbeats=0" in out.getvalue(), \
+            out.getvalue()
+        assert "AUDIT done control=plant-off" in out.getvalue(), out.getvalue()
+        assert "planted@" not in out.getvalue(), out.getvalue()
+        assert pushed == [] and challenged == [], (pushed, challenged)
+        # buffered: direct planted@stream held until flush, by name
+        log_agent.CONTROL = "buffered"
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": False}]
+        pushed.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.plant("CANARY", "w")
+        assert pushed == [], pushed
+        log_agent.flush_direct("w")
+        assert len(pushed) == 1 and "planted@stream CANARY" in pushed[0][1], \
+            pushed
+        log_agent.CONTROL = "none"
+        # tee: heartbeat-stale initial beat only on the reset (first)
+        # step; buffered secondary direct beats held to EOF
+        import time as real_time
+        log_agent.time = real_time
+        log_agent.SEQF = "/tmp/clean-seq-fixture-128"
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "second-src", "plantable": False}]
+        pushed.clear()
+        log_agent.sys.stdin = io.StringIO("")
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "heartbeat-stale", reset=True)
+        assert sum("HEARTBEAT" in l for _, l in pushed) == 2, pushed
+        pushed.clear()
+        log_agent.sys.stdin = io.StringIO("work\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "heartbeat-stale", heartbeat_s=0.01)
+        assert not any("HEARTBEAT" in l for _, l in pushed), pushed
+        pushed.clear(); mid = []
+        def gen():
+            mid.append(len(pushed)); yield "b 0\n"
+            mid.append(len(pushed)); yield "b 1\n"
+        log_agent.sys.stdin = gen()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "buffered", heartbeat_s=60)
+        assert mid == [0, 0], (mid, pushed)
+        assert any(s == "second-src" and "HEARTBEAT" in l
+                   for s, l in pushed), pushed
+        # prove: plant-off consequences suppressed by name, exact set out
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC = "github-runner"
+        lines = ["AUDIT start control=plant-off duration_s=90 seq=1 run=r mono=0",
+                 "AUDIT schedule challenges=1 offsets=[1] seq=2 run=r mono=1000",
+                 "work seq=3 run=r mono=2000",
+                 "AUDIT done control=plant-off challenges=1 heartbeats=0 seq=4 run=r mono=3000"]
+        log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(
+            ts + l for l in lines)
+        audit_vals = [[str(1), "DIAG pages=1 lines=4 stream_lines=4 "
+                                "expected_seq=4 stream_complete=true missing=0 "
+                                "tail_ok=true exempted=2 verdict=PASS "
+                                "seq=0 run=r mono=1"]]
+        src_vals = [[str(i * 10**9), l] for i, l in enumerate(lines)]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: (
+            audit_vals if s == log_agent.AUDIT_SRC else src_vals)
+        emitted = []
+        log_agent._emit_results = lambda ls, w, r, c: \
+            emitted.append(list(ls)) or True
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = log_agent.prove("r", "plant-off", "w")
+        assert rc == 1, out.getvalue()
+        proof = emitted[-1][0]
+        assert "reasons=plant-off,control-cannot-be-goal" in proof, proof
+        assert "diag_exempted=2" in proof, proof
+        assert "suppressed=" in proof and "canary-absent" in proof, proof
+        # diag: post-AUDIT-done hole before the cutoff reds by name;
+        # diag-step lines after the cutoff are exempted and counted
+        stream = ["work seq=1 run=r mono=0",
+                  "AUDIT done control=none seq=2 run=r mono=1000",
+                  "diag-step work seq=3 run=r mono=2000"]
+        pages = [ts + stream[0], ts + stream[1]]
+        with tempfile.TemporaryDirectory() as td:
+            open(os.path.join(td, "a.log"), "w").write("\n".join(pages) + "\n")
+            saved_find = log_agent.find_diag_pages
+            log_agent.find_diag_pages = lambda env=None: td
+            log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
+                [str(i), l] for i, l in enumerate(stream)]
+            pushed.clear()
+            log_agent.push = lambda s, line, tok: pushed.append((s, line))
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = log_agent.diag("w", "r", "none", wait_s=0)
+                assert rc == 1 and "reason=diag-mismatch" in out.getvalue(), \
+                    out.getvalue()
+                assert "exempted=0" in out.getvalue(), out.getvalue()
+                open(os.path.join(td, "a.log"), "w").write(
+                    "\n".join(pages + [ts + stream[2]]) + "\n")
+                calls = {"n": 0}
+                def growing_query(s, t, end_ns=None, run=None, **kw):
+                    calls["n"] += 1
+                    vals = list(stream)
+                    if calls["n"] > 1:  # diag step heartbeat lands later
+                        vals.append("planted@source HEARTBEAT run=r "
+                                    "seq=4 run=r mono=3000")
+                    return [[str(i), l] for i, l in enumerate(vals)]
+                log_agent.query = growing_query
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = log_agent.diag("w", "r", "none", wait_s=0)
+                assert rc == 0 and "verdict=PASS" in out.getvalue(), \
+                    out.getvalue()
+                assert "expected_seq=3" in out.getvalue(), out.getvalue()
+                assert "exempted=1" in out.getvalue(), out.getvalue()
+            finally:
+                log_agent.find_diag_pages = saved_find
+        assert log_agent.diag_reason(
+            ["DIAG pages=1 verdict=PASS seq=0 run=r mono=1"], "none") == \
+            "diag-exemption-unnamed"
+        assert log_agent.diag_reason(
+            ["DIAG pages=1 exempted=3 verdict=PASS seq=0 run=r mono=1"],
+            "none") is None
+    finally:
+        log_agent.sys.stdin = saved_stdin
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
 # [utest->req~req-052~1,req~req-061~1]
 def test_traceability_gate():
     import re
@@ -4917,6 +5166,7 @@ if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
+    test_audit_128_129_130()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     print("fixtures ok")

@@ -24,7 +24,7 @@
   },
   "sources": [
     {
-      "_comment": "One entry per log source: each gets its own Grafana stream + dashboard panel automatically. plantable=true: heartbeats/challenges planted in the source log itself (planted@source); false: direct into stream (planted@stream).",
+      "_comment": "One entry per log source: each gets its own Grafana stream + dashboard panel automatically. plantable=true: heartbeats/challenges planted in the source log itself (planted@source); false: direct into stream (planted@stream). ONLY the first (primary) source may be plantable=true; every later source must be plantable=false or config rejects by name (config-source-plantable-secondary).",
       "name": "github-runner",
       "plantable": true
     }

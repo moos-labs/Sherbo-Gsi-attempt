@@ -96,6 +96,12 @@ def _validate_config(cfg):
             raise RuntimeError(f"REJECT config-source-duplicate name={name}")
         if not isinstance(plantable, bool):
             raise RuntimeError(f"REJECT config-source-plantable name={name}")
+        if sources and plantable:
+            # #128: tee streams the primary job log only; a plantable
+            # secondary could never plant in its own source, so it
+            # rejects by name until per-source planting exists
+            raise RuntimeError(
+                f"REJECT config-source-plantable-secondary name={name}")
         seen.add(name); sources.append({"name": name, "plantable": plantable})
     insp = cfg.get("inspection", {})
     if not isinstance(insp, dict) or set(insp) - {"challenge_gap_min_s", "challenge_gap_max_s"}:
@@ -596,8 +602,27 @@ def tee(token, control, heartbeat_s=10, reset=False):
     plant-off suppresses them, so controls stay red for their reason.
     reset=True claims seq state inside tee before the first heartbeat,
     so the seq-reset step cannot race its own heartbeat."""
-    n = pushed = 0; buf = []; lock = threading.Lock()
+    n = pushed = 0; buf = []; direct_buf = []; direct_n = 0
+    lock = threading.Lock()
     stop = threading.Event(); hb_error = []
+    def emit_direct(source, line):
+        # direct planted@stream beats take the same control path as
+        # work lines (#129): buffered holds them to EOF, lossy drops
+        # every 3rd; bypassing the buffer would fake realtime arrival
+        nonlocal direct_n
+        with lock:
+            guard(line, token)
+            direct_n += 1
+            if control == "lossy" and direct_n % 3 == 0:
+                return
+            if control == "buffered":
+                direct_buf.append((source, line))
+            else:
+                push(source, line, token)
+    def direct_beat(src):
+        emit_direct(src["name"],
+                    f"planted@stream HEARTBEAT source={src['name']} "
+                    f"run={RUN} mono={int(time.monotonic() * 1000)}")
     def emit(raw, printed=True):
         nonlocal n, pushed
         with lock:
@@ -616,16 +641,19 @@ def tee(token, control, heartbeat_s=10, reset=False):
     def beat_once(periodic=False):
         if control == "plant-off":
             return
-        if periodic and control == "heartbeat-stale":
-            return  # #9 control: initial beat, then silence -> age FAIL
+        if control == "heartbeat-stale" and (periodic or not reset):
+            # #129: initial beat once per run (the reset step), then
+            # silence; an initial beat per step would reset the age
+            # the control exists to fail
+            return
         if SOURCES[0]["plantable"]:
             # #35 control: heartbeat pushed direct, never printed
             emit(f"planted@source HEARTBEAT run={RUN}",
                  printed=control != "plant-source-direct")
         else:  # direct into its stream, never printed (#33)
-            plant("HEARTBEAT", token, SOURCES[0])
+            direct_beat(SOURCES[0])
         for src in SOURCES[1:]:
-            plant("HEARTBEAT", token, src)
+            direct_beat(src)
     def heartbeat():
         # fixed monotonic deadlines: a slow push does not stretch cadence
         deadline = time.monotonic() + heartbeat_s
@@ -676,24 +704,50 @@ def tee(token, control, heartbeat_s=10, reset=False):
             if is_heartbeat(line):
                 raise RuntimeError(f"REJECT heartbeat-failed: {e}")
             raise
+    for source, line in direct_buf:  # buffered direct beats, held to EOF
+        try:
+            push(source, line, token)
+        except Exception as e:
+            raise RuntimeError(f"REJECT heartbeat-failed: {e}")
     print(f"LOG TEE lines={n} pushed={pushed} control={control}", flush=True)
+
+_BUFFERED_DIRECT = []  # audit-process direct pushes held under buffered
+
+def _direct_push(source, line, wtoken):
+    """Direct planted@stream push from the audit process. Under
+    buffered it is held until flush_direct at audit end (#129):
+    pushing realtime while tee holds the job log would fake the
+    arrival span the control exists to collapse."""
+    if CONTROL == "buffered":
+        _BUFFERED_DIRECT.append((source, line))
+    else:
+        push(source, line, wtoken)
+
+def flush_direct(wtoken):
+    while _BUFFERED_DIRECT:
+        source, line = _BUFFERED_DIRECT.pop(0)
+        push(source, line, wtoken)
 
 def plant(body, wtoken, source=None):
     """#33: plantable primary -> planted@source printed into the job log
     (tee carries it into the stream, proven path). Any other source, or a
     primary that cannot accept source planting -> planted@stream pushed
-    direct into that source's stream, absent from the job log by design."""
+    direct into that source's stream, absent from the job log by design.
+    #129: plant-off plants nothing at all — no canary, challenge or
+    heartbeat, printed or pushed."""
+    if CONTROL == "plant-off":
+        return
     src = source or SOURCES[0]
     if src is SOURCES[0] and src["plantable"]:
         suffix = "" if body.startswith("CHALLENGE") else f" run={RUN}"
         if CONTROL == "plant-source-direct":
             # #35 control: source line pushed direct, not printed
-            push(src["name"], trailer(f"planted@source {body}{suffix}",
+            _direct_push(src["name"], trailer(f"planted@source {body}{suffix}",
                  int(time.monotonic() * 1000)), wtoken)
         else:
             print(f"planted@source {body}{suffix}", flush=True)
     else:
-        push(src["name"], f"planted@stream {body} source={src['name']} "
+        _direct_push(src["name"], f"planted@stream {body} source={src['name']} "
              f"run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
 
 def plant_canaries(wtoken):
@@ -867,13 +921,15 @@ def audit(wtoken, rtoken, control, dur):
     print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
     if control == "anomaly":  # runtime control: planted error must be reported
         print("ERROR anomaly-control planted error line", flush=True)
-    push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
-    for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
-        push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
+    if control != "plant-off":  # #129: plant-off plants nothing at all
+        _direct_push(SRC, trailer(f"planted@stream STREAM-ONLY run={RUN}", int(time.monotonic() * 1000)), wtoken)
+        for s in SOURCES[1:]:  # no seq: seq chain is the primary job-log stream
+            _direct_push(s["name"], f"planted@stream STREAM-ONLY run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     plant_canaries(wtoken)
-    for s in SOURCES[1:]:  # seed so last-5 exists at the 1s first challenge
-        for i in range(4):
-            push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
+    if control != "plant-off":
+        for s in SOURCES[1:]:  # seed so last-5 exists at the 1s first challenge
+            for i in range(4):
+                _direct_push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
     sched = challenge_schedule(dur)
@@ -890,7 +946,7 @@ def audit(wtoken, rtoken, control, dur):
             print(f"work line {i}", flush=True); i += 1
             time.sleep(min(5, max(0, due - (time.time() - t0))))
         actual = round(time.time() - t0, 1)
-        if control != "buffered":
+        if control not in ("buffered", "plant-off"):
             if not check_liveness(rtoken, control, 60, "cycle-start"):
                 return 1
             if not challenge_with_retry(wtoken, rtoken, cycle, off, gap,
@@ -913,8 +969,12 @@ def audit(wtoken, rtoken, control, dur):
         print(f"work line {i}", flush=True); i += 1
         time.sleep(min(5, max(0, deadline - time.time())))
     time.sleep(2)
+    flush_direct(wtoken)  # buffered direct pushes land at audit end (#129)
     vals = query(SRC, rtoken, run=RUN)
     hb = [v for v in vals if is_heartbeat(v[1])]
+    # AUDIT done is the diag tail: the audit ran its duration even when
+    # the control then reds it by name (plant-off, heartbeat-stale)
+    print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
     if control != "buffered" and not hb:
         print(f"REJECT plant-off heartbeats=0 control={control}", flush=True); return 1
     if control not in ("buffered", "lossy", "plant-off"):
@@ -925,7 +985,6 @@ def audit(wtoken, rtoken, control, dur):
                   f"bound_s=15 control={control}", flush=True); return 1
         if not check_liveness(rtoken, control, 15, "final"):
             return 1
-    print(f"AUDIT done control={control} challenges={len(sched)} heartbeats={len(hb)}", flush=True)
     if control in ("none", "anomaly"):
         # watch stops on AUDIT done; its report is the #36 evidence. Other
         # controls keep their own red reason and do not wait on the watcher
@@ -1128,6 +1187,11 @@ def accounting(joblog, streamlines):
             stream[s] -= 1; c["compared"] += 1; continue
         if s.startswith("planted@stream"):
             c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
+        if re.search(r" seq=\d+ run=\S+ mono=\d+$", s):
+            # #129: a streamed-format line missing from the stream is a
+            # dropped line wherever it sits; the step_echo allowance
+            # must never mask it as script echo
+            c["uncovered"] += 1; uncovered_set.append(s[:80]); continue
         if action_step:  # action step inputs+output: named class, not streamed (no shell)
             c["action_output"] += 1
         elif in_echo and s.strip() == "env:":  # runner env echo block (#49)
@@ -1148,6 +1212,14 @@ def accounting(joblog, streamlines):
                                  "step_echo", "group_headers", "annotations", "action_output", "uncovered"]}
     classes["sum"] = sum(classes.values())
     classes["total"] = len(joblog)
+    # #129: total=sum alone is tautological (each line increments one
+    # class); compared is recomputed by independent multiset
+    # intersection and the remainder stated, so a classification bug
+    # that double-counts or drops a line disagrees by name in prove
+    stripped = Counter(re.sub(r"^\S+Z ", "", l) for l in joblog)
+    classes["compared_intersection"] = sum(
+        (stripped & Counter(streamlines)).values())
+    classes["remainder"] = classes["total"] - classes["sum"]
     classes["extra_stream"] = sum(stream.values())
     classes["result_stream"] = result_stream
     # ordered exact after defined strip only (runner timestamp prefix, above):
@@ -1330,13 +1402,15 @@ def diag_cross_check(page_lines, streamlines):
 
 def diag_reason(audit_stream, control):
     """Prove-side gate: the DIAG verdict line the audit job pushed to the
-    audit stream. None only on an explicit PASS; absent is its own red."""
+    audit stream. None only on an explicit PASS whose exempted
+    diag-step lines are named and counted (#130); absent is its own red."""
     diag = [l for l in audit_stream if l.startswith("DIAG ")]
     if not diag:
         return "diag-absent"
     f = dict(re.findall(r"(\w+)=(\S+)", diag[-1]))
     if f.get("verdict") == "PASS":
-        return None
+        return None if re.fullmatch(r"\d+", f.get("exempted", "")) \
+            else "diag-exemption-unnamed"
     return f.get("reason", "diag-mismatch")
 
 def diag(wtoken, rtoken, control, wait_s=240):
@@ -1344,9 +1418,16 @@ def diag(wtoken, rtoken, control, wait_s=240):
     Pages and Loki are both delayed, so poll bounded until the queried
     stream covers every seq issued before this step and the pages carry
     the tail; a PASS on a partial stream would be false assurance. The
-    verdict line is pushed to the audit stream for the prove job."""
+    verdict line is pushed to the audit stream for the prove job.
+    #130: the cutoff is the highest seq already streamed when diag
+    starts — every seq up to it, including lines after AUDIT done, is
+    cross-checked exact; seq lines issued after it (this step's own
+    tee heartbeats and verdict) are the named exempted class, counted
+    on the verdict line, never silently excluded."""
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
+    cutoff = max((n for l in streamlines if (n := trailer_seq(l))),
+                 default=0)
     if pdir is None:
         result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,
                   "stream_lines": len(streamlines), "missing": len(streamlines),
@@ -1364,35 +1445,39 @@ def diag(wtoken, rtoken, control, wait_s=240):
                           "stream_lines": len(streamlines), "missing": 0,
                           "missing_sample": [], "tail_ok": False}
                 break
-            result = diag_cross_check(page_lines, streamlines)
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
-            # complete stream: seq continuous from 1 and AUDIT done in it;
-            # diag-step tee heartbeats after that are outside the cutoff
-            done_seq = [n for l in streamlines
-                        if l.startswith("AUDIT done ") and (n := trailer_seq(l))]
-            expected_seq = done_seq[-1] if done_seq else 0
-            complete = bool(done_seq) and set(range(1, expected_seq + 1)) <= seqs
-            if complete:  # cross-check only up to the AUDIT done cutoff
-                result = diag_cross_check(
-                    page_lines,
-                    [l for l in streamlines
-                     if (n := trailer_seq(l)) and n <= expected_seq])
-            result["expected_seq"] = expected_seq
+            # complete stream: seq continuous 1..cutoff and AUDIT done
+            # in it; cross-check exactly the seq lines up to the cutoff
+            complete = any(l.startswith("AUDIT done ")
+                           for l in streamlines) \
+                and set(range(1, cutoff + 1)) <= seqs
+            result = diag_cross_check(
+                page_lines,
+                [l for l in streamlines
+                 if (n := trailer_seq(l)) and n <= cutoff])
+            result["expected_seq"] = cutoff
             result["stream_complete"] = complete
             if not complete and result["reason"] is None:
                 result["verdict"], result["reason"] = "FAIL", "diag-stream-incomplete"
-            # delayed pages/stream: lag may heal; controls stay red by name
+            # delayed pages/stream: lag may heal, so only a PASS (or a
+            # control, or the deadline) ends the poll; controls stay
+            # red by their own name
             if control in ("diag-tail-broken", "diag-hang") \
-                    or (complete and result["reason"] != "diag-tail-broken") \
+                    or result["verdict"] == "PASS" \
                     or time.monotonic() >= deadline:
                 break
             time.sleep(2)
             streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
+    if result["verdict"] == "PASS":
+        # count the exempted diag-step lines as they stand at verdict
+        streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
+    exempted = sum(1 for l in streamlines
+                   if (n := trailer_seq(l)) and n > cutoff)
     line = (f"DIAG pages={pages} lines={result['lines']} stream_lines={result['stream_lines']} "
-            f"expected_seq={result.get('expected_seq', 0)} "
+            f"expected_seq={result.get('expected_seq', cutoff)} "
             f"stream_complete={str(result.get('stream_complete', False)).lower()} "
             f"missing={result['missing']} tail_ok={str(result['tail_ok']).lower()} "
-            f"verdict={result['verdict']}"
+            f"exempted={exempted} verdict={result['verdict']}"
             + (f" reason={result['reason']}" if result["reason"] else "")
             + f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
     push(AUDIT_SRC, line, wtoken)
@@ -1427,6 +1512,51 @@ def answers_match_challenges(log, answers):
 
 def answer_nonces(lines):
     return {m.group(1) for l in lines if (m := re.search(r"^ANSWER nonce=(\S+)", l))}
+
+# #129: each control's defect has named consequences prove would also
+# report; they are suppressed by name (and listed as suppressed= on
+# the PROOF line) so the emitted reason set is exactly the control's
+# own reason. Anything else appearing is a second defect and must
+# red control-check, never hide behind the expected red.
+CONTROL_CONSEQUENCES = {
+    "plant-off": ("audit-failed", "canary-absent", "challenge-count",
+                  "heartbeat-stale", "secondary-heartbeat-absent",
+                  "not-interleaved", "interleaved-undecidable"),
+    "lossy": ("audit-failed", "seq-gap", "plant-source-lost",
+              "canary-absent", "challenge-count", "answers-count",
+              "heartbeat-stale", "secondary-heartbeat-absent",
+              "not-interleaved", "interleaved-undecidable", "diag-*"),
+    "buffered": ("challenge-count",),
+    "heartbeat-stale": ("audit-failed", "challenge-count",
+                        "answers-count", "not-interleaved",
+                        "interleaved-undecidable", "diag-*"),
+    "diag-tail-broken": ("audit-failed",),
+    "diag-hang": ("audit-failed",),
+    "plant-source-direct": (),
+    "plant-source-lost": ("audit-failed", "challenge-count",
+                          "answers-count", "seq-gap", "uncovered-lines",
+                          "not-interleaved", "interleaved-undecidable",
+                          "diag-*"),
+    "anomaly": (),
+}
+
+def prove_reasons(prove_log, audit_log, control):
+    """Exact set of REJECT reasons prove emitted for this control
+    (exact fields only, as named_red). The plant-off audit-log line
+    counts as its reason when prove emitted none."""
+    reasons = set()
+    for raw in prove_log.splitlines():
+        stripped = re.sub(r"^\S+Z ", "", raw)
+        f = dict(re.findall(r"(\w+)=(\S+)", stripped))
+        if stripped.startswith("REJECT ") and f.get("control") == control \
+                and f.get("reason"):
+            reasons.add(f["reason"])
+    if control == "plant-off" and not reasons and any(
+            re.sub(r"^\S+Z ", "", l)
+            == "REJECT plant-off heartbeats=0 control=plant-off"
+            for l in audit_log.splitlines()):
+        reasons.add("plant-off")
+    return reasons
 
 def named_red(prove_log, audit_log, control):
     """Exact field match only: a REJECT/CONTROL-EXPECTED-RED line whose
@@ -1470,12 +1600,21 @@ def control_check(control, wtoken="", rtoken=""):
     prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
     audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
     named = named_red(prove_log, audit_log, control)
+    # #129: exactly the expected reason set (plus the cannot-be-goal
+    # marker); any extra reason is a second defect hiding behind the
+    # control and reds the check by name
+    reasons = prove_reasons(prove_log, audit_log, control)
+    extra = sorted(reasons - {want, "control-cannot-be-goal"})
+    exact = reasons in ({want}, {want, "control-cannot-be-goal"})
     # #39: an expected red whose result never streamed is not a pass
     result_streamed = ("result-not-streamed" not in prove_log
                        and "audit-result-not-streamed" not in prove_log)
-    ok = by["prove"]["conclusion"] == "failure" and named and result_streamed
+    ok = by["prove"]["conclusion"] == "failure" and exact and result_streamed
     line = (f"CONTROL-CHECK {'PASS' if ok else 'FAIL'} control={control} expected_reason={want} "
-          f"reason_found={want if named else 'none'} prove_conclusion={by['prove']['conclusion']} "
+          f"reason_found={want if named else 'none'} "
+          f"reasons_found={','.join(sorted(reasons)) or 'none'} "
+          f"extra={','.join(extra) or 'none'} "
+          f"prove_conclusion={by['prove']['conclusion']} "
           f"audit_conclusion={by['audit']['conclusion']} named={str(named).lower()} "
           f"result_streamed={str(result_streamed).lower()}")
     print(line)
@@ -1551,14 +1690,24 @@ def prove(rtoken, control, wtoken=""):
         reasons.append("heartbeat-stale")
     if not identical and acc["uncovered"] == 0 and not psm["direct"]:
         reasons.append("not-identical")
-    if acc["total"] != acc["sum"]: reasons.append("accounting-sum")
+    if acc["total"] != acc["sum"] or acc["remainder"] != 0 \
+            or acc["compared"] != acc["compared_intersection"]:
+        reasons.append("accounting-sum")
     if control == "none" and not wm: reasons.append("watch-absent")  # #36
     dr = diag_reason(audit_stream, control)  # #34 diag pages cross-check
-    if dr and control not in ("plant-off", "lossy", "buffered", "heartbeat-stale", "anomaly") \
-            and not (dr == "diag-mismatch" and psm["direct"]):
+    if dr and not (dr == "diag-mismatch" and psm["direct"]):
+        # every control: a diag failure is either the control's own
+        # reason, a named consequence suppressed below, or a second
+        # defect that must stay visible (#129)
         reasons.append(dr)
     if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
         reasons.append("anomaly-not-reported")
+    # #129: suppress only the control's named consequences, listed on
+    # the PROOF line; the emitted set is exactly its own reason
+    exc = CONTROL_CONSEQUENCES.get(control, ())
+    suppressed = [r for r in reasons
+                  if r in exc or ("diag-*" in exc and r.startswith("diag-"))]
+    reasons = [r for r in reasons if r not in suppressed]
     ok = not reasons and control == "none"
     if control != "none" and not (control == "anomaly" and reasons):
         reasons.append("control-cannot-be-goal")
@@ -1577,6 +1726,8 @@ def prove(rtoken, control, wtoken=""):
           f"secondary_stale={','.join(sec_stale) or 'none'} "
           f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "
           f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "
+          f"diag_exempted={(m.group(1) if (m := re.search(r' exempted=(\d+) ', ' '.join(audit_stream))) else 'none')} "
+          f"suppressed={','.join(suppressed) or 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"
           f" reasons={','.join(reasons) or 'none'} seq=0 run={RUN} mono={int(time.monotonic()*1000)}")

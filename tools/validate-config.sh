@@ -95,6 +95,14 @@ else
   [ -n "$dup" ] && reject "duplicate source names: $dup"
   audit_src=$(jq -r 'map(select(. == "log agent audit")) | length' <<<"$names" 2>/dev/null)
   [ "${audit_src:-0}" != "0" ] && reject "source is the audit stream: log agent audit"
+  # #128: only the primary source may be plantable (tee streams the
+  # primary job log only); a plantable secondary rejects by name
+  plantable_secondary=$(jq -r '[.sources[1:][] | select(
+      if type == "string" then true
+      elif type == "object" then (.plantable // true) == true
+      else false end)
+      | if type == "object" then .name else . end] | join(",")' "$cfg" 2>/dev/null)
+  [ -n "$plantable_secondary" ] && reject "config-source-plantable-secondary name=$plantable_secondary"
 fi
 
 # inspection gaps may only narrow the pinned 60-600s countdown (#30)
