@@ -10,7 +10,8 @@ import json, os, sys
 
 def parse_template(path):
     cfg = {}
-    for line in open(path):
+    with open(path) as fh:
+     for line in fh:
         line = line.split("#", 1)[0].strip()
         if not line or ":" not in line:
             continue
