@@ -479,7 +479,13 @@ are never embedded in the template.
    documented by name; real-weakness classes (condition/boundary
    95, arithmetic 77, other-logic 60) are the named
    test-improvement queue, densest at run_kind/challenge-count/
-   gap-bound lines. Merge defects found and fixed on the way:
+   gap-bound lines. Other-logic queue (#101, 69 named incl.
+   timeouts): 66 killed by test_mutmut101_* behaviour assertions
+   (each mutant re-applied locally, red by name; green on the
+   original), 3 proven equivalent and documented in the tests
+   (498 preserved else-True, 1569 done=None, 1987 empty-root
+   continue) — no test can distinguish those from the original.
+   Merge defects found and fixed on the way:
    reserved-word sqlite column quoting, volatile
    baseline_time_elapsed excluded from schema identity, ok_/bad_
    status normalization. Reusable parallel re-run (#107, Muhammad
