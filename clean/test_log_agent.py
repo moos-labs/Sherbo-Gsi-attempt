@@ -2648,14 +2648,19 @@ def test_prove_diag_tee_branches():
 
 
 def test_mutmut_shard_owns_partition():
-    # #71 sharding: every line owned by exactly one of 16 shards,
+    # #71 sharding: every line owned by exactly one of 32 shards,
     # deterministic across resume (line index only, no counter).
     import importlib.util
     spec = importlib.util.spec_from_file_location("mutmut_config", "mutmut_config.py")
     mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
     for line in range(2000):
-        owners = [i for i in range(16) if mc.shard_owns(line, f"{i}/16")]
+        owners = [i for i in range(32) if mc.shard_owns(line, f"{i}/32")]
         assert len(owners) == 1, (line, owners)
+    # design: 4 runners x 8 processes, shard = group*8+k
+    wf = open(".github/workflows/coverage-mutmut.yml").read()
+    assert "shard_group: [0, 1, 2, 3]" in wf, "matrix must be 4 runners"
+    assert "seq 0 7" in wf, "each runner launches 8 processes"
+    assert "/32" in wf, "32 disjoint shards"
     assert mc.shard_owns(5, "") is True
     assert mc.shard_owns(5, "bogus") is True
 
