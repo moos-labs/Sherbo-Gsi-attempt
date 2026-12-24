@@ -129,7 +129,7 @@ def test_mutmut188_watch_exact():
 def test_mutmut188_diag_exact():
     # #188 diag/interleave kills: 2532, 2738, 2793, 2797, 2837,
     # 2868, 2873, 2875. Equivalents: docs/mutmut-survivors-188.md.
-    import contextlib, io, os, subprocess, sys, tempfile, types
+    import contextlib, io, subprocess, tempfile, types
     import log_agent
     # 2532: 2 points, no heartbeat, span 20 s -> undecidable too-few
     vals = [["0", "work line 0 seq=1 run=r mono=0"],
@@ -157,7 +157,7 @@ def test_mutmut188_diag_exact():
                 f"log_agent.read_diag_pages({d!r}, 'diag-hang', deadline_s=1)")
         try:
             r = subprocess.run([sys.executable, "-c", code],
-                               capture_output=True, text=True, timeout=6)
+                               capture_output=True, text=True, timeout=6, check=False)
         except subprocess.TimeoutExpired:
             raise AssertionError("diag-hang read not bounded in main thread")
     assert r.returncode != 0 and "DiagHang" in r.stderr, (r.returncode, r.stderr)
@@ -284,7 +284,7 @@ def test_mutmut188_tee_challenge_audit_exact():
         log_agent.plant = lambda body, tok, source=None: None
         log_agent.expected_last5 = lambda tok, ts, run: list(expected)
         dispatched = []
-        log_agent.dispatch_owner = lambda inputs: dispatched.append(inputs)
+        log_agent.dispatch_owner = dispatched.append
         def fake_query(source, token, run=None, **kw):
             nonce = dispatched[0]["nonce"]
             return [["1", f"ANSWER nonce={nonce} "
