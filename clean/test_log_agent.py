@@ -10218,9 +10218,9 @@ def test_mutmut121_numeric_arithmetic_diag_prove_cli_exact():
         one = [{"name": "github-runner", "plantable": True}]
         # exactly one heartbeat: liveness passes
         lines = [l for l in base_lines
-                 if "HEARTBEAT" not in l or "seq=15" in l]
+                 if "HEARTBEAT" not in l or "seq=17" in l]
         monos = [m for l, m in zip(base_lines, base_monos)
-                 if "HEARTBEAT" not in l or "seq=15" in l]
+                 if "HEARTBEAT" not in l or "seq=17" in l]
         rc, proof = run_prove(lines, monos, one, audit_ok)
         assert "heartbeat-liveness:pass" in proof, proof
         assert "heartbeats=1" in proof, proof
