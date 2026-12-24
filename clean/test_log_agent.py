@@ -2678,6 +2678,9 @@ def test_mutmut_shard_owns_partition():
     assert "mutmut-checkpoint-$shard" not in wf, "no unnamespaced checkpoint push"
     mwf = open(".github/workflows/coverage-mutmut-merge.yml").read()
     assert "mutmut-checkpoint-32-" in mwf, "merge reads 32-shard namespace"
+    # full untruncated baseline log per shard, posted on failure (#71:
+    # truncated tails hid the root cause through repeated dispatches)
+    assert "FULL-BASELINE" in wf, "full baseline capture step"
     assert mc.shard_owns(5, "") is True
     assert mc.shard_owns(5, "bogus") is True
 
