@@ -27,6 +27,10 @@ import sys
 from collections import Counter
 
 SKIPPED = "skipped"
+
+
+def q(name):
+    return '"' + name.replace('"', '""') + '"'
 UNTESTED = {"untested", "", None}
 
 
@@ -36,7 +40,7 @@ def load(path):
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
     mutant_table = None
     for t in tables:
-        cols = [r[1] for r in con.execute("PRAGMA table_info(%s)" % t)]
+        cols = [r[1] for r in con.execute("PRAGMA table_info(%s)" % q(t))]
         if "status" in cols and "id" in cols:
             mutant_table = (t, cols)
     if mutant_table is None:
@@ -44,7 +48,7 @@ def load(path):
                          % path)
     table, cols = mutant_table
     rows = {}
-    for row in con.execute("SELECT %s FROM %s" % (",".join(cols), table)):
+    for row in con.execute("SELECT %s FROM %s" % (",".join(q(c) for c in cols), q(table))):
         rec = dict(zip(cols, row))
         rows[rec["id"]] = rec
     others = {}
@@ -52,7 +56,7 @@ def load(path):
         if t == table:
             continue
         others[t] = sorted(
-            con.execute("SELECT * FROM %s" % t).fetchall(), key=repr)
+            con.execute("SELECT * FROM %s" % q(t)).fetchall(), key=repr)
     con.close()
     return table, cols, rows, others
 
@@ -118,7 +122,7 @@ def main(argv):
     con = sqlite3.connect(out)
     for mid, status in merged.items():
         if status != "conflict":
-            con.execute("UPDATE %s SET status=? WHERE id=?" % table,
+            con.execute("UPDATE %s SET status=? WHERE id=?" % q(table),
                         (status, mid))
     con.commit()
     con.close()
