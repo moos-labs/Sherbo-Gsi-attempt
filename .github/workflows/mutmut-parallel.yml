@@ -172,7 +172,7 @@ jobs:
           ram=100*(1-mem.get('MemAvailable',0)/mem['MemTotal']) if mem.get('MemTotal') else 0
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF2
-          progress_body() { { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null; echo "guard: per-shard ulimit -v 3145728 (3GiB), runner timeout -k 10s 300s (#160)"; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo '```'; } > /tmp/progress.md; }
+          progress_body() { { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null; echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo '```'; } > /tmp/progress.md; }
           checkpoint_shard() {
             shard=$1; [ -s "/tmp/s$shard/.mutmut-cache" ] || return 0
             python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
@@ -193,6 +193,27 @@ jobs:
           progress_body
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
+          # #160 runner wrapper: pytest in its own session, whole
+          # process group killed on timeout -- `timeout` alone
+          # killed pytest but a grandchild held the stdout pipe
+          # and mutmut waited for EOF (shard11, run 51618541026)
+          cat > /tmp/mutmut_runner.py <<'PYEOF3'
+          import os, signal, subprocess, sys
+          p = subprocess.Popen(
+              [sys.executable, "-m", "pytest", "-x", "-q",
+               "-p", "no:cacheprovider", "clean/test_log_agent.py"]
+              + sys.argv[1:], start_new_session=True)
+          try:
+              rc = p.wait(timeout=300)
+          except subprocess.TimeoutExpired:
+              os.killpg(p.pid, signal.SIGTERM)
+              try:
+                  rc = p.wait(timeout=10)
+              except subprocess.TimeoutExpired:
+                  os.killpg(p.pid, signal.SIGKILL)
+                  rc = p.wait()
+          sys.exit(rc if rc >= 0 else 128 - rc)
+          PYEOF3
           pids=""
           for shard in $SHARDS; do
             # own process group per shard: timeout/lost kills reach
@@ -203,7 +224,7 @@ jobs:
             # so one allocating mutant is bounded in its shard
             # process (group0 death, run 51604536279) and a hanging
             # mutant is detected in 300s, not ~33min (shard17)
-            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "timeout -k 10s 300s python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
+            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"
           done
           cycles=0; patch_fails=0; ckpt_fails=0; ckpt_every=0

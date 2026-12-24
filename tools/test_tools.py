@@ -328,8 +328,7 @@ def test_mutmut_parallel_guard_160():
         'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
         "bash -c 'ulimit -v 3145728; mutmut run "
         "--paths-to-mutate clean/log_agent.py --tests-dir clean "
-        '--runner "timeout -k 10s 300s python3 -m pytest -x -q '
-        '-p no:cacheprovider clean/test_log_agent.py" '
+        '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
     progress = [line for line in lines
@@ -338,7 +337,7 @@ def test_mutmut_parallel_guard_160():
     # anchored in the executed sequence, before the redirect that
     # ends the function definition: a trailing comment cannot spoof
     assert ('; echo "guard: per-shard ulimit -v 3145728 (3GiB), '
-            'runner timeout -k 10s 300s (#160)"; '
+            'runner group-kill timeout 300s (#160)"; '
             'python3 /tmp/util.py 2>/dev/null || '
             'echo "util: unavailable";'
             in progress[0]
@@ -351,6 +350,16 @@ def test_mutmut_parallel_guard_160():
     assert "1572864" not in wf + plan, "stale 1.5 GiB guard value"
     assert "cannot OOM the job" not in wf + plan, \
         "guard protection overclaimed"
+    # shard11 hang (run 51618541026): `timeout` killed pytest but a
+    # grandchild held the stdout pipe and mutmut waited for EOF.
+    # The runner wrapper starts pytest in its own session and
+    # kills the whole process group on timeout.
+    assert "start_new_session=True" in wf, "runner session missing"
+    assert "os.killpg(p.pid, signal.SIGTERM)" in wf, \
+        "runner group TERM missing"
+    assert "os.killpg(p.pid, signal.SIGKILL)" in wf, \
+        "runner group KILL missing"
+    assert "p.wait(timeout=300)" in wf, "runner 300s cap missing"
 
 
 if __name__ == "__main__":
