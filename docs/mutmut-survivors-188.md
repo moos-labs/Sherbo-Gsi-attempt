@@ -1,6 +1,6 @@
 # mutmut survivors #188 — classification
 
-Baseline pre-#188 4x8 rerun 51664326384 (a further fresh rerun + exact merge after these fixes is still owed before #188/#183 close) on main `6e92d324`, exact merge
+Baseline pre-#188 4x8 rerun 51664326384 on main `6e92d324`, exact merge
 51670384428 / 51670726059 (same merge dispatched twice 2m23s
 apart, identical accounting both times; no third merge needed,
 dispatch reason not recorded in either run): total 3723 =
