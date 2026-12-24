@@ -10674,13 +10674,13 @@ def test_mutmut121_other_output_challenge_diag_exact():
         out = _FlushOut()
         try:
             with contextlib.redirect_stdout(out):
-                rc = log_agent.audit("wtoken-168", "r", "none", 10)
+                rc = log_agent.audit("wtoken-168", "r", "none", 90)
         finally:
             log_agent.challenge_with_retry = saved_dc
         assert rc == 0, (rc, out.getvalue())
         assert flushed == ["wtoken-168"], flushed
         first = out.getvalue().splitlines()[:6]
-        assert first == ["AUDIT start control=none duration_s=10"] + [
+        assert first == ["AUDIT start control=none duration_s=90"] + [
             f"RUNTIME-TEST {n} embedded-in-template phase=executed"
             for n in log_agent.RUNTIME_TESTS], first
         # diag: DiagHang break (2827) — second read would PASS
