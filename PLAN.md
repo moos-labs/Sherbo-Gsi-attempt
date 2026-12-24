@@ -400,6 +400,12 @@ Verification: test
 Needs: utest
 Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tagged [utest->req~req-nnn~1], deterministic mature traceability tool (OpenFastTrace) runs every build, writes gaps, gate fails on uncovered/drop; models propose only, deterministic tool judges.
 
+### REQ-062 Parallel mutmut Grafana auto-link deep+surface
+`req~req-062~1`
+Verification: test
+Needs: utest
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle, API query proof live; failure rejects by name.
+
 ## The template file — one file only
 
 The template is ONE file: `attempt.config.json`. It is the single

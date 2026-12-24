@@ -5939,15 +5939,15 @@ def test_traceability_gate():
         r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
         plan, re.M)
     ids = [s[0] for s in sections]
-    assert ids == [f"REQ-{i:03d}" for i in range(1, 62)], ids
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 63)], ids
     assert all(s[0].lower() == s[1] for s in sections), sections
     classes = [s[2] for s in sections]
     assert (classes.count("test"), classes.count("demonstration"),
-            classes.count("inspection")) == (42, 8, 11), classes
+            classes.count("inspection")) == (43, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
-    assert f"{len(testable)}/{len(ids)}" == "42/61"
-    assert f"{len(testable) / len(ids):.1%}" == "68.9%"
+    assert f"{len(testable)}/{len(ids)}" == "43/62"
+    assert f"{len(testable) / len(ids):.1%}" == "69.4%"
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
@@ -5982,7 +5982,8 @@ def test_traceability_gate():
     gate = open(os.path.join(wfdir, "traceability.yml")).read()
     for needle in ("push:", "pull_request:", "workflow_call:",
                    "oft trace -v failures PLAN.md clean/test_log_agent.py "
-                   "tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py "
+                   "tools/test_mutmut_parallel_plan.py tools/test_mutmut_grafana.py "
+                   "tools/test_governance_gate.py "
                    "tools/test_tools.py",
                    "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9"):
         assert needle in gate, needle

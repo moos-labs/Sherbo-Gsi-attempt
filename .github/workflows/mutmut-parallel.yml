@@ -29,6 +29,7 @@ jobs:
       total_shards: ${{ steps.plan.outputs.total_shards }}
       resume: ${{ steps.plan.outputs.resume }}
       checkpoint_interval_s: ${{ steps.plan.outputs.checkpoint_interval_s }}
+      runners: ${{ steps.plan.outputs.runners }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
@@ -64,7 +65,19 @@ jobs:
           print(f"total_shards={p['total_shards']}")
           print(f"resume={p['resume']}")
           print(f"checkpoint_interval_s={p['checkpoint_interval_s']}")
+          print(f"runners={p['runners']}")
           PY
+      - name: grafana auto-link ensure + API prove (#163)
+        timeout-minutes: 5
+        env:
+          RUNNERS: ${{ steps.plan.outputs.runners }}
+          GRAFANA_URL: ${{ secrets.GRAFANA_FOLDER_URL }}
+          GRAFANA_FOLDER_TOKEN: ${{ secrets.GRAFANA_FOLDER_TOKEN }}
+          LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+          LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+        run: |
+          python3 tools/test_mutmut_grafana.py
+          python3 tools/mutmut_grafana.py ensure
   mutmut:
     needs: plan
     runs-on: ubuntu-latest
@@ -83,6 +96,8 @@ jobs:
       RESUME: "${{ needs.plan.outputs.resume }}"
       CHECKPOINT_INTERVAL_S: "${{ needs.plan.outputs.checkpoint_interval_s }}"
       MUTMUT_TIMEOUT_S: "${{ inputs.mutmut_timeout_s }}"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
@@ -210,6 +225,7 @@ jobs:
               if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi
             progress_body
+            python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; exit 1; }
             if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
             if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
           done
@@ -224,6 +240,8 @@ jobs:
             echo "shard $shard mutant rows=$rows"
             if [ "${rows:-0}" -eq 0 ]; then echo "REJECT mutmut-parallel-empty-shard shard=$shard"; rc=1; fi
           done
+          progress_body; python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; exit 1; }
+          python3 tools/mutmut_grafana.py prove || { echo "REJECT mutmut-grafana-prove"; exit 1; }
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
           if [ $rc -ne 0 ]; then exit $rc; fi
           exit $crc
