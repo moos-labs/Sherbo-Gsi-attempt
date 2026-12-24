@@ -8,6 +8,7 @@
 import os, sys; sys.path.insert(0, "clean")
 from log_agent import accounting, interleave
 
+# [utest->req~req-029~1,req~req-031~1]
 def test_accounting():
     log = ["2026-01-01T00:00:00Z Complete job name: audit",
            "2026-01-01T00:00:00Z Current runner version: '2'",
@@ -43,6 +44,7 @@ def test_accounting():
     assert c3["uncovered"] == 1 and c3["uncovered_sample"] == ["    FAKE_ENV: not-echo"], c3
     assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
 
+# [utest->req~req-025~1,req~req-030~1,req~req-038~1]
 def test_interleave_realtime_vs_buffered():
     def vals(arr):
         lines = ["work line 0", "planted@source HEARTBEAT run=r", "work line 1"]
@@ -53,6 +55,7 @@ def test_interleave_realtime_vs_buffered():
     b = interleave(vals([20000, 20010, 20020]))  # buffered: arrival collapses
     assert b["interleaved"] == "false" and b["ratio"] < 0.5, b
 
+# [utest->req~req-038~1]
 def test_controls_real():
     # Behaviour, not source text: lossy drops pushes, buffered holds to EOF,
     # plant-off producer emits no heartbeat.
@@ -86,6 +89,7 @@ def test_controls_real():
     finally:
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
 
+# [utest->req~req-051~1]
 def test_seq_lock():
     # cross-process: concurrent claimants get unique seqs (flock in seq())
     import multiprocessing as mp, os
@@ -122,6 +126,7 @@ def _claim_batch(barrier, q, n):
     for _ in range(n): q.put((os.getpid(), log_agent.seq()))
 
 
+# [utest->req~req-030~1,req~req-032~1]
 def test_interleave_two_burst_and_schedule():
     import random
     from log_agent import challenge_schedule
@@ -139,6 +144,7 @@ def test_interleave_two_burst_and_schedule():
             gaps = [b - a for a, b in zip(t, t[1:])]
             assert all(60 <= g <= 600 for g in gaps), (dur, t)
 
+# [utest->req~req-037~1]
 def test_owner_bogus_nonce():
     import log_agent
     orig = log_agent.query
@@ -148,6 +154,7 @@ def test_owner_bogus_nonce():
     finally:
         log_agent.query = orig
 
+# [utest->req~req-035~1,req~req-037~1]
 def test_query_window_truncation_rejects():
     # Full page reaching window start = older lines may be cut: named reject,
     # never a silently truncated result. Made-to-fail: old code returned vals.
@@ -168,6 +175,7 @@ def test_query_window_truncation_rejects():
     finally:
         log_agent.urllib.request.urlopen = orig
 
+# [utest->req~req-033~1,req~req-037~1]
 def test_answers_matched_to_challenged_nonces():
     # Same count, wrong nonce must NOT pass (old distinct-count check passed it).
     from log_agent import challenged_nonces, answer_nonces
@@ -178,6 +186,7 @@ def test_answers_matched_to_challenged_nonces():
     assert answer_nonces(["ANSWER nonce=aaa lines=[]", "ANSWER nonce=zzz lines=[]"]) != challenged_nonces(log)
     assert answer_nonces(["ANSWER nonce=bbb lines=[]", "ANSWER nonce=aaa lines=[]"]) == challenged_nonces(log)
 
+# [utest->req~req-038~1]
 def test_named_red_exact_fields_only():
     from log_agent import named_red
     ts = "2026-01-01T00:00:00.0000000Z "
@@ -191,6 +200,7 @@ def test_named_red_exact_fields_only():
     assert named_red("", ts + "REJECT plant-off heartbeats=0 control=plant-off", "plant-off")
 
 
+# [utest->req~req-006~1,req~req-017~1,req~req-019~1]
 def test_config_defaults_and_rejects():
     import json, os, tempfile
     import log_agent
@@ -221,6 +231,7 @@ def test_config_defaults_and_rejects():
         except RuntimeError as e:
             assert want in str(e), (obj, e)
 
+# [utest->req~req-013~1,req~req-033~1]
 def test_multi_source_owner_payload():
     import json
     import log_agent
@@ -253,6 +264,7 @@ def test_multi_source_owner_payload():
     finally:
         log_agent.SOURCES, log_agent.query, log_agent.push = orig_sources, orig_query, orig_push
 
+# [utest->req~req-008~1,req~req-036~1]
 def test_credential_guard():
     # Made-to-fail (#15): secret env value / credential shapes refused by
     # name before print or push; clean 32-hex nonce passes.
@@ -293,6 +305,7 @@ def test_credential_guard():
     finally:
         del os.environ["FAKE_WRITE_TOKEN"]
 
+# [utest->req~req-008~1]
 def test_credential_guard_review_round():
     # Made-to-fail (#15 review round): every reviewer bypass refused by name.
     import io, contextlib, os
@@ -341,6 +354,7 @@ def test_credential_guard_review_round():
     finally:
         del os.environ["FAKE_MULTILINE_SECRET"]
 
+# [utest->req~req-008~1,req~req-010~1,req~req-017~1]
 def test_config_review_round():
     # Made-to-fail (#30 review round): pinned gaps, malformed config, proof
     # parsing and validator/shell consumers all agree with the new schema.
@@ -398,6 +412,7 @@ def test_config_review_round():
         assert r.returncode == 1 and "REJECT" in r.stdout, (cfg, r.stdout)
 
 
+# [utest->req~req-011~1,req~req-012~1,req~req-015~1]
 def test_folder_per_attempt():
     # #29: clean path creates the attempt's own Grafana folder + a dashboard
     # inside it (one panel per source + audit), read back exact; wrong stack,
@@ -487,6 +502,7 @@ def test_folder_per_attempt():
     except RuntimeError as e:
         assert "config-attempt-name" in str(e), e
 
+# [utest->req~req-012~1,req~req-013~1,req~req-014~1,req~req-015~1]
 def test_attempt_scoped_streams_and_datasource():
     # #29 remainder: streams are attempt-scoped by LABEL (not just run= in
     # the line): every push carries attempt=<attempt>, every query and
@@ -644,6 +660,7 @@ def test_attempt_scoped_streams_and_datasource():
     state["user"] = (200, {"name": "gsi-attempt-folder",
                            "isGrafanaAdmin": False})
 
+# [utest->req~req-023~1,req~req-024~1]
 def test_direct_plant_fallback():
     # #33: plantable=false -> heartbeat/challenge/canary go direct to that
     # source's stream as planted@stream, never printed into the job log.
@@ -733,6 +750,7 @@ def test_direct_plant_fallback():
         log_agent.urllib.request.urlopen = orig_urlopen
 
 
+# [utest->req~req-020~1,req~req-021~1]
 def test_tee_heartbeats_every_streamed_step():
     # #32: the tee forwarder heartbeats every source while any streamed
     # step runs (not only audit): initial + every interval, printed line ==
@@ -801,6 +819,7 @@ def test_tee_heartbeats_every_streamed_step():
     finally:
         log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig_push, orig_stdin, orig_sources
 
+# [utest->req~req-022~1]
 def test_heartbeat_age_fail():
     # #9: heartbeat age >15s = FAIL, cycle-start age >60s = FAIL before
     # challenge. A source that died early must not pass on its last 5 lines.
@@ -859,6 +878,7 @@ def test_heartbeat_age_fail():
         log_agent.push, log_agent.sys.stdin = orig_push, orig_stdin
 
 
+# [utest->req~req-037~1]
 def test_response_time_and_retry():
     # #13: response time measured+streamed per challenge; mismatch/overtime
     # warns and retries one challenge now; failing retry stops explicit with
@@ -934,6 +954,7 @@ def test_response_time_and_retry():
          log_agent.urllib.request.urlopen) = orig
 
 
+# [utest->req~req-032~1]
 def test_countdown_exact():
     # #40: first challenge at exactly 1s even multi-source; gaps drawn
     # uniformly from the feasible bound, never min(randint(60,600),cap)
@@ -966,6 +987,7 @@ def test_countdown_exact():
                 "AUDIT start control=none duration_s=240\n"):
         assert log_agent.countdown_inexact(bad) is True, bad
 
+# [utest->req~req-034~1,req~req-036~1]
 def test_owner_write_token_scoped():
     # #41: owner answers with its OWN write token, never the shared audit
     # writer token; missing owner token rejects by name (no fallback), and
@@ -993,6 +1015,7 @@ def test_owner_write_token_scoped():
         log_agent.push = orig
     assert pushed == [("log agent audit", "ow")]
 
+# [utest->req~req-035~1,req~req-038~1]
 def test_live_anomaly_watch():
     # #36: owner reads live line by line and reports strange/error lines to
     # the audit stream as they appear (not only at the end), then a final
@@ -1051,6 +1074,7 @@ def test_live_anomaly_watch():
     bad = log_agent.scan_anomalies([["1", "no trailer here"]], "github-runner")
     assert [a["kind"] for a in bad] == ["heartbeat-gap", "malformed-trailer"], bad
 
+# [utest->req~req-026~1,req~req-027~1]
 def test_diag_pages_cross_check():
     # #34: runner diag pages = complete coverage, delayed, final independent
     # cross-check only. Every streamed seq line must be in the pages and the
@@ -1140,6 +1164,7 @@ def test_diag_pages_cross_check():
     kinds = [a["kind"] for a in log_agent.scan_anomalies(vals, "github-runner")]
     assert "seq-gap" not in kinds and "seq-duplicate" not in kinds, kinds
 
+# [utest->req~req-024~1,req~req-038~1,req~req-039~1]
 def test_plant_source_controls():
     # #35: plant-source-direct (planted@source pushed direct, never printed)
     # and plant-source-lost (tee drops planted@source) must each go red by
@@ -1257,6 +1282,7 @@ def test_plant_source_controls():
         (log_agent.gh_get, log_agent.fetch_job_log, log_agent.query,
          log_agent.SOURCES, log_agent.time.sleep) = orig
 
+# [utest->req~req-028~1,req~req-030~1]
 def test_interleave_undecidable_and_max_work_run():
     def vals(events):  # (mono_ms, kind) realtime arrivals
         return [[str(m * 10**6),
@@ -1287,6 +1313,7 @@ def test_interleave_undecidable_and_max_work_run():
     r4 = interleave(vals(ev4))
     assert r4["interleaved"] == "false" and r4["max_work_run_ms"] == 13000, r4
 
+# [utest->req~req-040~1,req~req-041~1,req~req-042~1]
 def test_workflow_hardening_42_43_38():
     # #42/#43/#38: dispatch inputs typed+validated by name, every action
     # pinned to a full SHA, every clean/pr-agent step timeout-bounded.
@@ -1357,6 +1384,7 @@ def test_workflow_hardening_42_43_38():
                                  if re.match(r"  \S", l)), len(block))]
             assert any("timeout-minutes:" in l for l in block), (f, lines[i])
 
+# [utest->req~req-021~1,req~req-028~1,req~req-031~1]
 def test_result_streaming_39():
     # #39: prove/control-check run after the source ends: their results must
     # land in the source stream as the named result@stream class (seq=0, no
@@ -1547,6 +1575,7 @@ def test_result_streaming_39():
          log_agent.fetch_job_log, log_agent.SOURCES,
          log_agent.time.sleep) = orig
 
+# [utest->req~req-007~1,req~req-016~1,req~req-018~1]
 def test_new_runner_and_owner_selector_30():
     # #30 remainder: (1) a new GitHub Action is generated per runner from
     # the clean-audit template with the filled attempt config pinned in,
@@ -1865,6 +1894,7 @@ def test_new_runner_and_owner_selector_30():
         assert r.returncode == 1 and "owner-selector-token-missing" in r.stdout, r
 
 
+# [utest->req~req-053~1]
 def test_cli_dispatch():
     # __main__ dispatch via runpy (in-process, so coverage counts it):
     # every command either runs its gate or rejects by name — an unknown
@@ -1954,6 +1984,7 @@ def test_cli_dispatch():
         os.chdir(saved_cwd)
 
 
+# [utest->req~req-032~1,req~req-033~1,req~req-035~1,req~req-051~1]
 def test_audit_fake_clock():
     # audit() whole, build-time: fake clock (time/monotonic/sleep advance
     # together), fake dispatch/push, source-keyed fake query, stubbed
@@ -2090,6 +2121,7 @@ def test_audit_fake_clock():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-011~1,req~req-018~1,req~req-051~1]
 def test_network_fakes():
     # HTTP layer with fake urlopen/build_opener: status handling, retry
     # classes and pagination are behaviour, asserted by name/count.
@@ -2249,6 +2281,7 @@ def test_network_fakes():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-017~1,req~req-038~1,req~req-053~1]
 def test_small_reject_table():
     # Remaining named-reject / branch classes, each asserted by name.
     import contextlib, io, json, os, tempfile, types
@@ -2450,6 +2483,7 @@ def test_small_reject_table():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-027~1,req~req-029~1,req~req-031~1]
 def test_prove_diag_tee_branches():
     # prove() reason branches, diag() poll/hang/incomplete, control_check
     # unknown/emit-fail, tee heartbeat/reader/flush failures — fake
@@ -2661,6 +2695,7 @@ def test_prove_diag_tee_branches():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-058~1]
 def test_mutmut_shard_owns_partition():
     # #71 sharding: every line owned by exactly one of 32 shards,
     # deterministic across resume (line index only, no counter).
@@ -2679,6 +2714,7 @@ def test_mutmut_shard_owns_partition():
     assert mc.shard_owns(5, "bogus") is True
 
 
+# [utest->req~req-006~1,req~req-007~1,req~req-008~1,req~req-010~1]
 def test_template_handoff_contract():
     # Muhammad 2026-12-24: template is ONE self-explaining file; runtime
     # tests embedded in it, build-time tests stay in this separate file.
@@ -2707,6 +2743,7 @@ def test_template_handoff_contract():
     assert all(l.startswith("RUNTIME-TEST ") for l in lines)
 
 
+# [utest->req~req-006~1,req~req-017~1]
 def test_mutmut101_import_and_config_exact():
     # #101 other-logic: import-time globals and config validation exact.
     # Reload executes the import lines under this test's coverage context.
@@ -2758,6 +2795,7 @@ def test_mutmut101_import_and_config_exact():
         os.environ.clear(); os.environ.update(saved_env)
         importlib.reload(log_agent)
 
+# [utest->req~req-011~1,req~req-015~1,req~req-018~1]
 def test_mutmut101_owner_selector_and_grafana_http():
     # #101: _grafana_http Authorization header exact; owner-selector
     # read-back that is not a dict rejects by name (mutant 498 flips the
@@ -2819,6 +2857,7 @@ class _FlushOut:
     def flush(self): self.flushes += 1
     def getvalue(self): return "".join(self.parts)
 
+# [utest->req~req-020~1,req~req-023~1,req~req-032~1,req~req-037~1]
 def test_mutmut101_tee_plant_challenge_retry():
     # #101: tee threads daemon, queue Empty continues, EOF breaks;
     # plant suffix exact; challenge ts/deadline boundary; retry lines
@@ -2953,6 +2992,7 @@ def test_mutmut101_tee_plant_challenge_retry():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-033~1,req~req-035~1,req~req-036~1]
 def test_mutmut101_audit_owner_watch():
     # #101: audit sets CONTROL exact and plants canaries with the write
     # token; audit final deadline boundary; owner/watch set RUN exact;
@@ -3100,6 +3140,7 @@ def test_mutmut101_audit_owner_watch():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-026~1,req~req-027~1,req~req-030~1]
 def test_mutmut101_interleave_diag_find_pages():
     # #101: interleave skips result/no-mono lines and keeps counting;
     # diag expected_seq/stream_complete/DIAG line exact, hang and PASS
@@ -3179,6 +3220,7 @@ def test_mutmut101_interleave_diag_find_pages():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-021~1,req~req-029~1,req~req-038~1,req~req-053~1]
 def test_mutmut101_control_check_prove_cli():
     # #101: control_check/prove token defaults exact, audit log fetched
     # by id, prove poll breaks on continuity, PROOF/REJECT lines exact;
@@ -3359,6 +3401,7 @@ def test_mutmut101_control_check_prove_cli():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut99_arithmetic_exact_a():
     # #99 arithmetic survivors: exact values, not substrings. Each assert
     # below is red on its named mutant, green on the original.
@@ -3547,6 +3590,7 @@ def test_mutmut99_arithmetic_exact_a():
     assert req.data == b"{}"
 
 
+# [utest->req~req-051~1]
 def test_mutmut99_arithmetic_exact_b():
     # #99: cadence/schedule boundaries, dispatch/watch/GitHub exact values,
     # diag-pages search paths (HOME-cached and ancestor-cached).
@@ -3749,6 +3793,7 @@ def test_mutmut99_arithmetic_exact_b():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-051~1]
 def test_mutmut99_arithmetic_exact_c():
     # #99: diag verdict lines exact, EXPECTED_RED/named_red exact,
     # control-check/prove GitHub path + proof fields exact, CLI rejects
@@ -3930,6 +3975,7 @@ def test_mutmut99_arithmetic_exact_c():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut100_config_duration_workflow_boundaries():
     # #100 condition/boundary: config path precedence and every
     # validation clause at its exact boundary (valid side and reject
@@ -4059,6 +4105,7 @@ def test_mutmut100_config_duration_workflow_boundaries():
         os.chdir(saved_cwd)
         os.environ.clear(); os.environ.update(saved_env)
 
+# [utest->req~req-051~1]
 def test_mutmut100_http_owner_folder_query_results():
     # #100: cloud/grafana HTTP body-None boundary, owner-selector
     # list filtering and read-back status, folder datasource/dashboard
@@ -4232,6 +4279,7 @@ def test_mutmut100_http_owner_folder_query_results():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut100_schedule_retry_audit_watch_interleave():
     # #100: retry response-time lines exact on both branches,
     # audit buffered exemptions and due-time boundary, owner-watch
@@ -4420,6 +4468,7 @@ def test_mutmut100_schedule_retry_audit_watch_interleave():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut100_diag_boundaries():
     # #100: diag-hang control exact, tail-broken cut at the first
     # AUDIT done line, main-thread alarm arming, diag cutoff seq
@@ -4537,6 +4586,7 @@ def test_mutmut100_diag_boundaries():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut100_prove_boundaries():
     # #100: every prove reason clause at its boundary, exact reason
     # names, ok/control-cannot-be-goal/expected-red logic. (Mutants
@@ -4704,6 +4754,7 @@ def test_mutmut100_prove_boundaries():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-051~1]
 def test_mutmut100_cli_boundaries():
     # #100: __main__ guard exact, CONTROL default "none" on both CLI
     # routes, and each named command dispatch exact (2626, 2639,
@@ -4845,9 +4896,27 @@ def test_mutmut100_cli_boundaries():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+# [utest->req~req-052~1,req~req-061~1]
+def test_traceability_gate():
+    import re
+    # #115: stable REQ ids in PLAN, OFT fixtures gate every build
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    ids = re.findall(r"^### (REQ-\d{3}) ", plan, re.M)
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 62)], ids
+    assert plan.count("Needs: utest") == 42, plan.count("Needs: utest")
+    wf = open(os.path.join(root, ".github/workflows/clean-audit.yml")).read()
+    assert "oft trace" in wf and "tools/test_mutmut_parallel_plan.py" in wf, wf
+    tests = open(os.path.join(root, "clean/test_log_agent.py")).read()
+    tagged = set(re.findall(r"\[utest->([^\]]+)\]", tests))
+    flat = set(",".join(tagged).split(","))
+    assert len(flat) >= 40, sorted(flat)
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
+    test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     print("fixtures ok")

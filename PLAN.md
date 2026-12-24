@@ -29,6 +29,370 @@ filling that one file.
 - First issue: log agents setup.
 - Grafana home is Moos's stack `pinkimpatiens2422` (`logs-prod-039`).
 
+
+## Requirements traceability — indispensable foundation (Muhammad, 2026-12-24)
+
+From the start, no exception: every plan functionality carries a stable
+`REQ-nnn` ID below (`req~req-nnn~1`); every build-time test is tagged
+`[utest->req~req-nnn~1]`
+with the ID(s) it proves; a deterministic mature traceability tool
+(OpenFastTrace, since 2015; immature 0.x tools are trial-only) runs in every build
+(clean-audit fixtures), computes requirements coverage, writes the gap
+list, and the gate fails on any uncovered testable requirement (drop =
+new uncovered, red by name). Models may
+only propose functionalities and links — the deterministic tool judges.
+Runtime items are `demonstration` and governance items `inspection`:
+they stay named in the denominator, never silently excluded, so the
+headline percentage is build-covered / all functionalities. Baseline
+2026-12-24 before this gate: 40/60 = 66.7% build-covered.
+
+### REQ-001 PLAN.md single source
+`req~req-001~1`
+Verification: inspection
+PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion.
+
+### REQ-002 Moos builds alone
+`req~req-002~1`
+Verification: inspection
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings.
+
+### REQ-003 Every item/gap/instruction is a GitHub issue with real label
+`req~req-003~1`
+Verification: inspection
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords.
+
+### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
+`req~req-004~1`
+Verification: inspection
+Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path.
+
+### REQ-005 Tokens
+`req~req-005~1`
+Verification: inspection
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret.
+
+### REQ-006 attempt.config.json is THE template
+`req~req-006~1`
+Verification: test
+Needs: utest
+attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps.
+
+### REQ-007 Nothing else called template
+`req~req-007~1`
+Verification: test
+Needs: utest
+Nothing else called template: controller code, audit workflow, generated runner workflow, system named distinctly. Parallel-mutmut template file distinct, named separately.
+
+### REQ-008 Self-explaining _comment fields
+`req~req-008~1`
+Verification: test
+Needs: utest
+Self-explaining _comment fields: what/how to fill, new-runner/owner-selector/dispatch steps, secret names never values; stripped before validation; non-text comment rejects by name.
+
+### REQ-009 Handoff
+`req~req-009~1`
+Verification: demonstration
+Handoff: another agent with only filled template + repo link fills, launches, automatic Grafana linking per source; runtime test, must pass live.
+
+### REQ-010 Embedded runtime_tests field executed every run, announced embedded-in-template
+`req~req-010~1`
+Verification: test
+Needs: utest
+Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Build tests separate files, never embedded.
+
+### REQ-011 Own folder/group/project per attempt on pinned stack pinkimpatiens2422/logs-prod-039
+`req~req-011~1`
+Verification: test
+Needs: utest
+Own folder/group/project per attempt on pinned stack pinkimpatiens2422/logs-prod-039; create-or-reuse exact title; duplicate/wrong-stack/missing-token reject by name.
+
+### REQ-012 Dashboard inside folder, one Loki panel per source + log agent audit
+`req~req-012~1`
+Verification: test
+Needs: utest
+Dashboard inside folder, one Loki panel per source + log agent audit; read back exact incl. panel exprs/datasource uid.
+
+### REQ-013 One stream per source + special log agent audit stream.
+`req~req-013~1`
+Verification: test
+Needs: utest
+One stream per source + special log agent audit stream.
+
+### REQ-014 Attempt-scoped labels
+`req~req-014~1`
+Verification: test
+Needs: utest
+Attempt-scoped labels: every push attempt+job+source; queries/panels select attempt; other attempts cannot enter proof.
+
+### REQ-015 Datasource uid verified Loki on pinned stack
+`req~req-015~1`
+Verification: test
+Needs: utest
+Datasource uid verified Loki on pinned stack; token identity scoped folder SA; wrong uid/identity/duplicate/missing reject, no fallback.
+
+### REQ-016 New runner
+`req~req-016~1`
+Verification: test
+Needs: utest
+New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name/concurrency; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors by name.
+
+### REQ-017 Config validation in clean code + validate-config.sh
+`req~req-017~1`
+Verification: test
+Needs: utest
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown.
+
+### REQ-018 Owner read-selector
+`req~req-018~1`
+Verification: test
+Needs: utest
+Owner read-selector: exactly configured sources + audit, escaped/sorted/deduped/no job matcher; computed from template; ensure policy identity, scopes=[logs:read], single stack realm; update only strict subset, exact=no-op; read back exact; reject wrong policy/extra scopes/widened/foreign selector/mismatch/missing bootstrap; no fallback.
+
+### REQ-019 First/only source now
+`req~req-019~1`
+Verification: test
+Needs: utest
+First/only source now: GitHub runner itself.
+
+### REQ-020 Fixed heartbeats every source
+`req~req-020~1`
+Verification: test
+Needs: utest
+Fixed heartbeats every source; tee forwarder initial + every 10s while streamed step runs; same lossy/buffered path; suppressed plant-off; push failure fails step by name.
+
+### REQ-021 Post-source jobs (prove/control-check) do not heartbeat source
+`req~req-021~1`
+Verification: test
+Needs: utest
+Post-source jobs (prove/control-check) do not heartbeat source; results land as result@stream seq=0 no heartbeat, read back exact, result-not-streamed fails; counted, excluded from exact/interleaving/liveness/diag/anomaly.
+
+### REQ-022 Liveness measured
+`req~req-022~1`
+Verification: test
+Needs: utest
+Liveness measured: heartbeat age >15s FAIL; check before challenge (60s cycle bound), verdicts/end (15s); proof longest gap + tail gap from mono stamps; controls keep own red reason.
+
+### REQ-023 Planted in source itself
+`req~req-023~1`
+Verification: test
+Needs: utest
+Planted in source itself; plantable=false direct to stream planted@stream never job log; plantable planted@source printed path; interleaving counts direct heartbeats, ratio by tee work lines.
+
+### REQ-024 Every planted line labelled planted@source vs planted@stream with distinct accounting.
+`req~req-024~1`
+Verification: test
+Needs: utest
+Every planted line labelled planted@source vs planted@stream with distinct accounting.
+
+### REQ-025 Actual job log streams realtime line-by-line same stream as heartbeats/challenges/tests/re
+`req~req-025~1`
+Verification: test
+Needs: utest
+Actual job log streams realtime line-by-line same stream as heartbeats/challenges/tests/results; synthetic only = deviation.
+
+### REQ-026 Tee realtime shell lines
+`req~req-026~1`
+Verification: test
+Needs: utest
+Tee realtime shell lines; diag pages complete delayed final cross-check only, not realtime claim.
+
+### REQ-027 Diag
+`req~req-027~1`
+Verification: test
+Needs: utest
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS.
+
+### REQ-028 Named classes for lines not both sides, own count/reason
+`req~req-028~1`
+Verification: test
+Needs: utest
+Named classes for lines not both sides, own count/reason; 100% realtime preamble/actions/post-job unavailable stated.
+
+### REQ-029 Exact-line stream vs job log identical=true uncovered=0
+`req~req-029~1`
+Verification: test
+Needs: utest
+Exact-line stream vs job log identical=true uncovered=0; extras only counted classes.
+
+### REQ-030 Interleaving true/false/undecidable, only true passes
+`req~req-030~1`
+Verification: test
+Needs: utest
+Interleaving true/false/undecidable, only true passes; undecidable fails by name; max_work_run_ms measured; over interval false/work-run-too-long.
+
+### REQ-031 Accounting closes total=compared+named classes+uncovered remainder 0.
+`req~req-031~1`
+Verification: test
+Needs: utest
+Accounting closes total=compared+named classes+uncovered remainder 0.
+
+### REQ-032 Countdown first 1s then random 60-600s
+`req~req-032~1`
+Verification: test
+Needs: utest
+Countdown first 1s then random 60-600s; secondary seeded at start; canary after first; uniform feasible narrowed bound; never before scheduled/previous+gap; proof countdown-inexact reject.
+
+### REQ-033 At zero challenge into source stream asking last 5 lines every source into audit branch.
+`req~req-033~1`
+Verification: test
+Needs: utest
+At zero challenge into source stream asking last 5 lines every source into audit branch.
+
+### REQ-034 Log agent belongs to attempt owner only
+`req~req-034~1`
+Verification: test
+Needs: utest
+Log agent belongs to attempt owner only; direct guaranteed communication.
+
+### REQ-035 Live line-by-line reading
+`req~req-035~1`
+Verification: test
+Needs: utest
+Live line-by-line reading; watch mode dispatch at start; poll 2s deduped catch-up; owner tokens; report error/reject/warning/mismatch to audit stream + job log as appear; structural scan seq gap/duplicate, heartbeat gap >15s, malformed trailer; WATCH-REPORT accounting every line; control=none without report watch-absent fail; credential lines redacted.
+
+### REQ-036 Answers only on log agent audit, challenges never
+`req~req-036~1`
+Verification: test
+Needs: utest
+Answers only on log agent audit, challenges never; dedicated owner logs:write policy, missing rejects no fallback; owner push refuses other streams; LBAC read-only proven, write restriction separate token + code guard.
+
+### REQ-037 Runner checks answers vs each source, streams results + response time
+`req~req-037~1`
+Verification: test
+Needs: utest
+Runner checks answers vs each source, streams results + response time; bounded 3min window; mismatch/overtime warning + one immediate retry; failing retry stops explicit stop_reason, expected vs received, response time omitted if none; proof exact cycle carries response time; answers belong to challenged nonces, strangers rejected.
+
+### REQ-038 Controls red by name own reason before green
+`req~req-038~1`
+Verification: test
+Needs: utest
+Controls red by name own reason before green: plant-off, heartbeat-stale, lossy, buffered, diag-tail-broken, diag-hang, plant-source-direct, plant-source-lost, anomaly/anomaly-not-reported.
+
+### REQ-039 Plant-source multiset job log vs stream generic gate every run.
+`req~req-039~1`
+Verification: test
+Needs: utest
+Plant-source multiset job log vs stream generic gate every run.
+
+### REQ-040 Every step timeout-minutes bounded named
+`req~req-040~1`
+Verification: test
+Needs: utest
+Every step timeout-minutes bounded named; fixture asserts none unbounded.
+
+### REQ-041 Dispatch inputs typed choices, duration number
+`req~req-041~1`
+Verification: test
+Needs: utest
+Dispatch inputs typed choices, duration number; validation gate + entry reject unknown/out-of-range by name; env only no shell interpolation.
+
+### REQ-042 Actions pinned full 40-char SHA + version comment
+`req~req-042~1`
+Verification: test
+Needs: utest
+Actions pinned full 40-char SHA + version comment; fixture no mutable ref.
+
+### REQ-043 Continuous >=900s control=none, only Grafana/heartbeats/random tests, exact/interleaving/a
+`req~req-043~1`
+Verification: demonstration
+Continuous >=900s control=none, only Grafana/heartbeats/random tests, exact/interleaving/accounting green same run, controls red same head before.
+
+### REQ-044 Final head controls + 900s re-run after queue/coverage.
+`req~req-044~1`
+Verification: demonstration
+Final head controls + 900s re-run after queue/coverage.
+
+### REQ-045 No blind runs
+`req~req-045~1`
+Verification: inspection
+No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing.
+
+### REQ-046 Moos browser live log every 5 min himself
+`req~req-046~1`
+Verification: inspection
+Moos browser live log every 5 min himself; summaries/truncated comments not reading.
+
+### REQ-047 Rate/ETA reported as computed
+`req~req-047~1`
+Verification: inspection
+Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler.
+
+### REQ-048 Failure
+`req~req-048~1`
+Verification: inspection
+Failure: full untruncated log before redispatch; exact step/test/traceback named.
+
+### REQ-049 Checkpoint/resume designed before launch if runtime may exceed limit.
+`req~req-049~1`
+Verification: inspection
+Checkpoint/resume designed before launch if runtime may exceed limit.
+
+### REQ-050 Two types both necessary, neither substitutes
+`req~req-050~1`
+Verification: inspection
+Two types both necessary, neither substitutes; 90% both.
+
+### REQ-051 Build
+`req~req-051~1`
+Verification: test
+Needs: utest
+Build: test-first failing by name, made-to-fail fixtures, fake Loki/fixed clock.
+
+### REQ-052 Pinned coverage definition whole log_agent.py co_lines denominator, settrace numerator, te
+`req~req-052~1`
+Verification: test
+Needs: utest
+Pinned coverage definition whole log_agent.py co_lines denominator, settrace numerator, test_seq_lock named exclusion, no exclusions/deletion to buy coverage; gate rejects below 90 and below ratchet; mechanical in fixtures.
+
+### REQ-053 Unknown/missing CLI reject by name.
+`req~req-053~1`
+Verification: test
+Needs: utest
+Unknown/missing CLI reject by name.
+
+### REQ-054 coverage.py --branch cross-check independent.
+`req~req-054~1`
+Verification: demonstration
+coverage.py --branch cross-check independent.
+
+### REQ-055 Runtime
+`req~req-055~1`
+Verification: demonstration
+Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour live, unexercised not claimed.
+
+### REQ-056 Covering-test selection, survivors rerun-all
+`req~req-056~1`
+Verification: demonstration
+Covering-test selection, survivors rerun-all; long steps tee live pipefail; no /tmp hidden output.
+
+### REQ-057 Live-progress comment before launch or reject
+`req~req-057~1`
+Verification: demonstration
+Live-progress comment before launch or reject; PATCH 60s bounded tail 2000B CR split; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta code/test/config hash every 300s inside run; restore only exact hash, mismatch/missing/corrupt reject fresh; 3 checkpoint failures reject; short timeout proof save/restore.
+
+### REQ-058 Parallel
+`req~req-058~1`
+Verification: test
+Needs: utest
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy readable, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red.
+
+### REQ-059 Survivors named/classified
+`req~req-059~1`
+Verification: demonstration
+Survivors named/classified; cosmetic documented, real weakness test-improvement queue; equivalent proven documented.
+
+### REQ-060 Reusable parallel template one file
+`req~req-060~1`
+Verification: test
+Needs: utest
+Reusable parallel template one file: total_shards, runners, parallel_per_runner, shard_subset, resume, checkpoint interval; dispatch overrides; planner rejects invalid/capacity by name; contiguous blocks 4x8 default, 1x6/subset same file; resume=false fresh proof, restored never masquerades; live comment+util before launch or reject.
+
+### REQ-061 Requirements traceability foundation
+`req~req-061~1`
+Verification: test
+Needs: utest
+Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tagged [utest->req~req-nnn~1], deterministic mature traceability tool (OpenFastTrace) runs every build, writes gaps, gate fails on uncovered/drop; models propose only, deterministic tool judges.
+
 ## The template file — one file only
 
 The template is ONE file: `attempt.config.json`. It is the single

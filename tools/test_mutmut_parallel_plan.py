@@ -11,17 +11,20 @@ def clean_env():
     for k in ("TOTAL_SHARDS","RUNNERS","PARALLEL_PER_RUNNER","SHARD_SUBSET","RESUME","CHECKPOINT_INTERVAL_S"):
         os.environ.pop(k, None)
 
+# [utest->req~req-060~1]
 def test_4x8_assignment():
     clean_env(); p = plan(CFG)
     assert [i["shards"] for i in p["include"]] == [
         "0 1 2 3 4 5 6 7", "8 9 10 11 12 13 14 15",
         "16 17 18 19 20 21 22 23", "24 25 26 27 28 29 30 31"], p
 
+# [utest->req~req-060~1]
 def test_1x6_and_subset():
     clean_env(); os.environ.update(RUNNERS="1", PARALLEL_PER_RUNNER="2", SHARD_SUBSET="0,1")
     p = plan(CFG); assert p["include"] == [{"group": 0, "shards": "0 1"}], p
     clean_env()
 
+# [utest->req~req-060~1]
 def test_rejects_by_name():
     clean_env()
     for env in ({"SHARD_SUBSET": "32"}, {"RUNNERS": "1", "PARALLEL_PER_RUNNER": "1"},
@@ -33,6 +36,7 @@ def test_rejects_by_name():
             assert "REJECT mutmut-parallel-plan" in str(e), e
         clean_env()
 
+# [utest->req~req-060~1]
 def test_template_file_parses():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg = parse_template(os.path.join(root, "mutmut-parallel.template.yml"))
