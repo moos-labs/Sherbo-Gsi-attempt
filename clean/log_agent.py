@@ -5,9 +5,14 @@ import base64, fcntl, glob, hashlib, http.client, json, os, queue, random, re, s
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
-PUSH = os.environ.get("LOKI_PUSH_URL", "https://logs-prod-039.grafana.net/loki/api/v1/push")
-QUERY = PUSH.replace("/push", "/query_range")
-UID = os.environ.get("LOKI_USER_ID", "1929518")
+# #125: Grafana home is pinned (PLAN: pinkimpatiens2422/logs-prod-039);
+# the template carries it, validation rejects any other home by name,
+# and PUSH/QUERY/UID below derive from the validated config — a
+# disagreeing LOKI_* env rejects instead of silently overriding it.
+GRAFANA_HOME = {"push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
+                "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
+                "user_id": "1929518", "datasource_uid": "grafanacloud-logs"}
+GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
 AUDIT_SRC = "log agent audit"
@@ -60,22 +65,54 @@ def _strip_comments(cfg):
         return [_strip_comments(v) for v in cfg]
     return cfg
 
-def runtime_test_lines(cfg):
-    return [f"RUNTIME-TEST {n} embedded-in-template executed-by=audit"
+def runtime_test_lines(cfg, phase="announced"):
+    # #127: announced by the runtime-tests step, executed by audit;
+    # prove requires exactly one of each phase per embedded test
+    return [f"RUNTIME-TEST {n} embedded-in-template phase={phase}"
             for n in cfg.get("runtime_tests", [])]
+
+_CRED_KEY = re.compile(
+    r"^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$"
+    r"|_(token|secret|password|passwd|api_?key|credential)$", re.I)
+def _reject_credential_keys(node, prefix=""):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            here = f"{prefix}.{k}" if prefix else k
+            if _CRED_KEY.search(k):
+                raise RuntimeError(f"REJECT config-credential-key key={here}")
+            _reject_credential_keys(v, here)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            _reject_credential_keys(v, f"{prefix}.{i}")
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
     cfg = _strip_comments(cfg)
-    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid", "runtime_tests"}
+    _reject_credential_keys(cfg)
+    # run_id/datasource_uid are not template fields (#125): run identity
+    # is the workflow RUN_ID, datasource lives under grafana — either
+    # at top level rejects unknown instead of being silently dropped
+    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt", "runtime_tests"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
     if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", attempt):
         raise RuntimeError(f"REJECT config-attempt-name attempt={attempt!r}")
     grafana = cfg.get("grafana", {})
-    ds_uid = cfg.get("datasource_uid") or (grafana.get("datasource_uid", "grafanacloud-logs") if isinstance(grafana, dict) else None)
+    if not isinstance(grafana, dict):
+        raise RuntimeError("REJECT config-grafana-shape")
+    g_unknown = set(grafana) - set(GRAFANA_HOME)
+    if g_unknown:
+        raise RuntimeError(
+            f"REJECT config-grafana-unknown-key keys={sorted(g_unknown)}")
+    home = dict(GRAFANA_HOME, **grafana)
+    for field in ("push_url", "query_url", "user_id"):
+        if home[field] != GRAFANA_HOME[field]:
+            raise RuntimeError(
+                f"REJECT config-grafana-home field={field} "
+                f"pinned={GRAFANA_HOME[field]}")
+    ds_uid = home["datasource_uid"]
     if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):
         raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")
     raw = cfg.get("sources")
@@ -108,18 +145,26 @@ def _validate_config(cfg):
         raise RuntimeError("REJECT config-inspection-shape")
     lo = insp.get("challenge_gap_min_s", 60); hi = insp.get("challenge_gap_max_s", 600)
     # countdown pin (AGENTS.md): random 60-600s; config may only narrow it
-    if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):
+    if not (type(lo) in (int, float) and type(hi) in (int, float)
+            and lo % 1 == 0 and hi % 1 == 0 and 60 <= lo <= hi <= 600):
         raise RuntimeError(f"REJECT config-inspection-gaps min={lo!r} max={hi!r}")
+    lo, hi = int(lo), int(hi)
     rt = cfg.get("runtime_tests", list(RUNTIME_TESTS))
     if not isinstance(rt, list) or not rt:
         raise RuntimeError("REJECT config-runtime-tests-empty")
     names = []
     for item in rt:
+        if isinstance(item, dict) and set(item) != {"name"}:
+            raise RuntimeError(f"REJECT config-runtime-test-shape item={item!r}")
         name = item.get("name") if isinstance(item, dict) else item
         if name not in RUNTIME_TESTS or name in names:
             raise RuntimeError(f"REJECT config-runtime-test name={name!r}")
         names.append(name)
-    return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
+    missing = [n for n in RUNTIME_TESTS if n not in names]
+    if missing:  # #127: subset omits a gated test — reject by name
+        raise RuntimeError(
+            f"REJECT config-runtime-tests-missing missing={','.join(missing)}")
+    return {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
@@ -159,6 +204,14 @@ def validate_dispatch(kind, v):
 CONTROL = "none"  # set by audit() only; fixtures importing this module
 # under a control dispatch must not arm control behaviour (#35)
 CONFIG = load_config()
+for _var, _field in (("LOKI_PUSH_URL", "push_url"),
+                     ("LOKI_USER_ID", "user_id")):
+    if os.environ.get(_var) and os.environ[_var] != CONFIG["grafana"][_field]:
+        raise RuntimeError(
+            f"REJECT config-grafana-env-mismatch env={_var} field={_field}")
+PUSH = CONFIG["grafana"]["push_url"]
+QUERY = CONFIG["grafana"]["query_url"]
+UID = CONFIG["grafana"]["user_id"]
 SOURCES = CONFIG["sources"]
 SRC = SOURCES[0]["name"]  # primary: tee/prove job-log accounting, as proven
 ATTEMPT = CONFIG["attempt"]
@@ -527,8 +580,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None):
         raise RuntimeError("REJECT folder-url-missing")
     if not token:
         raise RuntimeError("REJECT folder-token-missing")
-    u = urllib.parse.urlparse(url)
-    if u.scheme != "https" or u.hostname != "pinkimpatiens2422.grafana.net":
+    if url.rstrip("/") != GRAFANA_STACK_URL:
         raise RuntimeError(f"REJECT folder-wrong-stack url={url}")
     http = http or _grafana_http(url, token)
     # scoped token verified by name: any other service account (or a
@@ -1086,7 +1138,7 @@ def audit(wtoken, rtoken, control, dur):
     global CONTROL; CONTROL = control
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
-    print(f"AUDIT start control={control} duration_s={dur}\n" + "\n".join(runtime_test_lines(CONFIG)), flush=True)
+    print(f"AUDIT start control={control} duration_s={dur}\n" + "\n".join(runtime_test_lines(CONFIG, "executed")), flush=True)
     # #36: owner's log agent watches live for the whole attempt
     # duration_s is a number input, but the dispatch API takes string
     # values (int -> 422, proven live #42)
@@ -1692,26 +1744,27 @@ def answer_nonces(lines):
 # the PROOF line) so the emitted reason set is exactly the control's
 # own reason. Anything else appearing is a second defect and must
 # red control-check, never hide behind the expected red.
+_RT_EVIDENCE = tuple(f"runtime-test-{n}" for n in RUNTIME_TESTS)
 CONTROL_CONSEQUENCES = {
-    "plant-off": ("audit-failed", "canary-absent", "challenge-count",
+    "plant-off": _RT_EVIDENCE + ("audit-failed", "canary-absent", "challenge-count",
                   "heartbeat-stale", "secondary-heartbeat-absent",
                   "not-interleaved", "interleaved-undecidable"),
-    "lossy": ("audit-failed", "seq-gap", "plant-source-lost",
+    "lossy": _RT_EVIDENCE + ("audit-failed", "seq-gap", "plant-source-lost",
               "canary-absent", "challenge-count", "answers-count",
               "heartbeat-stale", "secondary-heartbeat-absent",
               "not-interleaved", "interleaved-undecidable", "diag-*"),
-    "buffered": ("challenge-count",),
-    "heartbeat-stale": ("audit-failed", "challenge-count",
+    "buffered": _RT_EVIDENCE + ("challenge-count",),
+    "heartbeat-stale": _RT_EVIDENCE + ("audit-failed", "challenge-count",
                         "answers-count", "not-interleaved",
                         "interleaved-undecidable", "diag-*"),
-    "diag-tail-broken": ("audit-failed",),
-    "diag-hang": ("audit-failed",),
-    "plant-source-direct": (),
-    "plant-source-lost": ("audit-failed", "challenge-count",
+    "diag-tail-broken": _RT_EVIDENCE + ("audit-failed",),
+    "diag-hang": _RT_EVIDENCE + ("audit-failed",),
+    "plant-source-direct": _RT_EVIDENCE,
+    "plant-source-lost": _RT_EVIDENCE + ("audit-failed", "challenge-count",
                           "answers-count", "seq-gap", "uncovered-lines",
                           "not-interleaved", "interleaved-undecidable",
                           "diag-*"),
-    "anomaly": (),
+    "anomaly": _RT_EVIDENCE,
 }
 
 def prove_reasons(prove_log, audit_log, control):
@@ -1876,11 +1929,39 @@ def prove(rtoken, control, wtoken=""):
         reasons.append(dr)
     if control == "anomaly" and not (wm and "error-line:" in wm.group(3)):
         reasons.append("anomaly-not-reported")
+    # #127: each embedded runtime test gated on its real evidence;
+    # announcement = exactly one announced + one executed line each
+    announced = Counter(re.findall(
+        r"RUNTIME-TEST (\S+) embedded-in-template phase=(announced|executed)",
+        log))
+    if any(announced[(n, ph)] != 1 for n in RUNTIME_TESTS
+           for ph in ("announced", "executed")):
+        reasons.append("runtime-test-announcement")
+    folder_ok = bool(re.search(
+        r"^\S+Z FOLDER-STEP attempt=" + re.escape(ATTEMPT) +
+        r" datasource_uid=" +
+        re.escape(CONFIG["grafana"]["datasource_uid"]) +
+        r" readback=exact( seq=|$)", log, re.M))
+    runtime_results = {
+        "folder-readback": folder_ok,
+        "heartbeat-liveness": hb_stream > 0 and not hb_stats["stale"]
+            and all(n > 0 for n in sec_hb.values()) and not sec_stale,
+        "challenge-last5": sched_n >= want_ch and exact_n == sched_n
+            and answers_match_challenges(log, answers),
+        "stream-identity": identical and inter["interleaved"] == "true"
+            and seq_continuous and acc["remainder"] == 0
+            and canary_stream > 0 and not psm["direct"]
+            and not psm["lost"] and dr is None,
+        "owner-watch": bool(wm) and (control != "anomaly"
+            or "error-line:" in wm.group(3)),
+    }
+    reasons += [f"runtime-test-{n}" for n in RUNTIME_TESTS
+                if not runtime_results[n]]
     # #129: suppress only the control's named consequences, listed on
     # the PROOF line; the emitted set is exactly its own reason
     exc = CONTROL_CONSEQUENCES.get(control, ())
-    suppressed = [r for r in reasons
-                  if r in exc or ("diag-*" in exc and r.startswith("diag-"))]
+    suppressed = [r for r in reasons if r in exc or any(
+        e.endswith("*") and r.startswith(e[:-1]) for e in exc)]
     reasons = [r for r in reasons if r not in suppressed]
     ok = not reasons and control == "none"
     if control != "none" and not (control == "anomaly" and reasons):
@@ -1901,6 +1982,7 @@ def prove(rtoken, control, wtoken=""):
           f"watch_lines={wm.group(1) if wm else 'none'} watch_anomalies={wm.group(2) if wm else 'none'} "
           f"watch_kinds={wm.group(3) if wm else 'none'} diag={dr or 'pass'} "
           f"diag_exempted={(m.group(1) if (m := re.search(r' exempted=(\d+) ', ' '.join(audit_stream))) else 'none')} "
+          f"runtime_tests={','.join(n + ':' + ('pass' if runtime_results[n] else 'fail') for n in RUNTIME_TESTS)} "
           f"suppressed={','.join(suppressed) or 'none'} "
           f"excepted={','.join(f'{k}:{v}' for k, v in acc['excepted'].items())} "
           f"uncovered_sample={acc['uncovered_sample']} verdict={'PASS' if ok else 'FAIL'}"
@@ -1949,10 +2031,9 @@ if __name__ == "__main__":
                 cfg = load_config(sys.argv[2]) if len(sys.argv) > 2 else CONFIG
                 res = audit_grafana(
                     os.environ.get("GRAFANA_CLOUD_TOKEN", ""),
-                    os.environ.get("GRAFANA_URL",
-                                   "https://pinkimpatiens2422.grafana.net"),
+                    os.environ.get("GRAFANA_URL", GRAFANA_STACK_URL),
                     os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
-                    cfg["attempt"], cfg["sources"], cfg["datasource_uid"])
+                    cfg["attempt"], cfg["sources"], cfg["grafana"]["datasource_uid"])
                 print(f"GRAFANA-AUDIT policies={','.join(res['policies'])} "
                       f"retention_days={res['retention_days']} "
                       f"alert_rules={res['alert_rules']} "
@@ -2015,7 +2096,13 @@ if __name__ == "__main__":
     if cmd == "folder":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
-                              CONFIG["attempt"], SOURCES, CONFIG["datasource_uid"])
+                              CONFIG["attempt"], SOURCES, CONFIG["grafana"]["datasource_uid"])
+        # #127 folder-readback evidence: only the folder step prints
+        # this (fixtures print FOLDER lines too, prove must not count
+        # those as the step having run)
+        print(f"FOLDER-STEP attempt={CONFIG['attempt']} "
+              f"datasource_uid={CONFIG['grafana']['datasource_uid']} "
+              f"readback=exact", flush=True)
         sys.exit(0)
     if cmd == "reset-seq":
         seq_reset(); print(f"SEQ RESET run={RUN}", flush=True); sys.exit(0)

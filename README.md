@@ -48,7 +48,11 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
    Grafana home (`pinkimpatiens2422`, `logs-prod-039`), the log
    sources (`{name, plantable}`) and inspection gaps that may only
    narrow the pinned 60–600 s countdown. Bad config is rejected by
-   name in the clean code and `tools/validate-config.sh`.
+   name in the clean code and `tools/validate-config.sh` (identical
+   verdicts on one shared corpus, #126). No field is silently
+   dropped (#125): the Grafana home is pinned and drives Loki
+   push/query/uid, a wrong home or unknown/credential nested key
+   rejects, and there is no `run_id` field (workflow `RUN_ID`).
 2. **Attempt folder.** Ensures the attempt's own Grafana folder
    (create-or-reuse by exact title; duplicate, wrong stack or missing
    token rejected by name) with a dashboard inside it — one Loki
@@ -71,9 +75,10 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
 5. **Prove.** A separate job recomputes the proof from the artefacts:
    exact-line identity against the GitHub job log (`identical=true`,
    `uncovered=0`), interleaving, whole-log accounting, heartbeat
-   gaps, countdown exactness, challenge/response-time accounting and
-   the owner's watch report. Any failure is named on the `PROOF`
-   line.
+   gaps, countdown exactness, challenge/response-time accounting,
+   the owner's watch report and each embedded runtime test gated on
+   its real evidence (`runtime_tests=<name>:pass|fail`, #127). Any
+   failure is named on the `PROOF` line.
 6. **Control-check** (control runs only). Asserts the run went red
    for its own named reason — a control that fails for the wrong
    reason, or passes, fails this job.
@@ -153,8 +158,10 @@ fixed clock, clean-code coverage target 90% ratcheted
 pinned definition in PLAN.md and rejects by name below 90%; it also
 runs in the workflow fixtures step, beside the requirements
 traceability gate, #115) — and runtime tests: the template's
-embedded `runtime_tests` announced every run (gating them is
-#127), controls red by name, planted challenges/heartbeats,
+embedded `runtime_tests` (full set required, announced
+`phase=announced`/`phase=executed`, gated by prove on real
+evidence, #127), controls red by name, planted
+challenges/heartbeats,
 exact-line/interleaving/accounting proof, the 900 s run
 (15 minutes continuous, `control=none`). The 2026-12-23 run
 51257752843 (PR #22) and the 2026-12-24 queue proof are

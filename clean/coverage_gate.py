@@ -16,7 +16,7 @@ import os, re, sys, threading, types
 TARGET = os.path.abspath(os.path.join(os.path.dirname(__file__), "log_agent.py"))
 TESTS = os.path.join(os.path.dirname(__file__), "test_log_agent.py")
 THRESHOLD = 90.0  # plan floor
-RATCHET = 99.50  # measured 1624/1632 after #134; never drops (PLAN.md)
+RATCHET = 99.52  # measured 1694/1702 after #125/#126/#127; never drops (PLAN.md)
 
 
 def denominator(path):

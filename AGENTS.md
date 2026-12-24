@@ -34,7 +34,12 @@ pre-use read-back audit: `docs/grafana-tokens.md` /
   inside it, plus one special stream named `log agent audit`.
   `attempt.config.json` is the template file: sources as
   `{name, plantable}`, inspection gaps that may only narrow the pinned
-  60–600 s countdown. Bad config is rejected by name.
+  60–600 s countdown. Bad config is rejected by name in both the
+  clean code and `tools/validate-config.sh`, identical verdicts on
+  one shared corpus (#126). No field is silently dropped (#125):
+  Grafana home pinned pinkimpatiens2422/logs-prod-039 and driving
+  Loki push/query/uid, wrong home/unknown/credential nested keys
+  reject, no run_id field (workflow RUN_ID).
 - A new runner is a generated Action (#30):
   `python3 clean/log_agent.py new-runner <slug> <config>` derives
   `runner-<slug>.yml` from `clean-audit.yml` with the config pinned
@@ -133,9 +138,10 @@ fixtures, fake Loki / fixed clock; clean-code line coverage target
 `clean/coverage_gate.py` in the fixtures step, ratcheted, never
 drops; requirements traceability gate — REQ IDs in PLAN.md,
 tagged tests, OpenFastTrace in fixtures, #115) and runtime tests
-(the template's embedded `runtime_tests`, announced
-`RUNTIME-TEST ... embedded-in-template` every run — gating them
-is #127 — plus controls red by name, planted
+(the template's embedded `runtime_tests`, full set required,
+announced `phase=announced`/`phase=executed` every run and gated
+by prove on real evidence per test, #127 — plus controls red by
+name, planted
 challenges/heartbeats, exact-line/interleaving/accounting proof,
 the 900 s run). No unexercised path is claimed proven.
 
@@ -148,5 +154,5 @@ green on that same run and the controls red by name on the same head
 before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 current main is not final-proved. The authorised queue is PLAN.md
-Known gaps (#120-#127, #131-#133, #137, #139, #141);
+Known gaps (#120-#124, #131-#133, #137, #139, #141);
 final proofs #120/#121/#141 run after all other merges.
