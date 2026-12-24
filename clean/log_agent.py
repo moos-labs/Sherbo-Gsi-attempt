@@ -12,6 +12,8 @@ RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
 AUDIT_SRC = "log agent audit"
 DEFAULT_CONFIG = {"sources": [{"name": "github-runner", "plantable": True}],
+                  "runtime_tests": list(("folder-readback", "heartbeat-liveness",
+                      "challenge-last5", "stream-identity", "owner-watch")),
                   "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
 
 def load_config(path=None):
@@ -38,10 +40,35 @@ def load_config(path=None):
             raise RuntimeError(f"REJECT config-unreadable path={path}: {e}")
     return _validate_config(cfg)
 
+RUNTIME_TESTS = ("folder-readback", "heartbeat-liveness",
+                 "challenge-last5", "stream-identity", "owner-watch")
+
+def _strip_comments(cfg):
+    # JSON has no comments; "_comment" fields carry the template's own
+    # explanation and are stripped before validation (must be text).
+    if isinstance(cfg, dict):
+        out = {}
+        for k, v in cfg.items():
+            if k.startswith("_comment"):
+                if not (isinstance(v, str) or (isinstance(v, list)
+                        and all(isinstance(x, str) for x in v))):
+                    raise RuntimeError("REJECT config-comment-shape")
+                continue
+            out[k] = _strip_comments(v)
+        return out
+    if isinstance(cfg, list):
+        return [_strip_comments(v) for v in cfg]
+    return cfg
+
+def runtime_test_lines(cfg):
+    return [f"RUNTIME-TEST {n} embedded-in-template executed-by=audit"
+            for n in cfg.get("runtime_tests", [])]
+
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
-    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid"}
+    cfg = _strip_comments(cfg)
+    unknown = set(cfg) - {"run_id", "grafana", "sources", "inspection", "attempt", "datasource_uid", "runtime_tests"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
@@ -77,7 +104,17 @@ def _validate_config(cfg):
     # countdown pin (AGENTS.md): random 60-600s; config may only narrow it
     if not (type(lo) is int and type(hi) is int and 60 <= lo <= hi <= 600):
         raise RuntimeError(f"REJECT config-inspection-gaps min={lo!r} max={hi!r}")
+    rt = cfg.get("runtime_tests", list(RUNTIME_TESTS))
+    if not isinstance(rt, list) or not rt:
+        raise RuntimeError("REJECT config-runtime-tests-empty")
+    names = []
+    for item in rt:
+        name = item.get("name") if isinstance(item, dict) else item
+        if name not in RUNTIME_TESTS or name in names:
+            raise RuntimeError(f"REJECT config-runtime-test name={name!r}")
+        names.append(name)
     return {"attempt": attempt, "datasource_uid": ds_uid, "sources": sources,
+            "runtime_tests": names,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
 # #42: the exact dispatchable controls; clean-audit choice options must
@@ -821,7 +858,7 @@ def audit(wtoken, rtoken, control, dur):
     global CONTROL; CONTROL = control
     # heartbeats come from the tee forwarder (#32), every streamed step
     t0 = time.time()
-    print(f"AUDIT start control={control} duration_s={dur}", flush=True)
+    print(f"AUDIT start control={control} duration_s={dur}\n" + "\n".join(runtime_test_lines(CONFIG)), flush=True)
     # #36: owner's log agent watches live for the whole attempt
     # duration_s is a number input, but the dispatch API takes string
     # values (int -> 422, proven live #42)
@@ -1633,6 +1670,8 @@ if __name__ == "__main__":
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
         sys.exit(audit(w, r, control, dur))
+    if cmd == "runtime-tests":
+        [print(l, flush=True) for l in runtime_test_lines(CONFIG)]; sys.exit(0)
     if cmd == "folder":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
@@ -1658,5 +1697,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,audit,folder,reset-seq,tee,owner,watch,diag,"
-          "control-check,prove", flush=True)
+          "control-check,prove,runtime-tests", flush=True)
     sys.exit(1)
