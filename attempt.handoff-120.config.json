@@ -1,0 +1,58 @@
+{
+  "_comment": [
+    "THE TEMPLATE \u2014 ONE FILE ONLY (Muhammad, 2026-12-24).",
+    "Copy this file, fill it with the new runner's data, and that is the whole handoff: any agent (internal subagent or another assistant) given only this filled file + the repo link must be able to launch runner(s) whose logs link automatically to Grafana, one stream per log source listed below.",
+    "Nothing else is called the template: clean/log_agent.py is the controller code, clean-audit.yml is the audit workflow, runner-<slug>.yml is a generated runner workflow.",
+    "HOW TO USE (no other explanation should be needed):",
+    "1. Copy this file; set 'attempt' to the new attempt name and list every log source in 'sources' (name + plantable: true if lines can be planted in that source's own log, false if heartbeats/challenges must go direct into its Grafana stream). The 'grafana' home is pinned (pinkimpatiens2422/logs-prod-039): filling another push/query/user rejects by name (config-grafana-home); only datasource_uid may vary and is verified live on that stack. There is no run_id field: run identity is the workflow RUN_ID (clean-<github run id>), and a run_id key rejects unknown.",
+    "2. Generate the runner workflow: python3 clean/log_agent.py new-runner <slug> <this-file>  (writes .github/workflows/runner-<slug>.yml with this config pinned in; dispatch-only, nothing widened, collisions reject by name).",
+    "3. Admit the sources to the owner read token, once per new source (bootstrap; token from environment only, never a runner secret): GRAFANA_CLOUD_TOKEN=... python3 clean/log_agent.py owner-selector <this-file>",
+    "4. Commit + push, then dispatch runner-<slug>.yml (control=none, duration_s=900 for the goal run). The runner itself creates the attempt's Grafana folder + dashboard (one panel per source plus 'log agent audit'), streams each source live line-by-line, and runs the embedded runtime_tests below automatically.",
+    "Secrets are NEVER in this file: repo secrets LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, GRAFANA_FOLDER_TOKEN must already exist.",
+    "JSON has no comments, so explanation lives in '_comment' fields; the controller strips them before validation (text only).",
+    "runtime_tests are this template's OWN operation tests, embedded here and executed by every run; the full set is required (a subset rejects by name), each is announced phase=announced then phase=executed, and prove gates each on its real evidence (folder readback, heartbeat liveness, challenge last-5, stream identity, owner watch). Build-time tests that built the template live separately in clean/test_log_agent.py."
+  ],
+  "attempt": "handoff-120-reproof",
+  "_comment_attempt": "Attempt name: becomes the Grafana folder title and the attempt= label on every stream. Change per attempt.",
+  "grafana": {
+    "_comment": "Grafana home pinned: Moos stack pinkimpatiens2422, logs-prod-039. push_url/query_url/user_id must equal these exact values or config rejects config-grafana-home; datasource_uid is verified live on that stack before any run proceeds. These fields drive the controller's Loki push/query/uid; a disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects config-grafana-env-mismatch.",
+    "push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
+    "user_id": "1929518",
+    "datasource_uid": "grafanacloud-logs"
+  },
+  "sources": [
+    {
+      "_comment": "One entry per log source: each gets its own Grafana stream + dashboard panel automatically. plantable=true: heartbeats/challenges planted in the source log itself (planted@source); false: direct into stream (planted@stream). ONLY the first (primary) source may be plantable=true; every later source must be plantable=false or config rejects by name (config-source-plantable-secondary).",
+      "name": "github-runner",
+      "plantable": true
+    }
+  ],
+  "inspection": {
+    "_comment": "Random challenge gaps in seconds; may only narrow the pinned 60-600 countdown, never widen it.",
+    "challenge_gap_min_s": 60,
+    "challenge_gap_max_s": 600
+  },
+  "runtime_tests": [
+    {
+      "name": "folder-readback",
+      "_comment": "Attempt folder + dashboard created/reused and read back exact, one panel per source + audit."
+    },
+    {
+      "name": "heartbeat-liveness",
+      "_comment": "Fixed heartbeats per source; age over 15s fails by name."
+    },
+    {
+      "name": "challenge-last5",
+      "_comment": "Random countdown challenge asks last 5 lines of every source; owner answers exact from Grafana."
+    },
+    {
+      "name": "stream-identity",
+      "_comment": "Prove job: exact-line identity vs job log, interleaving, whole-log accounting remainder 0."
+    },
+    {
+      "name": "owner-watch",
+      "_comment": "Owner log agent watches live, reports anomalies to audit stream; missing watch report fails proof."
+    }
+  ]
+}
