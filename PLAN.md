@@ -427,12 +427,22 @@ explanation, must fill it, launch runner(s), and get automatic
 Grafana linking per log source defined in the template (folder,
 dashboard, one stream per source). That handoff is a runtime test
 of the template itself and must pass live before the template is
-claimed reusable; launch from the filled template file succeeded
-live 2026-12-24 (#102, run 51519586607, Grafana linking per source,
-PROVE PASS), but that is not the handoff proof: a subagent handoff
-refused on a safety check and Moos launched directly with
-Muhammad's explicit approval. The another-agent-alone handoff
-re-proof is open as #120 and runs after all other merges.
+claimed reusable. Handoff proof landed 2026-12-24 (#120): a fresh
+subagent, given only the template file + repo link (Muhammad
+explicit approval; Ins no role), filled
+`attempt.handoff-120.config.json` (attempt `handoff-120-reproof`,
+source `github-runner`), generated `runner-handoff-120.yml` via
+`new-runner`, admitted sources via `owner-selector` read back exact,
+and dispatched `control=none duration_s=900` run 51609092337 on
+main `ea769db`: Grafana folder `cg8910nbgeolcc` created by the run
+(`created=true`, permissions exact), dashboard `handoff-120-reproof`
+with panels `github-runner` + `log agent audit`, streams read back
+live per source, PROVE PASS. The first handoff run 51605371987
+failed at folder create and exposed two new-attempt defects —
+post-create folder-list lag and creator-admin `canAdmin=true` —
+fixed TDD in #158 before the re-proof; the earlier #102 launch
+(run 51519586607) was by Moos directly after a subagent refusal and
+is not the handoff proof.
 
 ## Behaviour per attempt
 
@@ -873,8 +883,8 @@ head (template self-explanation + embedded runtime tests
 #99/#100/#101, traceability #115), so current main is
 not final-proved. The final-head re-proof — nine controls red by
 name, then the 900 s run, on the final head after all merges — is
-#141; the template handoff re-proof is #120 and the full 4x8
-fresh mutmut rerun is #121. Until those land, no green claim
+#141 and the full 4x8 fresh mutmut rerun is #121
+(handoff re-proof #120 landed 2026-12-24, run 51609092337). Until those land, no green claim
 covers current main.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
@@ -907,15 +917,14 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `572ca38`, #140 docs pass): the
+Live state read 2026-12-24 (main `ea769db`, #158 folder-create fix): the
 2026-12-24 audit queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
 in `test_docs_live_state_140` in the same motion — docs and issues
-must never drift apart again. Final proofs (#120, #121, #141) run
+must never drift apart again. Final proofs (#121, #141) run
 only after all other merges land.
 
-- #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
