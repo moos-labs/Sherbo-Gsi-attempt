@@ -364,7 +364,12 @@ and `README.md` describes the clean path (#31).
    (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
    and a mutmut mutation run (covering-test selection by coverage
    context, survivors re-checked with --rerun-all) and posts both
-   reports to the issue; mutation results are folded in here when
+   reports to the issue; every long step streams its output live
+    to the Actions log through tee (unbuffered producer, pipefail
+    so the step exit stays the producer's), the same file feeding
+    the tail in the posted report — output hidden in a /tmp
+    redirect until EOF is a defect (#71). Mutation results are
+    folded in here when
    the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
