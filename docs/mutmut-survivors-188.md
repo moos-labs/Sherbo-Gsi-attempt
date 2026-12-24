@@ -23,9 +23,12 @@ not killed. Fast discriminator added to
 `test_mutmut188_grafana_folder_prove_exact` (exact listing
 breaks the poll in one list; a second poll would see a changed
 listing and reject duplicate), plus the wrong-nonce ANSWER
-fixture cubic asked for on PR #190. A further fresh rerun +
-exact merge on the head carrying that test is owed before
-#188/#183 close.
+fixture cubic asked for on PR #190. Final fresh rerun after
+that test (PR #191, main `ba0a833d`): 4x8 run 51681323692 +
+exact merge 51685169428: total 3723 = killed 3675 + survived
+48 + suspicious 0 + timeout 0, untested 0, conflicts []. The
+48 survived are exactly the equivalents below; #188/#183
+close on this accounting.
 
 85 non-killed = 37 killed by the `test_mutmut188_*` tests +
 48 equivalent proven individually below. Suspicious mutants were
