@@ -399,6 +399,26 @@ def test_mutmut_runner_exit_map_185():
     finally:
         mr.subprocess.Popen, mr.os.killpg = saved_popen, saved_killpg
     assert [c[0] for c in calls] == ["popen", "killpg", "killpg"], calls
+    # main() normal run (cubic P2 on #186): pytest exit 2 returned by
+    # wait() must come back as 1, exit 0 as 0, argv passed through
+    for rc, want in ((2, 1), (4, 1), (5, 1), (0, 0)):
+        seen = []
+        class NormalP:
+            pid = 4243
+            def __init__(self, *a, **k):
+                seen.append((a, k))
+            def wait(self, timeout=None):
+                seen.append(("wait", timeout))
+                return rc
+        mr.subprocess.Popen = NormalP
+        try:
+            assert mr.main(["-k", "x"]) == want, (rc, want)
+        finally:
+            mr.subprocess.Popen = saved_popen
+        assert seen[0][0][0][1:] == ["-m", "pytest", "-x", "-q", "-p",
+            "no:cacheprovider", "clean/test_log_agent.py", "-k", "x"], seen
+        assert seen[0][1] == {"start_new_session": True}, seen
+        assert seen[1] == ("wait", 300), seen
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     assert "tools/mutmut_runner.py" in wf, "workflow runner drift"

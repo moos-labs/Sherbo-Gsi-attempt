@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130).
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, diag-step heartbeats stay exempted.
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -661,7 +661,14 @@ How the mix works (measured, not assumed):
   fails the proof by name (`diag-exemption-unnamed`). Pages/stream
   lag polls bounded until PASS or deadline, so a post-`AUDIT done`
   hole reds `diag-mismatch` instead of passing outside the old
-  AUDIT-done cutoff.
+  AUDIT-done cutoff. #184: measured pages tail lag exceeds 240 s
+  (plant-off/heartbeat-stale verdicted at that bound with the final
+  REJECT / 17 tail lines still missing), so the poll bound is 720 s
+  under a 15 m diag step timeout, and the cutoff advances while
+  polling to pre-diag non-heartbeat seqs that only appear in later
+  queries (a cutoff frozen at a lagging first query exempted the
+  final REJECT forever); diag-step tee heartbeats never advance it
+  and stay the exempted class.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
   sides sits in a named class with its own count and reason.
@@ -825,7 +832,7 @@ Step and job timeouts are bounded and named in the workflow.
 Implemented (#38, completed #135): every step in every workflow
 (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge,
 mutmut-parallel, ci, pr-agent) carries its own `timeout-minutes`
-(checkout/validate/reset 2, folder/fixtures 5, diag 6,
+(checkout/validate/reset 2, folder/fixtures 5, diag 15,
 prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
 duration cap, under the 45 m job — owner/watch 27 above the 1500 s
 watch cap under the 30 m job, PR-Agent 14 under a 15 m job, mutmut
@@ -927,8 +934,8 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `71f0366`, #121 fresh rerun +
-#160 guard terminal; #166-#171 survivor classes all closed
+Live state read 2026-12-24 (main `9a264406`, #185 exit-map fix
+merged in PR #186; #166-#171 survivor classes all closed
 2026-12-24, accounting in docs/mutmut-survivors-121.md): the
 queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
@@ -939,8 +946,8 @@ all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 - #183 Fresh 4x8 mutmut rerun after survivor kills (order restored; rerun after #185 fix).
-- #184 Diag-pages cross-check lags final REJECT line.
-- #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix in flight).
+- #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
+- #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix merged PR #186; cubic P2 `mr.main()` exit-2 test added; acceptance amended 2026-12-24: shard-11 run 51659712992 proves the exit-map lane live on a runner shard, not mutant 1 (shard 1) — a subset proof on the final head, mutant-1/shard-1 or coordinator-accepted equivalent, is still owed before close).
 
 ## Tests — two types, both necessary, 90% coverage
 
