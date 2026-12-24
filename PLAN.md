@@ -19,8 +19,9 @@ Moos decides which findings are correct.
 ## The step
 
 Focus only on live, comprehensive Grafana management, writing and
-reading by an LLM-free controller. This is the seed of a template,
-built one piece at a time: every new attempt starts from this template.
+reading by an LLM-free controller. The goal is one reusable template file (defined below),
+built one piece at a time: every new runner starts by copying and
+filling that one file.
 
 - Public repo `moos-labs/Sherbo-Gsi-attempt`.
 - Tokens: one full-permission bootstrap credential per service, created up front and used only to mint, rotate and revoke; day-to-day work uses scoped narrow tokens minted from it.
@@ -28,10 +29,26 @@ built one piece at a time: every new attempt starts from this template.
 - First issue: log agents setup.
 - Grafana home is Moos's stack `pinkimpatiens2422` (`logs-prod-039`).
 
-## Template behaviour
+## The template file — one file only
+
+The template is ONE file: `attempt.config.json`. It is the single
+file copied and filled with a new runner's data whenever a runner
+is needed (attempt name, Grafana home, log sources with their
+`plantable` flags, inspection gaps). Nothing else is called the
+template: `clean/log_agent.py` is the LLM-free controller code,
+`.github/workflows/clean-audit.yml` is the audit workflow the
+per-runner workflow is generated from, the generated
+`runner-<slug>.yml` is that runner's workflow, and the whole
+arrangement is the log-agent system. Muhammad's correction
+2026-12-24: earlier wording let "template" drift across the
+system, the config and the workflow; that drift is removed here
+and every other use below carries its real name.
+
+## Behaviour per attempt
 
 Each attempt gets its own folder/group/project in Grafana.
-Inside it, one stream ("branch") per log source added to the template,
+Inside it, one stream ("branch") per log source listed in the template file
+(`attempt.config.json`),
 plus one special stream named `log agent audit`.
 
 - A new GitHub Action is created whenever a new runner is needed.
@@ -39,16 +56,16 @@ plus one special stream named `log agent audit`.
   <slug> <config>` generates `.github/workflows/runner-<slug>.yml` from
   `clean-audit.yml` with the filled attempt config pinned into every
   job's `ATTEMPT_CONFIG_JSON` (no dispatch input can override it),
-  a unique workflow name and concurrency group, and the template's
+  a unique workflow name and concurrency group, and the audit workflow's
   permissions, pinned actions, step timeouts and secret names unchanged
   — nothing widened. The generated workflow is `workflow_dispatch`-only
   (no push trigger, so a new runner never double-fires beside the
-  template), byte-stable for the same slug+config, and generation
+  audit workflow), byte-stable for the same slug+config, and generation
   rejects by name on a slug collision with an existing workflow, an
-  invalid slug, a config that fails the template validation, or a
-  template that has drifted from the anchors the generator rewrites.
-- The action reads a file copied from the template and filled with the
-  new runner's data: which log sources to stream live, and how the
+  invalid slug, a config that fails the config validation, or an
+  audit workflow that has drifted from the anchors the generator rewrites.
+- The action reads the template file (`attempt.config.json`), copied
+  and filled with the new runner's data: which log sources to stream live, and how the
   follow-up is inspected at random. Implemented (#30): `attempt.config.json`
   carries sources as `{name, plantable}` plus inspection gaps that may only
   narrow the pinned 60–600 s countdown; bad config is rejected by name in
@@ -62,7 +79,7 @@ plus one special stream named `log agent audit`.
 - Owner read-selector extension (#30 remainder): the selector admitting
   exactly the configured sources plus `log agent audit` — escaped,
   sorted, deduped, no job matcher, so the job label is never widened —
-  is computed from the template file and ensured on the
+  is computed from the template file (`attempt.config.json`) and ensured on the
   `clean-owner-read` Grafana Cloud access policy by
   `GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py
   owner-selector <config>`. The ensure verifies the policy identity,
@@ -80,7 +97,7 @@ plus one special stream named `log agent audit`.
   (create-or-reuse by exact title, duplicate/wrong-stack/missing-token
   rejected by name) with a dashboard inside it — one Loki panel per
   source plus `log agent audit` — both read back exact before the run
-  proceeds; the attempt name comes from the template file. Streams
+  proceeds; the attempt name comes from the template file (`attempt.config.json`). Streams
   are attempt-scoped by label (#29 remainder): every push carries
   `attempt=<attempt>` beside `job`/`source`, and every query and
   dashboard panel selects it, so another attempt's lines cannot enter
@@ -134,8 +151,8 @@ Challenges and heartbeats are planted in the log source itself, so
 silence can be told apart. If a log cannot accept planting in its
 source, they are sent to Grafana directly into that source's stream.
 
-Implemented (#33): a source with `plantable: false` in the template
-file receives its heartbeats, challenges and canary direct into its
+Implemented (#33): a source with `plantable: false` in the template file
+(`attempt.config.json`) receives its heartbeats, challenges and canary direct into its
 stream as `planted@stream` — never printed into the job log — and the
 interleaving proof counts those direct heartbeats as heartbeats while
 the arrival/mono ratio stays decided by the tee'd work lines. A
