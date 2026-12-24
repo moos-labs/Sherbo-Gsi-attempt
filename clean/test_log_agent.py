@@ -8559,7 +8559,8 @@ def test_mutmut123_string_prove_control_cli_exact():
                       "answers=0", "canary=1", "seq_continuous=true",
                       "seq_max=3", "basis=github-job-log",
                       "planted_stream=1", "plant_source_direct=2",
-                      "plant_source_lost=0", "identical_basis="
+                      "plant_source_lost=0", "identical=false",
+                      "uncovered=0", "identical_basis="
                       "exact-line-ordered", "secondary_heartbeats=none",
                       "secondary_stale=none", "watch_lines=3",
                       "watch_anomalies=0", "watch_kinds=none",
