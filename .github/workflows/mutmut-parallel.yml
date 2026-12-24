@@ -134,7 +134,13 @@ jobs:
             ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$shard" ) 2>>/tmp/ckpt.err
           }
           checkpoint_all() { fails=0; : > /tmp/checkpoint.skips; for shard in $SHARDS; do checkpoint_shard $shard || fails=$((fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $fails -eq 0 ]; }
-          for shard in $SHARDS; do cp .coverage "/tmp/s$shard/.coverage" 2>/dev/null || true; : > "/tmp/s$shard/out"; done
+          # per-shard coverage: a root .coverage copied into /tmp/s<shard>
+          # matches no measured path there, so --use-coverage skipped
+          # every mutant (empty cache, runs 51518603695/51519239330)
+          bpids=""
+          for shard in $SHARDS; do : > "/tmp/s$shard/out"; ( cd "/tmp/s$shard" && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=log_agent --cov-context=test clean/test_log_agent.py > baseline.out 2>&1; echo $? > baseline.rc ) & bpids="$bpids $!"; done
+          wait $bpids 2>/dev/null || true
+          for shard in $SHARDS; do echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -3 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; exit 1; }; done
           progress_body
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
