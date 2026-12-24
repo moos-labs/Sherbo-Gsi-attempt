@@ -6226,7 +6226,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [120, 121, 124, 131, 132, 133, 141]
+    open_issues = [120, 121, 131, 132, 133, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -8755,6 +8755,387 @@ def test_mutmut123_string_prove_control_cli_exact():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-020~1,req~req-032~1,req~req-036~1,req~req-040~1]
+def test_mutmut124_output_audit_exact():
+    # #124: AUDIT protocol lines exact + flushed; work-line counter
+    # increments exact in both loops; canary/plant-off/watch rejects.
+    import contextlib, io, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in (
+        "time", "dispatch_owner", "_direct_push", "plant_canaries",
+        "challenge_schedule", "check_liveness", "challenge_with_retry",
+        "flush_direct", "query", "SOURCES", "SRC", "RUN", "CONTROL",
+        "runtime_test_lines")}
+    try:
+        log_agent.SRC, log_agent.RUN = "src-a", "run123"
+        log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
+        log_agent.runtime_test_lines = lambda cfg, phase="announced": ["RUNTIME one",
+                                                    "RUNTIME two"]
+        log_agent.dispatch_owner = lambda inputs: None
+        log_agent._direct_push = lambda s, line, tok: None
+        log_agent.plant_canaries = lambda tok: None
+        log_agent.flush_direct = lambda tok: None
+        log_agent.check_liveness = lambda *a: True
+        log_agent.challenge_with_retry = lambda *a, **k: True
+        clock = [1000.0]
+        log_agent.time = types.SimpleNamespace(
+            time=lambda: clock[0],
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0], time_ns=lambda: 1)
+        hb = [["1", "planted@source HEARTBEAT run=run123 seq=1 "
+                    "run=run123 mono=0"],
+              ["2", "planted@source CANARY run=run123 seq=2 "
+                    "run=run123 mono=1000"],
+              ["3", "work seq=3 run=run123 mono=2000"]]
+        def run_audit(control="none", dur=90, sched=(1,),
+                      query_fn=None):
+            clock[0] = 1000.0
+            log_agent.challenge_schedule = lambda d: list(sched)
+            log_agent.query = query_fn or (
+                lambda s, t, run=None: list(hb) if s == "src-a" else
+                [["1", "WATCH-REPORT lines_read=7 anomalies=1 "
+                       "kinds=error-line:1 sources=1 seq=0 "
+                       "run=run123 mono=1"]])
+            out = _FlushOut()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.audit("w", "r", control, dur)
+            return rc, out
+        # happy path whole output exact (1248, 1249, 1257-1259, 1300,
+        # 1318-1320, 1366-1370, 1402, 1420, 1421)
+        rc, out = run_audit()
+        lines = out.getvalue().splitlines()
+        assert rc == 0, lines
+        assert lines[0] == "AUDIT start control=none duration_s=90"
+        assert lines[1:3] == ["RUNTIME one", "RUNTIME two"], lines[:4]
+        assert lines[3] == "AUDIT watch-dispatched duration_s=330"
+        assert lines[4] == "AUDIT schedule challenges=1 offsets=[1]"
+        work = [l for l in lines if l.startswith("work line ")]
+        assert work == [f"work line {i}" for i in range(len(work))], work
+        assert len(work) >= 10, work
+        assert "AUDIT done control=none challenges=1 heartbeats=1" \
+            in lines, lines
+        assert lines[-1] == ("AUDIT watch lines_read=7 anomalies=1 "
+                             "kinds=error-line:1"), lines[-2:]
+        # every print flushed: one flush per print call (start print
+        # carries 3 lines in one call)
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # first-loop work counter increments exact (1318-1320)
+        rc, out = run_audit(sched=(20,))
+        lines = out.getvalue().splitlines()
+        work = [l for l in lines if l.startswith("work line ")]
+        assert work == [f"work line {i}" for i in range(len(work))], work
+        assert len(work) >= 10, work
+        # anomaly + buffered lines exact/flushed (1263, 1264, 1282, 1283)
+        rc, out = run_audit(control="anomaly")
+        lines = out.getvalue().splitlines()
+        assert rc == 0 and \
+            "ERROR anomaly-control planted error line" in lines, lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        rc, out = run_audit(control="buffered")
+        lines = out.getvalue().splitlines()
+        assert rc == 0 and ("AUDIT buffered: in-run stream checks "
+                            "deferred to prove (pushes held)") in lines, \
+            lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # gaps cannot fit exact (1297, 1298)
+        rc, out = run_audit(sched=())
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == (
+            "REJECT config-inspection-gaps-cannot-fit challenges=0 "
+            "want=1 duration_s=90"), lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # canary absent primary exact (1342, 1343)
+        rc, out = run_audit(query_fn=lambda s, t, run=None:
+                            [hb[0], hb[2]])
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == \
+            "REJECT canary-absent-in-expected", lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # canary absent secondary exact (1355, 1356)
+        log_agent.SOURCES = [{"name": "src-a", "plantable": True},
+                             {"name": "src-b", "plantable": False}]
+        canary = hb + [["3", "planted@source CANARY run=run123 seq=3 "
+                             "run=run123 mono=2000"]]
+        rc, out = run_audit(query_fn=lambda s, t, run=None:
+                            list(canary) if s == "src-a" else [])
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == \
+            "REJECT canary-absent source=src-b", lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
+        # plant-off exact (1382, 1383)
+        rc, out = run_audit(control="plant-off",
+                            query_fn=lambda s, t, run=None: [])
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == \
+            "REJECT plant-off heartbeats=0 control=plant-off", lines
+        assert "AUDIT done control=plant-off challenges=1 " \
+            "heartbeats=0" in lines, lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # anomaly not reported exact (1428, 1431)
+        rc, out = run_audit(
+            control="anomaly",
+            query_fn=lambda s, t, run=None: list(hb) if s == "src-a"
+            else [["1", "WATCH-REPORT lines_read=7 anomalies=0 "
+                        "kinds=none sources=1 seq=0 run=run123 mono=1"]])
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == \
+            "REJECT anomaly-not-reported kinds=none", lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+        # watch absent exact (1434, 1435)
+        rc, out = run_audit(query_fn=lambda s, t, run=None:
+                            list(hb) if s == "src-a" else [])
+        lines = out.getvalue().splitlines()
+        assert rc == 1 and lines[-1] == (
+            "REJECT watch-absent: no WATCH-REPORT within 150s of "
+            "AUDIT done"), lines
+        assert out.flushes == len(lines) - 2, (out.flushes, lines)
+    finally:
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+# [utest->req~req-020~1,req~req-033~1,req~req-036~1,req~req-039~1]
+def test_mutmut124_output_tee_challenge_owner_exact():
+    # #124: tee guard/print/flush, plant print, challenge lines,
+    # owner lines, watch query-failed, diag/control/prove result
+    # lines, CLI validate/bootstrap print flush exact.
+    import contextlib, io, json, os, runpy, sys, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in (
+        "time", "push", "seq", "SOURCES", "SRC", "RUN", "CONTROL",
+        "guard", "plant", "expected_last5", "dispatch_owner", "query",
+        "random", "find_diag_pages", "_emit_results", "gh_get",
+        "fetch_job_log", "secondary_heartbeats", "owner_push",
+        "stream_results")}
+    saved_env, saved_argv, saved_stdin = \
+        dict(os.environ), sys.argv, sys.stdin
+    saved_tee_stdin = log_agent.sys.stdin
+    try:
+        log_agent.SRC, log_agent.RUN = "src-a", "run123"
+        log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
+        log_agent.time = types.SimpleNamespace(
+            monotonic=lambda: 2.5, time=lambda: 1000.0,
+            sleep=lambda s: None, time_ns=lambda: 10**15)
+        # tee: guard receives exact raw+trailer-run text (878);
+        # LOG TEE line exact + flushed (944, 945)
+        guarded = []
+        log_agent.guard = lambda line, tok: guarded.append(line)
+        pushes = []
+        log_agent.push = lambda s, line, tok: pushes.append(line)
+        seqs = iter(range(1, 20))
+        log_agent.seq = lambda: next(seqs)
+        log_agent.sys.stdin = io.StringIO("hello world\n")
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            log_agent.tee("tok", "none", heartbeat_s=60)
+        assert "hello world run=run123" in guarded, guarded
+        assert not any("XX" in g for g in guarded), guarded
+        lines = out.getvalue().splitlines()
+        assert lines[-1] == "LOG TEE lines=2 pushed=2 control=none", \
+            lines
+        assert out.flushes == len(lines), (out.flushes, lines)
+        # plant print exact + flushed (964)
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            log_agent.plant("CANARY", "tok")
+        assert out.getvalue() == \
+            "planted@source CANARY run=run123\n", \
+            out.getvalue()
+        assert out.flushes == 1, out.flushes
+        # challenge lines exact + flushed (1162, 1163, 1188, 1189,
+        # 1198, 1199)
+        log_agent.plant = lambda body, tok, source=None: None
+        log_agent.random = types.SimpleNamespace(
+            randbytes=lambda n: b"\x01" * n)
+        expected = [f"line {i}" for i in range(5)]
+        log_agent.expected_last5 = lambda r, ts, run: list(expected)
+        log_agent.dispatch_owner = lambda inputs: None
+        nonce = "01" * 8
+        log_agent.query = lambda s, t, run=None: [
+            ["1", f"ANSWER nonce={nonce} lines={json.dumps(expected)}"
+                  " seq=0 run=run123 mono=1"]]
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            r = log_agent.do_challenge("w", "r", 1, 1, 0,
+                                       actual_offset_s=1.0)
+        assert r["ok"] is True, r
+        assert out.getvalue().splitlines() == [
+            f"AUDIT challenge cycle=1 nonce={nonce} offset_s=1 "
+            "actual_offset_s=1.0 gap_s=0 expected=5 sources=1",
+            f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
+            "exact=true response_time_s=0.0"], out.getvalue()
+        assert out.flushes == 2, out.flushes
+        clock = [1000.0]
+        log_agent.time = types.SimpleNamespace(
+            monotonic=lambda: 2.5, time=lambda: clock[0],
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            time_ns=lambda: 10**15)
+        log_agent.query = lambda s, t, run=None: []
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            r = log_agent.do_challenge("w", "r", 2, 61, 60,
+                                       window_s=10, poll_s=5,
+                                       actual_offset_s=61.0)
+        assert r["ok"] is False and r["reason"] == "answer-timeout", r
+        assert out.getvalue().splitlines()[-1] == (
+            f"AUDIT cycle=2 nonce={nonce} expected=5 received=0 "
+            "exact=false reason=answer-timeout window_s=10"), \
+            out.getvalue()
+        assert out.flushes == 2, out.flushes
+        # owner lines exact (1455, 1459, 1485)
+        log_agent.time = types.SimpleNamespace(
+            monotonic=lambda: 2.5, time=lambda: 1000.0,
+            sleep=lambda s: None, time_ns=lambda: 10**15)
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            assert log_agent.owner("w", "r", "abcdef01", "run123",
+                                   str(10**15)) == 1
+        assert out.getvalue() == (
+            "REJECT bogus-nonce nonce=abcdef01 run=run123: not in "
+            "source stream, no answer\n"), out.getvalue()
+        src_lines = [["1", "a CHALLENGE nonce=abcdef01 seq=1 "
+                           "run=run123 mono=1"]]
+        log_agent.query = lambda s, t, run=None: list(src_lines)
+        log_agent.expected_last5 = lambda r, ts, run: ["only"]
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            assert log_agent.owner("w", "r", "abcdef01", "run123",
+                                   str(10**15)) == 1
+        assert out.getvalue().startswith(
+            "REJECT owner-lines lines=1 sources=1 nonce=abcdef01: "
+            "expected 5 per source"), out.getvalue()
+        assert "XX" not in out.getvalue(), out.getvalue()
+        five = [f"line {i}" for i in range(5)]
+        log_agent.expected_last5 = lambda r, ts, run: list(five)
+        log_agent.push = lambda s, line, tok: None
+        log_agent.query = lambda s, t, run=None: list(src_lines) \
+            if s == "src-a" else [
+                ["2", f"ANSWER nonce=abcdef01 "
+                      f"lines={json.dumps(five)} seq=0 run=run123 "
+                      "mono=1"]]
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            assert log_agent.owner("w", "r", "abcdef01", "run123",
+                                   str(10**15)) == 0
+        assert out.getvalue() == (
+            "OWNER answered nonce=abcdef01 lines=5 sources=1 "
+            "readback=payload-equal nonce_verified=true\n"), \
+            out.getvalue()
+        # watch query-failed exact + flushed (1574)
+        def boom_query(s, t, run=None):
+            raise RuntimeError("read-down-124")
+        log_agent.query = boom_query
+        log_agent.owner_push = lambda s, line, tok: None
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            log_agent.owner_watch("w", "r", "run123", 0)
+        lines = out.getvalue().splitlines()
+        assert lines[0] == ("WATCH query-failed source=src-a "
+                            "error=read-down-124"), lines
+        assert out.flushes == len(lines), (out.flushes, lines)
+        # diag prints flushed (2180, 2190)
+        log_agent.find_diag_pages = lambda: None
+        log_agent.query = lambda s, t, run=None: []
+        log_agent.push = lambda s, line, tok: None
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            assert log_agent.diag("w", "r", "none") == 1
+        assert len(out.getvalue().splitlines()) == 2, out.getvalue()
+        assert out.flushes == 2, out.flushes
+        # control-check result-not-streamed exact (2251)
+        os.environ.update({"GITHUB_TOKEN": "gh",
+                           "GITHUB_REPOSITORY": "o/r",
+                           "GITHUB_RUN_ID": "9"})
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "prove", "id": 1, "conclusion": "failure"},
+            {"name": "audit", "id": 2, "conclusion": "success"}]}
+        logs = {1: "REJECT reason=plant-off control=plant-off",
+                2: "REJECT plant-off heartbeats=0 control=plant-off"}
+        log_agent.fetch_job_log = lambda repo, tok, jid: logs[jid]
+        def emit_boom(lines, w, r):
+            raise RuntimeError("stream-down-124")
+        log_agent.stream_results = emit_boom
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            assert log_agent.control_check("plant-off", "w", "r") == 1
+        assert out.getvalue().splitlines()[-1] == (
+            "REJECT reason=result-not-streamed control=plant-off "
+            "detail=stream-down-124"), out.getvalue()
+        # prove audit-result-not-streamed exact (2622)
+        log_agent.stream_results = lambda lines, w, r: None
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 2, "conclusion": "success"}]}
+        log_agent.fetch_job_log = lambda repo, tok, jid: (
+            "AUDIT start control=none duration_s=90\n"
+            "AUDIT schedule challenges=1")
+        log_agent.secondary_heartbeats = lambda tok: {}
+        stream = [["0", "planted@source HEARTBEAT run=run123 seq=1 "
+                        "run=run123 mono=0"]]
+        audit_stream = [["1", "DIAG pages=1 lines=1 stream_lines=1 "
+                              "expected_seq=1 stream_complete=true "
+                              "missing=0 tail_ok=true exempted=0 "
+                              "verdict=PASS seq=0 run=run123 mono=1"]]
+        log_agent.query = lambda s, t, run=None: \
+            audit_stream if s == log_agent.AUDIT_SRC else list(stream)
+        def push_boom(s, line, tok):
+            raise RuntimeError("audit-stream-down-124")
+        log_agent.push = push_boom
+        out = _FlushOut()
+        with contextlib.redirect_stdout(out):
+            log_agent.prove("r", "none", wtoken="w")
+        assert ("REJECT reason=audit-result-not-streamed "
+                "control=none detail=audit-stream-down-124") in \
+            out.getvalue().splitlines(), out.getvalue()
+        # CLI validate/bootstrap print flush exact (2665, 2668,
+        # 2696, 2700, 2740): runpy with _FlushOut stdout
+        agent = os.path.abspath("clean/log_agent.py")
+        def run_cli(argv, env=None):
+            sys.argv = [agent] + argv
+            for k in list(os.environ):
+                if k.startswith(("LOKI_", "GRAFANA_", "ATTEMPT_CONFIG")) \
+                        or k in ("CONTROL", "DURATION_S", "MODE",
+                                 "NONCE", "RUN_IN", "CHALLENGE_TS"):
+                    del os.environ[k]
+            os.environ.update(env or {})
+            sys.stdin = io.StringIO("")
+            out = _FlushOut()
+            real_stdout = sys.stdout
+            sys.stdout = out
+            try:
+                runpy.run_path(agent, run_name="__main__")
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            finally:
+                sys.stdout = real_stdout
+            return code, out
+        code, out = run_cli(["validate", "owner"],
+                            {"MODE": "watch", "RUN_IN": "r1"})
+        assert code == 0 and out.getvalue() == \
+            "INPUTS OK kind=owner duration_s=600\n" \
+            and out.flushes == 1, (code, out.getvalue(), out.flushes)
+        code, out = run_cli(["validate", "owner"], {"RUN_IN": "r1"})
+        assert code == 1 and out.flushes == 1, \
+            (code, out.getvalue(), out.flushes)
+        code, out = run_cli(["audit"],
+                            {"CONTROL": "none", "DURATION_S": "5"})
+        assert code == 1 and out.getvalue() == (
+            "REJECT duration-invalid duration_s='5' "
+            "allowed=10..1200\n") and out.flushes == 1, \
+            (code, out.getvalue(), out.flushes)
+        code, out = run_cli(["new-runner", "x"])
+        assert code == 1 and out.getvalue() == (
+            "REJECT config-required "
+            "usage=new-runner <slug> <config>\n") \
+            and out.flushes == 1, (code, out.getvalue(), out.flushes)
+    finally:
+        sys.argv, sys.stdin = saved_argv, saved_stdin
+        log_agent.sys.stdin = saved_tee_stdin
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
@@ -8769,4 +9150,5 @@ if __name__ == "__main__":
     test_docs_live_state_140()
     test_mutmut122_numeric_config_dispatch_exact(); test_mutmut122_numeric_http_folder_push_exact(); test_mutmut122_numeric_tee_schedule_challenge_exact(); test_mutmut122_numeric_audit_owner_exact(); test_mutmut122_numeric_accounting_interleave_exact(); test_mutmut122_numeric_gh_diag_prove_cli_exact()
     test_mutmut123_string_config_dispatch_exact(); test_mutmut123_string_owner_http_exact(); test_mutmut123_string_folder_tee_exact(); test_mutmut123_string_audit_owner_watch_exact(); test_mutmut123_string_diag_interleave_exact(); test_mutmut123_string_prove_control_cli_exact()
+    test_mutmut124_output_audit_exact(); test_mutmut124_output_tee_challenge_owner_exact()
     print("fixtures ok")

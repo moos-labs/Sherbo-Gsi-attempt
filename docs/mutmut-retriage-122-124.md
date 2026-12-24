@@ -38,3 +38,12 @@ Cosmetic/default — only the 2 proven equivalents and the
 superseded lines; no surviving string mutant was left filed
 cosmetic without an exact pin, equivalence proof, or superseded
 disposition.
+
+## #124 output/exit-text — 73 named
+12 already killed + 13 killed by test_mutmut122_*/123_* + 46
+killed by test_mutmut124_* (exact AUDIT/REJECT/OWNER/WATCH/DIAG/
+PROOF/CONTROL-CHECK/CLI lines and flush behaviour, work-line
+counter increments in both audit loops) + 2 superseded (1248,
+1249: old AUDIT-start print; current first line + runtime-test
+lines + flush pinned exact). Classification: all 73 are
+machine-parsed protocol output, none cosmetic display.

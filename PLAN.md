@@ -847,7 +847,6 @@ only after all other merges land.
 
 - #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
-- #124 Mutmut survivors re-triage: output/exit-text protocol subset (73 named, filed cosmetic).
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
@@ -1028,8 +1027,15 @@ are never embedded in the template.
    timeout-detected during verification (2144, 2145) + 2 proven equivalent
    (185, 2279) + 25 superseded by code change since #71 with
    analogous current behaviour pinned; artifact
-   docs/mutmut-retriage-122-124.md) and #124 (output/exit-text),
-   because
+   docs/mutmut-retriage-122-124.md) and #124 (output/exit-text,
+   closed 2026-12-24: 73 named = 12 already killed on re-apply +
+   13 killed by #122/#123 exact assertions + 46 killed by
+   test_mutmut124_* exact output/flush assertions + 2 superseded
+   by code change since #71 with current AUDIT-start output
+   pinned exact; all 73 are machine-parsed protocol output
+   (AUDIT/REJECT/OWNER/WATCH/DIAG/PROOF/CONTROL-CHECK/CLI lines
+   and their flush behaviour), none cosmetic display; artifact
+   docs/mutmut-retriage-122-124.md), because
    part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
