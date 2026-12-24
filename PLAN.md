@@ -1032,8 +1032,10 @@ are never embedded in the template.
    13 killed by #122/#123 exact assertions + 46 killed by
    test_mutmut124_* exact output/flush assertions + 2 superseded
    by code change since #71 with current AUDIT-start output
-   pinned exact; artifact docs/mutmut-retriage-122-124.md),
-   because
+   pinned exact; all 73 are machine-parsed protocol output
+   (AUDIT/REJECT/OWNER/WATCH/DIAG/PROOF/CONTROL-CHECK/CLI lines
+   and their flush behaviour), none cosmetic display; artifact
+   docs/mutmut-retriage-122-124.md), because
    part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
