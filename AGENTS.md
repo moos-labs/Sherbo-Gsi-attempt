@@ -51,7 +51,9 @@ the vault, never in this repo or a log line.
 - Planted lines are labelled by kind: `planted@source` (printed in
   the source log, must travel into the stream) or `planted@stream`
   (sent direct into the stream when a source cannot accept planting,
-  `plantable: false`; absent from the source by design).
+  `plantable: false`; absent from the source by design). Only the
+  primary source may be plantable; a plantable secondary rejects by
+  name (`config-source-plantable-secondary`, #128).
 - Countdown: first challenge after 1 s, then random 60–600 s gaps,
   drawn uniformly from the feasible bound; a challenge never starts
   early. The challenge goes into the log source's own stream, asking
@@ -117,8 +119,8 @@ run on the final head and fail red by their own name, for their
 own reason: `plant-off`, `heartbeat-stale`, `lossy`, `buffered`,
 `diag-tail-broken`, `diag-hang`, `plant-source-direct`,
 `plant-source-lost`, `anomaly`. All nine are implemented and
-dispatchable today; whether control-check can pass for the wrong
-reason is open as #129. A check that cannot go red on its own
+dispatchable today; control-check passes only on the exact
+reason set (#129). A check that cannot go red on its own
 defect proves nothing.
 
 Two test types, both necessary, neither substitutes for the other:
@@ -143,5 +145,5 @@ green on that same run and the controls red by name on the same head
 before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 current main is not final-proved. The authorised queue is PLAN.md
-Known gaps (#115, #118-#139, #141 at the 2026-12-24 docs pass);
+Known gaps (#120-#127, #131-#139, #141 at the 2026-12-24 docs pass);
 final proofs #120/#121/#141 run after all other merges.

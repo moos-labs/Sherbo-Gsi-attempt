@@ -147,7 +147,7 @@ New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMP
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown.
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128).
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -183,7 +183,7 @@ Liveness measured: heartbeat age >15s FAIL; check before challenge (60s cycle bo
 `req~req-023~1`
 Verification: test
 Needs: utest
-Planted in source itself; plantable=false direct to stream planted@stream never job log; plantable planted@source printed path; interleaving counts direct heartbeats, ratio by tee work lines.
+Planted in source itself; plantable=false direct to stream planted@stream never job log; plantable planted@source printed path; interleaving counts direct heartbeats, ratio by tee work lines. Only the primary source may be plantable: tee streams the primary job log only, so a plantable secondary could never plant in its own source and rejects by name (`config-source-plantable-secondary`, both validators) until per-source planting/streaming exists (#128); secondary sources are `plantable: false` and receive heartbeats/challenges/canary direct, seeded at audit start, last-5 asked of every source.
 
 ### REQ-024 Every planted line labelled planted@source vs planted@stream with distinct accounting.
 `req~req-024~1`
@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS.
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130).
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -273,7 +273,7 @@ Runner checks answers vs each source, streams results + response time; bounded 3
 `req~req-038~1`
 Verification: test
 Needs: utest
-Controls red by name own reason before green: plant-off, heartbeat-stale, lossy, buffered, diag-tail-broken, diag-hang, plant-source-direct, plant-source-lost, anomaly/anomaly-not-reported.
+Controls red by name own reason before green: plant-off, heartbeat-stale, lossy, buffered, diag-tail-broken, diag-hang, plant-source-direct, plant-source-lost, anomaly/anomaly-not-reported. Exactly that reason set: prove suppresses only each control's named consequences (listed `suppressed=` on the PROOF line) and control-check passes only on the expected reason plus the `control-cannot-be-goal` marker — any extra reason is a second defect and reds control-check by name (`extra=`) (#129). Plant-off plants nothing at all (no heartbeat/canary/challenge/STREAM-ONLY/seed, printed or pushed; audit still completes, AUDIT done, then reds); heartbeat-stale beats once per run (reset step) then silence, never an initial beat per step; buffered holds direct planted@stream pushes (tee secondary beats and audit direct pushes) to the same EOF/audit-end flush as work lines.
 
 ### REQ-039 Plant-source multiset job log vs stream generic gate every run.
 `req~req-039~1`
@@ -547,6 +547,14 @@ stream as `planted@stream` — never printed into the job log — and the
 interleaving proof counts those direct heartbeats as heartbeats while
 the arrival/mono ratio stays decided by the tee'd work lines. A
 plantable primary keeps the proven `planted@source` printed path.
+Only the primary may be plantable (#128): tee streams the primary job
+log only, so a plantable secondary could never plant in its own
+source; config validation in the clean code and `tools/validate-config.sh`
+rejects it by name (`config-source-plantable-secondary`) until
+per-source planting/streaming is implemented and proven with a
+two-source runtime run. Secondary streams therefore carry direct
+heartbeats/challenges/canary/seeds by design, and the challenge asks
+the last 5 lines of every source.
 
 Every planted line starts with a label saying which kind it is:
 
@@ -574,7 +582,17 @@ How the mix works (measured, not assumed):
   and the tail (`AUDIT done`) is present — a cut tail is
   `diag-tail-broken`, a mid-stream hole `diag-mismatch`, no pages
   `diag-absent` — and pushes the `DIAG` verdict to the audit stream;
-  the proof job fails by that name unless the verdict is PASS.
+  the proof job fails by that name unless the verdict is PASS. The
+  cutoff is the highest seq already streamed when diag starts (#130):
+  every seq up to it — including the diag step's predecessors after
+  `AUDIT done` — is cross-checked exact, and seq lines issued after
+  it (the diag step's own tee heartbeats and verdict line) are the
+  named `exempted` class, counted on the verdict (`exempted=`) and
+  on the proof (`diag_exempted=`); a PASS verdict without that count
+  fails the proof by name (`diag-exemption-unnamed`). Pages/stream
+  lag polls bounded until PASS or deadline, so a post-`AUDIT done`
+  hole reds `diag-mismatch` instead of passing outside the old
+  AUDIT-done cutoff.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
   sides sits in a named class with its own count and reason.
@@ -655,10 +673,17 @@ Proof, computed from the artefacts, never asserted:
 Before any green claim, these controls run on the final head and must
 fail by their own name, for their own reason:
 
-- `plant-off` — planting armed off; no planted lines, red by name.
-- `heartbeat-stale` — initial beat then silence; age/gap FAIL by name.
+- `plant-off` — planting armed off; no planted lines at all (no
+  heartbeat, canary, challenge, STREAM-ONLY or seed, printed or
+  pushed — #129); the audit still runs its duration and prints
+  `AUDIT done`, then reds by name.
+- `heartbeat-stale` — one initial beat per run (the seq-reset step),
+  then silence; no initial beat per step resetting the age (#129);
+  age/gap FAIL by name.
 - `lossy` — the tee drops lines; accounting shows them uncovered.
-- `buffered` — the tee holds output to EOF; arrival span collapses.
+- `buffered` — the tee holds output to EOF, direct `planted@stream`
+  pushes included (secondary beats held by tee, audit direct pushes
+  held to audit end — #129); arrival span collapses.
 - `diag-tail-broken`, `diag-hang` — the pages cross-check broken or
   hung.
 - `plant-source-direct` — source line pushed direct, not printed.
@@ -672,6 +697,19 @@ fail by their own name, for their own reason:
 - `anomaly` — a planted error line must be reported by name
   (`error-line`) by the owner's live watch; unreported is red by name
   (`anomaly-not-reported`).
+
+Exactness (#129): a control passes control-check only when prove's
+emitted reason set is exactly its own reason (plus the
+`control-cannot-be-goal` marker). Prove suppresses only the named
+consequences of each control's one defect — listed as `suppressed=`
+on the PROOF line — so a second defect (e.g. `anomaly-not-reported`
+beside `control-cannot-be-goal`) appears as an extra reason and reds
+control-check by name (`extra=`), never hiding behind the expected
+red. Accounting is not tautological: `compared` is recomputed by
+independent multiset intersection (`compared_intersection`) with the
+remainder stated, and a streamed-format (trailer-shaped) line missing
+from the stream is uncovered wherever it sits — the step-echo
+allowance never masks a dropped line.
 
 Step and job timeouts are bounded and named in the workflow.
 Implemented (#38): every step in clean-audit, clean-owner and pr-agent
@@ -757,7 +795,7 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `edbf6f4`, #140 docs pass): the
+Live state read 2026-12-24 (main `572ca38`, #140 docs pass): the
 2026-12-24 audit queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
@@ -765,9 +803,6 @@ in `test_docs_live_state_140` in the same motion — docs and issues
 must never drift apart again. Final proofs (#120, #121, #141) run
 only after all other merges land.
 
-- #115 Requirements traceability foundation: stable IDs + gate every build (PRs #117 and #142 merged; issue still open).
-- #118 Live-log watch enforcement: browser every 5m, per-core/RAM util, full log before redispatch (mechanism merged in PR #144; issue still open).
-- #119 Issue + TDD governance gate: real label and failing-test-first evidence on every work item (gate merged in PR #144; issue still open).
 - #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #122 Mutmut survivors re-triage: numeric-constant real subset (369 named, filed cosmetic).
@@ -776,9 +811,6 @@ only after all other merges land.
 - #125 Template config fidelity: `grafana`/`run_id` fields silently dropped, Grafana home hardcoded.
 - #126 Shell config validator diverges from clean validator and PLAN pins.
 - #127 Embedded runtime tests are announced, not gated: subset allowed, prove never checks them.
-- #128 Multi-source plantable secondary sources never plant in their source; tee streams primary only.
-- #129 Controls can pass for the wrong reason: control-check only requires expected reason present.
-- #130 Diag cross-check excludes the diag step's own streamed lines (AUDIT-done cutoff).
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.

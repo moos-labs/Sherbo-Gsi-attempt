@@ -109,8 +109,8 @@ are reported redacted. A `control=none` run without its
 | `plant-source-lost` | tee drops `planted@source` lines | `plant-source-lost` |
 
 All nine controls are implemented and dispatchable; the
-final-head control + 900 s re-proof on current main is #141, and
-control-check exactness is #129.
+final-head control + 900 s re-proof on current main is #141;
+control-check passes only on the exact reason set (#129).
 
 ## Credentials
 
