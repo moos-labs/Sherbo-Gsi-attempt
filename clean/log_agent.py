@@ -12,8 +12,8 @@ RUN = os.environ.get("RUN_ID", "local")
 SEQF = "/tmp/clean-seq"
 AUDIT_SRC = "log agent audit"
 DEFAULT_CONFIG = {"sources": [{"name": "github-runner", "plantable": True}],
-                  "runtime_tests": list(("folder-readback", "heartbeat-liveness",
-                      "challenge-last5", "stream-identity", "owner-watch")),
+                  "runtime_tests": ["folder-readback", "heartbeat-liveness",
+                      "challenge-last5", "stream-identity", "owner-watch"],
                   "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
 
 def load_config(path=None):
@@ -1671,7 +1671,7 @@ if __name__ == "__main__":
             print(e, flush=True); sys.exit(1)
         sys.exit(audit(w, r, control, dur))
     if cmd == "runtime-tests":
-        [print(l, flush=True) for l in runtime_test_lines(CONFIG)]; sys.exit(0)
+        print("\n".join(runtime_test_lines(CONFIG)), flush=True); sys.exit(0)
     if cmd == "folder":
         ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
                               os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
