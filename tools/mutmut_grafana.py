@@ -99,7 +99,7 @@ def query_count(run, group, shard, source, token, minutes=30):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
-    run = os.environ.get("GITHUB_RUN_ID", "local")
+    run = os.environ.get("GITHUB_RUN_ID", "local") + "-" + os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     if cmd == "ensure":
         runners = int(os.environ["RUNNERS"])
         for attempt_no in range(4):
