@@ -53,11 +53,25 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: mutmut baseline (pytest collection must pass unmutated)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
         run: |
-          set -o pipefail
+          set +e
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0"
-          timeout 600 python3 -m pytest -q -p no:cacheprovider --cov=clean/log_agent --cov-context=test clean/test_log_agent.py 2>&1 | tail -20
-          python3 -c "from coverage import Coverage; c=Coverage(); c.load(); d=c.get_data(); f=[x for x in d.measured_files() if x.endswith('clean/log_agent.py')]; ctx=[v for x in f for v in d.contexts_by_lineno(x).values() if any(v)]; assert f and ctx, ('no contexts', f); print('coverage contexts ok', len(ctx))"
+          timeout 600 python3 -m pytest -q -p no:cacheprovider --cov=log_agent --cov-context=test clean/test_log_agent.py > /tmp/baseline.out 2>&1
+          rc=$?
+          tail -20 /tmp/baseline.out
+          if [ $rc -eq 0 ]; then
+            python3 -c "from coverage import Coverage; c=Coverage(); c.load(); d=c.get_data(); f=[x for x in d.measured_files() if x.endswith('clean/log_agent.py')]; ctx=[v for x in f for v in d.contexts_by_lineno(x).values() if any(v)]; assert f and ctx, ('no contexts', f, d.measured_files()); print('coverage contexts ok', len(ctx))" > /tmp/contexts.out 2>&1
+            rc=$?
+            cat /tmp/contexts.out
+          fi
+          if [ $rc -ne 0 ]; then
+            { echo "### mutmut baseline FAILED (run $GITHUB_RUN_ID) exit=$rc"; echo '```'; tail -40 /tmp/baseline.out; cat /tmp/contexts.out 2>/dev/null; echo '```'; } > /tmp/comment.md
+            gh issue comment "$ISSUE" --body-file /tmp/comment.md
+          fi
+          exit $rc
       - name: mutmut run
         env:
           GH_TOKEN: ${{ github.token }}
