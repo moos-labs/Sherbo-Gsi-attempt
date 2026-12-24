@@ -1402,8 +1402,8 @@ def test_plant_source_controls():
     can = "planted@source CANARY run=r seq=2 run=r mono=2"
     ok = log_agent.plant_source_mismatch([ts + hb, ts + can], [hb, can])
     assert ok == {"direct": 0, "lost": 0}, ok
-    direct = log_agent.plant_source_mismatch([ts + "work seq=3 run=r mono=3"],
-                                             [hb, can, "work seq=3 run=r mono=3"])
+    direct = log_agent.plant_source_mismatch([ts + "work line 3 seq=3 run=r mono=3"],
+                                             [hb, can, "work line 3 seq=3 run=r mono=3"])
     assert direct == {"direct": 2, "lost": 0}, direct
     lost = log_agent.plant_source_mismatch([ts + hb, ts + can], [])
     assert lost == {"direct": 0, "lost": 2}, lost
@@ -7341,7 +7341,7 @@ def test_mutmut122_numeric_audit_owner_exact():
         log_agent.check_liveness = lambda *a: True
         log_agent.challenge_with_retry = lambda *a, **kw: True
         hb = [["1", "planted@source HEARTBEAT run=run122 seq=1 mono=0"],
-              ["2", "work seq=2 run=run122 mono=1000"],
+              ["2", "work line 2 seq=2 run=run122 mono=1000"],
               ["3", "planted@source CANARY run=run122 seq=3 mono=2000"]]
         log_agent.query = lambda s, t, run=None: list(hb)
         class Clock:
@@ -7427,7 +7427,7 @@ def test_mutmut122_numeric_audit_owner_exact():
         # audit final heartbeat-stale line exact + flushed (1395, 1396)
         stale = [["1", "planted@source HEARTBEAT run=run122 seq=1 mono=0"],
                  ["2", "planted@source CANARY run=run122 seq=2 mono=1000"],
-                 ["3", "work seq=3 run=run122 mono=100000"]]
+                 ["3", "work line 3 seq=3 run=run122 mono=100000"]]
         log_agent.query = lambda s, t, run=None: list(stale)
         clock3 = Clock(); log_agent.time = clock3
         log_agent.challenge_schedule = lambda d: [1]
@@ -7872,7 +7872,7 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
         stream = [
             ["1", "planted@source HEARTBEAT run=run122 seq=1 mono=0"],
             ["2", "planted@source CANARY run=run122 seq=2 mono=1000"],
-            ["3", "work seq=3 run=run122 mono=2000"],
+            ["3", "work line 3 seq=3 run=run122 mono=2000"],
             ["4", "planted@stream STREAM-ONLY run=run122 mono=2000"],
             ["5", "planted@stream SEED run=run122 mono=2000"]]
         audit_stream = [
@@ -8672,7 +8672,7 @@ def test_mutmut123_string_audit_owner_watch_exact():
             calls.append((bound, phase)) or True
         hb = [["1", "planted@source HEARTBEAT run=run123 seq=1 run=run123 mono=0"],
               ["2", "planted@source CANARY run=run123 seq=2 run=run123 mono=1000"],
-              ["3", "work seq=3 run=run123 mono=2000"]]
+              ["3", "work line 3 seq=3 run=run123 mono=2000"]]
         log_agent.query = lambda s, t, run=None: \
             [["1", "WATCH-REPORT lines_read=3 anomalies=0 kinds=none "
                    "sources=1 seq=0 run=run123 mono=1"]] \
@@ -8692,7 +8692,7 @@ def test_mutmut123_string_audit_owner_watch_exact():
                          (15, "final")], calls
         for control in ("lossy", "plant-off"):
             stale = [hb[0], hb[1],
-                     ["3", "work seq=3 run=run123 mono=100000"]]
+                     ["3", "work line 3 seq=3 run=run123 mono=100000"]]
             log_agent.query = lambda s, t, run=None: list(stale)
             log_agent.time = Clock()
             out = io.StringIO()
@@ -8746,7 +8746,7 @@ def test_mutmut123_string_audit_owner_watch_exact():
         assert dup == {"kind": "seq-duplicate", "source": "src-a",
                        "detail": "seqs=[1] count=1"}, dup
         vals = [["1", "planted@source HEARTBEAT run=r seq=1 mono=0"],
-                ["2", "work seq=2 run=r mono=100000"]]
+                ["2", "work line 2 seq=2 run=r mono=100000"]]
         out_list = log_agent.scan_anomalies(vals, "src-a")
         assert {"kind": "heartbeat-gap", "source": "src-a",
                 "detail": "max_gap_s=0.0 tail_gap_s=100.0 "
@@ -9045,7 +9045,7 @@ def test_mutmut123_string_prove_control_cli_exact():
         stream = [
             ["0", "planted@source HEARTBEAT run=run123 seq=1 run=run123 mono=0"],
             ["5000000000", "planted@source CANARY run=run123 seq=2 run=run123 mono=5000"],
-            ["20000000000", "work seq=3 run=run123 mono=20000"],
+            ["20000000000", "work line 3 seq=3 run=run123 mono=20000"],
             ["20000000000", "planted@stream STREAM-ONLY run=run123 mono=20000"]]
         audit_stream = [
             ["1", "WATCH-REPORT lines_read=3 anomalies=0 kinds=none "
@@ -9302,7 +9302,7 @@ def test_mutmut124_output_audit_exact():
                     "run=run123 mono=0"],
               ["2", "planted@source CANARY run=run123 seq=2 "
                     "run=run123 mono=1000"],
-              ["3", "work seq=3 run=run123 mono=2000"]]
+              ["3", "work line 3 seq=3 run=run123 mono=2000"]]
         def run_audit(control="none", dur=90, sched=(1,),
                       query_fn=None):
             clock[0] = 1000.0
@@ -10056,11 +10056,11 @@ def test_mutmut121_numeric_arithmetic_watch_accounting_exact():
         # pending: seq-gap needs 3 persistent polls; healing resets
         # the counter, a fresh gap needs 3 more (2184-2186, 2194,
         # 2197, 2200, 2202, 2203)
-        gap = [start, ["200", "work seq=3 run=run-121 mono=2000"],
+        gap = [start, ["200", "work line 3 seq=3 run=run-121 mono=2000"],
                ["202", "planted@source HEARTBEAT run=run-121 seq=4 "
                        "run=run-121 mono=3000"]]
-        healed = gap + [["203", "work seq=2 run=run-121 mono=2500"]]
-        gap2 = healed + [["204", "work seq=6 run=run-121 mono=3500"]]
+        healed = gap + [["203", "work line 2 seq=2 run=run-121 mono=2500"]]
+        gap2 = healed + [["204", "work line 6 seq=6 run=run-121 mono=3500"]]
         done7 = ["999", "AUDIT done control=none challenges=1 "
                         "heartbeats=1 seq=7 run=run-121 mono=4000"]
         res, pushed, out, calls = run_watch(
@@ -10102,7 +10102,7 @@ def test_mutmut121_numeric_arithmetic_watch_accounting_exact():
         # interleave undecidable exact (ratio else unreachable)
         got = log_agent.interleave(
             [["1000000", "work seq=1 run=r mono=1000"],
-             ["2000000", "work seq=2 run=r mono=1000"]])
+             ["2000000", "work line 2 seq=2 run=r mono=1000"]])
         assert got == {"interleaved": "undecidable", "reason": "too-few",
                        "n": 2, "mono_span_ms": 0,
                        "max_work_run_ms": None}, got
@@ -10155,7 +10155,7 @@ def test_mutmut121_numeric_arithmetic_diag_prove_cli_exact():
     try:
         # diag: seq 1 missing, cutoff 2 -> stream incomplete exact
         with tempfile.TemporaryDirectory() as td:
-            line2 = "work seq=2 run=r mono=2000"
+            line2 = "work line 2 seq=2 run=r mono=2000"
             with open(os.path.join(td, "a.log"), "w") as f:
                 f.write(line2 + "\nAUDIT done control=none\n")
             pushed = []
