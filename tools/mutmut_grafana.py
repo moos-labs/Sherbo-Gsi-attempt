@@ -102,11 +102,18 @@ def main(argv):
     run = os.environ.get("GITHUB_RUN_ID", "local")
     if cmd == "ensure":
         runners = int(os.environ["RUNNERS"])
-        out = log_agent.ensure_attempt_folder(
-            os.environ.get("GRAFANA_URL", log_agent.GRAFANA_STACK_URL),
-            os.environ.get("GRAFANA_FOLDER_TOKEN", ""), ATTEMPT,
-            dashboard_sources(runners),
-            log_agent.GRAFANA_HOME["datasource_uid"])
+        for attempt_no in range(4):
+            try:
+                out = log_agent.ensure_attempt_folder(
+                    os.environ.get("GRAFANA_URL", log_agent.GRAFANA_STACK_URL),
+                    os.environ.get("GRAFANA_FOLDER_TOKEN", ""), ATTEMPT,
+                    dashboard_sources(runners),
+                    log_agent.GRAFANA_HOME["datasource_uid"])
+                break
+            except RuntimeError as e:
+                if "folder-duplicate" not in str(e) or attempt_no == 3:
+                    raise
+                time.sleep(15)
         print(f"GRAFANA-LINK folder={ATTEMPT} dashboard={out} "
               f"runners={runners} sources={2*runners}")
         # marker + API read-back proof before any shard launches
