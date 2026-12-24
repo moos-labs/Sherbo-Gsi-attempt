@@ -6447,7 +6447,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [121, 141, 160]
+    open_issues = [141, 160, 172, 173, 174, 175, 176]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -6460,7 +6460,7 @@ def test_docs_live_state_140():
         assert f"`{c}`" in readme and f"`{c}`" in agents, c
     # historical proofs are labelled historical; final re-proof is pending
     assert "#141" in plan and "not final-proved" in plan, "final proof state"
-    assert "#120" in plan and "#121" in plan, "final proof queue"
+    assert "#120" in plan and "#172" in plan, "final proof queue"
     # survivor queue after #99/#100/#101 kills: re-triage #122/#123/#124
     for n in ("#99", "#100", "#101", "#122", "#123", "#124"):
         assert n in survivors.split("## Every non-killed", 1)[0], n
