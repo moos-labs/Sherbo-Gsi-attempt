@@ -179,7 +179,7 @@ jobs:
           checkpoint_all; ckpt_rc=$?
           progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
-          { echo "### mutmut group $SHARD_GROUP/4 x8 (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; for k in $(seq 0 7); do shard=$((SHARD_GROUP * 8 + k)); src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/32 exit=$src"; echo '```'; grep -aE 'FAILED|ERROR|assert|Error' /tmp/s$shard/out | head -5; tail -c 1500 /tmp/s$shard/out | tr '\r' '\n' | tail -3; ( cd /tmp/s$shard && mutmut results 2>&1 | head -60 ); echo '```'; done; } > /tmp/comment.md
+          { echo "### mutmut group $SHARD_GROUP/4 x8 (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; for k in $(seq 0 7); do shard=$((SHARD_GROUP * 8 + k)); src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/32 exit=$src"; echo '```'; grep -aE 'FAILED|ERROR|assert|Error|silent zero|leaked threads' /tmp/s$shard/out | head -8; tail -c 1500 /tmp/s$shard/out | tr '\r' '\n' | tail -3; ( cd /tmp/s$shard && mutmut results 2>&1 | head -60 ); echo '```'; done; } > /tmp/comment.md
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
           if [ $rc -ne 0 ]; then exit $rc; fi
           exit $crc
