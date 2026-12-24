@@ -1,6 +1,6 @@
 # mutmut survivors #188 — classification
 
-Fresh 4x8 rerun 51664326384 on main `6e92d324`, exact merge
+Baseline pre-#188 4x8 rerun 51664326384 (a further fresh rerun + exact merge after these fixes is still owed before #188/#183 close) on main `6e92d324`, exact merge
 51670384428 / 51670726059: total 3723 = killed 3638 + survived 54 +
 suspicious 31 + timeout 0, untested 0, conflicts [] (#183).
 Checkpoint caches re-merged locally from all 32
