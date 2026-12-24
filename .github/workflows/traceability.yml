@@ -28,4 +28,4 @@ jobs:
           curl -sL -o /tmp/oft.tgz https://github.com/itsallcode/openfasttrace/releases/download/4.12.1/openfasttrace-linux-x64.tar.gz
           echo "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9  /tmp/oft.tgz" | sha256sum -c -
           mkdir -p /tmp/oft && tar xzf /tmp/oft.tgz -C /tmp/oft && chmod +x /tmp/oft/oft
-          /tmp/oft/oft trace -v failures PLAN.md clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py
+          /tmp/oft/oft trace -v failures PLAN.md clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_mutmut_grafana.py tools/test_governance_gate.py tools/test_tools.py

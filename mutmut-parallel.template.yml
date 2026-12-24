@@ -14,6 +14,12 @@
 # resume: false = fresh mutant execution (proof / new cycle);
 # true = restore namespaced checkpoint only on exact code-hash match.
 # checkpoint_interval_s: periodic checkpoint push inside the run.
+# Grafana auto-link (#163): every dispatch ensures folder/dashboard
+# "mutmut-parallel" on the pinned stack, one panel per runner surface
+# (progress/util/checkpoint) + deep (raw shard output), streams
+# labelled job/run/group/shard/source shipped realtime to Loki;
+# query via Grafana/Loki API with those labels. No field to fill:
+# linking is automatic, failure rejects by name before/within run.
 total_shards: 32
 runners: 4
 parallel_per_runner: 8

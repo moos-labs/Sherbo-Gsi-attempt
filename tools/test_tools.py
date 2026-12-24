@@ -127,6 +127,7 @@ def test_coverage_scope_137():
         "tools/governance_gate.py": 94.54,
         "tools/mutmut_parallel_plan.py": 97.01,
         "tools/validate_dispatch_inputs.py": 100.0,
+        "tools/mutmut_grafana.py": 90.84,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):

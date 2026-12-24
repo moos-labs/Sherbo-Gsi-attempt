@@ -25,6 +25,7 @@ jobs:
           set -o pipefail
           python3 clean/test_log_agent.py 2>&1 | tee /tmp/fixtures.out
           python3 tools/test_mutmut_parallel_plan.py 2>&1 | tee /tmp/parallel-plan.out
+          python3 tools/test_mutmut_grafana.py 2>&1 | tee /tmp/mutmut-grafana.out
           python3 tools/test_governance_gate.py 2>&1 | tee /tmp/governance.out
           python3 tools/test_tools.py 2>&1 | tee /tmp/tools.out
       - name: coverage ratchet gate
