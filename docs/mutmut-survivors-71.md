@@ -29,7 +29,12 @@ closed 2026-12-24 (331 named = 65 already killed on re-apply +
 assertions (with #122 tests) + 2 timeout-detected during
 verification (2144, 2145) + 2 proven
 equivalent + 25 superseded by code change since #71 with
-analogous current behaviour pinned), output/exit-text #124. A full fresh 4x8 mutmut rerun on the
+analogous current behaviour pinned), output/exit-text #124
+closed 2026-12-24 (73 named = 12 already killed on re-apply +
+13 killed by #122/#123 exact assertions + 46 killed by
+test_mutmut124_* exact output/flush assertions + 2 superseded
+by code change since #71 with current AUDIT-start output pinned
+exact). A full fresh 4x8 mutmut rerun on the
 final head is #121; until it lands, no survivor count here
 describes current code.
 
