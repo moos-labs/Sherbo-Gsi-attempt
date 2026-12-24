@@ -3523,17 +3523,20 @@ def test_mutmut99_arithmetic_exact_a():
         "token_identity=gsi-attempt-folder readback=exact",),
         {"flush": True})], printed
     # seq lock file is exactly SEQF + ".lock" for reset and claim
-    saved_seqf = log_agent.SEQF
+    # (subprocess: earlier fixtures may stub log_agent.seq in-process)
     with tempfile.TemporaryDirectory() as td:
-        log_agent.SEQF = os.path.join(td, "seq")
-        try:
-            log_agent.seq_reset()
-            assert sorted(os.listdir(td)) == ["seq", "seq.lock"]
-            assert log_agent.seq() == 1
-            assert sorted(os.listdir(td)) == ["seq", "seq.lock"]
-            assert open(os.path.join(td, "seq")).read() == "1"
-        finally:
-            log_agent.SEQF = saved_seqf
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "import sys, os, json; sys.path.insert(0, 'clean');"
+             "import log_agent; log_agent.SEQF = os.environ['SEQ_TMP'];"
+             "log_agent.seq_reset(); n = log_agent.seq();"
+             "print(json.dumps([n, sorted(os.listdir(os.path.dirname("
+             "os.environ['SEQ_TMP']))),"
+             " open(os.environ['SEQ_TMP']).read()]))"],
+            capture_output=True, text=True, timeout=30, check=False,
+            env={**env, "SEQ_TMP": os.path.join(td, "seq")})
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == [1, ["seq", "seq.lock"], "1"], out.stdout
     # _req: exact Authorization header value and header names
     req = log_agent._req("https://example.test/push", "tok", b"{}")
     want = "Basic " + base64.b64encode(
