@@ -57,7 +57,7 @@ jobs:
           set -o pipefail
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0"
           timeout 600 python3 -m pytest -q -p no:cacheprovider --cov=clean/log_agent --cov-context=test clean/test_log_agent.py 2>&1 | tail -20
-          ls -la .coverage
+          python3 -c "from coverage import Coverage; c=Coverage(); c.load(); d=c.get_data(); f=[x for x in d.measured_files() if x.endswith('clean/log_agent.py')]; ctx=[v for x in f for v in d.contexts_by_lineno(x).values() if any(v)]; assert f and ctx, ('no contexts', f); print('coverage contexts ok', len(ctx))"
       - name: mutmut run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,7 +67,7 @@ jobs:
           set -uo pipefail
           mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean \
             --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" \
-            --use-coverage > /tmp/mutmut.out 2>&1
+            --use-coverage --rerun-all > /tmp/mutmut.out 2>&1
           rc=$?
           tail -30 /tmp/mutmut.out
           mutmut results > /tmp/mutmut-results.txt 2>&1 || true
