@@ -9651,7 +9651,7 @@ def test_mutmut124_output_tee_challenge_owner_exact():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
-# [utest->req~req-059~1,req~req-017~1,req~req-041~1]
+# [utest->req~req-017~1,req~req-041~1]
 def test_mutmut121_numeric_arithmetic_config_http_exact():
     # #167/#169: set-difference config gates, inspection %/bounds,
     # dispatch target/formula boundaries, retry sleep schedule exact,
@@ -9802,7 +9802,7 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
         http=folder_http(-1)),
         "REJECT dashboard-version-unreadable uid=mut121")
 
-# [utest->req~req-059~1,req~req-020~1,req~req-036~1]
+# [utest->req~req-020~1,req~req-036~1]
 def test_mutmut121_numeric_arithmetic_tee_audit_owner_exact():
     # #167/#169: lossy direct counter/mod, mono product exact in tee,
     # audit stream-only/seed, owner answer; audit sleep due exact;
@@ -9970,7 +9970,7 @@ def test_mutmut121_numeric_arithmetic_tee_audit_owner_exact():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
-# [utest->req~req-059~1,req~req-036~1,req~req-038~1]
+# [utest->req~req-036~1,req~req-038~1]
 def test_mutmut121_numeric_arithmetic_watch_accounting_exact():
     # #167/#169: owner_watch caps/truncation/mono/heartbeat-age/
     # pending/query counters/start fallback; accounting echo cap +
@@ -10110,7 +10110,7 @@ def test_mutmut121_numeric_arithmetic_watch_accounting_exact():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
-# [utest->req~req-059~1,req~req-038~1,req~req-043~1]
+# [utest->req~req-038~1]
 def test_mutmut121_numeric_arithmetic_diag_prove_cli_exact():
     # #167/#169: diag completeness range, EXPECTED_RED/CONTROL_
     # CONSEQUENCES exact, prove heartbeat>0 + secondary>0 +
