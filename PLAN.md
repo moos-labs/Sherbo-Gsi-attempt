@@ -935,13 +935,12 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `33480d5b`, #188 kill batch
-merged in PR #189/#190; fresh 4x8 rerun 51676954185 + exact
-merge 51680292225: total 3723 = killed 3674 + survived 48
-(exactly the documented equivalents) + suspicious 1 (mutant
-1008, fast discriminator landing under #188, one more fresh
-rerun + exact merge owed), classified in
-docs/mutmut-survivors-188.md under #188): the
+Live state read 2026-12-24 (main `ba0a833d`, #188 kill batch +
+1008 fast-kill merged in PR #189/#190/#191; final fresh 4x8
+rerun 51681323692 + exact merge 51685169428: total 3723 =
+killed 3675 + survived 48 (exactly the equivalents proven in
+docs/mutmut-survivors-188.md) + suspicious 0 + timeout 0,
+untested 0, conflicts []; #188/#183 close on that accounting): the
 queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
@@ -950,8 +949,6 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #183 Fresh 4x8 mutmut rerun after survivor kills (rerun 51664326384 + exact merge done on 6e92d324; closes when #188 survivors are terminal and a fresh rerun + exact merge on the final head shows only documented equivalents).
-- #188 Mutmut rerun remaining 54 survived + 31 suspicious: kill or prove equivalent (37 killed by test_mutmut188_* fast fake-clock tests, 48 equivalent proven individually in docs/mutmut-survivors-188.md; rerun 51676954185 + merge 51680292225 left exactly the 48 equivalents + suspicious 1008; fast 1008 discriminator + final fresh rerun/exact merge still owed before close).
 - #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
 - #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix merged PR #186; cubic P2 `mr.main()` exit-2 test added; acceptance amended 2026-12-24: shard-11 run 51659712992 proves the exit-map lane live on a runner shard, not mutant 1 (shard 1) — a subset proof on the final head, mutant-1/shard-1 or coordinator-accepted equivalent, is still owed before close).
 
