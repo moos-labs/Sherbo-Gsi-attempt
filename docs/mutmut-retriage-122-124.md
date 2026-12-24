@@ -10,8 +10,9 @@ new exact assertions for their issue; a mutant counts killed only
 when those tests fail on the mutated code and pass on the
 original. Equivalents are proven individually in test comments.
 Unmapped = the #71 source line changed/gone since the snapshot;
-analogous current behaviour is pinned by the new tests. A full
-fresh 4x8 mutmut rerun on the final head remains #121.
+analogous current behaviour is pinned by the new tests. The full fresh 4x8 mutmut rerun landed as #121 (run
+51629316403, merge 51639525067); current survivors are in
+docs/mutmut-survivors-121.md.
 
 ## #122 numeric-constant — 369 named
 95 already killed + 5 timeout-detected (919, 1168, 1169, 1171,
