@@ -4931,8 +4931,9 @@ def test_traceability_gate():
                 continue
             path = os.path.join(dirpath, fn)
             lines = open(path).read().splitlines()
-            for node in ast.parse("\n".join(lines)).body:
-                if not (isinstance(node, ast.FunctionDef)
+            for node in ast.walk(ast.parse("\n".join(lines))):
+                if not (isinstance(node, (ast.FunctionDef,
+                                          ast.AsyncFunctionDef))
                         and node.name.startswith("test_")):
                     continue
                 prev = lines[node.lineno - 2].strip() if node.lineno >= 2 else ""
@@ -4965,8 +4966,26 @@ def test_traceability_gate():
         assert "-v summary" not in text, fn  # gaps must be named
         if fn in exempt:
             continue
-        assert "uses: ./.github/workflows/traceability.yml" in text, fn
-        assert re.search(r"needs: \[?traceability\b", text), fn
+        jobs, current = {}, None
+        for line in text.split("\njobs:\n", 1)[1].splitlines():
+            m = re.fullmatch(r"  ([\w-]+):", line)
+            if m and jobs is not None and (current or line.strip()):
+                current = m.group(1); jobs.setdefault(current, {})
+                continue
+            if current:
+                m = re.match(r"    uses: (\S+)", line)
+                if m: jobs[current]["uses"] = m.group(1)
+                m = re.match(r"    needs: (.+)", line)
+                if m:
+                    jobs[current]["needs"] = re.findall(r"[\w-]+", m.group(1))
+        assert jobs.get("traceability", {}).get("uses") == \
+            "./.github/workflows/traceability.yml", (fn, jobs)
+        def gated(job, seen=()):
+            return job == "traceability" or any(
+                gated(n, seen + (job,)) for n in jobs.get(job, {}).get("needs", [])
+                if n not in seen)
+        ungated = [j for j in jobs if not gated(j)]
+        assert not ungated, f"{fn}: jobs not depending on traceability gate: {ungated}" 
     audit = open(os.path.join(wfdir, "clean-audit.yml")).read()
     assert "oft trace -v failures" in audit, audit  # generated runners too
 
