@@ -72,6 +72,11 @@ jobs:
           # #49 coverage gate: re-runs the fixtures under settrace (~25s,
           # inside the 5m step timeout); below 90% rejects by name
           ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py 2>&1 | python3 clean/log_agent.py tee
+      - name: embedded runtime tests (from template file)
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py runtime-tests 2>&1 | python3 clean/log_agent.py tee
       - name: audit
         timeout-minutes: 40  # 1200s cap + retry windows, under 45m job
         env:
