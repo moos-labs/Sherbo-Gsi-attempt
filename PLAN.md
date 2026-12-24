@@ -56,7 +56,11 @@ explanation, must fill it, launch runner(s), and get automatic
 Grafana linking per log source defined in the template (folder,
 dashboard, one stream per source). That handoff is a runtime test
 of the template itself and must pass live before the template is
-claimed reusable; until then reusability is unproven.
+claimed reusable; Proven 2026-12-24 (#102): launch from the filled template file
+succeeded live (run 51519586607, Grafana linking per source,
+PROVE PASS); caveat recorded on #102 — a subagent handoff refused
+on a safety check, so Moos launched directly with Muhammad's
+explicit approval.
 
 ## Behaviour per attempt
 
@@ -342,6 +346,24 @@ success, i.e. `verdict=PASS`, `identical=true`
 prove gate. This paragraph is the only change after that head
 (docs-only); no code changed after the proof.
 
+## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
+
+Anything Moos launches, GitHub or not, is watched live: no blind
+runs (live log reading guaranteed before launch, output streaming
+to stdout unbuffered, verified advancing after launch); Moos reads
+the live log himself in the browser every 5 minutes — delegated
+summaries and truncated progress comments are not log reading;
+rate and ETA are reported as soon as computed; every update
+carries per-core CPU and RAM utilization, or states explicitly
+that no sampler is reporting yet; on any failure the FULL
+untruncated log is read before any redispatch, and the exact
+failing step/test and traceback are named from it. Checkpoint/
+resume is designed in before launch when runtime may exceed the
+job limit. Every work item, gap and instruction in this plan is
+a GitHub issue with a real label, worked through the issue and
+closed only when fully done; partial merges carry no closing
+keywords.
+
 ## Known gaps — authorised, in execution
 
 No unimplemented plan behaviour remains: the last item, new-Action-
@@ -489,8 +511,11 @@ are never embedded in the template.
    reserved-word sqlite column quoting, volatile
    baseline_time_elapsed excluded from schema identity, ok_/bad_
    status normalization. Reusable parallel re-run (#107, Muhammad
-   2026-12-24, mutmut re-runs after every development cycle): ONE
-   template file `mutmut-parallel.template.yml` (self-explaining
+   2026-12-24, mutmut re-runs after every development cycle): for
+   this mutmut purpose only, ONE parallel-mutmut template file
+   `mutmut-parallel.template.yml` (distinct from the log-agent
+   template file `attempt.config.json` above; neither word use
+   refers to any other file) (self-explaining
    comments) sets total_shards, runners, parallel_per_runner,
    shard_subset, resume and checkpoint interval; dispatch inputs to
    `.github/workflows/mutmut-parallel.yml` override any field, the
