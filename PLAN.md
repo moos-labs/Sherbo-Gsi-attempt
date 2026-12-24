@@ -381,7 +381,7 @@ Live-progress comment before launch or reject; PATCH 60s bounded tail 2000B CR s
 `req~req-058~1`
 Verification: test
 Needs: utest
-Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red.
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red; per-shard guard (#160): each shard process under `ulimit -v 1572864` (1.5 GiB address space, 8 shards = 12 GiB aggregate under the 15 GiB runner) and the test runner under `timeout -k 10s 300s`, stated in the live-progress comment, so an allocating mutant cannot OOM the job and a hanging mutant is detected in 300 s.
 
 ### REQ-059 Survivors named/classified
 `req~req-059~1`
@@ -923,10 +923,12 @@ unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
 in `test_docs_live_state_140` in the same motion — docs and issues
 must never drift apart again. Final proofs (#121, #141) run
-only after all other merges land.
+only after all other merges land; #160 guard lands before the
+#121 fresh rerun it protects.
 
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
+- #160 mutmut-parallel per-shard memory + runner-timeout guard (group0 OOM death, shard17 hang in #121 run 51604536279).
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1153,6 +1155,13 @@ are never embedded in the template.
    execution and is the proof standard — a restored checkpoint never
    masquerades as fresh execution. Live-progress comment with
    per-core/RAM util is posted before launch or the run rejects.
+   Per-shard guard (#160, from #121 run 51604536279: group0 died at
+   ram=99% with no final comment, shard17 hung ~33 min on one
+   mutant): each shard runs under `ulimit -v 1572864` (1.5 GiB, 8 shards = 12 GiB aggregate under the 15 GiB runner) and
+   the runner under `timeout -k 10s 300s`; the live-progress
+   comment states the guard. Workflow-only, so checkpoint
+   code_hash is unchanged and a repair dispatch can resume the
+   incomplete shards of the same fresh run.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
