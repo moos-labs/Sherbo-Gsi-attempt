@@ -8,6 +8,32 @@
 import os, sys; sys.path.insert(0, "clean")
 from log_agent import accounting, interleave
 
+
+def _prove_lines(run, nonce):
+    # #127 evidence prefix: folder readback + announced runtime tests,
+    # audit start + executed runtime tests, then the proven audit body
+    import log_agent
+    bodies = ["FOLDER-STEP attempt=Sherbo-Gsi-attempt "
+              "datasource_uid=grafanacloud-logs readback=exact"]
+    names = ["folder-readback", "heartbeat-liveness", "challenge-last5",
+             "stream-identity", "owner-watch"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=announced"
+               for n in names]
+    bodies += ["AUDIT start control=none duration_s=90"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=executed"
+               for n in names]
+    bodies += ["AUDIT schedule challenges=1 offsets=[1]", "work line 0",
+               f"planted@source HEARTBEAT run={run}",
+               "planted@source CANARY",
+               f"planted@source HEARTBEAT run={run}", "work line 1",
+               f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
+               "exact=true response_time_s=1.0",
+               "AUDIT done control=none challenges=1 heartbeats=2"]
+    monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
+                                            15000, 20000, 21000, 22000]
+    return ([f"{b} seq={i + 1} run={run} mono={m}"
+             for i, (b, m) in enumerate(zip(bodies, monos))], monos)
+
 # [utest->req~req-029~1,req~req-031~1]
 def test_accounting():
     log = ["2026-01-01T00:00:00Z Complete job name: audit",
@@ -489,7 +515,7 @@ def test_folder_per_attempt():
     cfg = log_agent._validate_config({"attempt": "My Attempt",
                                       "sources": [{"name": "github-runner"}]})
     rt = log_agent._validate_config(cfg)
-    assert rt["attempt"] == "My Attempt" and rt["datasource_uid"] == cfg["datasource_uid"], rt
+    assert rt["attempt"] == "My Attempt" and rt["grafana"] == cfg["grafana"], rt
     # dashboard uid cannot collide across distinct attempt names
     assert log_agent.dash_uid("A.B") != log_agent.dash_uid("A-B")
     assert log_agent.dash_uid("Sherbo-Gsi-attempt") == "sherbo-gsi-attempt"
@@ -1627,7 +1653,10 @@ def test_new_runner_and_owner_selector_30():
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: clean-audit-${{ github.ref }}\n"
                 "jobs:\n" + env3)
-    pinned = ('{"attempt":"My Attempt","datasource_uid":"grafanacloud-logs",'
+    pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
+              '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
+              '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
+              '"user_id":"1929518"},'
               '"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},'
               '"runtime_tests":["folder-readback","heartbeat-liveness",'
               '"challenge-last5","stream-identity","owner-watch"],'
@@ -2332,7 +2361,7 @@ def test_small_reject_table():
             rejects(lambda: log_agent.load_config(bad), "config-unreadable")
         rejects(lambda: log_agent._validate_config([1]), "config-not-object")
         rejects(lambda: log_agent._validate_config(
-            {"datasource_uid": "bad uid!", "sources": ["s"]}),
+            {"grafana": {"datasource_uid": "bad uid!"}, "sources": ["s"]}),
             "config-datasource-uid")
         rejects(lambda: log_agent._validate_config(
             {"sources": [{"name": "s", "extra": 1}]}), "config-source-shape")
@@ -2774,8 +2803,9 @@ def test_template_handoff_contract():
     assert log_agent._strip_comments([{"_comment": "x", "a": 1}, 2]) == [{"a": 1}, 2]
     nested = log_agent._validate_config(
         {"_comment": ["a", "b"], "sources": [{"name": "x", "_comment": "s"}],
-         "inspection": {"_comment": "i"}, "runtime_tests": ["owner-watch"]})
-    assert nested["runtime_tests"] == ["owner-watch"]
+         "inspection": {"_comment": "i"},
+         "runtime_tests": list(log_agent.RUNTIME_TESTS)})
+    assert nested["runtime_tests"] == list(log_agent.RUNTIME_TESTS)
     lines = log_agent.runtime_test_lines(cfg)
     assert len(lines) == len(cfg["runtime_tests"])
     assert all(l.startswith("RUNTIME-TEST ") for l in lines)
@@ -2793,7 +2823,8 @@ def test_mutmut101_import_and_config_exact():
                        {"name": "src-b", "plantable": False}],
            "inspection": {"challenge_gap_min_s": 70,
                           "challenge_gap_max_s": 500}}
-    want = {"attempt": "Mut101", "datasource_uid": "ds-101",
+    want = {"attempt": "Mut101",
+            "grafana": dict(log_agent.GRAFANA_HOME, datasource_uid="ds-101"),
             "sources": [{"name": "src-a", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
@@ -3308,23 +3339,11 @@ def test_mutmut101_control_check_prove_cli():
         # --- prove clean: one SRC poll, exact PROOF, no audit push
         log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
         log_agent.SRC, log_agent.RUN = "github-runner", "run-101"
-        lines = [
-            "AUDIT start control=none duration_s=90 seq=1 run=run-101 mono=0",
-            "AUDIT schedule challenges=1 offsets=[1] seq=2 run=run-101 mono=1000",
-            "work line 0 seq=3 run=run-101 mono=0",
-            "planted@source HEARTBEAT run=run-101 seq=4 run=run-101 mono=5000",
-            "planted@source CANARY seq=5 run=run-101 mono=6000",
-            "planted@source HEARTBEAT run=run-101 seq=6 run=run-101 mono=15000",
-            "work line 1 seq=7 run=run-101 mono=20000",
-            "AUDIT cycle=1 nonce=abc101 expected=5 received=5 exact=true "
-            "response_time_s=1.0 seq=8 run=run-101 mono=21000",
-            "AUDIT done control=none challenges=1 heartbeats=2 seq=9 "
-            "run=run-101 mono=22000"]
-        monos = [0, 1000, 0, 5000, 6000, 15000, 20000, 21000, 22000]
+        lines, monos = _prove_lines("run-101", "abc101")
         src_vals = [[str(m * 10**6), l] for m, l in zip(monos, lines)]
         audit_vals = [[str(1), "ANSWER nonce=abc101 lines=[] seq=0 "
                                 "run=run-101 mono=1"],
-                      [str(2), "WATCH-REPORT lines_read=9 anomalies=0 "
+                      [str(2), "WATCH-REPORT lines_read=20 anomalies=0 "
                                 "kinds=none seq=0 run=run-101 mono=2"],
                       [str(3), "DIAG pages=1 exempted=0 verdict=PASS seq=0 "
                                 "run=run-101 mono=3"]]
@@ -3351,7 +3370,7 @@ def test_mutmut101_control_check_prove_cli():
             "PROOF control=none duration_s=90 run_kind=rehearsal "
             "audit_conclusion=success challenges_scheduled=1 "
             "challenges_exact=1 answers=1 canary=1 seq_continuous=true "
-            "seq_max=9 "), proof
+            "seq_max=20 "), proof
         assert "verdict=PASS reasons=none" in proof, proof
         # lossy control: exact REJECT line for the only reason
         emitted.clear()
@@ -3465,16 +3484,15 @@ def test_mutmut99_arithmetic_exact_a():
     # attempt default exact (whole normalized dict)
     assert log_agent._validate_config({"sources": ["github-runner"]}) == {
         "attempt": "Sherbo-Gsi-attempt",
-        "datasource_uid": "grafanacloud-logs",
+        "grafana": dict(log_agent.GRAFANA_HOME),
         "sources": [{"name": "github-runner", "plantable": True}],
         "runtime_tests": ["folder-readback", "heartbeat-liveness",
                           "challenge-last5", "stream-identity",
                           "owner-watch"],
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
-    for key, val in [("run_id", "r1"), ("grafana", {}),
-                     ("inspection", {}), ("attempt", "A"),
-                     ("datasource_uid", "ds-1")]:
+    for key, val in [("grafana", {}), ("inspection", {}),
+                     ("attempt", "A")]:
         cfg = {"sources": ["github-runner"], key: val}
         assert log_agent._validate_config(cfg)["sources"] == [
             {"name": "github-runner", "plantable": True}], key
@@ -3499,7 +3517,7 @@ def test_mutmut99_arithmetic_exact_a():
     assert got.splitlines()[-1] == "XX" and got.endswith("XX\n"), got[-80:]
     saved_validate = log_agent._validate_config
     log_agent._validate_config = lambda c: {
-        "attempt": "O'Brien", "datasource_uid": "ds",
+        "attempt": "O'Brien", "grafana": dict(log_agent.GRAFANA_HOME),
         "sources": [{"name": "s", "plantable": True}],
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
@@ -4061,18 +4079,21 @@ def test_mutmut100_config_duration_workflow_boundaries():
                 "config-not-object")
         rejects(lambda: log_agent._validate_config("x"),
                 "config-not-object")
-        # datasource_uid: top level beats grafana, grafana key exact,
-        # absent everywhere falls back to the pinned default (66, 68, 69)
-        cfg = dict(base, datasource_uid="top-100",
-                   grafana={"datasource_uid": "graf-100"})
-        assert log_agent._validate_config(cfg)["datasource_uid"] == "top-100"
+        # grafana home (#125): nested datasource exact, absent falls
+        # back to the pinned home, top-level datasource_uid/run_id
+        # reject unknown, wrong home/shape reject by name
         cfg = dict(base, grafana={"datasource_uid": "graf-100"})
-        assert log_agent._validate_config(cfg)["datasource_uid"] == "graf-100"
-        assert log_agent._validate_config(base)["datasource_uid"] \
-            == "grafanacloud-logs"
-        cfg = dict(base, grafana="not-a-dict")
-        rejects(lambda: log_agent._validate_config(cfg),
-                "config-datasource-uid")
+        assert log_agent._validate_config(cfg)["grafana"] == \
+            dict(log_agent.GRAFANA_HOME, datasource_uid="graf-100")
+        assert log_agent._validate_config(base)["grafana"] == \
+            log_agent.GRAFANA_HOME
+        for bad, want_name in (
+                (dict(base, datasource_uid="top-100"), "config-unknown-key"),
+                (dict(base, run_id="r1"), "config-unknown-key"),
+                (dict(base, grafana="not-a-dict"), "config-grafana-shape"),
+                (dict(base, grafana={"push_url": "https://x"}),
+                 "config-grafana-home")):
+            rejects(lambda bad=bad: log_agent._validate_config(bad), want_name)
         # sources: non-empty list only (77, 78)
         rejects(lambda: log_agent._validate_config(
             dict(base, sources=[])), "config-sources-empty")
@@ -4657,25 +4678,13 @@ def test_mutmut100_prove_boundaries():
         "gh_get", "fetch_job_log", "_emit_results", "query", "push",
         "SOURCES", "SRC", "RUN", "time")}
     saved_env = dict(os.environ)
-    base_lines = [
-        "AUDIT start control=none duration_s=90 seq=1 run=run-100 mono=0",
-        "AUDIT schedule challenges=1 offsets=[1] seq=2 run=run-100 mono=1000",
-        "work line 0 seq=3 run=run-100 mono=0",
-        "planted@source HEARTBEAT run=run-100 seq=4 run=run-100 mono=5000",
-        "planted@source CANARY seq=5 run=run-100 mono=6000",
-        "planted@source HEARTBEAT run=run-100 seq=6 run=run-100 mono=15000",
-        "work line 1 seq=7 run=run-100 mono=20000",
-        "AUDIT cycle=1 nonce=abc100 expected=5 received=5 exact=true "
-        "response_time_s=1.0 seq=8 run=run-100 mono=21000",
-        "AUDIT done control=none challenges=1 heartbeats=2 seq=9 "
-        "run=run-100 mono=22000"]
-    base_monos = [0, 1000, 0, 5000, 6000, 15000, 20000, 21000, 22000]
+    base_lines, base_monos = _prove_lines("run-100", "abc100")
     def audit_lines(answer=True, kinds="none", diag="PASS"):
         lines = []
         if answer:
             lines.append("ANSWER nonce=abc100 lines=[] seq=0 "
                          "run=run-100 mono=1")
-        lines.append(f"WATCH-REPORT lines_read=9 anomalies="
+        lines.append(f"WATCH-REPORT lines_read=20 anomalies="
                      f"{0 if kinds == 'none' else 1} kinds={kinds} "
                      "seq=0 run=run-100 mono=2")
         lines.append(f"DIAG pages=1 exempted=0 verdict={diag}"
@@ -4698,7 +4707,7 @@ def test_mutmut100_prove_boundaries():
             lines = list(base_lines if lines is None else lines)
             monos = list(base_monos if monos is None else monos)
             if sched is not None:
-                lines[1] = lines[1].replace("challenges=1",
+                lines[12] = lines[12].replace("challenges=1",
                                             f"challenges={sched}")
             stream = lines + list(stream_extra)
             stream_monos = monos + [23000] * len(stream_extra)
@@ -4764,7 +4773,7 @@ def test_mutmut100_prove_boundaries():
                           .replace("mono=21000", "mono=51000")
                           .replace("mono=22000", "mono=52000")
                        for l in base_lines]
-        stale_monos = [0, 1000, 0, 5000, 6000, 15000, 50000, 51000, 52000]
+        stale_monos = base_monos[:-3] + [50000, 51000, 52000]
         rc, reasons, _, _ = run_prove(control="lossy", lines=stale_lines,
                                       monos=stale_monos)
         assert "heartbeat-stale" not in reasons, reasons
@@ -4772,7 +4781,7 @@ def test_mutmut100_prove_boundaries():
         assert "heartbeat-stale" in reasons, reasons
         rc, reasons, _, _ = run_prove(
             lines=stale_lines, monos=stale_monos,
-            log_extra=["planted@source LOST seq=10 run=run-100 mono=53000"])
+            log_extra=["planted@source LOST seq=21 run=run-100 mono=53000"])
         assert "plant-source-lost" in reasons, reasons
         assert "heartbeat-stale" not in reasons, reasons
         # diag-mismatch is suppressed only when a direct plant
@@ -4781,7 +4790,7 @@ def test_mutmut100_prove_boundaries():
         assert "diag-mismatch" in reasons, reasons
         rc, reasons, _, _ = run_prove(
             audit=audit_lines(diag="FAIL"),
-            stream_extra=["planted@source DIRECT seq=10 run=run-100 "
+            stream_extra=["planted@source DIRECT seq=21 run=run-100 "
                           "mono=23000"])
         assert "plant-source-direct" in reasons, reasons
         assert "diag-mismatch" not in reasons, reasons
@@ -4792,6 +4801,7 @@ def test_mutmut100_prove_boundaries():
             control="anomaly", audit=audit_lines(kinds="error-line:1"))
         assert rc == 1 and reasons == ["control-cannot-be-goal"], reasons
         rc, reasons, _, _ = run_prove(control="anomaly")
+        # runtime-test-owner-watch is a suppressed consequence here
         assert rc == 1 and reasons == ["anomaly-not-reported"], reasons
         # expected-red line only when the named reason is present
         # (2617; 2615 equivalent, documented above)
@@ -4830,24 +4840,11 @@ def test_mutmut100_cli_boundaries():
         def read(self, *a): return self._body
         def __enter__(self): return self
         def __exit__(self, *a): return False
-    lines = [
-        "AUDIT start control=none duration_s=90 seq=1 run=run-100 mono=0",
-        "AUDIT schedule challenges=1 offsets=[1] seq=2 run=run-100 mono=1000",
-        "work line 0 seq=3 run=run-100 mono=0",
-        "planted@source HEARTBEAT run=run-100 seq=4 run=run-100 mono=5000",
-        "planted@source CANARY seq=5 run=run-100 mono=6000",
-        "planted@source HEARTBEAT run=run-100 seq=6 run=run-100 mono=15000",
-        "work line 1 seq=7 run=run-100 mono=20000",
-        "AUDIT cycle=1 nonce=abc100 expected=5 received=5 exact=true "
-        "response_time_s=1.0 seq=8 run=run-100 mono=21000",
-        "AUDIT done control=none challenges=1 heartbeats=2 seq=9 "
-        "run=run-100 mono=22000"]
-    monos = [0, 1000, 0, 5000, 6000, 15000, 20000, 21000, 22000]
-    src_vals = [[str((i * 1000 + m) * 10**6), l]
-                for i, (m, l) in enumerate(zip(monos, lines))]
+    lines, monos = _prove_lines("run-100", "abc100")
+    src_vals = [[str(m * 10**6), l] for m, l in zip(monos, lines)]
     audit_vals = [[str(i), l] for i, l in enumerate([
         "ANSWER nonce=abc100 lines=[] seq=0 run=run-100 mono=1",
-        "WATCH-REPORT lines_read=9 anomalies=0 kinds=none seq=0 "
+        "WATCH-REPORT lines_read=20 anomalies=0 kinds=none seq=0 "
         "run=run-100 mono=2",
         "DIAG pages=1 exempted=0 verdict=PASS seq=0 run=run-100 mono=3"])]
     pushed = []
@@ -5121,14 +5118,21 @@ def test_audit_128_129_130():
         # prove: plant-off consequences suppressed by name, exact set out
         log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
         log_agent.SRC = "github-runner"
-        lines = ["AUDIT start control=plant-off duration_s=90 seq=1 run=r mono=0",
-                 "AUDIT schedule challenges=1 offsets=[1] seq=2 run=r mono=1000",
-                 "work seq=3 run=r mono=2000",
-                 "AUDIT done control=plant-off challenges=1 heartbeats=0 seq=4 run=r mono=3000"]
+        names = ["folder-readback", "heartbeat-liveness", "challenge-last5",
+                 "stream-identity", "owner-watch"]
+        bodies = [f"RUNTIME-TEST {n} embedded-in-template phase=announced"
+                  for n in names]
+        bodies += ["AUDIT start control=plant-off duration_s=90",
+                   "AUDIT schedule challenges=1 offsets=[1]", "work"]
+        bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=executed"
+                   for n in names]
+        bodies += ["AUDIT done control=plant-off challenges=1 heartbeats=0"]
+        lines = [f"{b} seq={i + 1} run=r mono={i * 1000}"
+                 for i, b in enumerate(bodies)]
         log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(
             ts + l for l in lines)
-        audit_vals = [[str(1), "DIAG pages=1 lines=4 stream_lines=4 "
-                                "expected_seq=4 stream_complete=true missing=0 "
+        audit_vals = [[str(1), "DIAG pages=1 lines=14 stream_lines=14 "
+                                "expected_seq=14 stream_complete=true missing=0 "
                                 "tail_ok=true exempted=2 verdict=PASS "
                                 "seq=0 run=r mono=1"]]
         src_vals = [[str(i * 10**9), l] for i, l in enumerate(lines)]
@@ -5835,6 +5839,253 @@ def test_coverage_mutmut_retired_138():
     except RuntimeError as e:
         assert "mutmut-timeout-invalid" in str(e), e
 
+# [utest->req~req-006~1,req~req-010~1,req~req-017~1]
+def test_template_fidelity_125_126_127():
+    # #125: every template field takes effect or rejects by name (no
+    # silent drop, wrong Grafana home/credential/unknown nested keys
+    # red). #126: clean + shell validators give identical verdicts on
+    # one shared corpus, pins = PLAN (attempt label, 180s window).
+    # #127: full embedded runtime-test set required; prove gates each
+    # test on real evidence, announcement removal reds by name.
+    import contextlib, copy, io, json, subprocess, tempfile, types
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    home = {"push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
+            "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
+            "user_id": "1929518", "datasource_uid": "grafanacloud-logs"}
+    full = ["folder-readback", "heartbeat-liveness", "challenge-last5",
+            "stream-identity", "owner-watch"]
+    raw = json.load(open(os.path.join(root, "attempt.config.json")))
+    assert "run_id" not in raw, raw  # run identity is workflow RUN_ID
+    cfg = log_agent.load_config(os.path.join(root, "attempt.config.json"))
+    assert cfg["grafana"] == home, cfg
+    assert cfg["runtime_tests"] == full, cfg
+    assert "datasource_uid" not in cfg and "run_id" not in cfg, cfg
+    # normalized config is idempotent: generated runner pin + owner
+    # dispatch carry exactly it, nothing dropped on revalidation
+    assert log_agent._validate_config(copy.deepcopy(cfg)) == cfg
+    assert log_agent._validate_config(json.loads(json.dumps(cfg))) == cfg
+    # config drives the Loki endpoints/uid; a disagreeing env rejects
+    env = {k: v for k, v in os.environ.items() if k not in (
+        "LOKI_PUSH_URL", "LOKI_USER_ID", "ATTEMPT_CONFIG_JSON",
+        "ATTEMPT_CONFIG", "RUN_ID")}
+    code = ("import sys; sys.path.insert(0, 'clean'); import log_agent, json;"
+            "print(json.dumps([log_agent.PUSH, log_agent.QUERY, log_agent.UID]))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                         capture_output=True, text=True, timeout=30, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [home["push_url"], home["query_url"],
+                                      home["user_id"]], out.stdout
+    for var, bad in (("LOKI_PUSH_URL", "https://logs-prod-999.grafana.net/loki/api/v1/push"),
+                     ("LOKI_USER_ID", "999")):
+        out = subprocess.run([sys.executable, "-c", code], cwd=root,
+                             env=dict(env, **{var: bad}),
+                             capture_output=True, text=True, timeout=30, check=False)
+        assert out.returncode != 0 and "config-grafana-env-mismatch" in \
+            (out.stdout + out.stderr), (var, out.stdout, out.stderr)
+    # same env-mismatch reject in-process (reload), then restore
+    import importlib
+    os.environ["LOKI_USER_ID"] = "999"
+    try:
+        importlib.reload(log_agent); raise AssertionError("env mismatch")
+    except RuntimeError as e:
+        assert "config-grafana-env-mismatch" in str(e), e
+    finally:
+        del os.environ["LOKI_USER_ID"]; importlib.reload(log_agent)
+    # shared parity corpus: (config, valid?, reject-name substring)
+    def base(**over):
+        c = {"attempt": "My Attempt", "grafana": dict(home),
+             "sources": [{"name": "github-runner", "plantable": True},
+                         {"name": "app.log", "plantable": False}],
+             "inspection": {"challenge_gap_min_s": 60,
+                            "challenge_gap_max_s": 600},
+             "runtime_tests": [{"name": n} for n in full]}
+        c.update(over); return c
+    corpus = [
+        (base(), True, ""), ({"sources": ["github-runner"]}, True, ""),
+        (base(grafana={"datasource_uid": "ds-1"}), True, ""),
+        (base(runtime_tests=full), True, ""),
+        (base(_comment=["x"], sources=[{"name": "a", "_comment": "s"}]),
+         True, ""),
+        (base(_comment_api_key="explanation, not a credential"), True, ""),
+        (base(inspection={"challenge_gap_min_s": 60.0,
+                          "challenge_gap_max_s": 600.0}), True, ""),
+        (base(run_id="example-run"), False, "config-unknown-key"),
+        (base(datasource_uid="ds-1"), False, "config-unknown-key"),
+        (base(bogus=1), False, "config-unknown-key"),
+        (base(attempt="-bad"), False, "config-attempt-name"),
+        (base(attempt=5), False, "config-attempt-name"),
+        (base(grafana=dict(home, push_url="https://logs-prod-999.grafana.net/loki/api/v1/push")),
+         False, "config-grafana-home"),
+        (base(grafana=dict(home, query_url="https://example.com/q")),
+         False, "config-grafana-home"),
+        (base(grafana=dict(home, user_id="999")), False, "config-grafana-home"),
+        (base(grafana=dict(home, user_id=1929518)), False, "config-grafana-home"),
+        (base(grafana=dict(home, extra=1)), False, "config-grafana-unknown-key"),
+        (base(grafana=dict(home, token="x")), False, "config-credential-key"),
+        (base(grafana="nope"), False, "config-grafana-shape"),
+        (base(grafana=dict(home, datasource_uid="bad uid!")),
+         False, "config-datasource-uid"),
+        (base(sources=[]), False, "config-sources-empty"),
+        (base(sources=[{"name": "bad/name"}]), False, "config-source-name"),
+        (base(sources=["-bad"]), False, "config-source-name"),
+        (base(sources=[{"name": "a", "plantable": "yes"}]),
+         False, "config-source-plantable"),
+        (base(sources=[{"name": "a", "extra": 1}]), False, "config-source-shape"),
+        (base(sources=[{"name": "a"}, {"name": "b", "plantable": False}]),
+         True, ""),
+        (base(sources=[{"name": "a"}, {"name": "b"}]),
+         False, "config-source-plantable-secondary"),
+        (base(inspection={"challenge_gap_min_s": 30}),
+         False, "config-inspection-gaps"),
+        (base(inspection={"challenge_gap_min_s": True}),
+         False, "config-inspection-gaps"),
+        (base(inspection={"extra": 1}), False, "config-inspection-shape"),
+        (base(runtime_tests=full[:-1]), False, "config-runtime-tests-missing"),
+        (base(runtime_tests=[]), False, "config-runtime-tests"),
+        (base(runtime_tests=full + ["owner-watch"]),
+         False, "config-runtime-test"),
+        (base(runtime_tests=full[:-1] + ["nope"]), False, "config-runtime-test"),
+        (base(runtime_tests=[{"name": n, "extra": 1} for n in full]),
+         False, "config-runtime-test-shape"),
+        (base(_comment=5), False, "config-comment-shape"),
+        (base(sources=[{"name": "a", "api_key": "x"}]),
+         False, "config-credential-key"),
+    ]
+    for obj, valid, name in corpus:
+        try:
+            log_agent._validate_config(copy.deepcopy(obj)); clean_ok = True
+            clean_msg = ""
+        except RuntimeError as e:
+            clean_ok, clean_msg = False, str(e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(obj, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        assert clean_ok == valid == (r.returncode == 0), \
+            (obj, clean_ok, clean_msg, r.returncode, r.stdout)
+        if not valid:
+            assert name in clean_msg, (obj, name, clean_msg)
+            assert name in r.stdout, (obj, name, r.stdout)
+    ok = subprocess.run(["bash", "tools/validate-config.sh",
+                         "attempt.config.json"], cwd=root,
+                        capture_output=True, text=True, timeout=30, check=False)
+    assert ok.returncode == 0 and "labels 'attempt job source'" in ok.stdout \
+        and "window 180s" in ok.stdout, ok.stdout
+    # generated runner pins the exact normalized config (grafana incl.)
+    real = open(os.path.join(root, ".github/workflows/clean-audit.yml")).read()
+    out = log_agent.generate_runner_workflow(
+        "fidelity-runner", raw, real, sorted(os.listdir(
+            os.path.join(root, ".github/workflows"))))
+    pinned = [json.loads(x) for x in
+              __import__("re").findall(r"ATTEMPT_CONFIG_JSON: '([^']*)'", out)]
+    assert len(pinned) == 3 and all(p == cfg for p in pinned), pinned
+    # prove gates every runtime test on real evidence (#127)
+    saved = {k: getattr(log_agent, k) for k in (
+        "gh_get", "fetch_job_log", "_emit_results", "query", "push",
+        "SOURCES", "SRC", "RUN", "ATTEMPT", "CONFIG", "time")}
+    saved_env = dict(os.environ)
+    bodies = ["FOLDER-STEP attempt=Sherbo-Gsi-attempt "
+              "datasource_uid=grafanacloud-logs readback=exact"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=announced"
+               for n in full]
+    bodies += ["AUDIT start control=none duration_s=90"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=executed"
+               for n in full]
+    bodies += ["AUDIT schedule challenges=1 offsets=[1]", "work line 0",
+               "planted@source HEARTBEAT run=run-127",
+               "planted@source CANARY",
+               "planted@source HEARTBEAT run=run-127", "work line 1",
+               "AUDIT cycle=1 nonce=abc127 expected=5 received=5 "
+               "exact=true response_time_s=1.0",
+               "AUDIT done control=none challenges=1 heartbeats=2"]
+    monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
+                                            15000, 20000, 21000, 22000]
+    lines = [f"{b} seq={i + 1} run=run-127 mono={m}"
+             for i, (b, m) in enumerate(zip(bodies, monos))]
+    audit_vals = [[str(i), l] for i, l in enumerate([
+        "ANSWER nonce=abc127 lines=[] seq=0 run=run-127 mono=1",
+        "WATCH-REPORT lines_read=20 anomalies=0 kinds=none seq=0 "
+        "run=run-127 mono=2",
+        "DIAG pages=1 exempted=0 verdict=PASS seq=0 run=run-127 mono=3"])]
+    try:
+        os.environ.update({"GITHUB_TOKEN": "ght",
+                           "GITHUB_REPOSITORY": "o/r",
+                           "GITHUB_RUN_ID": "42"})
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC, log_agent.RUN = "github-runner", "run-127"
+        log_agent.ATTEMPT = "Sherbo-Gsi-attempt"
+        log_agent.CONFIG = cfg
+        log_agent.time = types.SimpleNamespace(
+            time=lambda: 100.0, monotonic=lambda: 1000.0,
+            time_ns=lambda: 10**18, sleep=lambda s: None)
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 1, "conclusion": "success"}]}
+        log_agent.push = lambda s, line, tok: None
+        def run_prove(log_lines, audit=audit_vals, src_lines=None,
+                      src_monos=None, control="none"):
+            log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(
+                f"2026-01-01T00:00:{i:02d}Z {l}"
+                for i, l in enumerate(log_lines))
+            src = [[str(m * 10**6), l] for l, m in zip(
+                lines if src_lines is None else src_lines,
+                monos if src_monos is None else src_monos)]
+            log_agent.query = lambda s, t, **kw: \
+                src if s == "github-runner" else audit
+            emitted = []
+            log_agent._emit_results = lambda ls, w, r, c: \
+                emitted.append(list(ls)) or True
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = log_agent.prove("rtok", control, "wtok")
+            return rc, emitted[-1]
+        rc, emitted = run_prove(lines)
+        assert rc == 0 and "verdict=PASS reasons=none" in emitted[0], emitted
+        for n in full:
+            assert f"{n}:pass" in emitted[0], (n, emitted[0])
+        # removing one announcement (step or audit) reds by name
+        for drop in (1, 7):  # announced folder-readback, executed ditto
+            rc, emitted = run_prove(lines[:drop] + lines[drop + 1:])
+            assert rc == 1 and any(
+                "reason=runtime-test-announcement" in l for l in emitted), \
+                (drop, emitted)
+        # removing folder evidence reds that test by name
+        rc, emitted = run_prove(lines[1:])
+        assert rc == 1 and any(
+            "reason=runtime-test-folder-readback" in l for l in emitted), \
+            emitted
+        assert "folder-readback:fail" in emitted[0], emitted[0]
+        # paired job-log+stream evidence removal reds each gate by name
+        import re as _re
+        def paired(drop):
+            keep = [(l, m) for l, m in zip(lines, monos) if drop not in l]
+            ls = [_re.sub(r" seq=\d+ ", f" seq={i + 1} ", l)
+                  for i, (l, m) in enumerate(keep)]
+            return ls, [m for l, m in keep]
+        for drop, name in (("HEARTBEAT", "heartbeat-liveness"),
+                           ("AUDIT cycle=", "challenge-last5"),
+                           ("CANARY", "stream-identity")):
+            ls, ms = paired(drop)
+            rc, emitted = run_prove(ls, src_lines=ls, src_monos=ms)
+            assert rc == 1 and any(
+                f"reason=runtime-test-{name}" in l for l in emitted), \
+                (name, emitted)
+            assert f"{name}:fail" in emitted[0], emitted[0]
+        # announcement failure is not a control consequence: never
+        # suppressed, even on a control run
+        rc, emitted = run_prove(lines[:1] + lines[2:], control="buffered")
+        assert rc == 1 and any(
+            "reason=runtime-test-announcement" in l for l in emitted), emitted
+        # removing watch evidence reds owner-watch by name
+        rc, emitted = run_prove(lines, audit=audit_vals[:1] + audit_vals[2:])
+        assert rc == 1 and any(
+            "reason=runtime-test-owner-watch" in l for l in emitted), emitted
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
 
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
@@ -5852,7 +6103,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = list(range(120, 128)) + [131, 132, 133, 137, 139, 141]
+    open_issues = list(range(120, 125)) + [131, 132, 133, 137, 139, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -5877,7 +6128,7 @@ def test_docs_live_state_140():
     assert "runner-template-drift" not in code
     assert "template defaults" not in read(".github/workflows/clean-audit.yml")
     cfg = json.loads(read("attempt.config.json"))
-    assert cfg["run_id"] != "p2-example-run", cfg["run_id"]
+    assert "run_id" not in cfg, cfg
 
 
 if __name__ == "__main__":
@@ -5889,5 +6140,5 @@ if __name__ == "__main__":
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138()
-    test_docs_live_state_140()
+    test_template_fidelity_125_126_127(); test_docs_live_state_140()
     print("fixtures ok")

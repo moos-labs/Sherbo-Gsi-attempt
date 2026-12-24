@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Validate an attempt config against the P0 invariants in AGENTS.md.
+# Validate an attempt config against the PLAN.md pins, with verdicts
+# identical to clean/log_agent.py _validate_config (#126 parity corpus
+# in clean/test_log_agent.py test_template_fidelity_125_126_127).
 #
-# The invariants are pinned here, in code, because they must be identical on every
-# attempt: a value that must never change must not be editable per attempt.
-# The config carries only what varies: run id, endpoint URLs, Loki user id, sources.
+# Pinned invariants must be identical on every attempt: a value that
+# must never change must not be editable per attempt. The template
+# carries attempt, Grafana home (pinned pinkimpatiens2422/logs-prod-039,
+# #125), sources, inspection gaps and the full embedded runtime_tests
+# set (#127); run_id is not a template field (workflow RUN_ID).
 #
-# LLM-free: plain bash + jq. Reports every violation, one REJECT line each, then exits 1.
+# LLM-free: plain bash + jq. Reports every violation, one REJECT line
+# each (same reject names as the clean validator), then exits 1.
 set -uo pipefail
 
 cfg="${1:-}"
@@ -23,99 +28,175 @@ if ! jq -e . "$cfg" >/dev/null 2>&1; then
   exit 1
 fi
 
-# ---- pinned invariants (AGENTS.md "P0 pins", main 182ff696) ----
-PIN_LABELS="job source"
+# ---- pinned invariants (PLAN.md) ----
+PIN_LABELS="attempt job source"
 PIN_HEARTBEAT_S="10"
 PIN_HEARTBEAT_DEAD_S="15"
 PIN_COUNTDOWN_FIRST="1"
 PIN_COUNTDOWN_MIN="60"
 PIN_COUNTDOWN_MAX="600"
 PIN_LAST_N="5"
-PIN_REPLY_TIMEOUT_S="60"
+PIN_REPLY_TIMEOUT_S="180"
 PIN_VERDICT="exact-match"
+PIN_PUSH_URL="https://logs-prod-039.grafana.net/loki/api/v1/push"
+PIN_QUERY_URL="https://logs-prod-039.grafana.net/loki/api/v1/query_range"
+PIN_USER_ID="1929518"
+RUNTIME_TESTS='["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"]'
 
 fails=0
 reject() { echo "REJECT: $*"; fails=$((fails + 1)); }
+jqok() { jq -e "$1" "$cfg" >/dev/null 2>&1; }
 
-# 1. nothing in the config may restate an invariant, and nothing unknown is allowed
-while IFS= read -r key; do
-  [ -z "$key" ] && continue
-  case "$key" in
-    run_id|grafana|sources|inspection|attempt|runtime_tests|_comment*) ;;
-    labels)            reject "invariant in config: labels (pinned: $PIN_LABELS, and the run id is never a label)" ;;
-    heartbeat_s)       reject "invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
-    heartbeat_dead_s)  reject "invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;
-    countdown)         reject "invariant in config: countdown (pinned: first $PIN_COUNTDOWN_FIRST s, then random $PIN_COUNTDOWN_MIN-$PIN_COUNTDOWN_MAX s)" ;;
-    audit)             reject "invariant in config: audit (pinned: last_n $PIN_LAST_N, reply window $PIN_REPLY_TIMEOUT_S s, stream 'log agent audit')" ;;
-    verdict)           reject "invariant in config: verdict (pinned: $PIN_VERDICT)" ;;
-    last_n)            reject "invariant in config: last_n (pinned: $PIN_LAST_N)" ;;
-    reply_timeout_s)   reject "invariant in config: reply_timeout_s (pinned: $PIN_REPLY_TIMEOUT_S)" ;;
-    *)                 reject "unknown key: $key" ;;
-  esac
-done < <(jq -r 'keys[]' "$cfg")
-attempt=$(jq -r '.attempt // "Sherbo-Gsi-attempt"' "$cfg")
-case "$attempt" in
-  *[!A-Za-z0-9\ _.-]*|"") reject "config-attempt-name attempt=$attempt" ;;
-esac
+if ! jqok 'type == "object"'; then
+  reject "config-not-object"
+  echo "CONFIG REJECTED: $fails problem(s) in $cfg"; exit 1
+fi
 
-# 1b. no credential-shaped key at any depth (#15) — refused by path name,
+# _comment fields carry explanation, text only, at any depth
+bad_comment=$(jq -r '[.. | objects | to_entries[]
+  | select(.key | startswith("_comment"))
+  | select((.value | type) != "string"
+      and ((.value | type) != "array"
+           or any(.value[]; type != "string")))] | length' "$cfg")
+[ "$bad_comment" != "0" ] && reject "config-comment-shape"
+
+# no credential-shaped key at any depth (#15) — refused by path name,
 # value never echoed. Credentials are vault-only, never in a config.
 while IFS= read -r key; do
   [ -z "$key" ] && continue
-  reject "credential key in config: $key (credentials are vault-only)"
-done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+  reject "config-credential-key key=$key (credentials are vault-only)"
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
 
-# 2. variables the config must carry
-need_string() { # json-array-path label
-  local p="$1" l="$2" v
-  v=$(jq -r "getpath($p) // empty | if type==\"string\" then . else empty end" "$cfg" 2>/dev/null)
-  if [ -z "$v" ]; then reject "missing or empty key: $l"; fi
-}
-need_string '["run_id"]' 'run_id'
-need_string '["grafana","push_url"]' 'grafana.push_url'
-need_string '["grafana","query_url"]' 'grafana.query_url'
-need_string '["grafana","user_id"]' 'grafana.user_id'
-need_string '["grafana","datasource_uid"]' 'grafana.datasource_uid'
+# 1. nothing unknown, nothing restating an invariant
+while IFS= read -r key; do
+  [ -z "$key" ] && continue
+  case "$key" in
+    grafana|sources|inspection|attempt|runtime_tests|_comment*) ;;
+    labels)            reject "config-unknown-key keys=$key invariant in config: labels (pinned: $PIN_LABELS)" ;;
+    heartbeat_s)       reject "config-unknown-key keys=$key invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
+    heartbeat_dead_s)  reject "config-unknown-key keys=$key invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;
+    countdown)         reject "config-unknown-key keys=$key invariant in config: countdown (pinned: first $PIN_COUNTDOWN_FIRST s, then random $PIN_COUNTDOWN_MIN-$PIN_COUNTDOWN_MAX s)" ;;
+    audit)             reject "config-unknown-key keys=$key invariant in config: audit (pinned: last_n $PIN_LAST_N, reply window $PIN_REPLY_TIMEOUT_S s, stream 'log agent audit')" ;;
+    verdict)           reject "config-unknown-key keys=$key invariant in config: verdict (pinned: $PIN_VERDICT)" ;;
+    last_n)            reject "config-unknown-key keys=$key invariant in config: last_n (pinned: $PIN_LAST_N)" ;;
+    reply_timeout_s)   reject "config-unknown-key keys=$key invariant in config: reply_timeout_s (pinned: $PIN_REPLY_TIMEOUT_S)" ;;
+    *)                 reject "config-unknown-key keys=$key" ;;
+  esac
+done < <(jq -r 'keys[]' "$cfg")
 
-nsrc=$(jq -r 'if (.sources|type)=="array" then (.sources|length) else 0 end' "$cfg" 2>/dev/null)
+# attempt name: leading alphanumeric, then [A-Za-z0-9 _.-]
+if jqok 'has("attempt")'; then
+  jqok '.attempt | type == "string"
+        and test("^[A-Za-z0-9][A-Za-z0-9 _.-]*$")' \
+    || reject "config-attempt-name attempt=$(jq -r '.attempt' "$cfg")"
+fi
+
+# 2. Grafana home: pinned stack (#125); datasource uid may vary and is
+# verified live on that stack before any run proceeds
+if jqok 'has("grafana")'; then
+  if ! jqok '.grafana | type == "object"'; then
+    reject "config-grafana-shape"
+  else
+    g_unknown=$(jq -r '[.grafana | keys[]
+      | select(startswith("_comment") | not)]
+      - ["push_url","query_url","user_id","datasource_uid"] | join(",")' "$cfg")
+    [ -n "$g_unknown" ] && reject "config-grafana-unknown-key keys=$g_unknown"
+    for pair in "push_url $PIN_PUSH_URL" "query_url $PIN_QUERY_URL" \
+                "user_id $PIN_USER_ID"; do
+      field="${pair%% *}"; pinned="${pair#* }"
+      if jqok ".grafana | has(\"$field\")"; then
+        got=$(jq -r ".grafana.$field | if type == \"string\" then . else \"<non-string>\" end" "$cfg")
+        [ "$got" != "$pinned" ] && \
+          reject "config-grafana-home field=$field pinned=$pinned"
+      fi
+    done
+    if jqok '.grafana | has("datasource_uid")'; then
+      jqok '.grafana.datasource_uid | type == "string"
+            and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")' \
+        || reject "config-datasource-uid uid=$(jq -r '.grafana.datasource_uid' "$cfg")"
+    fi
+  fi
+fi
+
+# 3. sources: "name" or {"name": ..., "plantable": bool}
+nsrc=$(jq -r 'if (.sources|type)=="array" then (.sources|length) else 0 end' "$cfg")
 if [ "${nsrc:-0}" = "0" ]; then
-  reject "missing or empty key: sources (must be a non-empty array)"
+  reject "config-sources-empty (must be a non-empty array)"
 else
-  # source: "name" or {"name": ..., "plantable": bool} (#30 template shape)
-  bad=$(jq -r '[.sources[] | select(
-      if type == "string" then length == 0
-      elif type == "object" then
-        (([keys[] | select(startswith("_comment") | not)] - ["name", "plantable"]) | length > 0)
-        or (.name | type != "string" or length == 0)
-        or (has("plantable") and (.plantable | type != "boolean"))
-      else true end)] | length' "$cfg" 2>/dev/null)
-  [ "${bad:-0}" != "0" ] && reject "sources contains malformed entries: $bad"
-  names=$(jq -r '[.sources[] | if type == "object" then .name else . end]' "$cfg" 2>/dev/null)
-  dup=$(jq -r 'group_by(.) | map(select(length > 1) | .[0]) | join(",")' <<<"$names" 2>/dev/null)
-  [ -n "$dup" ] && reject "duplicate source names: $dup"
-  audit_src=$(jq -r 'map(select(. == "log agent audit")) | length' <<<"$names" 2>/dev/null)
-  [ "${audit_src:-0}" != "0" ] && reject "source is the audit stream: log agent audit"
+  shape_bad=$(jq -r '[.sources[] | select(
+      if type == "object" then
+        (([keys[] | select(startswith("_comment") | not)]
+          - ["name", "plantable"]) | length > 0)
+      elif type == "string" then false
+      else true end)] | length' "$cfg")
+  [ "$shape_bad" != "0" ] && reject "config-source-shape entries=$shape_bad"
+  name_bad=$(jq -r '[.sources[] | select(
+      (if type == "object" then .name else . end)
+      | type != "string"
+        or (test("^[A-Za-z0-9][A-Za-z0-9 _.-]*$") | not))] | length' "$cfg")
+  [ "$name_bad" != "0" ] && reject "config-source-name entries=$name_bad"
+  plant_bad=$(jq -r '[.sources[] | select(type == "object"
+      and has("plantable") and (.plantable | type != "boolean"))]
+      | length' "$cfg")
+  [ "$plant_bad" != "0" ] && reject "config-source-plantable entries=$plant_bad"
+  names=$(jq -r '[.sources[] | if type == "object" then .name else . end
+                  | select(type == "string")]' "$cfg")
+  dup=$(jq -r 'group_by(.) | map(select(length > 1) | .[0]) | join(",")' <<<"$names")
+  [ -n "$dup" ] && reject "config-source-duplicate name=$dup"
+  audit_src=$(jq -r 'map(select(. == "log agent audit")) | length' <<<"$names")
+  [ "$audit_src" != "0" ] && reject "config-source-is-audit-stream"
   # #128: only the primary source may be plantable (tee streams the
   # primary job log only); a plantable secondary rejects by name
   plantable_secondary=$(jq -r '[.sources[1:][] | select(
       if type == "string" then true
-      elif type == "object" then (.plantable // true) == true
+      elif type == "object" then
+        (if has("plantable") then .plantable else true end) == true
       else false end)
-      | if type == "object" then .name else . end] | join(",")' "$cfg" 2>/dev/null)
+      | if type == "object" then .name else . end] | join(",")' "$cfg")
   [ -n "$plantable_secondary" ] && reject "config-source-plantable-secondary name=$plantable_secondary"
 fi
 
-# inspection gaps may only narrow the pinned 60-600s countdown (#30)
-if jq -e 'has("inspection")' "$cfg" >/dev/null 2>&1; then
-  gaps_ok=$(jq -r 'if (.inspection | type) != "object" then "no"
-    elif (([.inspection | keys[] | select(startswith("_comment") | not)] - ["challenge_gap_min_s", "challenge_gap_max_s"]) | length) > 0 then "no"
-    else (.inspection.challenge_gap_min_s // 60) as $lo
-       | (.inspection.challenge_gap_max_s // 600) as $hi
-       | if ($lo | type) == "number" and ($hi | type) == "number"
-            and $lo == ($lo | floor) and $hi == ($hi | floor)
-            and 60 <= $lo and $lo <= $hi and $hi <= 600
-         then "yes" else "no" end end' "$cfg" 2>/dev/null)
-  [ "$gaps_ok" != "yes" ] && reject "inspection gaps outside pinned $PIN_COUNTDOWN_MIN-$PIN_COUNTDOWN_MAX s"
+# 4. inspection gaps may only narrow the pinned 60-600s countdown
+if jqok 'has("inspection")'; then
+  if ! jqok '.inspection | type == "object"
+      and (([keys[] | select(startswith("_comment") | not)]
+            - ["challenge_gap_min_s", "challenge_gap_max_s"]) | length == 0)'; then
+    reject "config-inspection-shape"
+  else
+    gaps_ok=$(jq -r '(if .inspection | has("challenge_gap_min_s")
+                       then .inspection.challenge_gap_min_s else 60 end) as $lo
+      | (if .inspection | has("challenge_gap_max_s")
+         then .inspection.challenge_gap_max_s else 600 end) as $hi
+      | if ($lo | type) == "number" and ($hi | type) == "number"
+           and $lo == ($lo | floor) and $hi == ($hi | floor)
+           and 60 <= $lo and $lo <= $hi and $hi <= 600
+        then "yes" else "no" end' "$cfg")
+    [ "$gaps_ok" != "yes" ] && reject "config-inspection-gaps outside pinned $PIN_COUNTDOWN_MIN-$PIN_COUNTDOWN_MAX s"
+  fi
+fi
+
+# 5. embedded runtime tests: the full set, no subset/dup/unknown (#127)
+if jqok 'has("runtime_tests")'; then
+  if ! jqok '.runtime_tests | type == "array" and length > 0'; then
+    reject "config-runtime-tests-empty"
+  else
+    rt_shape=$(jq -r '[.runtime_tests[] | select(type == "object"
+        and (([keys[] | select(startswith("_comment") | not)] - ["name"])
+             | length > 0))] | length' "$cfg")
+    [ "$rt_shape" != "0" ] && reject "config-runtime-test-shape entries=$rt_shape"
+    rt_names=$(jq -r '[.runtime_tests[]
+      | if type == "object" then .name else . end]' "$cfg")
+    rt_bad=$(jq -r --argjson full "$RUNTIME_TESTS" \
+      '[.[] | select(. as $n | $full | index($n) | not)] | length' <<<"$rt_names")
+    rt_dup=$(jq -r 'group_by(.) | map(select(length > 1)) | length' <<<"$rt_names")
+    if [ "$rt_bad" != "0" ] || [ "$rt_dup" != "0" ]; then
+      reject "config-runtime-test names=$(jq -rc . <<<"$rt_names")"
+    fi
+    rt_missing=$(jq -r --argjson full "$RUNTIME_TESTS" \
+      '($full - .) | join(",")' <<<"$rt_names")
+    [ -n "$rt_missing" ] && \
+      reject "config-runtime-tests-missing missing=$rt_missing"
+  fi
 fi
 
 if [ "$fails" -ne 0 ]; then

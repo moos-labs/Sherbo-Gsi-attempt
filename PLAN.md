@@ -82,7 +82,7 @@ Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow d
 `req~req-006~1`
 Verification: test
 Needs: utest
-attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps.
+attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. Fidelity (#125): every field takes effect end-to-end or rejects by name — Grafana home is pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, `config-grafana-home`; only datasource_uid varies, verified live), the validated grafana fields drive Loki push/query/uid (disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects `config-grafana-env-mismatch`), unknown/credential-shaped nested keys reject, there is no run_id field (workflow RUN_ID; a run_id key rejects unknown), and the normalized config (grafana included) is exactly what new-runner pins and owner dispatch carries, idempotent on revalidation.
 
 ### REQ-007 Nothing else called template
 `req~req-007~1`
@@ -105,7 +105,7 @@ Handoff: another agent with only filled template + repo link fills, launches, au
 `req~req-010~1`
 Verification: test
 Needs: utest
-Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Build tests separate files, never embedded.
+Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Full set required (#127): a subset rejects `config-runtime-tests-missing`, extra keys in an entry reject `config-runtime-test-shape`; each test is announced `phase=announced` (runtime-tests step) and `phase=executed` (audit), prove requires exactly one of each (`runtime-test-announcement`) and gates each test on its real evidence — folder readback exact, heartbeat liveness, challenge last-5 exact+answers, stream identity/interleaving/accounting/diag, owner watch report — named `runtime-test-<name>` on the PROOF line (`runtime_tests=<name>:pass|fail`); on controls those failures are named suppressed consequences so the exact control reason set (#129) is preserved. Build tests separate files, never embedded.
 
 ### REQ-011 Own folder/group/project per attempt on pinned stack pinkimpatiens2422/logs-prod-039
 `req~req-011~1`
@@ -147,7 +147,7 @@ New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMP
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128).
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s).
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -465,7 +465,12 @@ plus one special stream named `log agent audit`.
   receives the audit's exact config in the dispatch. A new source also
   needs its name added to the owner read-token selector before its
   challenges can pass — implemented (#30 remainder) as the bootstrap
-  ensure below.
+  ensure below. Template fidelity/parity/runtime gating implemented
+  (#125/#126/#127): no template field is silently dropped (Grafana
+  home pinned and driving push/query/uid, run_id removed, nested
+  unknown/credential keys reject), clean and shell validators agree
+  on the shared corpus with PLAN pins, and the embedded runtime
+  tests are full-set-required and gated by prove on real evidence.
 - Owner read-selector extension (#30 remainder): the selector admitting
   exactly the configured sources plus `log agent audit` — escaped,
   sorted, deduped, no job matcher, so the job label is never widened —
@@ -845,9 +850,6 @@ only after all other merges land.
 - #122 Mutmut survivors re-triage: numeric-constant real subset (369 named, filed cosmetic).
 - #123 Mutmut survivors re-triage: string-literal protocol subset (331 named, filed cosmetic).
 - #124 Mutmut survivors re-triage: output/exit-text protocol subset (73 named, filed cosmetic).
-- #125 Template config fidelity: `grafana`/`run_id` fields silently dropped, Grafana home hardcoded.
-- #126 Shell config validator diverges from clean validator and PLAN pins.
-- #127 Embedded runtime tests are announced, not gated: subset allowed, prove never checks them.
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
@@ -862,8 +864,10 @@ its OWN runtime/operation tests in its `runtime_tests` field
 (folder-readback, heartbeat-liveness, challenge-last5,
 stream-identity, owner-watch), executed automatically by every run
 and announced as `RUNTIME-TEST ... embedded-in-template` lines in
-the source log; an unknown or duplicated runtime test rejects by
-name. Build-time tests, on whose basis the template was built, stay
+the source log (`phase=announced` by the runtime-tests step,
+`phase=executed` by audit); an unknown, duplicated or missing
+runtime test rejects by name, and prove gates each test on its
+real evidence, named `runtime-test-<name>` (#127). Build-time tests, on whose basis the template was built, stay
 in separate files (`clean/test_log_agent.py`, coverage gate) and
 are never embedded in the template.
 
@@ -884,7 +888,7 @@ are never embedded in the template.
    not mere execution. `clean/coverage_gate.py` measures exactly this
    and rejects by name below the 90% floor (`REJECT
    coverage-below-90`) and below the ratchet value measured on main
-   after #49, ratcheted to 99.50% (1624/1632) after #134
+   after #49, ratcheted to 99.52% (1694/1702) after #125/#126/#127
    (`REJECT coverage-ratchet-drop`) — a drop that
    stays above 90% still goes red; it runs
    in the clean-audit fixtures step (a ~25 s re-run under trace,
