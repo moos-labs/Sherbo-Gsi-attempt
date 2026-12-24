@@ -1,0 +1,101 @@
+name: coverage-mutmut-merge
+# Merge sharded mutmut results (#71): the 16 matrix shards in
+# coverage-mutmut.yml each checkpoint to mutmut-checkpoint-<shard> and
+# post their own slice; nobody proved the union is the whole mutant
+# set. This dispatch-only workflow fetches every shard checkpoint,
+# validates its code-hash meta, and merges with exact accounting
+# (mutmut_merge.py): identical non-status rows per mutant id or
+# REJECT merge-schema-mismatch, two real statuses REJECT
+# merge-conflict, untested in any shard is incomplete, skipped in
+# every shard is the uncovered-line class. Dispatch after the shard
+# run completes (or any time for an accounting snapshot: incomplete
+# shards reject by name, never a silent partial verdict).
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "Issue number to post merged results to"
+        required: true
+        type: string
+      shards:
+        description: "Number of shards to merge"
+        required: false
+        default: "16"
+        type: string
+      code_hash:
+        description: "Expected checkpoint code hash (empty = compute from this head)"
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+  issues: write
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ATTEMPT_CONFIG_JSON: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: merge shard caches with exact accounting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          SHARDS: ${{ inputs.shards }}
+          CODE_HASH_INPUT: ${{ inputs.code_hash }}
+        run: |
+          set +e
+          set -uo pipefail
+          CODE_HASH="$CODE_HASH_INPUT"
+          if [ -z "$CODE_HASH" ]; then
+            CODE_HASH=$(cat clean/log_agent.py clean/test_log_agent.py mutmut_config.py | sha256sum | cut -d' ' -f1)
+          fi
+          echo "expected code_hash=$CODE_HASH shards=$SHARDS"
+          missing=""
+          caches=""
+          for i in $(seq 0 $((SHARDS - 1))); do
+            branch="mutmut-checkpoint-${i}"
+            if ! git fetch --depth=1 origin "$branch" 2>/tmp/fetch-$i.err; then
+              missing="$missing $i"; continue
+            fi
+            git show FETCH_HEAD:mutmut-checkpoint-meta.json > /tmp/meta-$i.json 2>/dev/null
+            if ! SHARD_I=$i python3 -c "import json,os,sys; m=json.load(open('/tmp/meta-%s.json'%os.environ['SHARD_I'])); sys.exit(0 if m.get('code_hash')=='$CODE_HASH' else 1)" 2>/dev/null; then
+              missing="$missing $i(meta)"; continue
+            fi
+            if ! git show FETCH_HEAD:.mutmut-cache > /tmp/shard-$i.cache 2>/dev/null || [ ! -s /tmp/shard-$i.cache ]; then
+              missing="$missing $i(cache)"; continue
+            fi
+            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/shard-$i.cache'); ok=c.execute('PRAGMA integrity_check').fetchone()[0]; sys.exit(0 if ok=='ok' else 1)"; then
+              missing="$missing $i(corrupt)"; continue
+            fi
+            caches="$caches /tmp/shard-$i.cache"
+            echo "shard $i meta: $(cat /tmp/meta-$i.json)"
+          done
+          if [ -n "$missing" ]; then
+            { echo "### mutmut sharded merge FAILED (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "REJECT merge-missing-shard:$missing"; } > /tmp/comment.md
+            gh issue comment "$ISSUE" --body-file /tmp/comment.md
+            echo "REJECT merge-missing-shard:$missing"
+            exit 1
+          fi
+          python3 -u mutmut_merge.py --out /tmp/merged.cache $caches 2>&1 | tee /tmp/merge.out
+          merge_rc=${PIPESTATUS[0]}
+          accounting=$(head -1 /tmp/merge.out)
+          python3 -m pip install --quiet "mutmut==2.5.1" || true
+          cp /tmp/merged.cache .mutmut-cache
+          mutmut results > /tmp/mutmut-results.txt 2>&1 || true
+          {
+            echo "### mutmut sharded merge (run $GITHUB_RUN_ID, head $GITHUB_SHA) merge_exit=$merge_rc"
+            echo '```'
+            cat /tmp/merge.out
+            echo '```'
+            echo "Survivors / suspicious (first 200 lines of mutmut results on merged cache):"
+            echo '```'
+            head -200 /tmp/mutmut-results.txt
+            echo '```'
+          } > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          if [ $merge_rc -ne 0 ]; then exit $merge_rc; fi
+          bad=$(printf '%s' "$accounting" | python3 -c "import json,sys; a=json.load(sys.stdin); print(a['survived']+a['timeout']+a['suspicious'])")
+          if [ "${bad:-1}" -gt 0 ] 2>/dev/null; then echo "mutmut survivors/timeouts/suspicious=$bad (honest red, accounting above)"; exit 1; fi
+          exit $crc
