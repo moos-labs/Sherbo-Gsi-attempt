@@ -567,7 +567,7 @@ def test_folder_create_list_lag_120():
     # never shows it still rejects folder-duplicate count=0 by name, and
     # a second same-title folder rejects at once.
     import log_agent
-    def make_http(lag_lists):
+    def make_http(lag_lists, listed=None):
         state = {"folders": [], "dash": None, "lists_after_create": 0}
         folder = {"uid": "f1", "title": "handoff-120-reproof",
                   "hasAcl": False, "canAdmin": False, "canEdit": True}
@@ -584,6 +584,8 @@ def test_folder_create_list_lag_120():
             if method == "GET" and path == "/api/folders":
                 if state["folders"]:
                     state["lists_after_create"] += 1
+                    if listed is not None:
+                        return 200, listed
                     if state["lists_after_create"] <= lag_lists:
                         return 200, []
                 return 200, list(state["folders"])
@@ -615,16 +617,34 @@ def test_folder_create_list_lag_120():
         http=fake, wait_s=5, poll_s=0.01)
     assert out["created"] is True and out["folder_uid"] == "f1", out
     assert state["lists_after_create"] == 3, state
-    # list never shows the created folder: bounded, rejects by name
+    # list never shows the created folder: polls to the deadline,
+    # then rejects by name
     fake, state = make_http(lag_lists=10**9)
     try:
         log_agent.ensure_attempt_folder(
             url, "tok", "handoff-120-reproof", srcs, "grafanacloud-logs",
-            http=fake, wait_s=0, poll_s=0.01)
+            http=fake, wait_s=0.05, poll_s=0.01)
         raise AssertionError("folder-duplicate count=0")
     except RuntimeError as e:
         assert str(e) == ("REJECT folder-duplicate "
                           "title=handoff-120-reproof count=0"), e
+    assert state["lists_after_create"] >= 3, state
+    # a second same-title folder, or one with a different uid, rejects
+    # at once (first post-create list), never at the deadline
+    for listed, count in [
+            ([{"uid": "f1", "title": "handoff-120-reproof"},
+              {"uid": "f2", "title": "handoff-120-reproof"}], 2),
+            ([{"uid": "f2", "title": "handoff-120-reproof"}], 1)]:
+        fake, state = make_http(lag_lists=0, listed=listed)
+        try:
+            log_agent.ensure_attempt_folder(
+                url, "tok", "handoff-120-reproof", srcs,
+                "grafanacloud-logs", http=fake, wait_s=5, poll_s=0.01)
+            raise AssertionError(f"folder-duplicate count={count}")
+        except RuntimeError as e:
+            assert str(e) == ("REJECT folder-duplicate "
+                              f"title=handoff-120-reproof count={count}"), e
+        assert state["lists_after_create"] == 1, state
 
 # [utest->req~req-011~1]
 def test_folder_creator_admin_120():

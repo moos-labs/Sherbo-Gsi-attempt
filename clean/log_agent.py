@@ -644,7 +644,7 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
                 if code == 200 and isinstance(folders, list) else []
             if len(mine) == 1 and mine[0].get("uid") == uid:
                 break
-            if len(mine) > 1 or time.monotonic() >= deadline:
+            if mine or time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"REJECT folder-duplicate title={attempt} "
                     f"count={len(mine)}")
