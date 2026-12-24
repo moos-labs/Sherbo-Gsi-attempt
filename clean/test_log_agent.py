@@ -99,9 +99,10 @@ def test_seq_lock():
     try:
         n0 = log_agent.seq()
         import threading
-        print(f"DIAGSEQ silent-zero n={n0} seqf={log_agent.SEQF} "
-              f"content={open(log_agent.SEQF).read()!r} "
-              f"threads={[t.name for t in threading.enumerate()]}", flush=True)
+        with open("diagseq.txt", "a") as fh:
+            fh.write(f"DIAGSEQ silent-zero n={n0} seqf={log_agent.SEQF} "
+                     f"content={open(log_agent.SEQF).read()!r} "
+                     f"threads={[t.name for t in threading.enumerate()]}\n")
         raise AssertionError("silent zero")
     except RuntimeError as e:
         assert "seq-state-missing" in str(e)
