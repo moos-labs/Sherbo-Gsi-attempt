@@ -1,0 +1,21 @@
+# Mutmut re-triage accounting — #122/#123/#124
+
+Method (2026-12-24): every named mutant from
+docs/mutmut-survivors-71.md was mapped to current code by exact
+source-line text + mutmut index within the line (duplicate lines:
+occurrence nearest the predicted current line), regenerated with
+mutmut 2.5.1, and re-applied against main 7a4b0e3 covering tests
+(coverage contexts). Survivors were then re-applied against the
+new exact assertions for their issue; a mutant counts killed only
+when those tests fail on the mutated code and pass on the
+original. Equivalents are proven individually in test comments.
+Unmapped = the #71 source line changed/gone since the snapshot;
+analogous current behaviour is pinned by the new tests. A full
+fresh 4x8 mutmut rerun on the final head remains #121.
+
+## #122 numeric-constant — 369 named
+95 already killed + 5 timeout-detected (919, 1168, 1169, 1171,
+1324) + 244 killed by test_mutmut122_* + 17 equivalent (192, 267,
+271, 528, 764, 1054, 1629, 1631, 1633, 1635, 1636, 1637, 1640,
+1660, 1860, 1936, 2321) + 8 superseded (263, 679, 1265, 1266,
+1267, 2119, 2121, 2122).
