@@ -1,6 +1,8 @@
 name: coverage-mutmut-merge
 # Merge sharded mutmut results (#71): the matrix shards in
-# coverage-mutmut.yml each checkpoint to mutmut-checkpoint-<shard> and
+# coverage-mutmut.yml each checkpoint to mutmut-checkpoint-32-<shard>
+# (namespaced by shard count; legacy 16-shard branches keep the
+# un-namespaced name and stay readable) and
 # post their own slice; nobody proved the union is the whole mutant
 # set. This dispatch-only workflow fetches every shard checkpoint,
 # validates its code-hash meta, and merges with exact accounting
@@ -61,7 +63,7 @@ jobs:
           missing=""
           caches=""
           for i in $(seq 0 $((SHARDS - 1))); do
-            branch="mutmut-checkpoint-${i}"
+            if [ "$SHARDS" = "32" ]; then branch="mutmut-checkpoint-32-${i}"; else branch="mutmut-checkpoint-${i}"; fi
             if ! git fetch --depth=1 origin "$branch" 2>/tmp/fetch-$i.err; then
               missing="$missing $i"; continue
             fi

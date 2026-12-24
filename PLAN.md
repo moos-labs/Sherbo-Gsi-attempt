@@ -428,7 +428,14 @@ and `README.md` describes the clean path (#31).
    8 shards in one live-progress comment with per-core/RAM util.
    Shard slices alone prove nothing about the union, so the
    dispatch-only merge workflow (.github/workflows/coverage-mutmut-merge.yml)
-   fetches every shard checkpoint branch, validates its meta
+   fetches every shard checkpoint branch (32-shard checkpoints are
+   namespaced `mutmut-checkpoint-32-<shard>` so a different shard
+   count can never overwrite them — a failed 32 attempt overwrote
+   six final 16-shard checkpoints on 2026-12-24 — legacy 16-shard
+   branches keep the un-namespaced name; a shard never pushes a
+   0-mutant cache over a good checkpoint, `checkpoint-empty-cache`
+   push skipped, after a baseline-failed shard did exactly that),
+   validates its meta
    (code hash, shard identity, optional expected run id so branches
    overwritten by another sharded run reject instead of mixing;
    missing/meta-mismatch/corrupt shard rejects by name) and merges
