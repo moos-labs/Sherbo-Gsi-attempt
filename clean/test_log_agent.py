@@ -1653,7 +1653,7 @@ def test_new_runner_and_owner_selector_30():
         "ok", {**cfg, "bogus": 1}, template, []), "config-unknown-key")
     rejects(lambda: log_agent.generate_runner_workflow(
         "ok", cfg, template.replace("  push:\n    branches: [clean-log-agent]\n", ""), []),
-        "runner-template-drift")
+        "runner-audit-workflow-drift")
     # real template: derived, dispatch-only, nothing widened
     real = open(".github/workflows/clean-audit.yml").read()
     existing = sorted(os.listdir(".github/workflows"))
@@ -2326,7 +2326,7 @@ def test_small_reject_table():
             "ATTEMPT_CONFIG_JSON: ''", 1)
         rejects(lambda: log_agent.generate_runner_workflow(
             "ok-slug", {"sources": ["github-runner"]}, drifted,
-            ["clean-audit.yml"]), "runner-template-drift")
+            ["clean-audit.yml"]), "runner-audit-workflow-drift")
         # folder failures: list, create, duplicate-after-create, dashboard
         url = "https://pinkimpatiens2422.grafana.net"
         srcs = [{"name": "github-runner", "plantable": True}]
@@ -5239,6 +5239,50 @@ def test_traceability_gate():
     assert "oft trace -v failures" in audit, audit  # generated runners too
 
 
+# [utest->req~req-007~1]
+def test_docs_live_state_140():
+    # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
+    # open-issue queue pinned here (update both in the PR that closes an
+    # issue), no stale proof/queue claim survives in AGENTS/README/PLAN/
+    # survivors, and "template" names only attempt.config.json plus the
+    # named parallel-mutmut exception.
+    import inspect, json, re
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    plan, agents, readme = read("PLAN.md"), read("AGENTS.md"), read("README.md")
+    survivors = read("docs/mutmut-survivors-71.md")
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    open_issues = list(range(120, 128)) + list(range(131, 140)) + [141]
+    assert listed == open_issues, (listed, open_issues)
+    for doc in (plan, agents, readme, survivors):
+        for stale in ("none remains open", "No unimplemented plan behaviour remains",
+                      "no code changed after the proof", "as they land",
+                      "land with their issues", "p2-example-run"):
+            assert stale not in doc, stale
+    controls = [c for c in log_agent.CONTROLS if c != "none"]
+    assert len(controls) == 9, controls
+    for c in controls:
+        assert f"`{c}`" in readme and f"`{c}`" in agents, c
+    # historical proofs are labelled historical; final re-proof is pending
+    assert "#141" in plan and "not final-proved" in plan, "final proof state"
+    assert "#120" in plan and "#121" in plan, "final proof queue"
+    # survivor queue after #99/#100/#101 kills: re-triage #122/#123/#124
+    for n in ("#99", "#100", "#101", "#122", "#123", "#124"):
+        assert n in survivors.split("## Every non-killed", 1)[0], n
+    assert "are the test-improvement queue" not in survivors
+    # template drift: audit workflow is not called the template in code
+    assert "template" not in inspect.signature(
+        log_agent.generate_runner_workflow).parameters
+    code = read("clean/log_agent.py")
+    assert "runner-template-drift" not in code
+    assert "template defaults" not in read(".github/workflows/clean-audit.yml")
+    cfg = json.loads(read("attempt.config.json"))
+    assert cfg["run_id"] != "p2-example-run", cfg["run_id"]
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
@@ -5246,4 +5290,5 @@ if __name__ == "__main__":
     test_audit_128_129_130()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
+    test_docs_live_state_140()
     print("fixtures ok")

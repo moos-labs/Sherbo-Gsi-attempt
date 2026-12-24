@@ -16,8 +16,13 @@ Two workflows, one Python module (`clean/log_agent.py`, tests in
   agent: live watch plus challenge answers, with its own dedicated
   read/write tokens.
 
-The older `p1`–`p5` workflows and `tools/*.sh` are the proven
-step-by-step history that led here; new work lands in `clean/`.
+The older `p1`–`p5` workflows and `tools/*.sh` are the step-by-step
+history that led here; new work lands in `clean/`. They are still
+active workflows (p5 on a 5-minute cron) and contradict the plan —
+retiring them is open as #136, so do not treat them as dead code
+or as a second owner path. Live state, open queue and what is
+actually proven are in PLAN.md Known gaps / Done means; historical
+proof runs there cover superseded heads only.
 
 ### New runner, new source (#30)
 
@@ -98,9 +103,14 @@ are reported redacted. A `control=none` run without its
 | `lossy` | tee drops lines | `uncovered-lines` |
 | `buffered` | tee holds output to EOF | `not-interleaved` |
 | `anomaly` | planted error line in the source | reported `error-line`; prove red only as a control (`control-cannot-be-goal`) |
+| `diag-tail-broken` | diag pages tail cut | `diag-tail-broken` |
+| `diag-hang` | diag pages read hung | `diag-hang` |
+| `plant-source-direct` | `planted@source` line pushed direct, not printed | `plant-source-direct` |
+| `plant-source-lost` | tee drops `planted@source` lines | `plant-source-lost` |
 
-Further controls (diag pages, plant-source) are in PLAN.md and land
-with their issues; a control is only listed here once it runs.
+All nine controls are implemented and dispatchable; the
+final-head control + 900 s re-proof on current main is #141;
+control-check passes only on the exact reason set (#129).
 
 ## Credentials
 
@@ -109,8 +119,12 @@ the clean path: `LOKI_PUSH_URL`, `LOKI_USER_ID`, `LOKI_WRITE_TOKEN`,
 `LOKI_READ_TOKEN`, `LOKI_OWNER_READ_TOKEN`, `LOKI_OWNER_WRITE_TOKEN`,
 `GRAFANA_FOLDER_URL`, `GRAFANA_FOLDER_TOKEN`. A missing credential is
 a `REJECT` naming the variable — never a warning that leaves the run
-green. Bootstrap credentials mint/rotate/revoke only; day-to-day work
-uses the scoped tokens above.
+green. Bootstrap credentials mint/rotate/revoke only (the
+owner-selector ensure above is the one bootstrap step; its token
+comes from the environment, never a runner secret); day-to-day
+work uses the scoped tokens above. Which token scopes are
+actually read back and verified — and which are only asserted —
+is open as #134.
 
 ## Live log watch + governance (#118, #119)
 
@@ -138,8 +152,13 @@ failing test by name before code, made-to-fail fixtures, fake Loki /
 fixed clock, clean-code coverage target 90% ratcheted
 (`python3 clean/coverage_gate.py` from the repo root measures the
 pinned definition in PLAN.md and rejects by name below 90%; it also
-runs in the workflow fixtures step) — and runtime
-tests: controls red by name, planted challenges/heartbeats,
+runs in the workflow fixtures step, beside the requirements
+traceability gate, #115) — and runtime tests: the template's
+embedded `runtime_tests` announced every run (gating them is
+#127), controls red by name, planted challenges/heartbeats,
 exact-line/interleaving/accounting proof, the 900 s run
-(15 minutes continuous, `control=none`; proven 2026-12-23, run
-51257752843, PR #22).
+(15 minutes continuous, `control=none`). The 2026-12-23 run
+51257752843 (PR #22) and the 2026-12-24 queue proof are
+historical, superseded heads; current main is not final-proved
+(final re-proof #141, handoff re-proof #120, mutmut rerun #121,
+all after the open queue merges).

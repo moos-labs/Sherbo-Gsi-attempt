@@ -11,7 +11,17 @@ Exact accounting: total 2776 = killed 1754 + survived 996 + timeout 19 + suspici
 - output/exit-text (cosmetic): 73
 - other-logic (real weakness class): 60
 
-Real-weakness classes (condition/boundary, arithmetic, other-logic) are the test-improvement queue: boundary assertions at the named lines (densest: L1486 run_kind, L111 challenge_ts, L77 gap bounds, L1485/L712 challenge count, L732 gap spacing). Cosmetic/default classes are documented by name below; defaults are pinned by config tests, string/output mutants do not change behaviour.
+Status after this snapshot (2026-12-24, #140 docs pass): the
+real-weakness classes were worked and closed — arithmetic #99
+(77/78 killed, 1 equivalent), condition/boundary #100 (99/102
+killed, 3 equivalent), other-logic #101 (66/69 killed, 3
+equivalent); the named list below is the #71 record they were
+killed from, not a live queue. The classes filed cosmetic/default
+are under re-triage because part of each is protocol, not
+display: numeric-constant #122, string-literal #123,
+output/exit-text #124. A full fresh 4x8 mutmut rerun on the
+final head is #121; until it lands, no survivor count here
+describes current code.
 
 ## Every non-killed mutant by name (id, line, index, status, class, source line)
 

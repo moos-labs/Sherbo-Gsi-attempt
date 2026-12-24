@@ -176,7 +176,7 @@ def stream_selector(source, attempt=None):
 
 
 # #30 remainder: new Action per runner + owner read-selector extension.
-# Both are bootstrap/template work, never runner work: the generator runs
+# Both are bootstrap work on the template file, never runner work: the generator runs
 # where the repo is edited, the selector ensure needs the Grafana Cloud
 # bootstrap token (env only) which is deliberately not a runner secret.
 OWNER_READ_POLICY = "clean-owner-read"
@@ -184,11 +184,11 @@ OWNER_READ_POLICY_ID = "d4fb800d-018d-45a1-afe3-f5d7e2a79850"
 GRAFANA_CLOUD_REGION = "prod-eu-central-0"  # stack pinkimpatiens2422
 GRAFANA_STACK_ID = "1971745"
 
-def generate_runner_workflow(slug, cfg, template, existing):
+def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     """Derive .github/workflows/runner-<slug>.yml from clean-audit.yml with
     the filled attempt config pinned in. Dispatch-only (a generated runner
     must not double-fire on push), same permissions/pinned actions/
-    timeouts/secret names as the template — only name, concurrency group
+    timeouts/secret names as the audit workflow — only name, concurrency group
     and the pinned config differ. Byte-stable for the same input."""
     if not isinstance(slug, str) or len(slug) > 40 or not re.fullmatch(
             r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", slug):
@@ -201,13 +201,13 @@ def generate_runner_workflow(slug, cfg, template, existing):
                "      attempt_config: {default: ''}\n",
                "group: clean-audit-${{ github.ref }}"]
     for a in anchors:
-        if template.count(a) != 1:
-            raise RuntimeError(f"REJECT runner-template-drift anchor={a.strip()!r}")
+        if audit_workflow.count(a) != 1:
+            raise RuntimeError(f"REJECT runner-audit-workflow-drift anchor={a.strip()!r}")
     env_line = "ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}"
-    if template.count(env_line) != 3:  # audit + prove + control-check
-        raise RuntimeError("REJECT runner-template-drift anchor=attempt-config-env")
+    if audit_workflow.count(env_line) != 3:  # audit + prove + control-check
+        raise RuntimeError("REJECT runner-audit-workflow-drift anchor=attempt-config-env")
     pinned = json.dumps(conf, sort_keys=True, separators=(",", ":"))
-    out = template.replace("name: clean-audit\n", f"name: runner-{slug}\n", 1)
+    out = audit_workflow.replace("name: clean-audit\n", f"name: runner-{slug}\n", 1)
     out = out.replace(anchors[1], "", 1)  # dispatch-only, no push trigger
     out = out.replace(anchors[2], "", 1)  # config pinned, not an input
     out = out.replace("group: clean-audit-", f"group: runner-{slug}-", 1)
@@ -1768,7 +1768,7 @@ if __name__ == "__main__":
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
         print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)
-    if cmd in ("new-runner", "owner-selector"):  # #30 bootstrap/template work
+    if cmd in ("new-runner", "owner-selector"):  # #30 bootstrap work
         try:
             if cmd == "new-runner":
                 slug = sys.argv[2]
@@ -1780,8 +1780,8 @@ if __name__ == "__main__":
                 cfg = load_config(sys.argv[3])
                 wfdir = ".github/workflows"
                 with open(f"{wfdir}/clean-audit.yml") as tf:
-                    template = tf.read()
-                out = generate_runner_workflow(slug, cfg, template,
+                    audit_text = tf.read()
+                out = generate_runner_workflow(slug, cfg, audit_text,
                                                sorted(os.listdir(wfdir)))
                 path = f"{wfdir}/runner-{slug}.yml"
                 tmp = f"{path}.tmp-{os.getpid()}"
