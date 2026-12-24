@@ -87,7 +87,7 @@ jobs:
           echo "checkpoint: group $SHARD_GROUP fresh" > /tmp/checkpoint.status
           for k in $(seq 0 7); do
             shard=$((SHARD_GROUP * 8 + k)); mkdir -p "/tmp/s$shard"
-            cp -r clean mutmut_config.py "/tmp/s$shard/"
+            cp -r clean .github mutmut_config.py "/tmp/s$shard/"
             [ "$RESUME" = "true" ] || continue
             git fetch -q --depth=1 origin "mutmut-checkpoint-$shard" 2>/dev/null || continue
             meta_hash=$(git show FETCH_HEAD:mutmut-checkpoint-meta.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['code_hash'])" 2>/dev/null)
