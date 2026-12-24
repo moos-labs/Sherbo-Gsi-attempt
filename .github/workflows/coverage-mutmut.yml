@@ -9,7 +9,7 @@ on:
       checkpoint_interval_s:
         description: "Seconds between mutmut checkpoint pushes (0 = final only)"
         required: false
-        default: "600"
+        default: "300"
         type: string
       mutmut_timeout_s:
         description: "Kill mutmut after N seconds (0 = no limit; short values prove checkpoint/resume)"
@@ -168,7 +168,7 @@ jobs:
           ram=100*(1-mem.get('MemAvailable',0)/mem['MemTotal']) if mem.get('MemTotal') else 0
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF
-          progress_body() { { echo "### mutmut LIVE progress (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null || echo "checkpoint: unknown"; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; tail -5 /tmp/mutmut.out 2>/dev/null || echo "(starting)"; echo '```'; } > /tmp/progress.md; }
+          progress_body() { { echo "### mutmut LIVE progress (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null || echo "checkpoint: unknown"; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; tail -c 2000 /tmp/mutmut.out 2>/dev/null | tr '\r' '\n' | tail -5 || echo "(starting)"; echo '```'; } > /tmp/progress.md; }
           checkpoint_mutmut() {
             if [ ! -s .mutmut-cache ]; then echo "checkpoint: no .mutmut-cache yet $(date -u +%FT%TZ)" > /tmp/checkpoint.status; return 0; fi
             rm -rf /tmp/ckpt && mkdir -p /tmp/ckpt
@@ -187,7 +187,7 @@ jobs:
           if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then MUTMUT_CMD="timeout -k 30 ${MUTMUT_TIMEOUT_S}s $MUTMUT_CMD"; echo "mutmut timeout armed: ${MUTMUT_TIMEOUT_S}s (checkpoint/resume proof dispatch)"; fi
           setsid bash -c "PYTHONUNBUFFERED=1 $MUTMUT_CMD 2>&1 | tee /tmp/mutmut.out; echo \${PIPESTATUS[0]} > /tmp/mutmut.rc" &
           mut_pid=$!
-          cycles=0; ckpt_fails=0
+          cycles=0; ckpt_fails=0; patch_fails=0
           ckpt_every=0
           if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then ckpt_every=$(( (CHECKPOINT_INTERVAL_S + 59) / 60 )); fi
           while kill -0 $mut_pid 2>/dev/null; do
@@ -196,10 +196,11 @@ jobs:
             cycles=$((cycles + 1))
             if [ $ckpt_every -gt 0 ] && [ $((cycles % ckpt_every)) -eq 0 ]; then
               if checkpoint_mutmut; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails + 1)); fi
-              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; fi
+              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_mutmut; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; fi
             fi
             progress_body
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { sleep 15; progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; }; }
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails + 1)); echo "live-progress PATCH failed $patch_fails/5"; fi
+            if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_mutmut; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; fi
           done
           wait $mut_pid 2>/dev/null || true
           rc=$(cat /tmp/mutmut.rc 2>/dev/null || echo 1)
