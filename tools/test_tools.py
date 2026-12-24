@@ -317,22 +317,33 @@ def test_mutmut_parallel_guard_160():
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     lines = wf.splitlines()
-    # exact command on the shard-launch line itself: neither the
-    # live-progress guard line nor a comment elsewhere may satisfy
-    # this gate after the real limit is removed
-    launch = [line for line in lines
+    # exact executed launch line: neither the live-progress guard
+    # line nor a comment (elsewhere or same-line) may satisfy this
+    # gate after the real limit is removed
+    launch = [line.strip() for line in lines
               if "exec setsid" in line and "MUTMUT_SHARD=" in line]
-    assert len(launch) == 1, ("shard launch line", launch)
-    assert ("bash -c 'ulimit -v 3145728; mutmut run "
-            "--paths-to-mutate clean/log_agent.py --tests-dir clean "
-            '--runner "timeout -k 10s 300s python3 -m pytest'
-            in launch[0]), "per-shard guard launch command missing"
+    assert launch == [
+        '( cd "/tmp/s$shard" && exec setsid env '
+        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
+        "bash -c 'ulimit -v 3145728; mutmut run "
+        "--paths-to-mutate clean/log_agent.py --tests-dir clean "
+        '--runner "timeout -k 10s 300s python3 -m pytest -x -q '
+        '-p no:cacheprovider clean/test_log_agent.py" '
+        "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
+    ], ("per-shard guard launch command missing", launch)
     progress = [line for line in lines
                 if line.strip().startswith("progress_body()")]
     assert len(progress) == 1, ("progress_body line", progress)
-    assert ('echo "guard: per-shard ulimit -v 3145728 (3GiB), '
-            'runner timeout -k 10s 300s (#160)"'
-            in progress[0]), "live-progress guard line missing"
+    # anchored in the executed sequence, before the redirect that
+    # ends the function definition: a trailing comment cannot spoof
+    assert ('; echo "guard: per-shard ulimit -v 3145728 (3GiB), '
+            'runner timeout -k 10s 300s (#160)"; '
+            'python3 /tmp/util.py 2>/dev/null || '
+            'echo "util: unavailable";'
+            in progress[0]
+            and progress[0].rstrip().endswith(
+                "} > /tmp/progress.md; }")), \
+        "live-progress guard line missing"
     assert "`ulimit -v 3145728`" in plan, "PLAN guard value drift"
     assert "per-process bound only" in plan, \
         "PLAN aggregate-memory caveat missing"
