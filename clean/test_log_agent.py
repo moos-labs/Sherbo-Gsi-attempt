@@ -97,12 +97,20 @@ def test_seq_lock():
     try: os.remove(log_agent.SEQF)
     except FileNotFoundError: pass
     try:
-        log_agent.seq(); raise AssertionError("silent zero")
+        n0 = log_agent.seq()
+        import threading
+        raise AssertionError(
+            f"silent zero n={n0} seqf={log_agent.SEQF} "
+            f"content={open(log_agent.SEQF).read()!r} "
+            f"threads={[t.name for t in threading.enumerate()]}")
     except RuntimeError as e:
         assert "seq-state-missing" in str(e)
     import io, contextlib
     with contextlib.redirect_stdout(io.StringIO()):
         log_agent.seq_reset()
+    import threading
+    assert threading.active_count() == 1, \
+        f"leaked threads before pool: {[t.name for t in threading.enumerate()]}"
     with mp.Pool(4, initializer=_init_claim) as pool:
         got = pool.map(_claim, range(40))
     pids = {pid for pid, _ in got}
@@ -2663,6 +2671,12 @@ def test_mutmut_shard_owns_partition():
     assert "shard_group: [0, 1, 2, 3]" in wf, "matrix must be 4 runners"
     assert "seq 0 7" in wf, "each runner launches 8 processes"
     assert "/32" in wf, "32 disjoint shards"
+    # checkpoint branches namespaced by design: the live 16-shard design
+    # owns mutmut-checkpoint-<shard>; 32-shard must never overwrite it
+    assert "mutmut-checkpoint-32-" in wf, "32-shard checkpoint namespace"
+    assert "mutmut-checkpoint-$shard" not in wf, "no unnamespaced checkpoint push"
+    mwf = open(".github/workflows/coverage-mutmut-merge.yml").read()
+    assert "mutmut-checkpoint-32-" in mwf, "merge reads 32-shard namespace"
     assert mc.shard_owns(5, "") is True
     assert mc.shard_owns(5, "bogus") is True
 
