@@ -376,29 +376,8 @@ def test_mutmut_runner_exit_map_185():
     mr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mr)
     assert mr.map_exit(0) == 0
-    for rc in (1, 2, 3, 4, 5, -9):
+    for rc in list(range(-255, 0)) + list(range(1, 256)):
         assert mr.map_exit(rc) == 1, rc
-    # main(): timeout kills group TERM then KILL, exit mapped to 1
-    sp = subprocess
-    calls = []
-    class FakeP:
-        pid = 4242
-        def __init__(self, *a, **k):
-            calls.append(("popen", a, k))
-            self.waits = 0
-        def wait(self, timeout=None):
-            self.waits += 1
-            if self.waits < 3:
-                raise sp.TimeoutExpired("pytest", timeout)
-            return -9
-    saved_popen, saved_killpg = mr.subprocess.Popen, mr.os.killpg
-    mr.subprocess.Popen = FakeP
-    mr.os.killpg = lambda pid, sig: calls.append(("killpg", pid, sig))
-    try:
-        assert mr.main(["-k", "x"]) == 1
-    finally:
-        mr.subprocess.Popen, mr.os.killpg = saved_popen, saved_killpg
-    assert [c[0] for c in calls] == ["popen", "killpg", "killpg"], calls
     # main(): timeout kills group TERM then KILL, exit mapped to 1
     sp = subprocess
     calls = []
