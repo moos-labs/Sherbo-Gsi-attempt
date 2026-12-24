@@ -852,7 +852,6 @@ only after all other merges land.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
 - #137 Coverage claim stale and scoped to one file: ratchet/numbers predate current code, other code unmeasured.
-- #138 coverage-mutmut workflow broken duplicate: root .coverage copy, unused timeout input, silent resume.
 - #139 mutmut-parallel/merge/planner holes: merge branch naming, truncated survivors, invalid shard env owns all.
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
@@ -913,15 +912,22 @@ are never embedded in the template.
    head; the missed/partial lines are the live command exits named
    above. The dispatch-only workflow
    (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
-   and a mutmut mutation run (covering-test selection by coverage
-   context, survivors re-checked with --rerun-all) and posts both
-   reports to the issue; every long step streams its output live
+   only and posts the report to the issue; its duplicate mutmut job
+   retired (#138: the root .coverage copied into shard dirs matched
+   no measured path there, so --use-coverage skipped every mutant,
+   and resume failures were silent) — the sole mutmut runner is
+   .github/workflows/mutmut-parallel.yml (covering-test selection by
+   coverage context, survivors re-checked with --rerun-all); every long step streams its output live
    to the Actions log through tee (unbuffered producer, pipefail
    so the step exit stays the producer's), the captured file
    still feeding the existing tail/report posting unchanged —
    output hidden in a /tmp
    redirect until EOF is a defect (#71; run 51481187008 was
-   cancelled for exactly that). The mutmut step additionally
+   cancelled for exactly that). The parallel shard producers are
+   the named exception: each writes its own per-shard file, its
+   baseline tees live, and the watch loop echoes every shard's
+   live tail to the job log each cycle beside the 60 s
+   live-progress comment — no shard output is hidden until EOF. The mutmut step additionally
    PATCHes one live-progress issue comment every 60 s with a
    bounded output tail (last 2000 bytes, carriage returns split —
    mutmut's progress is one growing line, and an unbounded tail
@@ -932,7 +938,7 @@ are never embedded in the template.
    launch and verified advancing after it. The mutmut step also
    checkpoints `.mutmut-cache` (consistent sqlite snapshot plus a
    meta file carrying the hash of the mutated code, tests and
-   mutmut config) to the `mutmut-checkpoint` branch every
+   mutmut config) to its namespaced checkpoint branch every
    `checkpoint_interval_s` (default 300) from inside the run —
    a post-job cache save does not run on timeout/cancel, so the
    periodic push is the resume guarantee — and a later dispatch
@@ -946,7 +952,11 @@ are never embedded in the template.
    consecutive checkpoint failures reject by name
    (`REJECT checkpoint-lost`), and a short `mutmut_timeout_s`
    dispatch proves the save/restore path before a full run relies
-   on it. mutmut 2.5.1 is sequential (one mutant at a time, each
+   on it (the `mutmut_timeout_s` dispatch input on
+   mutmut-parallel.yml, honoured in the watch loop: final checkpoint,
+   then stop; resume hash-mismatch/missing/corrupt rejects by name —
+   `REJECT checkpoint-resume-*` — and starts fresh, never silent).
+   mutmut 2.5.1 is sequential (one mutant at a time, each
    spawning a fresh pytest whose startup dominates the ~6 s per
    mutant), so a single runner idles at ~7% per core; the job
    therefore shards across 4 matrix runners x 8 parallel processes

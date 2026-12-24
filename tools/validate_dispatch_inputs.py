@@ -19,13 +19,9 @@ def _bool(env, name, label):
 
 def validate(kind, env):
     if kind == "coverage-mutmut":
-        return {"issue": _int(env, "ISSUE", 1, 999999, "issue"),
-                "checkpoint_interval_s": _int(
-                    env, "CHECKPOINT_INTERVAL_S", 0, 3600,
-                    "checkpoint-interval"),
-                "mutmut_timeout_s": _int(env, "MUTMUT_TIMEOUT_S", 0, 18000,
-                                         "mutmut-timeout"),
-                "resume": _bool(env, "RESUME", "resume")}
+        # #138: cross-check only; the mutmut job retired to
+        # mutmut-parallel, so issue is the sole dispatch input.
+        return {"issue": _int(env, "ISSUE", 1, 999999, "issue")}
     if kind == "coverage-mutmut-merge":
         code_hash = env.get("CODE_HASH", "")
         if code_hash and not re.fullmatch(r"[0-9a-f]{64}", code_hash):
@@ -59,7 +55,9 @@ def validate(kind, env):
                 "resume": _bool(env, "RESUME", "resume"),
                 "checkpoint_interval_s": _int(
                     env, "CHECKPOINT_INTERVAL_S", 0, 3600,
-                    "checkpoint-interval")}
+                    "checkpoint-interval"),
+                "mutmut_timeout_s": _int(env, "MUTMUT_TIMEOUT_S", 0, 18000,
+                                         "mutmut-timeout")}
     raise RuntimeError(f"REJECT unknown-kind kind={kind!r}")
 
 if __name__ == "__main__":
