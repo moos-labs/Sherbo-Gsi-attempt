@@ -928,7 +928,9 @@ deterministic LLM-free gate on every issue/PR event.
 ## Known gaps — authorised, in execution
 
 Live state read 2026-12-24 (main `71f0366`, #121 fresh rerun +
-#160 guard terminal): the queue below is open and authorised. Every
+#160 guard terminal; #166-#171 survivor classes all closed
+2026-12-24, accounting in docs/mutmut-survivors-121.md): the
+queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
 in `test_docs_live_state_140` in the same motion — docs and issues
@@ -936,9 +938,6 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #169 mutmut #121 survivors: numeric-constant class (68 named).
-- #170 mutmut #121 survivors: string-literal class (193 named).
-- #171 mutmut #121 survivors: output/exit-text class (37 named).
 
 ## Tests — two types, both necessary, 90% coverage
 
