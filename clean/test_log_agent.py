@@ -10718,7 +10718,7 @@ def test_mutmut121_other_output_challenge_diag_exact():
         assert rc == 0 and queries[0] == 2, (rc, queries)
         assert "verdict=PASS" in pushed[0], pushed
         # find_diag_pages empty env (2697 equivalent, asserted None)
-        assert log_agent.find_diag_pages(
+        assert saved["find_diag_pages"](
             {"HOME": "/nonexistent-168", "RUNNER_TEMP": "",
              "GITHUB_WORKSPACE": ""}) is None
         # accounting exact dict (2316 echo_n=None crashes; flag
