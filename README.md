@@ -69,9 +69,12 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
    (in the source's own stream) asks for the last 5 lines of every
    source. The owner's log agent answers on the `log agent audit`
    stream only. Answers are checked exactly; the verdict streams the
-   response time. Mismatch or overtime (3-minute window) warns and
-   retries one challenge immediately; a failing retry stops the run
+   response time (whole seconds, 1 s poll). Mismatch, overtime
+   (3-minute window) or a dispatch/query/plant/answer-parse failure
+   warns and retries one challenge immediately (#132); a failing retry stops the run
    with stop reason, expected vs received, and response time.
+   Run identity carries `github.run_attempt` and same-attempt
+   runners queue on an attempt concurrency lock (#131).
 5. **Prove.** A separate job recomputes the proof from the artefacts:
    exact-line identity against the GitHub job log (`identical=true`,
    `uncovered=0`), interleaving, whole-log accounting, heartbeat
@@ -86,15 +89,20 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
 ### The owner's log agent (`clean-owner`)
 
 Dispatched by the audit at attempt start (watch mode) and woken per
-challenge. It polls every source stream live (2 s, deduped catch-up),
-reports error/reject/warning/mismatch lines plus structural faults
-(seq gap/duplicate, heartbeat gap, malformed trailer) to the
+challenge. It polls every source stream live (2 s, deduped catch-up
+from `AUDIT start` onward; pre-start fixtures output is step-gated,
+not an attempt anomaly),
+reports error/reject/warning/mismatch lines, the bounded named
+`unknown-line` class, and structural faults live bounded+deduped
+(seq gap/duplicate, heartbeat gap/silence, malformed trailer,
+`watch-query-failed` per episode — #133) to the
 `log agent audit` stream and its own job log as they appear, and
 answers each last-5 challenge from the actual Grafana streams with
 its own tokens — read selector-scoped, write dedicated to owner
 answers and code-guarded to the audit stream. Credential-like lines
 are reported redacted. A `control=none` run without its
-`WATCH-REPORT` fails the proof by name (`watch-absent`).
+`WATCH-REPORT` fails the proof by name (`watch-absent`), and defect
+kinds in the report fail prove as `watch-anomaly`.
 
 ### Controls — made to fail, red by name
 
