@@ -370,7 +370,7 @@ Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
 Verification: demonstration
-Covering-test selection, survivors rerun-all; long steps tee live pipefail; no /tmp hidden output.
+Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185), survivors rerun-all; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
 
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
@@ -938,6 +938,9 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
+- #183 Fresh 4x8 mutmut rerun after survivor kills (order restored; rerun after #185 fix).
+- #184 Diag-pages cross-check lags final REJECT line.
+- #185 Mutmut kills do not transfer: pytest exit 2/4/5 counted survived + coverage selection off-by-one (fix in flight).
 
 ## Tests — two types, both necessary, 90% coverage
 

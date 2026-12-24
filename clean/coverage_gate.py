@@ -32,6 +32,7 @@ TARGETS = {
     "tools/mutmut_parallel_plan.py": 97.01,
     "tools/validate_dispatch_inputs.py": 100.0,
     "tools/mutmut_grafana.py": 90.57,
+    "tools/mutmut_runner.py": 95.83,  # #185
 }
 TEST_FILES = (
     "clean/test_log_agent.py",

@@ -19,7 +19,7 @@ def pre_mutation(context):
     if fname not in data:  # shard copies live under /tmp/s<shard>/
         fname = next((k for k in data if k.endswith("clean/log_agent.py")), fname)
     contexts_for_line = data.get(fname, {}).get(
-        context.current_line_index, [])
+        context.current_line_index + 1, [])  # contexts_by_lineno is 1-based; mutation line_number is 0-based (#185)
     names = []
     for ctx in contexts_for_line:
         if not ctx or "::" not in ctx:

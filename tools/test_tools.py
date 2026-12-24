@@ -128,6 +128,7 @@ def test_coverage_scope_137():
         "tools/mutmut_parallel_plan.py": 97.01,
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 90.57,
+        "tools/mutmut_runner.py": 95.83,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -235,7 +236,7 @@ def test_mutmut_config_pre_mutation_137():
         ctx = Ctx(3)
         ctx.config.coverage_data = {
             os.path.abspath("clean/log_agent.py"): {
-                3: ["clean/test_log_agent.py::test_alpha|run",
+                4: ["clean/test_log_agent.py::test_alpha|run",
                     "clean/test_log_agent.py::test_beta|run",
                     "clean/test_log_agent.py::test_alpha|run",
                     "", "no-context"]}}
@@ -247,7 +248,7 @@ def test_mutmut_config_pre_mutation_137():
         ctx = Ctx(3, filename="/tmp/s3/clean/log_agent.py")
         ctx.config.coverage_data = {
             "/elsewhere/clean/log_agent.py": {
-                3: ["clean/test_log_agent.py::test_gamma|run"]}}
+                4: ["clean/test_log_agent.py::test_gamma|run"]}}
         mc.pre_mutation(ctx)
         assert "test_gamma" in ctx.config.test_command
         # invalid shard env rejects through pre_mutation too
@@ -354,15 +355,58 @@ def test_mutmut_parallel_guard_160():
     # grandchild held the stdout pipe and mutmut waited for EOF.
     # The runner wrapper starts pytest in its own session and
     # kills the whole process group on timeout.
-    assert "start_new_session=True" in wf, "runner session missing"
-    assert "os.killpg(p.pid, signal.SIGTERM)" in wf, \
+    runner = open(os.path.join(ROOT, "tools/mutmut_runner.py")).read()
+    assert "cp tools/mutmut_runner.py /tmp/mutmut_runner.py" in wf
+    assert "start_new_session=True" in runner, "runner session missing"
+    assert "os.killpg(p.pid, signal.SIGTERM)" in runner, \
         "runner group TERM missing"
-    assert "os.killpg(p.pid, signal.SIGKILL)" in wf, \
+    assert "os.killpg(p.pid, signal.SIGKILL)" in runner, \
         "runner group KILL missing"
-    assert "p.wait(timeout=300)" in wf, "runner 300s cap missing"
+    assert "p.wait(timeout=300)" in runner, "runner 300s cap missing"
+
+
+# [utest->req~req-058~1]
+def test_mutmut_runner_exit_map_185():
+    # mutmut 2.5.1 tests_pass: returncode != 1 means SURVIVED, so
+    # pytest exit 2 (collection), 4 (usage), 5 (no tests) must be
+    # mapped to 1 by the runner wrapper or kills do not transfer.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner", os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    assert mr.map_exit(0) == 0
+    for rc in list(range(-255, 0)) + list(range(1, 256)):
+        assert mr.map_exit(rc) == 1, rc
+    # main(): timeout kills group TERM then KILL, exit mapped to 1
+    sp = subprocess
+    calls = []
+    class FakeP:
+        pid = 4242
+        def __init__(self, *a, **k):
+            calls.append(("popen", a, k))
+            self.waits = 0
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits < 3:
+                raise sp.TimeoutExpired("pytest", timeout)
+            return -9
+    saved_popen, saved_killpg = mr.subprocess.Popen, mr.os.killpg
+    mr.subprocess.Popen = FakeP
+    mr.os.killpg = lambda pid, sig: calls.append(("killpg", pid, sig))
+    try:
+        assert mr.main(["-k", "x"]) == 1
+    finally:
+        mr.subprocess.Popen, mr.os.killpg = saved_popen, saved_killpg
+    assert [c[0] for c in calls] == ["popen", "killpg", "killpg"], calls
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/mutmut-parallel.yml")).read()
+    assert "tools/mutmut_runner.py" in wf, "workflow runner drift"
+    assert "cat > /tmp/mutmut_runner.py" not in wf, "inline runner back"
 
 
 if __name__ == "__main__":
+    test_mutmut_runner_exit_map_185()
     test_mutmut_parallel_guard_160()
     test_mutmut_merge_accounting_139()
     test_coverage_scope_137()
