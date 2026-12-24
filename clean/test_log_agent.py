@@ -13506,7 +13506,7 @@ def test_diag_lag_184():
     # measured lag with the step timeout above it, and the cutoff
     # must advance to pre-diag non-heartbeat seqs seen while polling
     # (diag-step tee heartbeats stay exempted, never chased).
-    import contextlib, inspect, io, os, re, tempfile
+    import contextlib, inspect, io, re, tempfile
     import log_agent
     assert inspect.signature(log_agent.diag).parameters["wait_s"].default == 720
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -401,8 +401,7 @@ def test_mutmut_runner_exit_map_185():
     assert [c[0] for c in calls] == ["popen", "killpg", "killpg"], calls
     # main() normal run (cubic P2 on #186): pytest exit 2 returned by
     # wait() must come back as 1, exit 0 as 0, argv passed through
-    for rc, want in ((2, 1), (4, 1), (5, 1), (0, 0)):
-        seen = []
+    def make_normal_p(rc, seen):
         class NormalP:
             pid = 4243
             def __init__(self, *a, **k):
@@ -410,7 +409,10 @@ def test_mutmut_runner_exit_map_185():
             def wait(self, timeout=None):
                 seen.append(("wait", timeout))
                 return rc
-        mr.subprocess.Popen = NormalP
+        return NormalP
+    for rc, want in ((2, 1), (4, 1), (5, 1), (0, 0)):
+        seen = []
+        mr.subprocess.Popen = make_normal_p(rc, seen)
         try:
             assert mr.main(["-k", "x"]) == want, (rc, want)
         finally:
