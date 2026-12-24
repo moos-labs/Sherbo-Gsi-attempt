@@ -91,7 +91,9 @@ def test_seq_lock():
     import multiprocessing as mp, os
     os.environ["RUN_ID"] = "fixture"
     import log_agent
-    log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))  # tee claims live seq concurrently
+    import tempfile
+    log_agent.SEQF = os.path.join(tempfile.mkdtemp(prefix="seqfix-"), "seq")
+    os.environ["SEQF_FIXTURE"] = log_agent.SEQF
     try: os.remove(log_agent.SEQF)
     except FileNotFoundError: pass
     try:
@@ -107,7 +109,7 @@ def test_seq_lock():
     assert len(pids) > 1, f"claims not from distinct processes: {pids}"
     assert sorted(n for _, n in got) == list(range(1, 41)), got
 def _init_claim():
-    import log_agent; log_agent.SEQF = ("/tmp/clean-seq-fixture-" + __import__("os").environ.get("MUTMUT_SHARD","0").replace("/","-"))
+    import log_agent, os; log_agent.SEQF = os.environ["SEQF_FIXTURE"]
 def _claim(_):
     import log_agent, os; return (os.getpid(), log_agent.seq())
 
