@@ -507,6 +507,13 @@ are never embedded in the template.
    original), 3 proven equivalent and documented in the tests
    (498 preserved else-True, 1569 done=None, 1987 empty-root
    continue) — no test can distinguish those from the original.
+   Condition/boundary queue (#100, 102 named incl. timeouts):
+   99 killed by test_mutmut100_* boundary assertions (each mutant
+   re-applied locally, red by name; green on the original), 3 proven
+   equivalent and documented in the tests (1062 schedule
+   break->continue at target, 2493 accounting-sum reason unreachable
+   because every job-log line increments exactly one class, 2615
+   expected-red control clause with no EXPECTED_RED["none"] entry).
    Merge defects found and fixed on the way:
    reserved-word sqlite column quoting, volatile
    baseline_time_elapsed excluded from schema identity, ok_/bad_
