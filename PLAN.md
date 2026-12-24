@@ -381,7 +381,7 @@ Live-progress comment before launch or reject; PATCH 60s bounded tail 2000B CR s
 `req~req-058~1`
 Verification: test
 Needs: utest
-Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red; per-shard guard (#160): each shard process under `ulimit -v 1572864` (1.5 GiB address space, 8 shards = 12 GiB aggregate under the 15 GiB runner) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so an allocating mutant cannot OOM the job and a hanging mutant is detected in 300 s.
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red; per-shard guard (#160): each shard process under `ulimit -v 3145728` (3 GiB address space; per-process bound only — 8 concurrent shards can still exhaust runner memory in aggregate, so this does not guarantee the job cannot OOM) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so one allocating mutant is bounded inside its shard process and a hanging mutant is detected in 300 s.
 
 ### REQ-059 Survivors named/classified
 `req~req-059~1`
@@ -399,6 +399,12 @@ Reusable parallel template one file: total_shards, runners, parallel_per_runner,
 Verification: test
 Needs: utest
 Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tagged [utest->req~req-nnn~1], deterministic mature traceability tool (OpenFastTrace) runs every build, writes gaps, gate fails on uncovered/drop; models propose only, deterministic tool judges.
+
+### REQ-062 Parallel mutmut Grafana auto-link deep+surface
+`req~req-062~1`
+Verification: test
+Needs: utest
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle, API query proof live; failure rejects by name.
 
 ## The template file — one file only
 
@@ -1157,11 +1163,13 @@ are never embedded in the template.
    per-core/RAM util is posted before launch or the run rejects.
    Per-shard guard (#160, from #121 run 51604536279: group0 died at
    ram=99% with no final comment, shard17 hung ~33 min on one
-   mutant): each shard runs under `ulimit -v 1572864` (1.5 GiB, 8 shards = 12 GiB aggregate under the 15 GiB runner) and
-   the runner under a group-kill wrapper (own session, process-group SIGTERM/SIGKILL at 300 s; shard11 in that run froze at mutant 2250 because `timeout` killed pytest while a grandchild held the pipe); the live-progress
-   comment states the guard. Workflow-only, so checkpoint
-   code_hash is unchanged and a repair dispatch can resume the
-   incomplete shards of the same fresh run.
+   mutant): each shard runs under `ulimit -v 3145728` (3 GiB;
+   per-process bound only — 8 concurrent shards can still exhaust
+   runner memory in aggregate) and the runner under a group-kill
+   wrapper (pytest in its own session, process-group
+   SIGTERM/SIGKILL at 300 s; `timeout` alone froze shard11 at
+   mutant 2250 in run 51618541026 while a grandchild held the
+   pipe); the live-progress comment states the guard.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
