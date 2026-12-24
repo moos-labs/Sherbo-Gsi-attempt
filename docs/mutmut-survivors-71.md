@@ -18,9 +18,12 @@ killed, 3 equivalent), other-logic #101 (66/69 killed, 3
 equivalent); the named list below is the #71 record they were
 killed from, not a live queue. The classes filed cosmetic/default
 were re-triaged because part of each is protocol, not display:
-numeric-constant #122 closed 2026-12-24 (369 = 95 already killed
-+ 5 timeout + 244 killed by test_mutmut122_* + 17 equivalent +
-8 superseded-by-code-change), string-literal #123,
+numeric-constant #122 closed 2026-12-24 (369 named = 95 already
+killed on re-apply against main 7a4b0e3 + 5 timeout-detected +
+244 killed by test_mutmut122_* exact assertions + 17 proven
+equivalent documented in the tests + 8 superseded by code change
+since #71 with analogous current behaviour pinned; method and
+ids in docs/mutmut-retriage-122-124.md), string-literal #123,
 output/exit-text #124. A full fresh 4x8 mutmut rerun on the
 final head is #121; until it lands, no survivor count here
 describes current code.
