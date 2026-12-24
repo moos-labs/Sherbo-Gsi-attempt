@@ -64,19 +64,27 @@ pre-use read-back audit: `docs/grafana-tokens.md` /
   name (`config-source-plantable-secondary`, #128).
 - Countdown: first challenge after 1 s, then random 60–600 s gaps,
   drawn uniformly from the feasible bound; a challenge never starts
-  early. The challenge goes into the log source's own stream, asking
+  early; first actual within 3 s is the pinned tolerance (#132) and
+  an unfittable gap/duration combo rejects pre-launch by name.
+  Run identity carries `github.run_attempt` and same-attempt runners
+  queue on an attempt concurrency lock (#131). The challenge goes into the log source's own stream, asking
   for the last 5 lines of every source.
 - The log agent belongs to the attempt owner — no other-party agent.
   It reads the logs live, line by line, moment by moment, reports
-  anything strange, erroneous or unexpected to its owner, and puts
+  anything strange, erroneous or unexpected to its owner (named
+  kinds incl. bounded `unknown-line`, structural anomalies live
+  bounded+deduped, `watch-query-failed` per episode — #133; accounting
+  from `AUDIT start` onward, pre-start fixtures output step-gated),
+  and puts
   its answers — only answers, never challenges — on the
   `log agent audit` stream, using its own dedicated tokens. It
   answers from the actual Grafana source streams, never from memory
   or summary.
 - The runner checks every answer exactly against each source stream
   and streams the verdict, including the log agent's response time.
-  Bounded window: 3 minutes. On mismatch or overtime it warns and
-  retries one challenge immediately; a failing retry stops the runner
+  Bounded window: 3 minutes. On mismatch, overtime or a
+  dispatch/query/plant/answer-parse failure it warns and
+  retries one challenge immediately (#132); a failing retry stops the runner
   at once with the stop reason, expected vs received answers, and
   response time (omitted when no answer was received).
 - Proof is computed from the artefacts, never asserted: exact-line
@@ -154,5 +162,5 @@ green on that same run and the controls red by name on the same head
 before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 current main is not final-proved. The authorised queue is PLAN.md
-Known gaps (#120-#121, #131-#133, #141);
+Known gaps (#120, #121, #141);
 final proofs #120/#121/#141 run after all other merges.

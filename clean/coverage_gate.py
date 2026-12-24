@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THRESHOLD = 90.0  # plan floor, every target
 # ratchet per target: measured on main, never drops (PLAN.md table)
 TARGETS = {
-    "clean/log_agent.py": 99.52,
+    "clean/log_agent.py": 99.55,  # 1808/1816 local, 1807/1815 CI after #131-#133
     "clean/coverage_gate.py": 99.03,
     "mutmut_config.py": 100.0,
     "mutmut_merge.py": 93.91,

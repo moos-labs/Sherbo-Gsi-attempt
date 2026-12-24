@@ -6,6 +6,13 @@
 # clean/coverage_gate.py; target >=90%, ratcheted, never drops. No line is
 # excluded from the denominator and no code is deleted to buy coverage.
 import os, sys; sys.path.insert(0, "clean")
+# fixtures never touch the runner's real seq state (live run 51585384018:
+# a CLI reset-seq subprocess reset /tmp/clean-seq mid-run and duplicated
+# every later seq): pin SEQF to a shard fixture path before importing
+# log_agent, so this process and every CLI subprocess it spawns inherit
+# it. The real tee/audit processes set no SEQF and keep the default.
+os.environ["SEQF"] = ("/tmp/clean-seq-fixture-"
+                      + os.environ.get("MUTMUT_SHARD", "0").replace("/", "-"))
 from log_agent import accounting, interleave
 
 
@@ -59,16 +66,31 @@ def test_accounting():
     # uncovered_sample was the last env vars). Env-shaped work output after
     # ##[endgroup] is NOT echo: it stays uncovered unless streamed.
     env_log = (["2026-01-01T00:00:01Z ##[group]Run python3 x"]
-               + [f"2026-01-01T00:00:01Z script line {i}" for i in range(12)]
-               + ["2026-01-01T00:00:01Z   shell: /usr/bin/bash -e {0}",
-                  "2026-01-01T00:00:01Z   env:"]
+               + [f"2026-01-01T00:00:01Z script line {i}" for i in range(15)]
+               + ["2026-01-01T00:00:01Z shell: /usr/bin/bash -e {0}",
+                  "2026-01-01T00:00:01Z env:"]
                + [f"2026-01-01T00:00:01Z     VAR_{i}: value{i}" for i in range(8)]
                + ["2026-01-01T00:00:01Z ##[endgroup]",
+                  "2026-01-01T00:00:02Z shell: /usr/bin/bash -e {0}",
                   "2026-01-01T00:00:02Z hello seq=1 run=r mono=1",
                   "2026-01-01T00:00:03Z     FAKE_ENV: not-echo"])
     c3 = accounting(env_log, ["hello seq=1 run=r mono=1"])
-    assert c3["uncovered"] == 1 and c3["uncovered_sample"] == ["    FAKE_ENV: not-echo"], c3
+    assert c3["uncovered"] == 2 and c3["uncovered_sample"] == [
+        "shell: /usr/bin/bash -e {0}", "    FAKE_ENV: not-echo"], c3
     assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
+    # live regression (run 51594916709): the fixtures script echo grew
+    # past the 15-line cap (#137/#152 test lines) and its last two
+    # ANSI-wrapped echo lines red prove as uncovered. Runner script
+    # echo is ANSI bold-cyan wrapped; that exact shape is step_echo
+    # however long the script, while plain excess stays uncovered.
+    ansi_log = (["2026-01-01T00:00:01Z ##[group]Run set -o pipefail"]
+                + [f"2026-01-01T00:00:01Z \x1b[36;1mscript line {i}\x1b[0m"
+                   for i in range(20)]
+                + ["2026-01-01T00:00:01Z shell: /usr/bin/bash -e {0}",
+                   "2026-01-01T00:00:01Z ##[endgroup]",
+                   "2026-01-01T00:00:02Z hello seq=1 run=r mono=1"])
+    c4 = accounting(ansi_log, ["hello seq=1 run=r mono=1"])
+    assert c4["uncovered"] == 0 and c4["step_echo"] == 22, c4
 
 # [utest->req~req-025~1,req~req-030~1,req~req-038~1]
 def test_interleave_realtime_vs_buffered():
@@ -1646,12 +1668,16 @@ def test_new_runner_and_owner_selector_30():
            "sources": [{"name": "github-runner", "plantable": True},
                        {"name": "app.log", "plantable": False}],
            "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
+    run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
+                 "RUN_ID: ${{ needs.audit.outputs.run_id }}",
+                 "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
     env3 = "".join(f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: "
-                   "${{ inputs.attempt_config }}\n" for i in range(3))
+                   f"${{{{ inputs.attempt_config }}}}\n      {run_lines[i]}\n"
+                   for i in range(3))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: clean-audit-${{ github.ref }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
                 "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
@@ -1667,9 +1693,10 @@ def test_new_runner_and_owner_selector_30():
               "# Regenerate: python3 clean/log_agent.py new-runner my-runner <config>\n"
               "name: runner-my-runner\non:\n  workflow_dispatch:\n"
               "    inputs:\n"
-              "concurrency:\n  group: runner-my-runner-${{ github.ref }}\n"
+              "concurrency:\n  group: attempt-My Attempt\n"
               "jobs:\n" + "".join(
                   f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: '{pinned}'\n"
+                  f"      {run_lines[i]}\n"
                   for i in range(3)))
     got = log_agent.generate_runner_workflow("my-runner", cfg, template,
                                              ["clean-audit.yml"])
@@ -1706,7 +1733,7 @@ def test_new_runner_and_owner_selector_30():
     out = log_agent.generate_runner_workflow("example-runner", cfg, real, existing)
     assert "\n  push:" not in out and "workflow_dispatch:" in out
     assert "name: runner-example-runner\n" in out
-    assert "group: runner-example-runner-${{ github.ref }}" in out
+    assert "group: attempt-My Attempt\n" in out
     assert "inputs.attempt_config" not in out
     for pat in (r"uses:.*", r"timeout-minutes:.*", r"secrets\.\w+"):
         assert re.findall(pat, out) == re.findall(pat, real), pat
@@ -2142,13 +2169,16 @@ def test_audit_fake_clock():
         # watcher never reports -> watch-absent after bounded poll
         rc, out, *_ = run(watch_kinds=None)
         assert rc == 1 and "REJECT watch-absent" in out, out
-        # gaps cannot fit the duration -> named reject, no schedule run
+        # gaps cannot fit the duration -> named reject pre-launch (#132),
+        # before watch dispatch or any schedule run
         cfg = dict(log_agent.CONFIG)
         cfg["inspection"] = {"challenge_gap_min_s": 600,
                              "challenge_gap_max_s": 600}
         log_agent.CONFIG = cfg
-        rc, out, *_ = run(dur=180)
-        assert rc == 1 and "config-inspection-gaps-cannot-fit" in out, out
+        try:
+            run(dur=180); raise AssertionError("cannot-fit accepted")
+        except RuntimeError as e:
+            assert "config-inspection-gaps-cannot-fit" in str(e), e
         log_agent.CONFIG = saved["CONFIG"]
         # multi-source: secondary seeded, stream-only + canary per source
         multi = [{"name": "github-runner", "plantable": True},
@@ -2604,6 +2634,11 @@ def test_prove_diag_tee_branches():
         rc, out = run_prove(control="anomaly", audit_vals=[[str(9),
             "WATCH-REPORT lines_read=3 anomalies=0 kinds=none seq=0 run=r mono=9"]])
         assert "reason=anomaly-not-reported" in out, out
+        # #133: defect kinds in the watch report gate control=none
+        rc, out = run_prove(audit_vals=[[str(9),
+            "WATCH-REPORT lines_read=3 anomalies=1 kinds=error-line:1 seq=0 run=r mono=9"],
+            [str(10), "DIAG pages=1 lines=3 exempted=0 verdict=PASS seq=0 run=r mono=10"]])
+        assert rc == 1 and "reason=watch-anomaly" in out, out
         # secondary source stale heartbeat is named in proof
         multi = [{"name": "github-runner", "plantable": True},
                  {"name": "second-src", "plantable": False}]
@@ -3090,11 +3125,20 @@ def test_mutmut101_audit_owner_watch():
         log_agent.plant_canaries = lambda tok: canaries.append(tok)
         log_agent.challenge_schedule = lambda dur: []
         log_agent.query = lambda s, t, end_ns=None, run=None, **kw: []
+        # #132: unfittable duration rejects pre-launch, before canaries
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.audit("wtok-101", "rtok", "lossy", 10)
+            raise AssertionError("cannot-fit accepted")
+        except RuntimeError as e:
+            assert "config-inspection-gaps-cannot-fit" in str(e), e
+        assert canaries == [], canaries
+        # runtime defence: a schedule that still comes up short reds by
+        # the same name instead of running challengeless
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = log_agent.audit("wtok-101", "rtok", "lossy", 10)
+            rc = log_agent.audit("wtok-101", "rtok", "lossy", 90)
         assert rc == 1 and "config-inspection-gaps-cannot-fit" in out.getvalue()
-        assert log_agent.CONTROL == "lossy", log_agent.CONTROL
         assert canaries == ["wtok-101"], canaries
         # final deadline boundary: time() == t0+dur exactly -> loop skipped
         log_agent.CONTROL = "none"
@@ -3473,7 +3517,7 @@ def test_mutmut99_arithmetic_exact_a():
     # QUERY/SEQF are import-time constants: prove them in a clean-env
     # subprocess (in-process SEQF is reassigned by earlier fixtures)
     env = {k: v for k, v in os.environ.items() if k not in (
-        "LOKI_PUSH_URL", "LOKI_USER_ID", "RUN_ID",
+        "LOKI_PUSH_URL", "LOKI_USER_ID", "RUN_ID", "SEQF",
         "ATTEMPT_CONFIG_JSON", "ATTEMPT_CONFIG")}
     out = subprocess.run(
         [sys.executable, "-c",
@@ -3510,12 +3554,16 @@ def test_mutmut99_arithmetic_exact_a():
     # runner generation: trailing X lines survive the newline rstrip, and
     # a quote in the pinned config is doubled (escaping layer in isolation:
     # the validator's charset forbids quotes, so stub it to reach the layer)
+    run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
+                 "RUN_ID: ${{ needs.audit.outputs.run_id }}",
+                 "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
     env3 = "".join("  j%d:\n    env:\n      ATTEMPT_CONFIG_JSON: "
-                   "${{ inputs.attempt_config }}\n" % i for i in range(3))
+                   "${{ inputs.attempt_config }}\n      %s\n" % (i, run_lines[i])
+                   for i in range(3))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: clean-audit-${{ github.ref }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
                 "jobs:\n" + env3)
     cfg = {"attempt": "My Attempt", "sources": [{"name": "github-runner"}]}
     got = log_agent.generate_runner_workflow(
@@ -3834,7 +3882,8 @@ def test_mutmut99_arithmetic_exact_b():
         with contextlib.redirect_stdout(out):
             rep = log_agent.owner_watch("ow", "or", "r", 0, poll_s=0)
         assert rep == {"lines_read": 1, "anomalies": 2,
-                       "kinds": "error-line:1,heartbeat-gap:1"}, rep
+                       "kinds": "error-line:1,heartbeat-gap:1",
+                       "suppressed": 0}, rep
         assert ("WATCH query-failed source=github-runner "
                 "error=transient loki 503") in out.getvalue().splitlines()
         # diag pages search: HOME cached layout and ancestor cached layout,
@@ -4158,8 +4207,13 @@ def test_mutmut100_config_duration_workflow_boundaries():
         for bad in ("9", "1201", "0"):
             rejects(lambda bad=bad: log_agent._duration(bad, 10, 1200),
                     "duration-invalid")
+        # duration 10 is in input range but cannot fit a challenge:
+        # named pre-launch reject (#132); buffered keeps its exemption
+        rejects(lambda: log_agent.validate_dispatch(
+            "audit", {"control": "none", "duration_s": "10"}),
+            "config-inspection-gaps-cannot-fit")
         assert log_agent.validate_dispatch(
-            "audit", {"control": "none", "duration_s": "10"}) == 10
+            "audit", {"control": "buffered", "duration_s": "10"}) == 10
         assert log_agent.validate_dispatch(
             "audit", {"control": "none", "duration_s": "1200"}) == 1200
         # workflow trigger parsing: quoted "on": at column 0 is the
@@ -4456,8 +4510,12 @@ def test_mutmut100_schedule_retry_audit_watch_interleave():
         rc, out = run_audit("buffered", 10, [])
         assert rc == 0 and "config-inspection-gaps-cannot-fit" not in out, out
         assert "AUDIT done control=buffered" in out, out
-        rc, out = run_audit("lossy", 10, [])
-        assert rc == 1 and "config-inspection-gaps-cannot-fit" in out, out
+        # lossy unfittable now rejects pre-launch by name (#132)
+        try:
+            run_audit("lossy", 10, [])
+            raise AssertionError("cannot-fit accepted")
+        except RuntimeError as e:
+            assert "config-inspection-gaps-cannot-fit" in str(e), e
         # buffered with no heartbeats is exempt from plant-off;
         # plant-off itself rejects (1379)
         log_agent.query = lambda s, t, **kw: []
@@ -4465,7 +4523,7 @@ def test_mutmut100_schedule_retry_audit_watch_interleave():
         assert rc == 0 and "REJECT plant-off" not in out, out
         log_agent.challenge_with_retry = lambda *a, **kw: True
         log_agent.query = lambda s, t, **kw: [hb_vals[1]]
-        rc, out = run_audit("plant-off", 10, [1])
+        rc, out = run_audit("plant-off", 90, [1])
         assert rc == 1 and "REJECT plant-off heartbeats=0" in out, out
         # due boundary: a late first actual (10s) pushes the second
         # due to prev_actual+gap=70, not the bare offset 61 (1311)
@@ -4515,7 +4573,8 @@ def test_mutmut100_schedule_retry_audit_watch_interleave():
         res, out = run_watch({"github-runner": vals})
         assert queries == ["github-runner"], queries
         assert res == {"lines_read": 4, "anomalies": 2,
-                       "kinds": "error-line:1,reject-line:1"}, res
+                       "kinds": "error-line:1,reject-line:1",
+                       "suppressed": 0}, res
         assert "kinds=error-line:1,reject-line:1" in watch_pushed[-1], \
             watch_pushed
         # no anomalies: kinds is exactly "none" (1599, 1600, 1601)
@@ -6226,7 +6285,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [120, 121, 131, 132, 133, 141]
+    open_issues = [120, 121, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -6252,6 +6311,300 @@ def test_docs_live_state_140():
     assert "template defaults" not in read(".github/workflows/clean-audit.yml")
     cfg = json.loads(read("attempt.config.json"))
     assert "run_id" not in cfg, cfg
+
+# [utest->req~req-014~1,req~req-016~1,req~req-032~1,req~req-035~1,req~req-037~1]
+def test_run_identity_countdown_watch_131_132_133():
+    # #131 run identity includes run_attempt (re-run cannot mix attempt-1
+    # lines into attempt-2 proof), prove/control-check inherit the audit
+    # job's run id (re-run-failed-jobs keeps it), same attempt is locked by
+    # concurrency in clean-audit and in generated runners. #132 dispatch/
+    # query failures warn-retry-stop by name, unfittable gaps reject at
+    # validation, first-actual tolerance is pinned. #133 structural
+    # anomalies report live bounded+deduped, unknown lines are a named
+    # bounded class, watch query failures report, prove gates kinds.
+    import contextlib, inspect, io, json, time as _time
+    import log_agent
+    wf = open(".github/workflows/clean-audit.yml").read()
+    assert wf.count("RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}") == 1, wf
+    assert wf.count("RUN_ID: ${{ needs.audit.outputs.run_id }}") == 2, wf
+    assert "outputs:\n      run_id: ${{ steps.run-id.outputs.run_id }}" in wf, wf
+    assert ("group: attempt-${{ fromJSON(inputs.attempt_config || '{}')"
+            ".attempt || 'Sherbo-Gsi-attempt' }}") in wf, wf
+    assert "cancel-in-progress: false" in wf, wf
+    # live-run regression (51585384018): the OFT checksum line must be
+    # tee'd like every other fixtures output, never left uncovered
+    assert "sha256sum -c - 2>&1 | python3 clean/log_agent.py tee" in wf, wf
+    # fixtures must never reset the runner's real seq state: the test
+    # process pins SEQF to a fixture path its CLI subprocesses inherit,
+    # and log_agent honours SEQF from the environment (default unchanged
+    # for the real tee/audit processes, which set no SEQF)
+    assert os.environ.get("SEQF") not in (None, "/tmp/clean-seq"), \
+        os.environ.get("SEQF")
+    import subprocess
+    out = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, 'clean'); import log_agent;"
+         "print(log_agent.SEQF)"],
+        capture_output=True, text=True, timeout=30, check=False,
+        env={**os.environ, "SEQF": "/tmp/clean-seq-fixture-env"})
+    assert out.stdout.strip() == "/tmp/clean-seq-fixture-env", out.stdout
+    cfg = {"attempt": "My Attempt",
+           "sources": [{"name": "github-runner", "plantable": True}]}
+    out = log_agent.generate_runner_workflow(
+        "example-runner", cfg, wf, ["clean-audit.yml"])
+    assert "group: attempt-My Attempt\n" in out, out
+    assert out.count("github.run_attempt") == 1, out
+    assert out.count("needs.audit.outputs.run_id") == 2, out
+    try:
+        log_agent.generate_runner_workflow(
+            "example-runner", cfg,
+            wf.replace("-${{ github.run_attempt }}", ""), ["clean-audit.yml"])
+        raise AssertionError("run-id drift accepted")
+    except RuntimeError as e:
+        assert "runner-audit-workflow-drift" in str(e), e
+    plan = open("PLAN.md").read()
+    for phrase in ("run_attempt", "first actual within 3 s",
+                   "challenge-dispatch-failed", "challenge-query-failed",
+                   "unknown-line", "watch-anomaly", "watch-query-failed"):
+        assert phrase in plan, phrase
+    # #132 validation: unfittable narrowed gaps reject pre-launch by name
+    saved_cfg = log_agent.CONFIG
+    try:
+        for lo, dur, ok in ((600, 900, False), (600, 1200, False),
+                            (435, 900, False), (434, 900, True),
+                            (60, 90, True), (600, 180, False)):
+            log_agent.CONFIG = {**saved_cfg, "inspection": {
+                "challenge_gap_min_s": lo, "challenge_gap_max_s": 600}}
+            try:
+                log_agent.validate_dispatch(
+                    "audit", {"control": "none", "duration_s": str(dur)})
+                assert ok, (lo, dur)
+            except RuntimeError as e:
+                assert not ok and "config-inspection-gaps-cannot-fit" in str(e), (lo, dur, e)
+    finally:
+        log_agent.CONFIG = saved_cfg
+    # first actual tolerance boundary: 3.0 passes, 3.1 is inexact
+    log = ("AUDIT schedule challenges=1 offsets=[1]\n"
+           "AUDIT challenge cycle=1 nonce=a offset_s=1 actual_offset_s=3.0 gap_s=0\n")
+    assert log_agent.countdown_inexact(log) is False
+    assert log_agent.countdown_inexact(log.replace("3.0", "3.1")) is True
+    assert inspect.signature(log_agent.do_challenge).parameters["poll_s"].default == 1
+    # #132 challenge failure paths: named results, warn-retry-stop, no crash
+    lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
+    saved = {k: getattr(log_agent, k) for k in
+             ("SOURCES", "query", "dispatch_owner", "push", "plant")}
+    saved_sleep = log_agent.time.sleep
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    log_agent.push = lambda *a: None
+    log_agent.time.sleep = lambda s: None
+    state = {}
+    def fake_query(source, token, end_ns=None, run=None, **kw):
+        if state.get("query_fail") == source:
+            raise RuntimeError("loki 503")
+        if source == log_agent.AUDIT_SRC:
+            if state.get("answer") == "malformed":
+                return [["9", f"ANSWER nonce={state['nonce']} lines=not-json seq=0 run=r mono=9"]]
+            if state.get("answer") == "badtype":
+                return [["9", f"ANSWER nonce={state['nonce']} lines=42 seq=0 run=r mono=9"]]
+            if state.get("answer"):
+                return [["9", f"ANSWER nonce={state['nonce']} "
+                              f"lines={json.dumps(lines5)} seq=0 run=r mono=9"]]
+            return []
+        return [[str(i), l] for i, l in enumerate(lines5)]
+    def fake_dispatch(inputs):
+        state["dispatches"] = state.get("dispatches", 0) + 1
+        state["nonce"] = inputs["nonce"]
+        if state.get("dispatch_fail"):
+            state["dispatch_fail"] -= 1
+            raise RuntimeError("github 502")
+        state["answer"] = True
+    log_agent.query, log_agent.dispatch_owner = fake_query, fake_dispatch
+    try:
+        for setup, reason in (
+                ({"query_fail": "github-runner"}, "challenge-query-failed"),
+                ({"dispatch_fail": 1}, "challenge-dispatch-failed"),
+                ({"query_fail": log_agent.AUDIT_SRC}, "challenge-query-failed"),
+                ({"answer": "malformed"}, "challenge-answer-unreadable"),
+                ({"answer": "badtype"}, "challenge-answer-unreadable"),
+                ({"plant_fail": True}, "challenge-plant-failed")):
+            state.clear(); state.update(setup)
+            if setup.get("plant_fail"):
+                log_agent.plant = lambda *a, **kw: (_ for _ in ()).throw(
+                    RuntimeError("loki push 503"))
+            if setup.get("answer") in ("malformed", "badtype"):
+                # dispatch must not overwrite the malformed answer
+                log_agent.dispatch_owner = lambda inputs: state.update(
+                    nonce=inputs["nonce"])
+            with contextlib.redirect_stdout(io.StringIO()):
+                r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
+            log_agent.dispatch_owner = fake_dispatch
+            log_agent.plant = saved["plant"]
+            assert r["ok"] is False and r["reason"] == reason, (setup, r)
+            assert r["received"] is None and r["response_time_s"] is None, r
+        # dispatch fails once, retry succeeds exact: warning names the reason
+        state.clear(); state["dispatch_fail"] = 1
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0, window_s=0.3)
+        assert ok is True and state["dispatches"] == 2, buf.getvalue()
+        assert "AUDIT WARNING" in buf.getvalue() \
+            and "reason=challenge-dispatch-failed" in buf.getvalue(), buf.getvalue()
+        # query fails both times: explicit stop, no response time, no crash
+        state.clear(); state["query_fail"] = "github-runner"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0, window_s=0.3)
+        assert ok is False, buf.getvalue()
+        stop = [l for l in buf.getvalue().splitlines()
+                if l.startswith("REJECT challenge-failed")]
+        assert stop and "stop_reason=challenge-query-failed" in stop[0], stop
+        assert "received=none" in stop[0] and "response_time_s" not in stop[0], stop
+        # exact answer: response time is whole seconds (1s poll granularity)
+        state.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
+        assert r["ok"] is True and isinstance(r["response_time_s"], int) \
+            and r["response_time_s"] >= 1, r
+        # watch dispatch: warn + one retry, then named stop
+        calls = []
+        def flaky_watch(inputs):
+            calls.append(inputs)
+            if len(calls) < 3:
+                raise RuntimeError("github 502")
+        log_agent.dispatch_owner = flaky_watch
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert log_agent.dispatch_watch(90) is False
+            assert log_agent.dispatch_watch(90) is True
+        assert len(calls) == 3 and calls[0]["mode"] == "watch", calls
+        assert "AUDIT WARNING" in buf.getvalue() \
+            and "reason=watch-dispatch-failed" in buf.getvalue(), buf.getvalue()
+        assert "REJECT watch-dispatch-failed" in buf.getvalue(), buf.getvalue()
+        # audit itself stops by that name, before any challenge work
+        log_agent.dispatch_owner = lambda inputs: (_ for _ in ()).throw(
+            RuntimeError("github 502"))
+        saved_run = log_agent.RUN; log_agent.RUN = "r"
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                assert log_agent.audit("w", "r", "none", 90) == 1
+        finally:
+            log_agent.RUN = saved_run
+        assert "REJECT watch-dispatch-failed" in buf.getvalue(), buf.getvalue()
+        assert "AUDIT schedule" not in buf.getvalue(), buf.getvalue()
+    finally:
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+        log_agent.time.sleep = saved_sleep
+    # a failed first attempt whose owner answer exists (answer-parse /
+    # poll-query failure) belongs in proof accounting: the exact retry
+    # must not red answers-count for the first nonce, strangers still do
+    flog = ("AUDIT cycle=1 nonce=a exact=false "
+            "reason=challenge-answer-unreadable error=ValueError\n"
+            "AUDIT cycle=1 nonce=b expected=5 received=5 exact=true "
+            "response_time_s=2\n")
+    assert log_agent.answers_match_challenges(flog, {"a", "b"}) is True
+    assert log_agent.answers_match_challenges(flog, {"b"}) is True
+    assert log_agent.answers_match_challenges(flog, {"b", "zzz"}) is False
+    # #133 unknown-line class: known shapes silent, strange lines named
+    for known in ("work line 3 seq=4 run=r mono=9",
+                  "AUDIT done control=none challenges=1 heartbeats=2 seq=6 run=r mono=9",
+                  "FOLDER attempt=x folder_uid=u seq=3 run=r mono=9",
+                  "fixtures ok seq=3 run=r mono=9",
+                  "LOG TEE lines=1 pushed=1 control=none seq=3 run=r mono=9"):
+        assert log_agent.anomaly_kind(known) is None, known
+    assert log_agent.anomaly_kind(
+        "something entirely strange seq=4 run=r mono=9") == "unknown-line"
+    assert log_agent.anomaly_kind("ERROR disk seq=4 run=r mono=9") == "error-line"
+    # prove kinds gate: defect kinds red control=none by name; unknown-line
+    # is named accounting, not a defect; controls keep their own reasons
+    assert log_agent.watch_kinds_reason("none", "none") is None
+    assert log_agent.watch_kinds_reason("none", "unknown-line:5") is None
+    assert log_agent.watch_kinds_reason("none", "error-line:1") == "watch-anomaly"
+    assert log_agent.watch_kinds_reason("none", "seq-gap:1,unknown-line:2") == "watch-anomaly"
+    assert log_agent.watch_kinds_reason("anomaly", "error-line:1") is None
+    # live structural + bounded unknown + dedupe, in one watch
+    def watch(pages, fail_polls=0):
+        pushed, polls = [], []
+        def q(source, token, end_ns=None, run=None, **kw):
+            polls.append(len(pushed))
+            if len(polls) <= fail_polls:
+                raise RuntimeError("loki 503")
+            return pages[min(len(polls) - fail_polls - 1, len(pages) - 1)]
+        orig = (log_agent.push, log_agent.query, log_agent.SOURCES, log_agent.SRC)
+        log_agent.push = lambda s, l, t: pushed.append(l)
+        log_agent.query = q
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC = "github-runner"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rep = log_agent.owner_watch("ow", "or", "r", 600, poll_s=0)
+        finally:
+            (log_agent.push, log_agent.query,
+             log_agent.SOURCES, log_agent.SRC) = orig
+        kinds = [l.split("kind=")[1].split()[0] for l in pushed
+                 if l.startswith("ANOMALY ")]
+        report = [l for l in pushed if l.startswith("WATCH-REPORT ")][-1]
+        return kinds, report, rep, polls
+    # live-run regression (51585384018): made-to-fail fixture output
+    # (REJECT bogus-nonce) streamed before AUDIT start is setup, not an
+    # attempt anomaly — the watch accounts from AUDIT start onward, and
+    # waits for that line instead of reporting pre-start lines while it
+    # is still ingesting. If AUDIT start never reaches the stream, the
+    # fallback at AUDIT done still reports what was read.
+    pre = [["1", "REJECT bogus-nonce nonce=deadbeef run=r seq=1 run=r mono=0"],
+           ["2", "REJECT bogus-nonce nonce=deadbeef run=r seq=2 run=r mono=1"],
+           ["3", "planted@source HEARTBEAT run=r seq=2 run=r mono=2"]]
+    started = pre + [
+        ["4", "AUDIT start control=none duration_s=90 seq=4 run=r mono=100"],
+        ["5", "planted@source HEARTBEAT run=r seq=5 run=r mono=200"],
+        ["6", "work line 0 seq=6 run=r mono=500"],
+        ["7", "AUDIT done control=none challenges=1 heartbeats=1 seq=7 run=r mono=1000"]]
+    kinds, report, rep, _ = watch([pre, started])
+    assert kinds == [] and rep["lines_read"] == 4, (kinds, rep)
+    kinds, report, rep, _ = watch([[pre[0], started[-1]]])
+    assert kinds == ["reject-line", "seq-gap", "heartbeat-gap"] \
+        and rep["lines_read"] == 2, (kinds, rep)
+    hb = "planted@source HEARTBEAT run=r seq=1 run=r mono=0"
+    start = "AUDIT start control=none duration_s=90 seq=1 run=r mono=0"
+    p1 = [["1", start], ["2", hb.replace("seq=1", "seq=2")]] \
+        + [[str(i + 3), f"strange thing {i} seq={i + 3} run=r mono={i}"]
+           for i in range(7)] \
+        + [["11", "work line 0 seq=10 run=r mono=1000"]]
+    p2 = p1 + [["12", "work line 1 seq=12 run=r mono=2000"],
+               ["13", "work line 2"]]  # seq 11 missing; malformed trailer
+    p3 = p2 + [["14", "planted@source HEARTBEAT run=r seq=13 run=r mono=40000"],
+               ["15", "AUDIT done control=none challenges=1 heartbeats=2 seq=14 run=r mono=41000"]]
+    kinds, report, rep, _ = watch([p1, p2, p3])
+    assert kinds.count("unknown-line") == 5, kinds  # bounded sample
+    assert kinds.count("malformed-trailer") == 1, kinds
+    assert kinds.count("seq-gap") == 1, kinds  # live, deduped at final scan
+    assert kinds.count("heartbeat-gap") == 1, kinds
+    assert "suppressed=2" in report, report
+    assert rep["suppressed"] == 2, rep
+    # watch query failures: reported once per episode after 3 failed polls
+    done = [["1", start], ["2", hb.replace("seq=1", "seq=2")],
+            ["3", "AUDIT done control=none challenges=1 heartbeats=1 seq=3 run=r mono=1000"]]
+    kinds, report, rep, _ = watch([done], fail_polls=3)
+    assert kinds == ["watch-query-failed"], kinds
+    assert "watch-query-failed:1" in report, report
+    # heartbeat silence reported live (arrival age), before AUDIT done poll
+    now_ns = int(_time.time() * 10**9)
+    old = str(now_ns - 20 * 10**9)
+    silent = [[old, start], [old, hb.replace("seq=1", "seq=2")],
+              [old, "work line 0 seq=3 run=r mono=1000"]]
+    finished = silent + [[str(now_ns),
+                          "AUDIT done control=none challenges=1 heartbeats=1 seq=4 run=r mono=2000"]]
+    # a seq-gap that fills within the 3-poll grace never reports
+    g1 = [["1", start], ["2", hb.replace("seq=1", "seq=2")],
+          ["3", "work line 0 seq=4 run=r mono=1000"]]
+    g2 = g1 + [["4", "work line 1 seq=3 run=r mono=2000"],
+               ["5", "AUDIT done control=none challenges=1 heartbeats=1 seq=5 run=r mono=3000"]]
+    kinds, report, rep, _ = watch([g1, g2])
+    assert "seq-gap" not in kinds, kinds
+    kinds, report, rep, polls = watch([silent, finished])
+    assert kinds == ["heartbeat-gap"], kinds
+    assert polls[1] >= 1, polls  # anomaly pushed before the done poll
 
 
 def _exact_reject(fn, want):
@@ -6338,11 +6691,12 @@ def test_mutmut122_numeric_config_dispatch_exact():
         "a" * 41, cfg, wf, ["clean-audit.yml"]),
         f"REJECT runner-slug-invalid slug={'a' * 41!r}")
     # group replace count is exactly 1: a second clean-audit- group
-    # prefix elsewhere (not the anchor) survives untouched (275)
+    # prefix elsewhere (not the anchor) survives untouched (275);
+    # generated group is the #131 attempt lock, pinned literally
     wf2 = wf + "\n# group: clean-audit-other\n"
     out = log_agent.generate_runner_workflow("mut122", cfg, wf2,
                                              ["clean-audit.yml"])
-    assert out.count("group: runner-mut122-") == 1, out[-400:]
+    assert out.count("group: attempt-Mut122\n") == 1, out[-400:]
     assert "# group: clean-audit-other" in out, out[-400:]
     import hashlib
     # dash uid: slug chars, 40 admitted whole, 41 hashed 31+1+8 (526-538)
@@ -6367,7 +6721,7 @@ def test_mutmut122_numeric_config_dispatch_exact():
     assert sig(log_agent.tee)["reset"].default is False
     assert sig(log_agent.heartbeat_stats)["bound_s"].default == 15
     assert sig(log_agent.do_challenge)["window_s"].default == 180
-    assert sig(log_agent.do_challenge)["poll_s"].default == 5
+    assert sig(log_agent.do_challenge)["poll_s"].default == 1  # #132 1s poll
     assert sig(log_agent.owner_watch)["poll_s"].default == 2
     assert sig(log_agent.read_diag_pages)["control"].default == "none"
     assert sig(log_agent.read_diag_pages)["deadline_s"].default == 60
@@ -6786,7 +7140,7 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
         with contextlib.redirect_stdout(out):
             r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
                                        poll_s=0, actual_offset_s=1.0)
-        assert r["ok"] is True and r["response_time_s"] == 2.3, r
+        assert r["ok"] is True and r["response_time_s"] == 3, r  # #132 whole-second ceil
         assert len(captured["nonce"]) == 16 and all(
             c in "0123456789abcdef" for c in captured["nonce"]), captured
         assert plants == [f"CHALLENGE nonce={captured['nonce']} cycle=1"] * 3
@@ -6795,7 +7149,7 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
             f"AUDIT challenge cycle=1 nonce={captured['nonce']} offset_s=1 "
             f"actual_offset_s=1.0 gap_s=0 expected=5 sources=1\n"
             f"AUDIT cycle=1 nonce={captured['nonce']} expected=5 "
-            f"received=5 exact=true response_time_s=2.3\n"), out.getvalue()
+            f"received=5 exact=true response_time_s=3\n"), out.getvalue()
     finally:
         urllib.request.urlopen = saved_urlopen
         log_agent.sys.stdin = saved_stdin
@@ -8963,7 +9317,7 @@ def test_mutmut124_output_tee_challenge_owner_exact():
             f"AUDIT challenge cycle=1 nonce={nonce} offset_s=1 "
             "actual_offset_s=1.0 gap_s=0 expected=5 sources=1",
             f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
-            "exact=true response_time_s=0.0"], out.getvalue()
+            "exact=true response_time_s=1"], out.getvalue()  # #132 whole-second ceil
         assert out.flushes == 2, out.flushes
         clock = [1000.0]
         log_agent.time = types.SimpleNamespace(
@@ -9147,7 +9501,7 @@ if __name__ == "__main__":
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
     test_template_fidelity_125_126_127()
     test_validate_config_shell_137()
-    test_docs_live_state_140()
+    test_docs_live_state_140(); test_run_identity_countdown_watch_131_132_133()
     test_mutmut122_numeric_config_dispatch_exact(); test_mutmut122_numeric_http_folder_push_exact(); test_mutmut122_numeric_tee_schedule_challenge_exact(); test_mutmut122_numeric_audit_owner_exact(); test_mutmut122_numeric_accounting_interleave_exact(); test_mutmut122_numeric_gh_diag_prove_cli_exact()
     test_mutmut123_string_config_dispatch_exact(); test_mutmut123_string_owner_http_exact(); test_mutmut123_string_folder_tee_exact(); test_mutmut123_string_audit_owner_watch_exact(); test_mutmut123_string_diag_interleave_exact(); test_mutmut123_string_prove_control_cli_exact()
     test_mutmut124_output_audit_exact(); test_mutmut124_output_tee_challenge_owner_exact()

@@ -129,7 +129,7 @@ One stream per source + special log agent audit stream.
 `req~req-014~1`
 Verification: test
 Needs: utest
-Attempt-scoped labels: every push attempt+job+source; queries/panels select attempt; other attempts cannot enter proof.
+Attempt-scoped labels: every push attempt+job+source; queries/panels select attempt; other attempts cannot enter proof. Run identity carries `github.run_attempt` (`clean-<run_id>-<run_attempt>`, #131) so a re-run's lines never mix into the next attempt's proof/challenges/watch; prove/control-check inherit the audit job's run id as a job output, so re-running only failed jobs keeps the identity the audit streamed under; same-attempt runners are locked by an attempt concurrency group (queued, never cancelled) in clean-audit and generated runners alike.
 
 ### REQ-015 Datasource uid verified Loki on pinned stack
 `req~req-015~1`
@@ -141,13 +141,13 @@ Datasource uid verified Loki on pinned stack; token identity scoped folder SA; w
 `req~req-016~1`
 Verification: test
 Needs: utest
-New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name/concurrency; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors by name.
+New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name, attempt concurrency lock pinned to the runner's attempt (#131), run identity with `run_attempt` inherited; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors (incl. run-id anchors) by name.
 
 ### REQ-017 Config validation in clean code + validate-config.sh
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s).
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges).
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -237,7 +237,7 @@ Accounting closes total=compared+named classes+uncovered remainder 0.
 `req~req-032~1`
 Verification: test
 Needs: utest
-Countdown first 1s then random 60-600s; secondary seeded at start; canary after first; uniform feasible narrowed bound; never before scheduled/previous+gap; proof countdown-inexact reject.
+Countdown first 1s then random 60-600s; secondary seeded at start; canary after first; uniform feasible narrowed bound; never before scheduled/previous+gap; proof countdown-inexact reject; first actual within 3 s is the pinned tolerance (#132 — watch dispatch + seeding run after the countdown clock starts; the scheduled 1 s offset itself is exact).
 
 ### REQ-033 At zero challenge into source stream asking last 5 lines every source into audit branch.
 `req~req-033~1`
@@ -255,7 +255,7 @@ Log agent belongs to attempt owner only; direct guaranteed communication.
 `req~req-035~1`
 Verification: test
 Needs: utest
-Live line-by-line reading; watch mode dispatch at start; poll 2s deduped catch-up; owner tokens; report error/reject/warning/mismatch to audit stream + job log as appear; structural scan seq gap/duplicate, heartbeat gap >15s, malformed trailer; WATCH-REPORT accounting every line; control=none without report watch-absent fail; credential lines redacted.
+Live line-by-line reading; watch mode dispatch at start; poll 2s deduped catch-up; owner tokens; report error/reject/warning/mismatch plus the named unknown-line class (bounded 5-line sample per source, excess suppressed-counted) to audit stream + job log as appear; structural anomalies report live bounded+deduped (#133: malformed-trailer/seq-duplicate at once, seq-gap/heartbeat-gap after persisting 3 polls, heartbeat silence by arrival age >15s, final deduped scan at end); watch query failures report watch-query-failed once per episode after 3 failed polls; WATCH-REPORT accounting every line from AUDIT start onward (pre-start setup/fixtures lines, including made-to-fail fixture REJECT output, are step-gated, not attempt anomalies; the watch waits for the AUDIT start line while it ingests, and if it never reaches the stream the fallback at AUDIT done/deadline reports everything read); control=none without report watch-absent fail and defect kinds in the report fail prove as watch-anomaly; credential lines redacted. Fixtures never touch the runner's real seq state: the test process pins `SEQF` to a fixture path its CLI subprocesses inherit (the real tee/audit processes set no `SEQF` and keep the default), so a fixture `reset-seq` cannot duplicate later seqs.
 
 ### REQ-036 Answers only on log agent audit, challenges never
 `req~req-036~1`
@@ -267,7 +267,7 @@ Answers only on log agent audit, challenges never; dedicated owner logs:write po
 `req~req-037~1`
 Verification: test
 Needs: utest
-Runner checks answers vs each source, streams results + response time; bounded 3min window; mismatch/overtime warning + one immediate retry; failing retry stops explicit stop_reason, expected vs received, response time omitted if none; proof exact cycle carries response time; answers belong to challenged nonces, strangers rejected.
+Runner checks answers vs each source, streams results + response time (dispatch to answer observed, 1s poll, whole seconds ceil — never false 0.1s precision, #132); bounded 3min window; mismatch/overtime and dispatch/query/plant/answer-parse failures (`challenge-dispatch-failed`, `challenge-query-failed`, `challenge-plant-failed`, `challenge-answer-unreadable`) all warn + one immediate retry; failing retry stops explicit stop_reason, expected vs received, response time omitted if none; watch dispatch failure likewise warns, retries once, stops `watch-dispatch-failed`; proof exact cycle carries response time; answers belong to challenged nonces, strangers rejected.
 
 ### REQ-038 Controls red by name own reason before green
 `req~req-038~1`
@@ -446,7 +446,11 @@ plus one special stream named `log agent audit`.
   <slug> <config>` generates `.github/workflows/runner-<slug>.yml` from
   `clean-audit.yml` with the filled attempt config pinned into every
   job's `ATTEMPT_CONFIG_JSON` (no dispatch input can override it),
-  a unique workflow name and concurrency group, and the audit workflow's
+  a unique workflow name, an attempt concurrency lock pinned to the
+  runner's attempt (#131: same-attempt runners queue, never cancel or
+  overwrite each other's folder/dashboard/owner), the run identity
+  carrying `github.run_attempt` inherited from the audit workflow,
+  and the audit workflow's
   permissions, pinned actions, step timeouts and secret names unchanged
   — nothing widened. The generated workflow is `workflow_dispatch`-only
   (no push trigger, so a new runner never double-fires beside the
@@ -496,7 +500,18 @@ plus one special stream named `log agent audit`.
   are attempt-scoped by label (#29 remainder): every push carries
   `attempt=<attempt>` beside `job`/`source`, and every query and
   dashboard panel selects it, so another attempt's lines cannot enter
-  this attempt's proof; panel exprs and datasource uid are read back
+  this attempt's proof. Run identity (#131) is
+  `clean-<github.run_id>-<github.run_attempt>` in the audit job, so a
+  re-run (attempt 2, seq reset to 1) can never mix attempt-1 lines
+  into attempt-2 proof, challenges or watch; prove/control-check
+  inherit that exact run id from the audit job's output, so
+  re-running only failed jobs keeps the identity the audit streamed
+  under instead of querying an empty new attempt. Same-attempt
+  concurrency is locked by group `attempt-<attempt>` (clean-audit
+  derives it from the dispatched config, generated runners pin it
+  literally), queued with `cancel-in-progress: false`; the folder
+  duplicate check and version-checked dashboard save (#134) remain
+  the by-name rejects if the lock is ever bypassed; panel exprs and datasource uid are read back
   exact (titles alone would pass a widened panel). The folder step
   verifies the configured datasource uid exists on the pinned stack
   as a Loki datasource and that its token is the scoped
@@ -652,7 +667,15 @@ Proof, computed from the artefacts, never asserted:
   challenge never starts before its scheduled offset or before the
   previous actual start plus its gap, and the proof rejects a
   schedule or actual start that is not exact by name
-  (`countdown-inexact`).
+  (`countdown-inexact`); first actual within 3 s is the pinned
+  tolerance (#132), because watch dispatch and secondary seeding run
+  after the countdown clock starts — the scheduled 1 s offset is
+  exact, the actual start is bounded by that named tolerance and
+  never silently wider. An unfittable narrowed-gap/duration combo
+  (e.g. gaps 600–600 at duration 900) rejects pre-launch at dispatch
+  validation (`config-inspection-gaps-cannot-fit`), not at runtime
+  after watch/folder/fixtures; buffered is exempt because it defers
+  challenges by design.
 - When the countdown hits zero, the runner sends a challenge into the
   log source's own stream, asking for the last 5 lines of every
   source to be put in the audit branch by the log agent.
@@ -660,15 +683,37 @@ Proof, computed from the artefacts, never asserted:
   communication between owner agent and his log subagent is direct and guaranteed.
 - The log agent reads the logs live, line by line, moment by moment, and
   reports anything strange, erroneous or unexpected to its owner.
-  Implemented (#36): the audit dispatches the owner's log agent in watch
-  mode at attempt start; it polls every source stream (2 s, deduped
-  catch-up so a late start misses nothing) with the owner's own tokens,
-  reports error/reject/warning/challenge-mismatch lines to the
-  `log agent audit` stream and its own job log as they appear, then a
-  structural scan (seq gap/duplicate, heartbeat gap over the 15 s pin,
-  malformed trailer) and a `WATCH-REPORT` accounting for every line
-  read. A `control=none` run without that report fails the proof by
-  name (`watch-absent`); credential-like lines are reported redacted.
+  Implemented (#36, completed #133): the audit dispatches the owner's
+  log agent in watch mode at attempt start; it polls every source
+  stream (2 s, deduped catch-up so a late start misses nothing) with
+  the owner's own tokens and reports to the `log agent audit` stream
+  and its own job log — the owner's view; no other direct owner path
+  is claimed. Error/reject/warning/challenge-mismatch lines report
+  as they appear; a line matching no known healthy shape is the
+  named `unknown-line` class, reported as a bounded 5-line sample
+  per source with the excess counted `suppressed=` (other kinds cap
+  at 20 per source). Structural anomalies report live, bounded and
+  deduped (one per kind+source): malformed-trailer and seq-duplicate
+  at once (immutable), seq-gap and heartbeat-gap after persisting
+  across 3 polls (ingestion-lag grace), heartbeat silence by Loki
+  arrival age over the 15 s pin, and a final deduped structural scan
+  at watch end. Watch query failures report `watch-query-failed`
+  once per episode after 3 consecutive failed polls instead of
+  silently retrying to the deadline. A `WATCH-REPORT` accounts for
+  every line read from `AUDIT start` onward — setup/fixtures lines
+  streamed before it (including made-to-fail fixture `REJECT` output)
+  are step-gated, not attempt anomalies; the watch waits for the
+  `AUDIT start` line instead of reporting them while it ingests, and
+  if that line never reaches the stream the fallback at `AUDIT
+  done`/deadline reports everything read. Fixtures likewise never
+  touch the runner's real seq state: the test process pins `SEQF` to
+  a fixture path its CLI subprocesses inherit, so a fixture
+  `reset-seq` cannot duplicate later seqs. A `control=none` run
+  without that report fails the proof by name (`watch-absent`), and
+  defect kinds in the report
+  fail prove as `watch-anomaly` (unknown-line is named accounting,
+  not a defect; controls keep exactly their own red reason).
+  Credential-like lines are reported redacted.
 - The log agent puts its answers on the `log agent audit` stream. Only
   the answers go there; challenges never do. Implemented (#41): the
   owner answers with its own dedicated `logs:write` policy
@@ -684,11 +729,19 @@ Proof, computed from the artefacts, never asserted:
   bounded window (3 minutes).
 - On mismatch or response time longer than the window, the runner shows the failed result with a warning that it will retry another challenge now. failing a retry makes the runner stops immediately with an explicit error:
   the stop reason (wrong answers or exceeding window), the expected answers, and the received answers, response time (never if no answers were received).
-  Implemented (#13): every challenge streams its measured response time
-  (dispatch to answer observed) on the verdict line; mismatch or overtime
-  prints a warning and retries one challenge immediately; a failing retry
-  stops with `stop_reason`, expected vs received and the response time,
-  omitted when no answer was received. The proof only counts an exact
+  Implemented (#13, completed #132): every challenge streams its
+  measured response time (dispatch to answer observed, 1 s poll,
+  reported in whole seconds ceil — poll granularity is never dressed
+  as 0.1 s precision) on the verdict line; mismatch, overtime and
+  dispatch/query/plant/answer-parse failures
+  (`challenge-dispatch-failed`, `challenge-query-failed`,
+  `challenge-plant-failed`, `challenge-answer-unreadable`) all print
+  a warning and retry one challenge immediately — no exception path
+  bypasses warn-retry-stop with a traceback; a failing retry stops
+  with `stop_reason`, expected vs received and the response time,
+  omitted when no answer was received. The watch dispatch at audit
+  start follows the same shape: warn, retry once, stop
+  `watch-dispatch-failed` by name. The proof only counts an exact
   cycle that carries its response time, and answers must belong to
   challenged nonces (failed-attempt answers included, strangers rejected).
 
@@ -733,7 +786,10 @@ red. Accounting is not tautological: `compared` is recomputed by
 independent multiset intersection (`compared_intersection`) with the
 remainder stated, and a streamed-format (trailer-shaped) line missing
 from the stream is uncovered wherever it sits — the step-echo
-allowance never masks a dropped line.
+allowance never masks a dropped line. Runner script echo is the
+ANSI bold-cyan wrapped shape and is step_echo however long the
+script (the fixtures script outgrew the plain-echo cap at
+#137/#152, run 51594916709); plain excess echo stays uncovered.
 
 Step and job timeouts are bounded and named in the workflow.
 Implemented (#38, completed #135): every step in every workflow
@@ -847,9 +903,6 @@ only after all other merges land.
 
 - #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
 - #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
-- #131 Run identity collides on re-run and concurrent attempts overwrite each other.
-- #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
-- #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
 ## Tests — two types, both necessary, 90% coverage
@@ -895,8 +948,9 @@ are never embedded in the template.
    name below the 90% floor (`REJECT coverage-below-90`) and below
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
    that stays above 90% still goes red. Measured on main after
-   #137 (ratchet = measured floor): log_agent 1694/1702 = 99.53%
-   (ratchet 99.52), coverage_gate 103/104 = 99.04% (99.03),
+   #137 (ratchet = measured floor), log_agent re-measured after
+   #131–#133: 1808/1816 local, 1807/1815 CI = 99.56%
+   (ratchet 99.55), coverage_gate 103/104 = 99.04% (99.03),
    mutmut_config 41/41 = 100%, mutmut_merge 108/115 = 93.91%,
    governance_gate 104/110 = 94.55% (94.54),
    mutmut_parallel_plan 65/67 = 97.01%,

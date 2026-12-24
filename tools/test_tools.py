@@ -120,7 +120,7 @@ def test_coverage_scope_137():
         sorted(set(coverage_gate.TEST_FILES) - test_files))
     # exact ratchet map pinned by PLAN.md: lowering one reds here
     assert coverage_gate.TARGETS == {
-        "clean/log_agent.py": 99.52,
+        "clean/log_agent.py": 99.55,
         "clean/coverage_gate.py": 99.03,
         "mutmut_config.py": 100.0,
         "mutmut_merge.py": 93.91,
