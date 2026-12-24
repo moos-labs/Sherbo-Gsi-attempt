@@ -151,6 +151,26 @@ jobs:
           }
           checkpoint_all() { fails=0; for k in $(seq 0 7); do checkpoint_shard $((SHARD_GROUP * 8 + k)) || fails=$((fails+1)); done; echo "checkpoint: group $SHARD_GROUP pushed $(date -u +%FT%TZ) fails=$fails" > /tmp/checkpoint.status; [ $fails -eq 0 ]; }
           for k in $(seq 0 7); do shard=$((SHARD_GROUP * 8 + k)); cp .coverage "/tmp/s$shard/.coverage" 2>/dev/null || true; : > "/tmp/s$shard/out"; done
+          # FULL-BASELINE: 8 parallel unmutated pytest runs in shard copies,
+          # full output captured; any failure posts the complete log live
+          bpids=""
+          for k in $(seq 0 7); do
+            shard=$((SHARD_GROUP * 8 + k))
+            ( cd "/tmp/s$shard" && MUTMUT_SHARD="$shard/32" PYTHONUNBUFFERED=1 timeout 600 python3 -u -m pytest -x -vv -p no:cacheprovider clean/test_log_agent.py > baseline.out 2>&1; echo $? > baseline.rc ) &
+            bpids="$bpids $!"
+          done
+          wait $bpids 2>/dev/null || true
+          bfail=""
+          for k in $(seq 0 7); do shard=$((SHARD_GROUP * 8 + k)); brc=$(cat /tmp/s$shard/baseline.rc 2>/dev/null || echo 1); echo "FULL-BASELINE shard $shard/32 exit=$brc"; [ "$brc" -ne 0 ] && bfail="$bfail $shard"; done
+          if [ -n "$bfail" ]; then
+            for shard in $bfail; do
+              { echo "### FULL-BASELINE FAILURE shard $shard/32 group $SHARD_GROUP (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo '```'; tail -c 55000 /tmp/s$shard/baseline.out; echo '```'; } > /tmp/baseline-comment.md
+              gh issue comment "$ISSUE" --body-file /tmp/baseline-comment.md || true
+              cat /tmp/s$shard/baseline.out
+            done
+            echo "REJECT full-baseline-failed shards:$bfail"
+            exit 1
+          fi
           progress_body
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $SHARD_GROUP"
