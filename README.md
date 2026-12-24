@@ -1,6 +1,6 @@
 # Sherbo-Gsi-attempt
 
-Clean GSI attempt template: live comprehensive logs in Grafana,
+Clean GSI attempt log-agent system (the one template file is `attempt.config.json`, copied and filled per runner): live comprehensive logs in Grafana,
 LLM-free control. **The plan is [`PLAN.md`](PLAN.md)** — the single
 plan source. [`AGENTS.md`](AGENTS.md) is the short operating summary.
 
@@ -22,7 +22,7 @@ step-by-step history that led here; new work lands in `clean/`.
 ### New runner, new source (#30)
 
 A new runner gets its own generated Action; a new source gets added
-to the owner read-token selector. Both are bootstrap/template steps,
+to the owner read-token selector. Both are bootstrap steps,
 run where the repo is edited — never inside a runner:
 
 ```sh
@@ -41,7 +41,7 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
 
 ### What a `clean-audit` run does
 
-1. **Template config.** `attempt.config.json` names the attempt, the
+1. **Template file.** `attempt.config.json` names the attempt, the
    Grafana home (`pinkimpatiens2422`, `logs-prod-039`), the log
    sources (`{name, plantable}`) and inspection gaps that may only
    narrow the pinned 60–600 s countdown. Bad config is rejected by
