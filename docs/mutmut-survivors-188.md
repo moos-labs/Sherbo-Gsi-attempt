@@ -1,13 +1,31 @@
 # mutmut survivors #188 — classification
 
 Baseline pre-#188 4x8 rerun 51664326384 (a further fresh rerun + exact merge after these fixes is still owed before #188/#183 close) on main `6e92d324`, exact merge
-51670384428 / 51670726059: total 3723 = killed 3638 + survived 54 +
+51670384428 / 51670726059 (same merge dispatched twice 2m23s
+apart, identical accounting both times; no third merge needed,
+dispatch reason not recorded in either run): total 3723 =
+killed 3638 + survived 54 +
 suspicious 31 + timeout 0, untested 0, conflicts [] (#183).
 Checkpoint caches re-merged locally from all 32
 `mutmut-checkpoint-32-*` branches: identical accounting. Mutant
 diffs below are from the merged cache rows (line + index), not from
 a local re-enumeration (local coverage registers 3725 mutants, so
 local ids shift; cache rows are authoritative).
+
+Fresh rerun after the kill batch: 4x8 run 51676954185 on main
+`33480d5b` (PR #189/#190 merged), exact merge 51680292225:
+total 3723 = killed 3674 + survived 48 + suspicious 1 +
+timeout 0, untested 0, conflicts []. The 48 survived are exactly
+the equivalents below. The 1 suspicious is mutant 1008
+(folder-poll `break` -> `continue`, clean/log_agent.py:646):
+detected only at the 30 s `wait_s` deadline, hence suspicious
+not killed. Fast discriminator added to
+`test_mutmut188_grafana_folder_prove_exact` (exact listing
+breaks the poll in one list; a second poll would see a changed
+listing and reject duplicate), plus the wrong-nonce ANSWER
+fixture cubic asked for on PR #190. A further fresh rerun +
+exact merge on the head carrying that test is owed before
+#188/#183 close.
 
 85 non-killed = 37 killed by the `test_mutmut188_*` tests +
 48 equivalent proven individually below. Suspicious mutants were

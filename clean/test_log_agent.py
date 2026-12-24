@@ -287,7 +287,11 @@ def test_mutmut188_tee_challenge_audit_exact():
         log_agent.dispatch_owner = dispatched.append
         def fake_query(source, token, run=None, **kw):
             nonce = dispatched[0]["nonce"]
-            return [["1", f"ANSWER nonce={nonce} "
+            # wrong-nonce ANSWER first (cubic P2 on PR #190): it
+            # must be ignored, only this nonce's ANSWER is read
+            return [["0", "ANSWER nonce=wrong188 "
+                           "lines=[] seq=0 run=r mono=0"],
+                    ["1", f"ANSWER nonce={nonce} "
                            f"lines={json.dumps(expected)} seq=0 run=r mono=1"]]
         log_agent.query = fake_query
         with contextlib.redirect_stdout(io.StringIO()):
@@ -393,7 +397,7 @@ def test_mutmut188_grafana_folder_prove_exact():
     # 1010/1063: created folder listing a different uid rejects at
     # once (one post-create list); readback mismatch text exact
     def folder_http(listed, readback_title="Sherbo-Gsi-attempt"):
-        state = {"created": False, "lists": 0}
+        state = {"created": False, "lists": 0, "dash": None}
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder",
@@ -408,13 +412,26 @@ def test_mutmut188_grafana_folder_prove_exact():
             if method == "GET" and path == "/api/folders":
                 if state["created"]:
                     state["lists"] += 1
-                    return 200, listed
+                    return 200, listed(state["lists"]) \
+                        if callable(listed) else listed
                 return 200, []
             if method == "POST" and path == "/api/folders":
                 state["created"] = True
                 return 200, folder
             if path == "/api/folders/f1":
                 return 200, {**folder, "title": readback_title}
+            if method == "POST" and path == "/api/dashboards/db":
+                body["dashboard"]["version"] += 1
+                state["dash"] = body
+                return 200, {"uid": body["dashboard"]["uid"],
+                             "version": body["dashboard"]["version"]}
+            if method == "GET" and path.startswith("/api/dashboards/uid/"):
+                if state["dash"] is None:
+                    return 404, {}
+                d = state["dash"]
+                return 200, {"dashboard": d["dashboard"], "meta": {
+                    "folderUid": d["folderUid"], "canAdmin": False,
+                    "canEdit": True}}
             raise AssertionError((method, path))
         return fake, state
     url = "https://pinkimpatiens2422.grafana.net"
@@ -427,6 +444,18 @@ def test_mutmut188_grafana_folder_prove_exact():
     except RuntimeError as e:
         assert str(e) == ("REJECT folder-duplicate "
                           "title=Sherbo-Gsi-attempt count=1"), e
+    assert state["lists"] == 1, state
+    # 1008 (rerun 51676954185 suspicious): exact created-folder
+    # listing breaks the poll at once; a break->continue mutant
+    # polls again, sees the changed listing and rejects duplicate
+    # (previously only after the 30s wait_s deadline: suspicious)
+    fake, state = folder_http(
+        lambda n: [folder] if n == 1 else
+        [{"uid": "f2", "title": "Sherbo-Gsi-attempt"}])
+    out = log_agent.ensure_attempt_folder(
+        url, "tok", "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
+        http=fake, wait_s=0.2, poll_s=0.01)
+    assert out["created"] is True and out["folder_uid"] == "f1", out
     assert state["lists"] == 1, state
     # 1063: second readback (after creator-admin permission reset)
     # mismatch text exact
