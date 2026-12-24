@@ -16,13 +16,11 @@ Two workflows, one Python module (`clean/log_agent.py`, tests in
   agent: live watch plus challenge answers, with its own dedicated
   read/write tokens.
 
-The older `p1`–`p5` workflows and `tools/*.sh` are the step-by-step
-history that led here; new work lands in `clean/`. They are still
-active workflows (p5 on a 5-minute cron) and contradict the plan —
-retiring them is open as #136, so do not treat them as dead code
-or as a second owner path. Live state, open queue and what is
-actually proven are in PLAN.md Known gaps / Done means; historical
-proof runs there cover superseded heads only.
+The legacy step-by-step workflows/tools that led here are deleted
+(#136, archive pointer in `docs/legacy-p1-p5.md`); `clean-owner` is
+the only owner path and no workflow carries a schedule trigger.
+Build-time fixtures run on every PR (`.github/workflows/ci.yml`, the
+required `fixtures` check on protected main).
 
 ### New runner, new source (#30)
 
@@ -54,7 +52,9 @@ GRAFANA_CLOUD_TOKEN=<bootstrap> python3 clean/log_agent.py owner-selector <confi
 2. **Attempt folder.** Ensures the attempt's own Grafana folder
    (create-or-reuse by exact title; duplicate, wrong stack or missing
    token rejected by name) with a dashboard inside it — one Loki
-   panel per source plus `log agent audit` — both read back exact.
+   panel per source plus `log agent audit` — both read back exact,
+   with live retention, folder/dashboard permission state and a
+   version-checked dashboard save asserted (#134).
 3. **Fixtures.** Build-time tests run in the workflow before the
    audit step.
 4. **Audit.** The actual job log streams realtime, line by line,
@@ -119,12 +119,11 @@ the clean path: `LOKI_PUSH_URL`, `LOKI_USER_ID`, `LOKI_WRITE_TOKEN`,
 `LOKI_READ_TOKEN`, `LOKI_OWNER_READ_TOKEN`, `LOKI_OWNER_WRITE_TOKEN`,
 `GRAFANA_FOLDER_URL`, `GRAFANA_FOLDER_TOKEN`. A missing credential is
 a `REJECT` naming the variable — never a warning that leaves the run
-green. Bootstrap credentials mint/rotate/revoke only (the
-owner-selector ensure above is the one bootstrap step; its token
-comes from the environment, never a runner secret); day-to-day
-work uses the scoped tokens above. Which token scopes are
-actually read back and verified — and which are only asserted —
-is open as #134.
+green. Bootstrap credentials mint/rotate/revoke only; day-to-day work
+uses the scoped tokens above. Registry (names/ids/scopes, rotation):
+`docs/grafana-tokens.md`; verify before dispatch with
+`python3 clean/log_agent.py grafana-audit attempt.config.json`
+(bootstrap + folder tokens from the environment only).
 
 ## Live log watch + governance (#118, #119)
 

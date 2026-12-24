@@ -18,17 +18,17 @@ on:
       issue:
         description: "Issue number to post merged results to"
         required: true
-        type: string
+        type: number
       shards:
         description: "Number of shards to merge"
         required: false
-        default: "32"
-        type: string
+        default: 32
+        type: number
       expected_run_id:
-        description: "Expected checkpoint run id (empty = any; set it to reject branches overwritten by another sharded run)"
+        description: "Expected checkpoint run id (0 = any; set it to reject branches overwritten by another sharded run)"
         required: false
-        default: ""
-        type: string
+        default: 0
+        type: number
       code_hash:
         description: "Expected checkpoint code hash (empty = compute from this head)"
         required: false
@@ -48,7 +48,17 @@ jobs:
       ATTEMPT_CONFIG_JSON: ""
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate dispatch inputs (#135)
+        timeout-minutes: 2
+        env:
+          ISSUE: ${{ inputs.issue }}
+          SHARDS: ${{ inputs.shards }}
+          EXPECTED_RUN_ID: ${{ inputs.expected_run_id }}
+          CODE_HASH: ${{ inputs.code_hash }}
+        run: python3 tools/validate_dispatch_inputs.py coverage-mutmut-merge
       - name: merge shard caches with exact accounting
+        timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
@@ -71,7 +81,7 @@ jobs:
               missing="$missing $i"; continue
             fi
             git show FETCH_HEAD:mutmut-checkpoint-meta.json > /tmp/meta-$i.json 2>/dev/null
-            if ! SHARD_I=$i python3 -c "import json,os,sys; m=json.load(open('/tmp/meta-%s.json'%os.environ['SHARD_I'])); ok=m.get('code_hash')=='$CODE_HASH' and str(m.get('shard',os.environ['SHARD_I']))==os.environ['SHARD_I'] and (not os.environ.get('EXPECTED_RUN_ID') or str(m.get('run_id'))==os.environ['EXPECTED_RUN_ID']); sys.exit(0 if ok else 1)" 2>/dev/null; then
+            if ! SHARD_I=$i python3 -c "import json,os,sys; m=json.load(open('/tmp/meta-%s.json'%os.environ['SHARD_I'])); ok=m.get('code_hash')=='$CODE_HASH' and str(m.get('shard',os.environ['SHARD_I']))==os.environ['SHARD_I'] and (os.environ.get('EXPECTED_RUN_ID') in (None,'','0') or str(m.get('run_id'))==os.environ['EXPECTED_RUN_ID']); sys.exit(0 if ok else 1)" 2>/dev/null; then
               missing="$missing $i(meta)"; continue
             fi
             if ! git show FETCH_HEAD:.mutmut-cache > /tmp/shard-$i.cache 2>/dev/null || [ ! -s /tmp/shard-$i.cache ]; then

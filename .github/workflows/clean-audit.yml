@@ -21,7 +21,7 @@ on:
       duration_s:
         type: number
         default: 90
-      attempt_config: {default: ''}
+      attempt_config: {type: string, required: false, default: ''}
 concurrency:
   group: clean-audit-${{ github.ref }}
   cancel-in-progress: false
