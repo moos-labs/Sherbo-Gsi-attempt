@@ -413,12 +413,14 @@ def test_mutmut_runner_exit_map_185():
     for rc, want in ((2, 1), (4, 1), (5, 1), (0, 0)):
         seen = []
         mr.subprocess.Popen = make_normal_p(rc, seen)
+        arg = f"node-{rc}-distinct"
         try:
-            assert mr.main(["-k", "x"]) == want, (rc, want)
+            assert mr.main(["-k", arg]) == want, (rc, want)
         finally:
             mr.subprocess.Popen = saved_popen
-        assert seen[0][0][0][1:] == ["-m", "pytest", "-x", "-q", "-p",
-            "no:cacheprovider", "clean/test_log_agent.py", "-k", "x"], seen
+        assert seen[0][0][0] == [mr.sys.executable, "-m", "pytest", "-x",
+            "-q", "-p", "no:cacheprovider", "clean/test_log_agent.py",
+            "-k", arg], seen
         assert seen[0][1] == {"start_new_session": True}, seen
         assert seen[1] == ("wait", 300), seen
     wf = open(os.path.join(
