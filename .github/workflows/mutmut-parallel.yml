@@ -161,7 +161,13 @@ jobs:
           checkpoint_all; ckpt_rc=$?
           progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
-          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || true; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 800 /tmp/s$shard/out | tr '\r' '\n' | tail -3; echo '```'; done; } > /tmp/comment.md
+          for shard in $SHARDS; do echo "== shard $shard out tail =="; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -5; ( cd /tmp/s$shard && mutmut results 2>&1 | head -20 ); done
+          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || true; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 1500 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
+          for shard in $SHARDS; do
+            rows=$(python3 -c "import sqlite3; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; print(c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0] if t else 0)" 2>/dev/null || echo 0)
+            echo "shard $shard mutant rows=$rows"
+            if [ "${rows:-0}" -eq 0 ]; then echo "REJECT mutmut-parallel-empty-shard shard=$shard"; rc=1; fi
+          done
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
           if [ $rc -ne 0 ]; then exit $rc; fi
           exit $crc
