@@ -78,20 +78,34 @@ the vault, never in this repo or a log line.
 
 ## Controls and tests
 
-Before any green claim, the made-to-fail controls in PLAN.md run on
-the final head and fail red by their own name, for their own reason
-(`plant-off`, `heartbeat-stale`, `lossy`, `buffered`, `anomaly`, and
-the diag / plant-source controls as they land). A check that cannot
-go red on its own defect proves nothing.
+Before any green claim, the nine made-to-fail controls in PLAN.md
+run on the final head and fail red by their own name, for their
+own reason: `plant-off`, `heartbeat-stale`, `lossy`, `buffered`,
+`diag-tail-broken`, `diag-hang`, `plant-source-direct`,
+`plant-source-lost`, `anomaly`. All nine are implemented and
+dispatchable today; whether control-check can pass for the wrong
+reason is open as #129. A check that cannot go red on its own
+defect proves nothing.
 
 Two test types, both necessary, neither substitutes for the other:
 build-time tests first (failing test by name before code, made-to-fail
 fixtures, fake Loki / fixed clock; clean-code line coverage target
 90% on the definition pinned in PLAN.md, measured by
 `clean/coverage_gate.py` in the fixtures step, ratcheted, never
-drops) and runtime tests (controls red by name,
-planted challenges/heartbeats, exact-line/interleaving/accounting
-proof, the 900 s run). No unexercised path is claimed proven.
+drops; requirements traceability gate — REQ IDs in PLAN.md,
+tagged tests, OpenFastTrace in fixtures, #115) and runtime tests
+(the template's embedded `runtime_tests`, announced
+`RUNTIME-TEST ... embedded-in-template` every run — gating them
+is #127 — plus controls red by name, planted
+challenges/heartbeats, exact-line/interleaving/accounting proof,
+the 900 s run). No unexercised path is claimed proven.
+
+Live log watch (Muhammad, 2026-12-24; enforcement #118): no blind
+runs — live log reading guaranteed before launch, output streaming
+unbuffered, verified advancing; Moos reads the live log himself
+in the browser every 5 minutes, reports rate/ETA and per-core
+CPU/RAM, and reads the full untruncated log before any
+redispatch. PLAN.md carries the full rule.
 
 ## Done means
 
@@ -99,6 +113,8 @@ A runner does all of the above continuously for at least 15 minutes
 (900 s, `control=none`), running nothing but Grafana, heartbeats and
 the random tests, with exact-line, interleaving and accounting proof
 green on that same run and the controls red by name on the same head
-before it. Proven 2026-12-23 (900 s run 51257752843, PR #22); the
-remaining authorised queue is tracked in PLAN.md Known gaps and the
-open issues.
+before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
+2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
+current main is not final-proved. The authorised queue is PLAN.md
+Known gaps (#115, #118-#139, #141 at the 2026-12-24 docs pass);
+final proofs #120/#121/#141 run after all other merges.

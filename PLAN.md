@@ -420,11 +420,12 @@ explanation, must fill it, launch runner(s), and get automatic
 Grafana linking per log source defined in the template (folder,
 dashboard, one stream per source). That handoff is a runtime test
 of the template itself and must pass live before the template is
-claimed reusable; Proven 2026-12-24 (#102): launch from the filled template file
-succeeded live (run 51519586607, Grafana linking per source,
-PROVE PASS); caveat recorded on #102 — a subagent handoff refused
-on a safety check, so Moos launched directly with Muhammad's
-explicit approval.
+claimed reusable; launch from the filled template file succeeded
+live 2026-12-24 (#102, run 51519586607, Grafana linking per source,
+PROVE PASS), but that is not the handoff proof: a subagent handoff
+refused on a safety check and Moos launched directly with
+Muhammad's explicit approval. The another-agent-alone handoff
+re-proof is open as #120 and runs after all other merges.
 
 ## Behaviour per attempt
 
@@ -691,24 +692,33 @@ GitHub API; a fixture asserts no mutable ref survives in any workflow.
 This step is complete when a runner does all of the above and runs
 continuously for at least 15 minutes (900 s, `control=none`), running nothing but Grafana, heartbeats and the random tests — with the exact-line, interleaving and accounting proof green on that same run, and the controls red by name on the same head before it.
 
-Proven 2026-12-23: controls red by name (runs 51255141164,
-51255997260, 51256725790), 900 s run 51257752843 PASS — 3/3
-challenges exact, `identical=true`, `interleaved=true`,
-`uncovered=0`; merged to main in PR #22 (`c8435b1c`), issue #1 closed.
+Historical proof 2026-12-23: controls red by name (runs
+51255141164, 51255997260, 51256725790), 900 s run 51257752843
+PASS — 3/3 challenges exact, `identical=true`, `interleaved=true`,
+`uncovered=0`; merged to main in PR #22 (`c8435b1c`), issue #1
+closed. That head is long superseded; it proves nothing about
+current main.
 
-Final queue proof 2026-12-24 on main `67c6f09d` (all queue issues
-closed, build-time coverage 1346/1358 = 99.12% gated + ratcheted):
-the nine controls red by name on that head — plant-off 51459726561,
-heartbeat-stale 51459746202, lossy 51459761797, buffered 51459783701,
-diag-tail-broken 51459801743, diag-hang 51459819275,
-plant-source-direct 51459835271, plant-source-lost 51459851833,
-anomaly 51459868910 (prove failure + control-check success each) —
-then 900 s `control=none` run 51461589531 on the same head:
-audit step 919 s continuous, diag cross-check success, prove
-success, i.e. `verdict=PASS`, `identical=true`
-(exact-line-ordered), `interleaved=true`, `uncovered=0` by the
-prove gate. This paragraph is the only change after that head
-(docs-only); no code changed after the proof.
+Historical queue proof 2026-12-24 on main `67c6f09d` (that queue
+closed, build-time coverage then measured 1346/1358 = 99.12%
+gated + ratcheted): the nine controls red by name on that head —
+plant-off 51459726561, heartbeat-stale 51459746202, lossy
+51459761797, buffered 51459783701, diag-tail-broken 51459801743,
+diag-hang 51459819275, plant-source-direct 51459835271,
+plant-source-lost 51459851833, anomaly 51459868910 (prove failure
++ control-check success each) — then 900 s `control=none` run
+51461589531 on the same head: audit step 919 s continuous, diag
+cross-check success, prove success, i.e. `verdict=PASS`,
+`identical=true` (exact-line-ordered), `interleaved=true`,
+`uncovered=0` by the prove gate. Code and docs changed after that
+head (template self-explanation + embedded runtime tests
+#104/#105/#106, parallel-mutmut template #107, survivor kills
+#99/#100/#101, traceability #115), so current main is
+not final-proved. The final-head re-proof — nine controls red by
+name, then the 900 s run, on the final head after all merges — is
+#141; the template handoff re-proof is #120 and the full 4x8
+fresh mutmut rerun is #121. Until those land, no green claim
+covers current main.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
@@ -730,14 +740,38 @@ keywords.
 
 ## Known gaps — authorised, in execution
 
-No unimplemented plan behaviour remains: the last item, new-Action-
-per-runner generation and owner read-selector extension per source
-(#30), is implemented above, and the 90% build-time coverage target
-(#49) is met and gated in Tests below. Muhammad authorised execution
-of the whole queue 2026-12-23 16:35 EET, in dependency order, under
-leadership + deep inspection; every unimplemented plan item is an
-open issue, and none remains open. `AGENTS.md` points to this plan
-and `README.md` describes the clean path (#31).
+Live state read 2026-12-24 (main `58b035f`, #140 docs pass): the
+2026-12-24 audit queue below is open and authorised. Every
+unimplemented or unproven plan item is one of these issues; a PR
+that closes one removes its line here and updates the pinned list
+in `test_docs_live_state_140` in the same motion — docs and issues
+must never drift apart again. Final proofs (#120, #121, #141) run
+only after all other merges land.
+
+- #115 Requirements traceability foundation: stable IDs + gate every build (PR #117 merged; cubic findings on it in flight as PR #142).
+- #118 Live-log watch enforcement: browser every 5m, per-core/RAM util, full log before redispatch.
+- #119 Issue + TDD governance gate: real label and failing-test-first evidence on every work item.
+- #120 Template handoff re-proof: another agent alone fills + launches from `attempt.config.json` + repo link (final proof).
+- #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
+- #122 Mutmut survivors re-triage: numeric-constant real subset (369 named, filed cosmetic).
+- #123 Mutmut survivors re-triage: string-literal protocol subset (331 named, filed cosmetic).
+- #124 Mutmut survivors re-triage: output/exit-text protocol subset (73 named, filed cosmetic).
+- #125 Template config fidelity: `grafana`/`run_id` fields silently dropped, Grafana home hardcoded.
+- #126 Shell config validator diverges from clean validator and PLAN pins.
+- #127 Embedded runtime tests are announced, not gated: subset allowed, prove never checks them.
+- #128 Multi-source plantable secondary sources never plant in their source; tee streams primary only.
+- #129 Controls can pass for the wrong reason: control-check only requires expected reason present.
+- #130 Diag cross-check excludes the diag step's own streamed lines (AUDIT-done cutoff).
+- #131 Run identity collides on re-run and concurrent attempts overwrite each other.
+- #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
+- #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
+- #134 Token scopes and Grafana management asserted not verified (retention/permissions/alerts absent).
+- #135 Workflow/repo hardening incomplete: step timeouts, string inputs, main unprotected, SHA pinning unenforced.
+- #136 Legacy p1-p5 workflows/tools still active and contradict PLAN (p5 cron every 5 minutes).
+- #137 Coverage claim stale and scoped to one file: ratchet/numbers predate current code, other code unmeasured.
+- #138 coverage-mutmut workflow broken duplicate: root .coverage copy, unused timeout input, silent resume.
+- #139 mutmut-parallel/merge/planner holes: merge branch naming, truncated survivors, invalid shard env owns all.
+- #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -766,7 +800,8 @@ are never embedded in the template.
    not mere execution. `clean/coverage_gate.py` measures exactly this
    and rejects by name below the 90% floor (`REJECT
    coverage-below-90`) and below the ratchet value measured on main
-   after #49, 99.11% (`REJECT coverage-ratchet-drop`) — a drop that
+   after #49, 99.11% (`REJECT coverage-ratchet-drop`; the figure
+   predates current code and re-measurement is #137) — a drop that
    stays above 90% still goes red; it runs
    in the clean-audit fixtures step (a ~25 s re-run under trace,
    inside the step timeout), so the ratchet is mechanical, not a
@@ -860,12 +895,14 @@ are never embedded in the template.
    merged run 51514897917 with exact accounting — total 2776 =
    killed 1754 + survived 996 + timeout 19 + suspicious 7,
    untested 0, conflicts 0 (kill rate 63.2%). Every non-killed
-   mutant is named with its class in docs/mutmut-survivors-71.md:
-   cosmetic/default classes (numeric 361, string 330, output 73)
-   documented by name; real-weakness classes (condition/boundary
-   95, arithmetic 77, other-logic 60) are the named
-   test-improvement queue, densest at run_kind/challenge-count/
-   gap-bound lines. Other-logic queue (#101, 69 named incl.
+   mutant is named with its class in docs/mutmut-survivors-71.md.
+   That accounting is the #71 snapshot: the real-weakness classes
+   were then worked as #99 (arithmetic), #100 (condition/boundary)
+   and #101 (other-logic), all closed 2026-12-24 (details below);
+   the classes filed cosmetic are under re-triage as #122
+   (numeric-constant), #123 (string-literal) and #124
+   (output/exit-text), because part of each is protocol, not
+   display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
    original), 3 proven equivalent and documented in the tests

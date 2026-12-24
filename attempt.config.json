@@ -14,7 +14,7 @@
   ],
   "attempt": "Sherbo-Gsi-attempt",
   "_comment_attempt": "Attempt name: becomes the Grafana folder title and the attempt= label on every stream. Change per attempt.",
-  "run_id": "p2-example-run",
+  "run_id": "example-run",
   "grafana": {
     "_comment": "Grafana home: Moos stack pinkimpatiens2422, logs-prod-039. datasource_uid is verified live on that stack before any run proceeds.",
     "push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
