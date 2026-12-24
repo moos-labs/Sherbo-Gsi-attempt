@@ -112,8 +112,18 @@ def test_seq_lock():
     import threading
     assert threading.active_count() == 1, \
         f"leaked threads before pool: {[t.name for t in threading.enumerate()]}"
-    with mp.Pool(4, initializer=_init_claim) as pool:
-        got = pool.map(_claim, range(40))
+    # 4 explicit processes released together by a Barrier, each claiming
+    # exactly 10: Pool.map let one worker grab all 40 tiny tasks under
+    # parallel contention, so distinct-pid assert failed spuriously.
+    barrier = mp.Barrier(4)
+    queue = mp.Queue()
+    procs = [mp.Process(target=_claim_batch, args=(barrier, queue, 10))
+             for _ in range(4)]
+    for p in procs: p.start()
+    got = []
+    for _ in range(4): got += queue.get(timeout=60)
+    for p in procs: p.join(timeout=60)
+    assert all(p.exitcode == 0 for p in procs), [p.exitcode for p in procs]
     pids = {pid for pid, _ in got}
     assert len(pids) > 1, f"claims not from distinct processes: {pids}"
     assert sorted(n for _, n in got) == list(range(1, 41)), got
@@ -121,6 +131,11 @@ def _init_claim():
     import log_agent, os; log_agent.SEQF = os.environ["SEQF_FIXTURE"]
 def _claim(_):
     import log_agent, os; return (os.getpid(), log_agent.seq())
+def _claim_batch(barrier, queue, n):
+    import log_agent, os
+    log_agent.SEQF = os.environ["SEQF_FIXTURE"]
+    barrier.wait(timeout=60)
+    queue.put([(os.getpid(), log_agent.seq()) for _ in range(n)])
 
 
 def test_interleave_two_burst_and_schedule():
