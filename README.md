@@ -174,6 +174,8 @@ exact-line/interleaving/accounting proof, the 900 s run
 (15 minutes continuous, `control=none`). The 2026-12-23 run
 51257752843 (PR #22) and the 2026-12-24 queue proof are
 historical, superseded heads; current main is not final-proved
-(final re-proof #141, mutmut rerun #121, mutmut guard #160, after the open
-queue merges; handoff re-proof #120 landed 2026-12-24,
-run 51609092337).
+(final re-proof #141 after the open queue merges, incl. #121
+survivor follow-ups #166-#171; handoff re-proof #120 landed
+2026-12-24, run 51609092337; fresh 4x8 mutmut #121 landed
+2026-12-24, run 51629316403, merge 51639525067, total 3708 =
+killed 3217 + survived 487 + suspicious 4 + timeout 0).

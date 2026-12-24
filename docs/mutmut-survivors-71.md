@@ -34,9 +34,11 @@ closed 2026-12-24 (73 named = 12 already killed on re-apply +
 13 killed by #122/#123 exact assertions + 46 killed by
 test_mutmut124_* exact output/flush assertions + 2 superseded
 by code change since #71 with current AUDIT-start output pinned
-exact). A full fresh 4x8 mutmut rerun on the
-final head is #121; until it lands, no survivor count here
-describes current code.
+exact). The full fresh 4x8 mutmut rerun landed as #121
+(run 51629316403, merge 51639525067, total 3708 = killed 3217 +
+survived 487 + suspicious 4); current-code survivors are named
+in docs/mutmut-survivors-121.md, follow-ups #166-#171. No
+survivor count in this #71 snapshot describes current code.
 
 ## Every non-killed mutant by name (id, line, index, status, class, source line)
 
