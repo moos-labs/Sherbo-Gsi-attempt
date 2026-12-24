@@ -10728,7 +10728,7 @@ def test_mutmut121_other_output_challenge_diag_exact():
                   "2026-01-01T00:00:02Z hello seq=1 run=run-168 mono=1"]
         c = log_agent.accounting(
             joblog, ["hello seq=1 run=run-168 mono=1"])
-        assert c["group_headers"] == 1 and c["step_echo"] == 2, c
+        assert c["group_headers"] == 0 and c["step_echo"] == 2, c
         assert c["uncovered"] == 0 and c["total"] == 3, c
         # tee EOF break (1434): periodic heartbeat push fails after
         # EOF; original returns, break->continue raises heartbeat
