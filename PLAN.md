@@ -1021,7 +1021,8 @@ are never embedded in the template.
    killed on re-apply against main 7a4b0e3 + 5 timeout-detected +
    244 killed by test_mutmut122_* exact assertions + 17 proven
    equivalent documented in the tests + 8 superseded by code
-   change since #71 with analogous current behaviour pinned),
+   change since #71 with analogous current behaviour pinned;
+   method/ids artifact docs/mutmut-retriage-122-124.md),
    #123 (string-literal) and #124 (output/exit-text), because
    part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
