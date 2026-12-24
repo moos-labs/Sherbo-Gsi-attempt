@@ -88,14 +88,17 @@ jobs:
           progress_body
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid on issue $ISSUE"
-          ( while sleep 60; do progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || echo "live-progress PATCH failed $(date -u +%FT%TZ)"; done ) &
-          progress_pid=$!
-          PYTHONUNBUFFERED=1 mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean \
-            --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" \
-            --use-coverage --rerun-all 2>&1 | tee /tmp/mutmut.out
-          rc=$?
-          kill $progress_pid 2>/dev/null || true
-          progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || true
+          setsid bash -c 'PYTHONUNBUFFERED=1 mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" --use-coverage --rerun-all 2>&1 | tee /tmp/mutmut.out; echo ${PIPESTATUS[0]} > /tmp/mutmut.rc' &
+          mut_pid=$!
+          while kill -0 $mut_pid 2>/dev/null; do
+            sleep 60
+            kill -0 $mut_pid 2>/dev/null || break
+            progress_body
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; }
+          done
+          wait $mut_pid 2>/dev/null || true
+          rc=$(cat /tmp/mutmut.rc 2>/dev/null || echo 1)
+          progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           tail -30 /tmp/mutmut.out
           mutmut results > /tmp/mutmut-results.txt 2>&1 || true
           {
