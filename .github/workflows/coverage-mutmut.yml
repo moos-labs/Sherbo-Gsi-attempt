@@ -175,7 +175,7 @@ jobs:
               if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; fi
             fi
             progress_body
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; }
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { sleep 15; progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; kill -TERM -- -$mut_pid 2>/dev/null || true; exit 1; }; }
           done
           wait $mut_pid 2>/dev/null || true
           rc=$(cat /tmp/mutmut.rc 2>/dev/null || echo 1)
