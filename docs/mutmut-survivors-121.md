@@ -11,9 +11,9 @@ Superseded attempts, not counted: run 51604536279 (head 0a73ef85, group0 OOM dea
 
 Classification method: every non-killed mutant enumerated in one pass with mutmut 2.5.1 mutation functions (validated against the merged cache: 3708 mutants, line/index identity), classed by the actual mutation old=>new: number=numeric-constant; string/fstring=string-literal, or output/exit-text when the mutated line is inside a print() call (AST line ranges) or a flush=True keyword; comparison operators and and/or/not/in/is=condition/boundary; arithmetic operators=arithmetic; break/continue, statement-to-None and name-to-None=other-logic. Class counts sum to 491.
 
-- condition/boundary: 101 (100 survived + 1 suspicious) — follow-up #166
-- arithmetic: 40 (39 survived + 1 suspicious) — follow-up #167
-- other-logic: 52 (51 survived + 1 suspicious) — follow-up #168
+- condition/boundary: 101 (100 survived + 1 suspicious) — follow-up #166 (closed 2026-12-24, see follow-up below)
+- arithmetic: 40 (39 survived + 1 suspicious) — follow-up #167 (closed 2026-12-24, see follow-up below)
+- other-logic: 52 (51 survived + 1 suspicious) — follow-up #168 (closed 2026-12-24, see follow-up below)
 - numeric-constant: 68 (68 survived + 0 suspicious) — follow-up #169
 - string-literal: 193 (192 survived + 1 suspicious) — follow-up #170
 - output/exit-text: 37 (37 survived + 0 suspicious) — follow-up #171
@@ -513,3 +513,30 @@ Every class is a labelled test-improvement issue (#166-#171): prior re-triage (#
 - mutant 3676 L2314 idx0 bad_survived [output/exit-text] `f"readback=exact" => f"XXreadback=exactXX"` `f"readback=exact", flush=True)`
 - mutant 3677 L2314 idx1 bad_survived [output/exit-text] `True => False` `f"readback=exact", flush=True)`
 - mutant 3682 L2317 idx1 bad_survived [output/exit-text] `True => False` `seq_reset(); print(f"SEQ RESET run={RUN}", flush=True); sys.exit(0)`
+
+## Follow-up — #166/#167/#168 closed 2026-12-24
+
+Method: every named mutant regenerated with mutmut 2.5.1 by
+exact source line + index within the line and re-applied
+against the new test_mutmut121_* exact/behaviour assertions in
+clean/test_log_agent.py; a mutant counts killed only when those
+tests fail on the mutated code and pass on the original.
+Timeout-detected mutants hang the covering test (the runner cap
+detects them). Equivalents are proven individually in the test
+comments. Regeneration showed a few class labels above name a
+neighbouring token (e.g. retry range(n) -> range(n+1) filed as
+condition/boundary in->not in); disposition is by the actual
+regenerated mutation.
+
+- #166 condition/boundary — 101 named = 85 killed by
+  test_mutmut121_* + 2 timeout-detected (1415, 2272) + 14
+  proven equivalent (503, 639, 663, 874, 1238, 1558, 2123,
+  2148, 2526, 2646, 3114, 3292, 3335, 3339).
+- #167 arithmetic — 40 named = 38 killed by test_mutmut121_* +
+  2 proven equivalent (1355, 3377).
+- #168 other-logic — 52 named = 39 killed by test_mutmut121_* +
+  3 timeout-detected (1434, 1683, 2273) + 10 proven equivalent
+  (1566, 2210, 2308, 2310, 2312, 2314, 2316, 2319, 2339, 2697).
+
+Remaining classes #169/#170/#171 stay open; final-head re-proof
+#141 runs after all merges.

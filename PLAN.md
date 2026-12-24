@@ -893,7 +893,8 @@ name, then the 900 s run, on the final head after all merges — is
 full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
 51629316403, merge 51639525067: total 3708 = killed 3217 +
 survived 487 + suspicious 4 + timeout 0, survivors named by
-class in docs/mutmut-survivors-121.md, follow-ups #166-#171).
+class in docs/mutmut-survivors-121.md, follow-ups #166-#171;
+#166/#167/#168 closed 2026-12-24, see Tests below).
 Until #141 lands, no green claim covers current main.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
@@ -935,9 +936,6 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #166 mutmut #121 survivors: condition/boundary class (101 named).
-- #167 mutmut #121 survivors: arithmetic class (40 named).
-- #168 mutmut #121 survivors: other-logic class (52 named).
 - #169 mutmut #121 survivors: numeric-constant class (68 named).
 - #170 mutmut #121 survivors: string-literal class (193 named).
 - #171 mutmut #121 survivors: output/exit-text class (37 named).
@@ -1136,7 +1134,22 @@ are never embedded in the template.
    (condition/boundary 101 #166, arithmetic 40 #167, other-logic
    52 #168, numeric-constant 68 #169, string-literal 193 #170,
    output/exit-text 37 #171 — none filed cosmetic, prior
-   re-triage proved these classes largely protocol). Guard
+   re-triage proved these classes largely protocol).
+   #166/#167/#168 closed 2026-12-24: every named mutant
+   regenerated with mutmut 2.5.1 by line/index and re-applied
+   against test_mutmut121_* exact assertions (red on mutated
+   code, green on original) — #166: 101 = 85 killed + 2
+   timeout-detected (1415, 2272) + 14 proven equivalent in test
+   comments (503, 639, 663, 874, 1238, 1558, 2123, 2148, 2526,
+   2646, 3114, 3292, 3335, 3339); #167: 40 = 38 killed + 2
+   equivalent (1355, 3377); #168: 52 = 39 killed + 3
+   timeout-detected (1434, 1683, 2273) + 10 equivalent (1566,
+   2210, 2308, 2310, 2312, 2314, 2316, 2319, 2339, 2697).
+   Regeneration showed a few class labels in the survivors doc
+   name a neighbouring token (e.g. retry range(n)->range(n+1)
+   filed condition/boundary); disposition is by the actual
+   regenerated mutation, recorded in
+   docs/mutmut-survivors-121.md follow-up. Guard
    (#160) live-proven in that run: RAM 6-23% across groups,
    shard11 hang cleared by the 300 s group-kill cap, all groups
    all-visited. Tests rerun on that head: clean fixtures ok,
