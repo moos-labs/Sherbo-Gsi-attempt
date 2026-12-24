@@ -4990,7 +4990,7 @@ def test_traceability_gate():
     assert "oft trace -v failures" in audit, audit  # generated runners too
 
 
-# [utest->req~req-003~1,req~req-004~1,req~req-007~1]
+# [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
     # open-issue queue pinned here (update both in the PR that closes an
