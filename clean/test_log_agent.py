@@ -2647,7 +2647,20 @@ def test_prove_diag_tee_branches():
             setattr(log_agent, k, v)
 
 
+def test_mutmut_shard_owns_partition():
+    # #71 sharding: every line owned by exactly one of 16 shards,
+    # deterministic across resume (line index only, no counter).
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mutmut_config", "mutmut_config.py")
+    mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
+    for line in range(2000):
+        owners = [i for i in range(16) if mc.shard_owns(line, f"{i}/16")]
+        assert len(owners) == 1, (line, owners)
+    assert mc.shard_owns(5, "") is True
+    assert mc.shard_owns(5, "bogus") is True
+
+
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition()
     print("fixtures ok")
