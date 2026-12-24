@@ -76,9 +76,17 @@ jobs:
           missing=""
           caches=""
           for i in $(seq 0 $((SHARDS - 1))); do
-            if [ "$SHARDS" = "32" ]; then branch="mutmut-checkpoint-32-${i}"; else branch="mutmut-checkpoint-${i}"; fi
+            # #139: checkpoint branches are namespaced by total for
+            # every count; only the legacy 16-shard set keeps the
+            # un-namespaced name, as an explicit fallback
+            branch="mutmut-checkpoint-${SHARDS}-${i}"
+            legacy_branch="mutmut-checkpoint-${i}"
             if ! git fetch --depth=1 origin "$branch" 2>/tmp/fetch-$i.err; then
-              missing="$missing $i"; continue
+              if [ "$SHARDS" = "16" ] && git fetch --depth=1 origin "$legacy_branch" 2>>/tmp/fetch-$i.err; then
+                echo "shard $i legacy branch $legacy_branch"
+              else
+                missing="$missing $i"; continue
+              fi
             fi
             git show FETCH_HEAD:mutmut-checkpoint-meta.json > /tmp/meta-$i.json 2>/dev/null
             if ! SHARD_I=$i python3 -c "import json,os,sys; m=json.load(open('/tmp/meta-%s.json'%os.environ['SHARD_I'])); ok=m.get('code_hash')=='$CODE_HASH' and str(m.get('shard',os.environ['SHARD_I']))==os.environ['SHARD_I'] and (os.environ.get('EXPECTED_RUN_ID') in (None,'','0') or str(m.get('run_id'))==os.environ['EXPECTED_RUN_ID']); sys.exit(0 if ok else 1)" 2>/dev/null; then
@@ -110,12 +118,19 @@ jobs:
             echo '```'
             cat /tmp/merge.out
             echo '```'
-            echo "Survivors / suspicious (first 200 lines of mutmut results on merged cache):"
-            echo '```'
-            head -200 /tmp/mutmut-results.txt
-            echo '```'
+            echo "Survivors / suspicious: complete mutmut results on the merged cache follow in paginated comments (no truncation, #139): $(wc -l < /tmp/mutmut-results.txt) lines."
           } > /tmp/comment.md
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          # complete survivors, paginated under the comment size limit
+          split -l 400 /tmp/mutmut-results.txt /tmp/survivors- || { echo "REJECT merge-survivors-pagination"; exit 1; }
+          parts=$(ls /tmp/survivors-* 2>/dev/null | wc -l)
+          part=0
+          for chunk in /tmp/survivors-*; do
+            [ -f "$chunk" ] || continue
+            part=$((part + 1))
+            { echo "### mutmut survivors part $part/$parts (run $GITHUB_RUN_ID)"; echo '```'; cat "$chunk"; echo '```'; } > /tmp/survivors-comment.md
+            gh issue comment "$ISSUE" --body-file /tmp/survivors-comment.md || crc=$?
+          done
           if [ $merge_rc -ne 0 ]; then exit $merge_rc; fi
           bad=$(printf '%s' "$accounting" | python3 -c "import json,sys; a=json.load(sys.stdin); print(a['survived']+a['timeout']+a['suspicious'])")
           if [ "${bad:-1}" -gt 0 ] 2>/dev/null; then echo "mutmut survivors/timeouts/suspicious=$bad (honest red, accounting above)"; exit 1; fi

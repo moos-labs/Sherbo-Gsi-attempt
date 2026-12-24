@@ -34,11 +34,21 @@ def pre_mutation(context):
 def shard_owns(line_index, shard_env):
     """#71: MUTMUT_SHARD="i/N" -> this runner owns lines i mod N.
     Line-index only, so ownership is identical after checkpoint resume.
-    Empty/invalid env owns everything (single-runner behaviour)."""
-    try:
-        i, n = (int(x) for x in str(shard_env).split("/", 1))
-        if n <= 0 or not 0 <= i < n:
-            return True
-    except Exception:
+    Empty env owns everything (single-runner behaviour); a non-empty
+    invalid env rejects by name (#139: it silently owned everything,
+    duplicating the whole mutant set in that shard)."""
+    env = str(shard_env or "")
+    if env == "":
         return True
+    parts = env.split("/")
+    try:
+        if len(parts) != 2:
+            raise ValueError(env)
+        i, n = int(parts[0]), int(parts[1])
+        if str(i) != parts[0] or str(n) != parts[1] or n <= 0 \
+                or not 0 <= i < n:
+            raise ValueError(env)
+    except ValueError:
+        raise ValueError(
+            f"REJECT mutmut-shard-invalid MUTMUT_SHARD={env!r}") from None
     return line_index % n == i

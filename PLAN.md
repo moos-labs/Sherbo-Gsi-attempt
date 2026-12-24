@@ -381,7 +381,7 @@ Live-progress comment before launch or reject; PATCH 60s bounded tail 2000B CR s
 `req~req-058~1`
 Verification: test
 Needs: utest
-Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy readable, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red.
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red.
 
 ### REQ-059 Survivors named/classified
 `req~req-059~1`
@@ -854,7 +854,6 @@ only after all other merges land.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
 - #137 Coverage claim stale and scoped to one file: ratchet/numbers predate current code, other code unmeasured.
-- #139 mutmut-parallel/merge/planner holes: merge branch naming, truncated survivors, invalid shard env owns all.
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
 ## Tests — two types, both necessary, 90% coverage
@@ -972,11 +971,16 @@ are never embedded in the template.
    8 shards in one live-progress comment with per-core/RAM util.
    Shard slices alone prove nothing about the union, so the
    dispatch-only merge workflow (.github/workflows/coverage-mutmut-merge.yml)
-   fetches every shard checkpoint branch (32-shard checkpoints are
-   namespaced `mutmut-checkpoint-32-<shard>` so a different shard
+   fetches every shard checkpoint branch (checkpoints are
+   namespaced `mutmut-checkpoint-<total>-<shard>` for every total,
+   fetched by that name for every count — #139, the merge previously
+   fetched the legacy name for every total != 32, so e.g. a 6-shard
+   run's checkpoints were never found — so a different shard
    count can never overwrite them — a failed 32 attempt overwrote
    six final 16-shard checkpoints on 2026-12-24 — legacy 16-shard
-   branches keep the un-namespaced name; a shard never pushes a
+   branches keep the un-namespaced name as an explicit fallback for
+   shards=16 only; survivors post complete in paginated comments,
+   never truncated; a shard never pushes a
    0-mutant cache over a good checkpoint, `checkpoint-empty-cache`
    push skipped, after a baseline-failed shard did exactly that),
    validates its meta
@@ -1028,7 +1032,12 @@ are never embedded in the template.
    `.github/workflows/mutmut-parallel.yml` override any field, the
    planner (tools/mutmut_parallel_plan.py, build-time tests in
    tools/test_mutmut_parallel_plan.py) rejects invalid/capacity-
-   exceeding configs by name and assigns contiguous shard blocks per
+   exceeding configs by name (unknown/duplicate template keys,
+   checkpoint interval outside 1..3600, total/runners/parallel above
+   128/16/16 — #139; an invalid non-empty MUTMUT_SHARD likewise
+   rejects `mutmut-shard-invalid` instead of owning every line, and
+   each shard's baseline streams live through tee) and assigns
+   contiguous shard blocks per
    runner (4x8 default: runner0 0-7 ... runner3 24-31; 1x6 and
    subset repairs are the same file with different numbers).
    Checkpoints stay namespaced `mutmut-checkpoint-<total>-<shard>`
