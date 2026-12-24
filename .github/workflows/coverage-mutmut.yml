@@ -80,10 +80,22 @@ jobs:
         run: |
           set +e
           set -uo pipefail
+          # live progress heartbeat (#71, no blind runs): one issue comment
+          # PATCHed every 60s with the output tail; if it cannot post, the
+          # mutmut run does not launch at all.
+          progress_body() { { echo "### mutmut LIVE progress (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; echo '```'; tail -5 /tmp/mutmut.out 2>/dev/null || echo "(starting)"; echo '```'; } > /tmp/progress.md; }
+          : > /tmp/mutmut.out
+          progress_body
+          cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
+          echo "live progress comment $cid on issue $ISSUE"
+          ( while sleep 60; do progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || echo "live-progress PATCH failed $(date -u +%FT%TZ)"; done ) &
+          progress_pid=$!
           PYTHONUNBUFFERED=1 mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean \
             --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" \
             --use-coverage --rerun-all 2>&1 | tee /tmp/mutmut.out
           rc=$?
+          kill $progress_pid 2>/dev/null || true
+          progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || true
           tail -30 /tmp/mutmut.out
           mutmut results > /tmp/mutmut-results.txt 2>&1 || true
           {
