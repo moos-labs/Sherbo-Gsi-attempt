@@ -36,10 +36,17 @@ From the start, no exception: every plan functionality carries a stable
 `REQ-nnn` ID below (`req~req-nnn~1`); every build-time test is tagged
 `[utest->req~req-nnn~1]`
 with the ID(s) it proves; a deterministic mature traceability tool
-(OpenFastTrace, since 2015; immature 0.x tools are trial-only) runs in every build
-(clean-audit fixtures), computes requirements coverage, writes the gap
-list, and the gate fails on any uncovered testable requirement (drop =
-new uncovered, red by name). Models may
+(OpenFastTrace, since 2015; immature 0.x tools are trial-only) runs in every build:
+the reusable `.github/workflows/traceability.yml` gate fires on every push
+and pull request and every build workflow needs it (clean-audit fixtures
+also run it, so generated runner workflows inherit it); only the runtime
+owner-answer workflows (clean-owner, p5-owner-log-agent — gating them
+would delay live answers) and the review-bot workflow (pr-agent) are
+exempt, named here and in the gate test. It computes requirements
+coverage, writes the gap list (`-v failures`, gaps named), every
+build-time test function is enumerated and an untagged one fails by name,
+the tagged set must equal the testable set exactly, and the gate fails on
+any uncovered testable requirement (drop = new uncovered, red by name). Models may
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the

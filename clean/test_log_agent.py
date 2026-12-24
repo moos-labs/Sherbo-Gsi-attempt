@@ -1350,7 +1350,10 @@ def test_workflow_hardening_42_43_38():
     for f, text in wf.items():  # #43: no mutable refs anywhere
         for line in text.splitlines():
             if "uses:" in line:
-                assert re.search(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\S+", line), (f, line)
+                # external actions pinned by SHA; a local reusable workflow
+                # (./.github/workflows/...) is pinned by the same commit (#115)
+                assert re.search(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\S+", line) or \
+                    re.search(r"uses:\s*\./\.github/workflows/[\w-]+\.yml\s*$", line), (f, line)
     audit_wf, owner_wf = wf[".github/workflows/clean-audit.yml"], wf[".github/workflows/clean-owner.yml"]
     opts = re.search(r"control:\n(?:.*\n)*?\s+options:\n((?:\s+- \S+\n)+)", audit_wf)
     assert opts and [l.split("- ")[1].strip() for l in opts.group(1).splitlines()] == list(log_agent.CONTROLS), audit_wf[:600]
@@ -4898,19 +4901,74 @@ def test_mutmut100_cli_boundaries():
 
 # [utest->req~req-052~1,req~req-061~1]
 def test_traceability_gate():
-    import re
-    # #115: stable REQ ids in PLAN, OFT fixtures gate every build
+    import ast, re
+    # #115: stable REQ ids in PLAN, every build-time test tagged, OFT gate
+    # in every build workflow; uncovered/untagged fails by name.
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     plan = open(os.path.join(root, "PLAN.md")).read()
-    ids = re.findall(r"^### (REQ-\d{3}) ", plan, re.M)
+    sections = re.findall(
+        r"^### (REQ-\d{3}) [^\n]*\n`req~(req-\d{3})~1`\n"
+        r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
+        plan, re.M)
+    ids = [s[0] for s in sections]
     assert ids == [f"REQ-{i:03d}" for i in range(1, 62)], ids
-    assert plan.count("Needs: utest") == 42, plan.count("Needs: utest")
-    wf = open(os.path.join(root, ".github/workflows/clean-audit.yml")).read()
-    assert "oft trace" in wf and "tools/test_mutmut_parallel_plan.py" in wf, wf
-    tests = open(os.path.join(root, "clean/test_log_agent.py")).read()
-    tagged = set(re.findall(r"\[utest->([^\]]+)\]", tests))
-    flat = set(",".join(tagged).split(","))
-    assert len(flat) >= 40, sorted(flat)
+    assert all(s[0].lower() == s[1] for s in sections), sections
+    classes = [s[2] for s in sections]
+    assert (classes.count("test"), classes.count("demonstration"),
+            classes.count("inspection")) == (42, 8, 11), classes
+    assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
+    testable = {s[1] for s in sections if s[2] == "test"}
+    assert f"{len(testable)}/{len(ids)}" == "42/61"
+    assert f"{len(testable) / len(ids):.1%}" == "68.9%"
+    # every build-time test function in every test file carries its tag on
+    # the line directly above the def; the tagged set is exactly the
+    # testable REQ set (missing or extra fails by name, no false green).
+    untagged, tagged = [], set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in sorted(filenames):
+            if not (fn.startswith("test_") and fn.endswith(".py")):
+                continue
+            path = os.path.join(dirpath, fn)
+            lines = open(path).read().splitlines()
+            for node in ast.parse("\n".join(lines)).body:
+                if not (isinstance(node, ast.FunctionDef)
+                        and node.name.startswith("test_")):
+                    continue
+                prev = lines[node.lineno - 2].strip() if node.lineno >= 2 else ""
+                m = re.fullmatch(r"# \[utest->([^\]]+)\]", prev)
+                if not m:
+                    untagged.append(f"{os.path.relpath(path, root)}:{node.name}")
+                    continue
+                tagged.update(t.removeprefix("req~").removesuffix("~1")
+                              for t in m.group(1).split(","))
+    assert not untagged, f"untagged build-time tests: {untagged}"
+    assert tagged == testable, (
+        f"missing tags: {sorted(testable - tagged)} "
+        f"extra tags: {sorted(tagged - testable)}")
+    # gate runs in every build workflow via the reusable traceability
+    # workflow; only runtime owner-answer and review-bot workflows are
+    # exempt (named in PLAN.md), every other workflow must need it.
+    wfdir = os.path.join(root, ".github/workflows")
+    gate = open(os.path.join(wfdir, "traceability.yml")).read()
+    for needle in ("push:", "pull_request:", "workflow_call:",
+                   "oft trace -v failures PLAN.md clean/test_log_agent.py "
+                   "tools/test_mutmut_parallel_plan.py",
+                   "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9"):
+        assert needle in gate, needle
+    exempt = {"traceability.yml", "pr-agent.yml",
+              "clean-owner.yml", "p5-owner-log-agent.yml"}
+    for fn in sorted(os.listdir(wfdir)):
+        if not fn.endswith(".yml"):
+            continue
+        text = open(os.path.join(wfdir, fn)).read()
+        assert "-v summary" not in text, fn  # gaps must be named
+        if fn in exempt:
+            continue
+        assert "uses: ./.github/workflows/traceability.yml" in text, fn
+        assert re.search(r"needs: \[?traceability\b", text), fn
+    audit = open(os.path.join(wfdir, "clean-audit.yml")).read()
+    assert "oft trace -v failures" in audit, audit  # generated runners too
 
 
 if __name__ == "__main__":

@@ -8,7 +8,10 @@ permissions:
   contents: read
 
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   write-and-verify:
+    needs: traceability
     runs-on: ubuntu-latest
     env:
       # comes from the running workflow, never from a constant in the script
