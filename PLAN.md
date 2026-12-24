@@ -889,9 +889,12 @@ head (template self-explanation + embedded runtime tests
 #99/#100/#101, traceability #115), so current main is
 not final-proved. The final-head re-proof — nine controls red by
 name, then the 900 s run, on the final head after all merges — is
-#141 and the full 4x8 fresh mutmut rerun is #121
-(handoff re-proof #120 landed 2026-12-24, run 51609092337). Until those land, no green claim
-covers current main.
+#141 (handoff re-proof #120 landed 2026-12-24, run 51609092337;
+full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
+51629316403, merge 51639525067: total 3708 = killed 3217 +
+survived 487 + suspicious 4 + timeout 0, survivors named by
+class in docs/mutmut-survivors-121.md, follow-ups #166-#171).
+Until #141 lands, no green claim covers current main.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
@@ -923,18 +926,21 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (main `ea769db`, #158 folder-create fix): the
-2026-12-24 audit queue below is open and authorised. Every
+Live state read 2026-12-24 (main `71f0366`, #121 fresh rerun +
+#160 guard terminal): the queue below is open and authorised. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
 in `test_docs_live_state_140` in the same motion — docs and issues
-must never drift apart again. Final proofs (#121, #141) run
-only after all other merges land; #160 guard lands before the
-#121 fresh rerun it protects.
+must never drift apart again. Final proof #141 runs only after
+all other merges land, including the #121 survivor follow-ups.
 
-- #121 Full 4x8 fresh mutmut rerun after the development cycle (final proof).
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #160 mutmut-parallel per-shard memory + runner-timeout guard (group0 OOM death, shard17 hang in #121 run 51604536279).
+- #166 mutmut #121 survivors: condition/boundary class (101 named).
+- #167 mutmut #121 survivors: arithmetic class (40 named).
+- #168 mutmut #121 survivors: other-logic class (52 named).
+- #169 mutmut #121 survivors: numeric-constant class (68 named).
+- #170 mutmut #121 survivors: string-literal class (193 named).
+- #171 mutmut #121 survivors: output/exit-text class (37 named).
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1121,7 +1127,23 @@ are never embedded in the template.
    (AUDIT/REJECT/OWNER/WATCH/DIAG/PROOF/CONTROL-CHECK/CLI lines
    and their flush behaviour), none cosmetic display; artifact
    docs/mutmut-retriage-122-124.md), because
-   part of each is protocol, not display. A full fresh 4x8 rerun on the final head is #121. Other-logic queue (#101, 69 named incl.
+   part of each is protocol, not display. Full fresh 4x8 rerun (#121, terminal 2026-12-24): template
+   defaults, resume=false, run 51629316403 on main 71f03667,
+   merge run 51639525067 exact accounting total 3708 = killed
+   3217 + survived 487 + suspicious 4 + timeout 0, untested 0,
+   conflicts 0, skipped_all 0 (kill rate 86.8%); every non-killed
+   mutant named by class in docs/mutmut-survivors-121.md
+   (condition/boundary 101 #166, arithmetic 40 #167, other-logic
+   52 #168, numeric-constant 68 #169, string-literal 193 #170,
+   output/exit-text 37 #171 — none filed cosmetic, prior
+   re-triage proved these classes largely protocol). Guard
+   (#160) live-proven in that run: RAM 6-23% across groups,
+   shard11 hang cleared by the 300 s group-kill cap, all groups
+   all-visited. Tests rerun on that head: clean fixtures ok,
+   parallel-plan/governance/tools/mutmut-grafana PASS, coverage
+   gate PASS log_agent 1836/1843 = 99.62% (ratchet 99.55%),
+   tests=93, targets=8. Superseded attempts 51604536279 and
+   51618541026 are recorded in the survivors doc, not counted. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
    original), 3 proven equivalent and documented in the tests
