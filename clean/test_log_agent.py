@@ -4954,7 +4954,7 @@ def test_traceability_gate():
     gate = open(os.path.join(wfdir, "traceability.yml")).read()
     for needle in ("push:", "pull_request:", "workflow_call:",
                    "oft trace -v failures PLAN.md clean/test_log_agent.py "
-                   "tools/test_mutmut_parallel_plan.py",
+                   "tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py",
                    "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9"):
         assert needle in gate, needle
     exempt = {"traceability.yml", "pr-agent.yml",
