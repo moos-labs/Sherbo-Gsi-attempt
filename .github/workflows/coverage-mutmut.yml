@@ -24,7 +24,7 @@ jobs:
         run: |
           set +e
           set -uo pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4"
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" || exit 1
           python3 -m coverage run --branch --include="clean/log_agent.py" clean/test_log_agent.py > /tmp/fixtures.out 2>&1
           rc=$?
           tail -5 /tmp/fixtures.out
@@ -58,7 +58,7 @@ jobs:
           ISSUE: ${{ inputs.issue }}
         run: |
           set +e
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0"
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
           timeout 600 python3 -m pytest -q -p no:cacheprovider --cov=log_agent --cov-context=test clean/test_log_agent.py > /tmp/baseline.out 2>&1
           rc=$?
           tail -20 /tmp/baseline.out
