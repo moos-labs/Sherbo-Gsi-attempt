@@ -1025,7 +1025,7 @@ are never embedded in the template.
    #123 (string-literal, closed 2026-12-24: 331 named = 65
    already killed on re-apply + 1 timeout-detected + 236 killed
    by test_mutmut123_* exact assertions (with #122 tests) + 2
-   timeout-detected during verification + 2 proven equivalent
+   timeout-detected during verification (2144, 2145) + 2 proven equivalent
    (185, 2279) + 25 superseded by code change since #71 with
    analogous current behaviour pinned; artifact
    docs/mutmut-retriage-122-124.md) and #124 (output/exit-text),
