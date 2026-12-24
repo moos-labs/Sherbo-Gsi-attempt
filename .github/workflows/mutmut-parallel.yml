@@ -1,0 +1,167 @@
+name: mutmut-parallel
+# Reusable parallel mutmut runner (#107). Defaults come from the ONE
+# template file mutmut-parallel.template.yml; dispatch inputs override.
+# Examples: 4x8 = runners 4 parallel 8 total 32; proof subset:
+# runners 1 parallel 2 total 32 shard_subset 0,1 resume false.
+on:
+  workflow_dispatch:
+    inputs:
+      issue: {description: "Issue number for live/final comments", required: true, type: string}
+      total_shards: {description: "Override total_shards (empty=template)", required: false, default: "", type: string}
+      runners: {description: "Override runners", required: false, default: "", type: string}
+      parallel_per_runner: {description: "Override parallel processes per runner", required: false, default: "", type: string}
+      shard_subset: {description: "all or comma list e.g. 0,1", required: false, default: "", type: string}
+      resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: "", type: string}
+      checkpoint_interval_s: {description: "Override checkpoint interval seconds", required: false, default: "", type: string}
+permissions:
+  contents: read
+  issues: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total_shards: ${{ steps.plan.outputs.total_shards }}
+      resume: ${{ steps.plan.outputs.resume }}
+      checkpoint_interval_s: ${{ steps.plan.outputs.checkpoint_interval_s }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: plan
+        env:
+          TOTAL_SHARDS: ${{ inputs.total_shards }}
+          RUNNERS: ${{ inputs.runners }}
+          PARALLEL_PER_RUNNER: ${{ inputs.parallel_per_runner }}
+          SHARD_SUBSET: ${{ inputs.shard_subset }}
+          RESUME: ${{ inputs.resume }}
+          CHECKPOINT_INTERVAL_S: ${{ inputs.checkpoint_interval_s }}
+        run: |
+          set -euo pipefail
+          python3 tools/test_mutmut_parallel_plan.py
+          python3 tools/mutmut_parallel_plan.py | tee /tmp/plan.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          p = json.load(open('/tmp/plan.json'))
+          print("matrix=" + json.dumps({"include": p["include"]}))
+          print(f"total_shards={p['total_shards']}")
+          print(f"resume={p['resume']}")
+          print(f"checkpoint_interval_s={p['checkpoint_interval_s']}")
+          PY
+  mutmut:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: write
+      issues: write
+    env:
+      ATTEMPT_CONFIG_JSON: ""
+      GROUP: "${{ matrix.group }}"
+      SHARDS: "${{ matrix.shards }}"
+      TOTAL_SHARDS: "${{ needs.plan.outputs.total_shards }}"
+      RESUME: "${{ needs.plan.outputs.resume }}"
+      CHECKPOINT_INTERVAL_S: "${{ needs.plan.outputs.checkpoint_interval_s }}"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: restore checkpoints (namespaced, hash-guarded)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e; set -uo pipefail
+          CODE_HASH=$(cat clean/log_agent.py clean/test_log_agent.py mutmut_config.py | sha256sum | cut -d' ' -f1)
+          echo "CODE_HASH=$CODE_HASH" >> "$GITHUB_ENV"
+          echo "group $GROUP shards [$SHARDS] of $TOTAL_SHARDS resume=$RESUME"
+          echo "checkpoint: group $GROUP fresh" > /tmp/checkpoint.status
+          for shard in $SHARDS; do
+            mkdir -p "/tmp/s$shard"
+            tar --exclude=.git --exclude=.mutmut-cache -cf - . | (cd "/tmp/s$shard" && tar -xf -)
+            [ "$RESUME" = "true" ] || continue
+            git fetch -q --depth=1 origin "mutmut-checkpoint-$TOTAL_SHARDS-$shard" 2>/dev/null || continue
+            meta_hash=$(git show FETCH_HEAD:mutmut-checkpoint-meta.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['code_hash'])" 2>/dev/null)
+            [ "$meta_hash" = "$CODE_HASH" ] || { echo "shard $shard checkpoint ignored: hash mismatch"; continue; }
+            git show FETCH_HEAD:.mutmut-cache > "/tmp/s$shard/.mutmut-cache" 2>/dev/null || rm -f "/tmp/s$shard/.mutmut-cache"
+            python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null || rm -f "/tmp/s$shard/.mutmut-cache"
+            echo "shard $shard checkpoint restored"
+          done
+      - name: baseline (unmutated suite + coverage contexts)
+        run: |
+          set +e; set -uo pipefail
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
+          timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=log_agent --cov-context=test clean/test_log_agent.py 2>&1 | tee /tmp/baseline.out
+          exit $?
+      - name: mutmut parallel shards (live progress + util + checkpoints)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          set +e; set -uo pipefail
+          cat > /tmp/util.py <<'PYEOF2'
+          import json
+          prev={}
+          try: prev=json.load(open('/tmp/stat.prev'))
+          except Exception: pass
+          cur={}
+          for line in open('/proc/stat'):
+           p=line.split()
+           if p and p[0].startswith('cpu') and p[0]!='cpu':
+            v=list(map(int,p[1:])); cur[p[0]]=(sum(v),v[3]+v[4])
+          json.dump(cur,open('/tmp/stat.prev','w'))
+          parts=[]
+          for k in sorted(cur, key=lambda x:int(x[3:])):
+           if k in prev:
+            dt=cur[k][0]-prev[k][0]; di=cur[k][1]-prev[k][1]
+            parts.append(f"{k}={100*(1-di/dt):.0f}%" if dt else f"{k}=?")
+           else: parts.append(f"{k}=sampling")
+          mem={}
+          for line in open('/proc/meminfo'):
+           p=line.split(':')
+           if len(p)==2: mem[p[0]]=int(p[1].split()[0])
+          ram=100*(1-mem.get('MemAvailable',0)/mem['MemTotal']) if mem.get('MemTotal') else 0
+          print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
+          PYEOF2
+          progress_body() { { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo '```'; } > /tmp/progress.md; }
+          checkpoint_shard() {
+            shard=$1; [ -s "/tmp/s$shard/.mutmut-cache" ] || return 0
+            python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
+            if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0;
+            elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
+            rm -rf /tmp/ckpt && mkdir -p /tmp/ckpt
+            python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
+            printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
+            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$shard" ) 2>>/tmp/ckpt.err
+          }
+          checkpoint_all() { fails=0; : > /tmp/checkpoint.skips; for shard in $SHARDS; do checkpoint_shard $shard || fails=$((fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $fails -eq 0 ]; }
+          for shard in $SHARDS; do cp .coverage "/tmp/s$shard/.coverage" 2>/dev/null || true; : > "/tmp/s$shard/out"; done
+          progress_body
+          cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
+          echo "live progress comment $cid group $GROUP shards [$SHARDS]"
+          pids=""
+          for shard in $SHARDS; do
+            ( cd "/tmp/s$shard" && MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc ) &
+            pids="$pids $!"
+          done
+          cycles=0; patch_fails=0; ckpt_fails=0; ckpt_every=0
+          if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then ckpt_every=$(( (CHECKPOINT_INTERVAL_S + 59) / 60 )); fi
+          while :; do
+            alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
+            [ $alive -eq 0 ] && break
+            sleep 60; cycles=$((cycles+1))
+            if [ $ckpt_every -gt 0 ] && [ $((cycles % ckpt_every)) -eq 0 ]; then
+              if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
+              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; kill -TERM $pids 2>/dev/null; exit 1; fi
+            fi
+            progress_body
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
+            if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; kill -TERM $pids 2>/dev/null; exit 1; fi
+          done
+          wait $pids 2>/dev/null || true
+          checkpoint_all; ckpt_rc=$?
+          progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
+          rc=0
+          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || true; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 800 /tmp/s$shard/out | tr '\r' '\n' | tail -3; echo '```'; done; } > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          if [ $rc -ne 0 ]; then exit $rc; fi
+          exit $crc

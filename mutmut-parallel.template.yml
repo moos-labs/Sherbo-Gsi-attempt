@@ -1,0 +1,22 @@
+# mutmut parallel template — ONE file, copy/fill per development cycle.
+# Purpose: re-run mutation testing after every development cycle without
+# re-deriving shard math. Dispatch .github/workflows/mutmut-parallel.yml;
+# it reads these defaults, and dispatch inputs override any field.
+#
+# How sharding works: total_shards splits mutated lines by line-index
+# mod total_shards (MUTMUT_SHARD=i/total_shards). runners = GitHub
+# matrix jobs. parallel_per_runner = mutmut processes on each runner.
+# Example 4x8: runners 4, parallel_per_runner 8, total_shards 32 ->
+# runner0 shards 0-7, runner1 8-15, runner2 16-23, runner3 24-31.
+# Example 1x6: runners 1, parallel_per_runner 6, total_shards 6.
+# shard_subset: "all" or comma list e.g. "0,1" to prove/repair only
+# those shards (assignment stays contiguous blocks per runner).
+# resume: false = fresh mutant execution (proof / new cycle);
+# true = restore namespaced checkpoint only on exact code-hash match.
+# checkpoint_interval_s: periodic checkpoint push inside the run.
+total_shards: 32
+runners: 4
+parallel_per_runner: 8
+shard_subset: all
+resume: false
+checkpoint_interval_s: 300

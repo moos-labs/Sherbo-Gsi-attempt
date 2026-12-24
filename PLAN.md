@@ -482,7 +482,22 @@ are never embedded in the template.
    gap-bound lines. Merge defects found and fixed on the way:
    reserved-word sqlite column quoting, volatile
    baseline_time_elapsed excluded from schema identity, ok_/bad_
-   status normalization.
+   status normalization. Reusable parallel re-run (#107, Muhammad
+   2026-12-24, mutmut re-runs after every development cycle): ONE
+   template file `mutmut-parallel.template.yml` (self-explaining
+   comments) sets total_shards, runners, parallel_per_runner,
+   shard_subset, resume and checkpoint interval; dispatch inputs to
+   `.github/workflows/mutmut-parallel.yml` override any field, the
+   planner (tools/mutmut_parallel_plan.py, build-time tests in
+   tools/test_mutmut_parallel_plan.py) rejects invalid/capacity-
+   exceeding configs by name and assigns contiguous shard blocks per
+   runner (4x8 default: runner0 0-7 ... runner3 24-31; 1x6 and
+   subset repairs are the same file with different numbers).
+   Checkpoints stay namespaced `mutmut-checkpoint-<total>-<shard>`
+   with the empty-cache guard; resume=false is fresh mutant
+   execution and is the proof standard — a restored checkpoint never
+   masquerades as fresh execution. Live-progress comment with
+   per-core/RAM util is posted before launch or the run rejects.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
