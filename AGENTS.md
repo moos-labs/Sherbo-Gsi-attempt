@@ -18,8 +18,8 @@ verification: read the review comments and the actual diff.
 ## Purpose
 
 Live, comprehensive Grafana management, writing and reading by an
-LLM-free controller. This repo is the seed of a template: every new
-attempt starts from it. Grafana home is Moos's stack `pinkimpatiens2422`
+LLM-free controller. The template is ONE file, `attempt.config.json`, copied and filled
+whenever a runner is needed; nothing else is called the template. Grafana home is Moos's stack `pinkimpatiens2422`
 (`logs-prod-039`). Credentials: one full-permission bootstrap per
 service, used only to mint, rotate and revoke; day-to-day work uses
 scoped narrow tokens minted from it. Secrets live in repo secrets /
