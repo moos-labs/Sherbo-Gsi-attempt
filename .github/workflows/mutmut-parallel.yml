@@ -13,6 +13,7 @@ on:
       shard_subset: {description: "all or comma list e.g. 0,1", required: false, default: "all", type: string}
       resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: false, type: boolean}
       checkpoint_interval_s: {description: "Override checkpoint interval seconds (0=template)", required: false, default: 0, type: number}
+      mutmut_timeout_s: {description: "Kill mutmut after N seconds (0 = no limit; short values prove checkpoint/resume)", required: false, default: 0, type: number}
 permissions:
   contents: read
   issues: write
@@ -41,6 +42,7 @@ jobs:
           SHARD_SUBSET: ${{ inputs.shard_subset }}
           RESUME: ${{ inputs.resume }}
           CHECKPOINT_INTERVAL_S: ${{ inputs.checkpoint_interval_s }}
+          MUTMUT_TIMEOUT_S: ${{ inputs.mutmut_timeout_s }}
         run: python3 tools/validate_dispatch_inputs.py mutmut-parallel
       - id: plan
         timeout-minutes: 5
@@ -80,6 +82,7 @@ jobs:
       TOTAL_SHARDS: "${{ needs.plan.outputs.total_shards }}"
       RESUME: "${{ needs.plan.outputs.resume }}"
       CHECKPOINT_INTERVAL_S: "${{ needs.plan.outputs.checkpoint_interval_s }}"
+      MUTMUT_TIMEOUT_S: "${{ inputs.mutmut_timeout_s }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
@@ -97,11 +100,23 @@ jobs:
             mkdir -p "/tmp/s$shard"
             tar --exclude=.git --exclude=.mutmut-cache -cf - . | (cd "/tmp/s$shard" && tar -xf -)
             [ "$RESUME" = "true" ] || continue
-            git fetch -q --depth=1 origin "mutmut-checkpoint-$TOTAL_SHARDS-$shard" 2>/dev/null || continue
+            # #138: resume failure rejects by name and starts fresh,
+            # never a silent ignore/delete (PLAN checkpoint rule)
+            if ! git fetch -q --depth=1 origin "mutmut-checkpoint-$TOTAL_SHARDS-$shard" 2>/dev/null; then
+              echo "REJECT checkpoint-resume-missing shard=$shard starting-fresh"; continue
+            fi
             meta_hash=$(git show FETCH_HEAD:mutmut-checkpoint-meta.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['code_hash'])" 2>/dev/null)
-            [ "$meta_hash" = "$CODE_HASH" ] || { echo "shard $shard checkpoint ignored: hash mismatch"; continue; }
-            git show FETCH_HEAD:.mutmut-cache > "/tmp/s$shard/.mutmut-cache" 2>/dev/null || rm -f "/tmp/s$shard/.mutmut-cache"
-            python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null || rm -f "/tmp/s$shard/.mutmut-cache"
+            if [ "$meta_hash" != "$CODE_HASH" ]; then
+              echo "REJECT checkpoint-resume-hash-mismatch shard=$shard starting-fresh"; continue
+            fi
+            if ! git show FETCH_HEAD:.mutmut-cache > "/tmp/s$shard/.mutmut-cache" 2>/dev/null || [ ! -s "/tmp/s$shard/.mutmut-cache" ]; then
+              rm -f "/tmp/s$shard/.mutmut-cache"
+              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"; continue
+            fi
+            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null; then
+              rm -f "/tmp/s$shard/.mutmut-cache"
+              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"; continue
+            fi
             echo "shard $shard checkpoint restored"
           done
       - name: baseline (unmutated suite + coverage contexts)
@@ -165,22 +180,32 @@ jobs:
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
           pids=""
           for shard in $SHARDS; do
-            ( cd "/tmp/s$shard" && MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc ) &
+            # own process group per shard: timeout/lost kills reach
+            # the mutmut child, not only the wrapper shell
+            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'mutmut run --paths-to-mutate clean/log_agent.py --tests-dir clean --runner "python3 -m pytest -x -q -p no:cacheprovider clean/test_log_agent.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"
           done
           cycles=0; patch_fails=0; ckpt_fails=0; ckpt_every=0
+          start_ts=$(date +%s)
           if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then ckpt_every=$(( (CHECKPOINT_INTERVAL_S + 59) / 60 )); fi
           while :; do
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
             [ $alive -eq 0 ] && break
-            sleep 60; cycles=$((cycles+1))
+            nap=60
+            if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then
+              remain=$(( start_ts + MUTMUT_TIMEOUT_S - $(date +%s) ))
+              if [ $remain -lt 60 ]; then nap=$remain; [ $nap -lt 1 ] && nap=1; fi
+            fi
+            sleep $nap; cycles=$((cycles+1))
+            for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
+            if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - start_ts )) -ge "$MUTMUT_TIMEOUT_S" ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
             if [ $ckpt_every -gt 0 ] && [ $((cycles % ckpt_every)) -eq 0 ]; then
               if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
-              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; kill -TERM $pids 2>/dev/null; exit 1; fi
+              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi
             progress_body
             if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
-            if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; kill -TERM $pids 2>/dev/null; exit 1; fi
+            if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
           done
           wait $pids 2>/dev/null || true
           checkpoint_all; ckpt_rc=$?

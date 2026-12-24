@@ -2730,11 +2730,24 @@ def test_mutmut_shard_owns_partition():
     for line in range(2000):
         owners = [i for i in range(32) if mc.shard_owns(line, f"{i}/32")]
         assert len(owners) == 1, (line, owners)
-    # design: 4 runners x 8 processes, shard = group*8+k
-    wf = open(".github/workflows/coverage-mutmut.yml").read()
-    assert "shard_group: [0, 1, 2, 3]" in wf, "matrix must be 4 runners"
-    assert "seq 0 7" in wf, "each runner launches 8 processes"
-    assert "/32" in wf, "32 disjoint shards"
+    # design: 4 runners x 8 processes via the planner matrix (#107);
+    # coverage-mutmut.yml's duplicate shard job retired (#138)
+    wf = open(".github/workflows/mutmut-parallel.yml").read()
+    assert "fromJSON(needs.plan.outputs.matrix)" in wf, "planner matrix"
+    assert 'MUTMUT_SHARD="$shard/$TOTAL_SHARDS"' in wf, "disjoint shards"
+    spec2 = importlib.util.spec_from_file_location(
+        "mpp138", "tools/mutmut_parallel_plan.py")
+    mpp = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(mpp)
+    saved = {k: os.environ.pop(k, None) for k in
+             ("TOTAL_SHARDS", "RUNNERS", "PARALLEL_PER_RUNNER",
+              "SHARD_SUBSET", "RESUME", "CHECKPOINT_INTERVAL_S")}
+    try:
+        plan = mpp.plan(mpp.parse_template("mutmut-parallel.template.yml"))
+    finally:
+        for k, v in saved.items():
+            if v is not None: os.environ[k] = v
+    assert (plan["total_shards"], plan["runners"],
+            plan["parallel_per_runner"]) == (32, 4, 8), plan
     assert mc.shard_owns(5, "") is True
     assert mc.shard_owns(5, "bogus") is True
 
@@ -5264,7 +5277,6 @@ def test_workflow_hardening_all_135():
         assert not re.search(
             rf"{name}:\n(?:[^\n]*\n){{0,3}}?        type: string",
             joined), name
-    assert "type: boolean" in wf[".github/workflows/coverage-mutmut.yml"]
     assert "type: boolean" in wf[".github/workflows/mutmut-parallel.yml"]
     assert re.search(r"^permissions:\n  contents: read",
                      wf[".github/workflows/clean-owner.yml"], re.M)
@@ -5272,14 +5284,18 @@ def test_workflow_hardening_all_135():
     spec = importlib.util.spec_from_file_location(
         "vdi", "tools/validate_dispatch_inputs.py")
     vdi = importlib.util.module_from_spec(spec); spec.loader.exec_module(vdi)
-    ok = {"ISSUE": "135", "CHECKPOINT_INTERVAL_S": "300",
-          "MUTMUT_TIMEOUT_S": "0", "RESUME": "true"}
+    ok = {"ISSUE": "135"}
     assert vdi.validate("coverage-mutmut", ok)["issue"] == 135
+    mp_ok = {"ISSUE": "135", "TOTAL_SHARDS": "0", "RUNNERS": "0",
+             "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "all",
+             "RESUME": "true", "CHECKPOINT_INTERVAL_S": "300",
+             "MUTMUT_TIMEOUT_S": "0"}
     for kind, env, want in [
             ("coverage-mutmut", {**ok, "ISSUE": "0"}, "issue-invalid"),
             ("coverage-mutmut", {**ok, "ISSUE": "1.5"}, "issue-invalid"),
-            ("coverage-mutmut", {**ok, "RESUME": "maybe"}, "resume-invalid"),
-            ("coverage-mutmut", {**ok, "CHECKPOINT_INTERVAL_S": "-1"},
+            ("mutmut-parallel", {**mp_ok, "RESUME": "maybe"},
+             "resume-invalid"),
+            ("mutmut-parallel", {**mp_ok, "CHECKPOINT_INTERVAL_S": "-1"},
              "checkpoint-interval-invalid"),
             ("coverage-mutmut-merge",
              {"ISSUE": "71", "SHARDS": "0", "EXPECTED_RUN_ID": "0",
@@ -5293,19 +5309,22 @@ def test_workflow_hardening_all_135():
             ("mutmut-parallel",
              {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "0",
               "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "0,0",
-              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0",
+             "MUTMUT_TIMEOUT_S": "0"},
              "shard-subset-invalid"),
-            ("coverage-mutmut", {**ok, "MUTMUT_TIMEOUT_S": "21000"},
+            ("mutmut-parallel", {**mp_ok, "MUTMUT_TIMEOUT_S": "21000"},
              "mutmut-timeout-invalid"),
             ("mutmut-parallel",
              {"ISSUE": "107", "TOTAL_SHARDS": "32", "RUNNERS": "0",
               "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "32",
-              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0",
+             "MUTMUT_TIMEOUT_S": "0"},
              "shard-subset-invalid"),
             ("mutmut-parallel",
              {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "2",
               "PARALLEL_PER_RUNNER": "4", "SHARD_SUBSET": "8",
-              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0"},
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0",
+             "MUTMUT_TIMEOUT_S": "0"},
              "shard-subset-invalid"),
             ("bogus", {}, "unknown-kind")]:
         try:
@@ -5320,7 +5339,8 @@ def test_workflow_hardening_all_135():
                         {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "0",
                          "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "all",
                          "RESUME": "false",
-                         "CHECKPOINT_INTERVAL_S": "0"})["issue"] == 107
+                         "CHECKPOINT_INTERVAL_S": "0",
+                         "MUTMUT_TIMEOUT_S": "0"})["issue"] == 107
     # planner: 0 override means template value (typed number default)
     spec2 = importlib.util.spec_from_file_location(
         "mpp", "tools/mutmut_parallel_plan.py")
@@ -5767,6 +5787,55 @@ def test_traceability_gate():
     assert "oft trace -v failures" in audit, audit  # generated runners too
 
 
+# [utest->req~req-060~1]
+def test_coverage_mutmut_retired_138():
+    # #138: coverage-mutmut.yml was a broken duplicate mutmut runner
+    # (root .coverage copied into shard dirs matches no measured path,
+    # so --use-coverage skipped every mutant; silent resume). Retired:
+    # it keeps only the coverage.py --branch cross-check; the sole
+    # mutmut runner is mutmut-parallel.yml, which gains the honoured
+    # mutmut_timeout_s save/restore proof and named resume rejects.
+    import importlib.util
+    cm = open(".github/workflows/coverage-mutmut.yml").read()
+    mp = open(".github/workflows/mutmut-parallel.yml").read()
+    assert "coverage.py --branch cross-check" in cm
+    for gone in ("mutmut run --paths-to-mutate", "shard_group",
+                 "cp .coverage",
+                 "mutmut_timeout_s", "checkpoint_interval_s", "resume:"):
+        assert gone not in cm, gone
+    assert "cp .coverage" not in mp
+    # timeout proof lives on the surviving runner and is honoured
+    assert "mutmut_timeout_s:" in mp and "MUTMUT_TIMEOUT_S" in mp
+    assert "mutmut timeout" in mp and "checkpoint_all" in mp
+    assert "setsid" in mp and "kill -TERM -$p" in mp  # group kill
+    # resume mismatch/missing/corrupt rejects by name, starts fresh
+    for reason in ("checkpoint-resume-missing",
+                   "checkpoint-resume-hash-mismatch",
+                   "checkpoint-resume-corrupt"):
+        assert f"REJECT {reason}" in mp, reason
+    assert "starting-fresh" in mp
+    assert "checkpoint ignored" not in mp
+    # per-shard baseline in the shard dir (measured paths match there)
+    assert 'cd "/tmp/s$shard"' in mp and "--cov=log_agent" in mp
+    assert "REJECT mutmut-parallel-empty-shard" in mp
+    # validator: cross-check dispatch takes only the issue; the
+    # parallel timeout is range-validated by name
+    spec = importlib.util.spec_from_file_location(
+        "vdi138", "tools/validate_dispatch_inputs.py")
+    vdi = importlib.util.module_from_spec(spec); spec.loader.exec_module(vdi)
+    assert vdi.validate("coverage-mutmut", {"ISSUE": "138"}) == {"issue": 138}
+    base = {"ISSUE": "138", "TOTAL_SHARDS": "0", "RUNNERS": "0",
+            "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "all",
+            "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0",
+            "MUTMUT_TIMEOUT_S": "120"}
+    assert vdi.validate("mutmut-parallel", base)["mutmut_timeout_s"] == 120
+    try:
+        vdi.validate("mutmut-parallel", {**base, "MUTMUT_TIMEOUT_S": "21000"})
+        raise AssertionError("timeout accepted")
+    except RuntimeError as e:
+        assert "mutmut-timeout-invalid" in str(e), e
+
+
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
@@ -5783,7 +5852,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = list(range(120, 128)) + [131, 132, 133, 137, 138, 139, 141]
+    open_issues = list(range(120, 128)) + [131, 132, 133, 137, 139, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -5819,5 +5888,6 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
+    test_coverage_mutmut_retired_138()
     test_docs_live_state_140()
     print("fixtures ok")
