@@ -36,7 +36,7 @@ jobs:
   audit:
     needs: traceability
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     outputs:
       run_id: ${{ steps.run-id.outputs.run_id }}
     env:
@@ -100,7 +100,7 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py runtime-tests 2>&1 | python3 clean/log_agent.py tee
       - name: audit
-        timeout-minutes: 40  # 1200s cap + retry windows, under 45m job
+        timeout-minutes: 40  # 1200s cap + retry windows, under 65m job
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -110,7 +110,7 @@ jobs:
 
       - name: diag pages cross-check
         if: always()
-        timeout-minutes: 6
+        timeout-minutes: 15
         run: |
           set -o pipefail
           python3 clean/log_agent.py diag 2>&1 | python3 clean/log_agent.py tee

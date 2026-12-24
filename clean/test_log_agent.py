@@ -4118,7 +4118,7 @@ def test_mutmut99_arithmetic_exact_c():
             with contextlib.redirect_stdout(io.StringIO()):
                 assert log_agent.diag("w", "r", "none", wait_s=0) == 1
             assert re.fullmatch(
-                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=2 "
+                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=3 "
                 r"stream_complete=false missing=0 tail_ok=true exempted=0 verdict=FAIL "
                 r"reason=diag-stream-incomplete seq=0 run=\S+ mono=\d+",
                 pushed[-2][1]), pushed
@@ -6896,7 +6896,7 @@ def test_mutmut122_numeric_config_dispatch_exact():
     assert sig(log_agent.owner_watch)["poll_s"].default == 2
     assert sig(log_agent.read_diag_pages)["control"].default == "none"
     assert sig(log_agent.read_diag_pages)["deadline_s"].default == 60
-    assert sig(log_agent.diag)["wait_s"].default == 240
+    assert sig(log_agent.diag)["wait_s"].default == 720
     assert log_agent.RESPONSE_WINDOW_S == 180
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -13495,7 +13495,61 @@ def test_mutmut121_prove_control_cli_exact():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
-
+# [utest->req~req-027~1]
+def test_diag_lag_184():
+    # #184: diag verdicts landed exactly at the 240s poll bound with
+    # the final REJECT line (plant-off seq=77) / 17 tail lines
+    # (heartbeat-stale) still missing from the pages, and
+    # stream_complete=false: pages tail lag exceeds 240s and the
+    # cutoff frozen at the first (lagging) query exempts pre-diag
+    # lines that only appear in later polls. Bound must exceed the
+    # measured lag with the step timeout above it, and the cutoff
+    # must advance to pre-diag non-heartbeat seqs seen while polling
+    # (diag-step tee heartbeats stay exempted, never chased).
+    import contextlib, inspect, io, re, tempfile
+    import log_agent
+    assert inspect.signature(log_agent.diag).parameters["wait_s"].default == 720
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for wf in (".github/workflows/clean-audit.yml",
+               ".github/workflows/runner-handoff-120.yml"):
+        text = open(os.path.join(root, wf)).read()
+        block = text.split("- name: diag pages cross-check", 1)[1]
+        block = block.split("\n      - name:", 1)[0].split("\n  prove:", 1)[0]
+        m = re.search(r"timeout-minutes: (\d+)", block)
+        assert m and int(m.group(1)) == 15, (wf, m)
+    lines = ["SEQ RESET run=r seq=1 run=r mono=0",
+             "planted@source HEARTBEAT run=r seq=2 run=r mono=1",
+             "work seq=3 run=r mono=2",
+             "AUDIT done control=plant-off challenges=0 heartbeats=0 seq=4 run=r mono=3",
+             "REJECT plant-off heartbeats=0 control=plant-off seq=5 run=r mono=4"]
+    hb6 = "planted@source HEARTBEAT run=r seq=6 run=r mono=5"
+    ts = "2026-01-01T00:00:00Z "
+    pushed, calls = [], []
+    orig = (log_agent.find_diag_pages, log_agent.query, log_agent.push)
+    with tempfile.TemporaryDirectory() as d:
+        page = os.path.join(d, "a_1.log")
+        with open(page, "w") as f:  # pages lag: AUDIT done + REJECT absent
+            f.write("\n".join(ts + l for l in lines[:3]) + "\n")
+        def query(src, tok, run=None):
+            calls.append(1)
+            if len(calls) == 1:  # Loki lags too: REJECT not yet visible
+                return [[str(i), l] for i, l in enumerate(lines[:4])]
+            with open(page, "w") as f:  # pages heal through REJECT first
+                f.write("\n".join(ts + l for l in lines) + "\n")
+            if len(calls) == 2:  # pages ahead of Loki: no prefix PASS
+                return [[str(i), l] for i, l in enumerate(lines[:4])]
+            return [[str(i), l] for i, l in enumerate(lines + [hb6])]
+        log_agent.find_diag_pages = lambda env=None: d
+        log_agent.query = query
+        log_agent.push = lambda src, line, tok: pushed.append(line)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = log_agent.diag("w", "r", "plant-off", wait_s=10)
+        finally:
+            log_agent.find_diag_pages, log_agent.query, log_agent.push = orig
+    assert rc == 0, pushed
+    assert "expected_seq=5 stream_complete=true" in pushed[-1], pushed
+    assert "exempted=1 verdict=PASS" in pushed[-1], pushed
 
 
 if __name__ == "__main__":
@@ -13516,5 +13570,5 @@ if __name__ == "__main__":
     test_mutmut121_numeric_string_config_dispatch_exact(); test_mutmut121_string_numeric_grafana_exact(); test_mutmut121_tee_challenge_audit_owner_exact(); test_mutmut121_owner_watch_structural_exact(); test_mutmut121_accounting_diag_prove_control_exact(); test_mutmut121_prove_cli_output_exact()
     test_mutmut121_numeric_arithmetic_config_http_exact(); test_mutmut121_numeric_arithmetic_tee_audit_owner_exact(); test_mutmut121_numeric_arithmetic_watch_accounting_exact(); test_mutmut121_numeric_arithmetic_diag_prove_cli_exact()
     test_mutmut121_other_output_config_cli_exact(); test_mutmut121_other_output_watch_exact(); test_mutmut121_other_output_challenge_diag_exact()
-    test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact()
+    test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184()
     print("fixtures ok")

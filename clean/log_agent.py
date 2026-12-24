@@ -1840,7 +1840,7 @@ def diag_reason(audit_stream, control):
             else "diag-exemption-unnamed"
     return f.get("reason", "diag-mismatch")
 
-def diag(wtoken, rtoken, control, wait_s=240):
+def diag(wtoken, rtoken, control, wait_s=720):
     """Audit-job final step: cross-check diag pages against the stream.
     Pages and Loki are both delayed, so poll bounded until the queried
     stream covers every seq issued before this step and the pages carry
@@ -1850,11 +1850,23 @@ def diag(wtoken, rtoken, control, wait_s=240):
     starts — every seq up to it, including lines after AUDIT done, is
     cross-checked exact; seq lines issued after it (this step's own
     tee heartbeats and verdict) are the named exempted class, counted
-    on the verdict line, never silently excluded."""
+    on the verdict line, never silently excluded.
+    #184: measured pages tail lag exceeds the old 240s bound (both
+    controls verdicted at the bound with the final REJECT / 17 tail
+    lines still missing), so the bound is 720s under a 15m step
+    timeout; and the cutoff advances while polling to pre-diag
+    non-heartbeat seqs that only appear in later queries — a cutoff
+    frozen at a lagging first query exempted the final REJECT line
+    forever. Diag-step tee heartbeats never advance it (chasing them
+    would never converge); they stay the exempted class."""
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
-    cutoff = max((n for l in streamlines if (n := trailer_seq(l))),
-                 default=0)
+    # non-heartbeat high-water: a diag-step tee heartbeat already in
+    # the first query must not enter the cutoff (plant-source-direct
+    # never prints it, so pages can never carry it)
+    cutoff = max((n for l in streamlines if not is_heartbeat(l)
+                  and (n := trailer_seq(l))), default=0) or \
+        max((n for l in streamlines if (n := trailer_seq(l))), default=0)
     if pdir is None:
         result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,
                   "stream_lines": len(streamlines), "missing": len(streamlines),
@@ -1872,6 +1884,12 @@ def diag(wtoken, rtoken, control, wait_s=240):
                           "stream_lines": len(streamlines), "missing": 0,
                           "missing_sample": [], "tail_ok": False}
                 break
+            # advance from both sides: a pre-diag line visible in the
+            # pages but not yet in Loki still raises the cutoff, so
+            # stream completeness cannot PASS on a lagging prefix
+            cutoff = max([cutoff] + [n for l in streamlines + page_lines
+                                     if not is_heartbeat(l)
+                                     and (n := trailer_seq(l))])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
             # complete stream: seq continuous 1..cutoff and AUDIT done
             # in it; cross-check exactly the seq lines up to the cutoff
