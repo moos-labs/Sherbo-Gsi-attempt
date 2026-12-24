@@ -20,6 +20,36 @@ Classification method: every non-killed mutant enumerated in one pass with mutmu
 
 Every class is a labelled test-improvement issue (#166-#171): prior re-triage (#122/#123/#124) proved numeric/string/output survivors are largely protocol, not display, so none is filed cosmetic here; each named mutant must be killed by an exact/behaviour assertion or proven equivalent individually before its issue closes.
 
+## Follow-up accounting — #169/#170/#171 closed 2026-12-24
+
+Method: every named mutant regenerated with mutmut 2.5.1 by
+line/index against current main, re-applied individually, and run
+against the new test_mutmut121_* exact assertions (green on the
+original, red by name on the mutated code). The actual regenerated
+diff governed where a class label was offset (e.g. mutant 2202 is
+and->or, mutants 100/101 mutate the following string literal).
+
+- #169 numeric-constant — 68 named = 56 killed + 12 equivalent
+  (392, 396, 400, 405 replace-count on count-verified anchors;
+  1356 direct_n +=2 mod-3 equivalence; 1737 dispatch attempts
+  (1,3); 2056 defect element value unread; 2118 report cap
+  unreachable; 2197 structural cap once-only; 2315 echo_n init
+  reset before use; 2570 interleave ratio zero-span unreachable;
+  3378 diag- prefix suppression universe).
+- #170 string-literal — 193 named = 178 killed + 15 equivalent
+  (281, 288 falsy-default fullmatch; 909 strip charset; 1026 uid
+  default fullmatch; 1696 ValueError text never surfaces; 2055
+  defect element value unread; 2171, 2172, 2173 constructed
+  heartbeat-gap dict kind/source unread; 2779 exempted default
+  fullmatch; 2839, 2876 expected_seq key/get default cutoff;
+  2998 timestamp-strip replacement; 3059 audit-result substring
+  contains result-not-streamed; 3494 EXPECTED_RED none lookup).
+- #171 output/exit-text — 37 named = 37 killed + 0 equivalent.
+
+Equivalence proofs are recorded individually in the
+test_mutmut121_* comments beside the assertions for their group.
+No survivor in these three classes is left filed cosmetic.
+
 ## Every non-killed mutant by name (id, line, index, status, class, mutation, source line)
 
 - mutant 1 L12 idx0 bad_survived [string-literal] `"push_url" => "XXpush_urlXX"` `GRAFANA_HOME = {"push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",`
