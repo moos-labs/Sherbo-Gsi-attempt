@@ -4,10 +4,14 @@ form 'clean/test_log_agent.py::test_name|run'. Without this hook
 --use-coverage only skips uncovered lines and every mutant would run the
 full suite. --rerun-all re-checks survivors against the full suite, so a
 selection miss cannot manufacture a survivor."""
+import os
 import os.path
 import re
 
 def pre_mutation(context):
+    if not shard_owns(context.current_line_index, os.environ.get("MUTMUT_SHARD", "")):
+        context.skip = True
+        return
     if not context.config.coverage_data:
         return
     fname = os.path.abspath(context.filename)
@@ -22,3 +26,16 @@ def pre_mutation(context):
             names.append(name)
     if names:
         context.config.test_command += ' -k "' + " or ".join(names) + '"'
+
+
+def shard_owns(line_index, shard_env):
+    """#71: MUTMUT_SHARD="i/N" -> this runner owns lines i mod N.
+    Line-index only, so ownership is identical after checkpoint resume.
+    Empty/invalid env owns everything (single-runner behaviour)."""
+    try:
+        i, n = (int(x) for x in str(shard_env).split("/", 1))
+        if n <= 0 or not 0 <= i < n:
+            return True
+    except Exception:
+        return True
+    return line_index % n == i

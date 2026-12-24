@@ -395,7 +395,15 @@ and `README.md` describes the clean path (#31).
    consecutive checkpoint failures reject by name
    (`REJECT checkpoint-lost`), and a short `mutmut_timeout_s`
    dispatch proves the save/restore path before a full run relies
-   on it. Mutation results are folded in here when the run lands.
+   on it. mutmut 2.5.1 is sequential (one mutant at a time, each
+   spawning a fresh pytest whose startup dominates the ~6 s per
+   mutant), so a single runner idles at ~7% per core; the job
+   therefore shards across 16 matrix runners, each owning lines
+   `shard mod 16` via `MUTMUT_SHARD` in mutmut_config.py
+   (line-index ownership, identical after resume; partition
+   proven by test_mutmut_shard_owns_partition), each shard with
+   its own live-progress comment and `mutmut-checkpoint-<shard>`
+   branch. Mutation results are folded in here when the run lands.
 2. **Runtime tests** (during the run): controls red by name, planted
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
