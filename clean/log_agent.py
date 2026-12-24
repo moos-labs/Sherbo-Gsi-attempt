@@ -652,6 +652,28 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
+    if back.get("canAdmin") is True:
+        # Creator-admin (#120): a folder this SA created reads back
+        # canAdmin=true; reset its own permission to Edit exact
+        # (Editor=Edit, Viewer=View) so the #134 state holds, then
+        # read back again. A reused folder created by another SA
+        # already reads canAdmin=false and is never touched.
+        m = re.fullmatch(r"service-account:(\d+)", str(me.get("uid") or ""))
+        if not m:
+            raise RuntimeError("REJECT folder-sa-uid-unreadable")
+        code, _ = http("POST", f"/api/folders/{uid}/permissions",
+                       {"items": [{"userId": int(m.group(1)),
+                                   "permission": 2},
+                                  {"role": "Editor", "permission": 2},
+                                  {"role": "Viewer", "permission": 1}]})
+        if code != 200:
+            raise RuntimeError(
+                f"REJECT folder-permissions-update-failed http={code}")
+        code, back = http("GET", f"/api/folders/{uid}")
+        if code != 200 or back.get("uid") != uid \
+                or back.get("title") != attempt:
+            raise RuntimeError(
+                f"REJECT folder-readback-mismatch uid={uid} http={code}")
     _folder_permissions(back, uid)  # #134: permission state exact
     dash_uid = dash_uid_for(attempt)
     panels = [{"id": i + 1, "type": "logs", "title": name,

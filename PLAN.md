@@ -518,6 +518,13 @@ plus one special stream named `log agent audit`.
   immediate re-list `count=0` rejected `folder-duplicate`); a second
   same-title folder rejects at once and a list that never shows the
   created folder rejects `folder-duplicate count=0` at the deadline;
+  a folder the folder SA creates itself reads back `canAdmin=true`
+  (creator-admin, #120), so the folder step resets its own folder
+  permission to Edit exact (SA userId from its `service-account:<id>`
+  uid, Editor=Edit, Viewer=View) and reads back `canAdmin=false`
+  before proceeding — a failed reset or unreadable SA uid rejects
+  by name, and a reused folder already at `canAdmin=false` is never
+  touched;
   panel exprs and datasource uid are read back
   exact (titles alone would pass a widened panel). The folder step
   verifies the configured datasource uid exists on the pinned stack

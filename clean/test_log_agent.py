@@ -626,6 +626,79 @@ def test_folder_create_list_lag_120():
         assert str(e) == ("REJECT folder-duplicate "
                           "title=handoff-120-reproof count=0"), e
 
+# [utest->req~req-011~1]
+def test_folder_creator_admin_120():
+    # #120: a folder the folder SA creates itself reads back
+    # canAdmin=true (creator-admin; the Sherbo folder was created by a
+    # different SA, so reuse never showed it). The folder step must
+    # reset its own permission to Edit exact (userId from the SA uid,
+    # Editor=Edit, Viewer=View) and read back canAdmin=false; a failed
+    # reset or unreadable SA uid rejects by name.
+    import log_agent
+    def make_http(perm_code=200, sa_uid="service-account:22"):
+        state = {"folders": [], "dash": None, "perm_items": None}
+        folder = {"uid": "f1", "title": "handoff-120-reproof",
+                  "hasAcl": False, "canAdmin": True, "canEdit": True}
+        def fake(method, path, body=None):
+            if path == "/api/user":
+                return 200, {"name": "gsi-attempt-folder", "uid": sa_uid,
+                             "isGrafanaAdmin": False}
+            if path.startswith("/api/datasources/uid/"):
+                return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
+            if path.startswith("/api/datasources/proxy/"):
+                return 200, {"data": {"result": [{"metric": {
+                    "limit_name": "retention_period", "stack_id": "1971745"},
+                    "value": [0, str(31 * 86400 * 10**9)]}]}}
+            if method == "GET" and path == "/api/folders":
+                return 200, list(state["folders"])
+            if method == "POST" and path == "/api/folders":
+                state["folders"].append(folder)
+                return 200, folder
+            if method == "POST" and path == "/api/folders/f1/permissions":
+                state["perm_items"] = body["items"]
+                if perm_code == 200:
+                    folder["canAdmin"] = False
+                return perm_code, {}
+            if method == "GET" and path == "/api/folders/f1":
+                return 200, folder
+            if method == "POST" and path == "/api/dashboards/db":
+                body["dashboard"]["version"] += 1
+                state["dash"] = body
+                return 200, {"uid": body["dashboard"]["uid"],
+                             "version": body["dashboard"]["version"]}
+            if method == "GET" and path.startswith("/api/dashboards/uid/"):
+                if state["dash"] is None:
+                    return 404, {}
+                d = state["dash"]
+                return 200, {"dashboard": d["dashboard"], "meta": {
+                    "folderUid": d["folderUid"], "canAdmin": False,
+                    "canEdit": True}}
+            raise AssertionError((method, path))
+        return fake, state
+    url = "https://pinkimpatiens2422.grafana.net"
+    srcs = [{"name": "github-runner", "plantable": True}]
+    fake, state = make_http()
+    out = log_agent.ensure_attempt_folder(
+        url, "tok", "handoff-120-reproof", srcs, "grafanacloud-logs",
+        http=fake)
+    assert out["created"] is True and out["folder_uid"] == "f1", out
+    assert state["perm_items"] == [
+        {"userId": 22, "permission": 2},
+        {"role": "Editor", "permission": 2},
+        {"role": "Viewer", "permission": 1}], state["perm_items"]
+    for kwargs, want in [({"perm_code": 403},
+                          "REJECT folder-permissions-update-failed http=403"),
+                         ({"sa_uid": "bogus"},
+                          "REJECT folder-sa-uid-unreadable")]:
+        fake, _ = make_http(**kwargs)
+        try:
+            log_agent.ensure_attempt_folder(
+                url, "tok", "handoff-120-reproof", srcs,
+                "grafanacloud-logs", http=fake)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert str(e) == want, e
+
 # [utest->req~req-012~1,req~req-013~1,req~req-014~1,req~req-015~1]
 def test_attempt_scoped_streams_and_datasource():
     # #29 remainder: streams are attempt-scoped by LABEL (not just run= in
@@ -9560,7 +9633,7 @@ def test_mutmut124_output_tee_challenge_owner_exact():
 
 if __name__ == "__main__":
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
