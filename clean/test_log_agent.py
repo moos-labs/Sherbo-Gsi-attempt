@@ -6111,6 +6111,105 @@ def test_mutmut_holes_139():
     assert "baseline.out 2>&1" not in mp
 
 
+# [utest->req~req-017~1,req~req-052~1]
+def test_validate_config_shell_137():
+    # #137 shell denominator: every reject site in
+    # tools/validate-config.sh (33) plus the CONFIG OK path is
+    # exercised by name; a new site without a case reds the count.
+    import copy, json, re, subprocess, tempfile
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = open(os.path.join(root, "tools/validate-config.sh")).read()
+    code = "\n".join(l for l in script.splitlines()
+                      if not l.lstrip().startswith("#"))
+    sites = len(re.findall(
+        r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
+    assert sites == 33, sites
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    def run(cfg=None, args=None, raw=None):
+        if args is not None:
+            r = subprocess.run(["bash", "tools/validate-config.sh"] + args,
+                               cwd=root, capture_output=True, text=True,
+                               check=False)
+            return r.returncode, r.stdout
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            f.write(raw if raw is not None else json.dumps(cfg))
+            path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        return r.returncode, r.stdout
+    def mutated(fn):
+        cfg = copy.deepcopy(base); fn(cfg); return run(cfg)
+    cases = [(2, "no config path given", run(args=[])),
+             (1, "config file not found", run(args=["/tmp/nope-137.json"])),
+             (1, "not valid JSON", run(raw="{nope")),
+             (1, "config-not-object", run(raw="[1]"))]
+    cases.append((1, "config-comment-shape",
+                  mutated(lambda c: c.update(_comment=5))))
+    cases.append((1, "config-credential-key",
+                  mutated(lambda c: c["grafana"].update(api_key="x"))))
+    for key in ("labels", "heartbeat_s", "heartbeat_dead_s", "countdown",
+                "audit", "verdict", "last_n", "reply_timeout_s"):
+        cases.append((1, f"invariant in config: {key}",
+                      mutated(lambda c, k=key: c.update({k: 1}))))
+    cases.append((1, "config-unknown-key keys=bogus_key",
+                  mutated(lambda c: c.update(bogus_key=1))))
+    cases.append((1, "config-attempt-name",
+                  mutated(lambda c: c.update(attempt="bad!name"))))
+    cases.append((1, "config-grafana-shape",
+                  mutated(lambda c: c.update(grafana="x"))))
+    cases.append((1, "config-grafana-unknown-key",
+                  mutated(lambda c: c["grafana"].update(bogus=1))))
+    cases.append((1, "config-grafana-home",
+                  mutated(lambda c: c["grafana"].update(
+                      push_url="https://example.invalid/push"))))
+    cases.append((1, "config-datasource-uid",
+                  mutated(lambda c: c["grafana"].update(
+                      datasource_uid="bad uid!"))))
+    cases.append((1, "config-sources-empty",
+                  mutated(lambda c: c.update(sources=[]))))
+    cases.append((1, "config-source-shape",
+                  mutated(lambda c: c.update(
+                      sources=[{"name": "a", "bogus": 1}]))))
+    cases.append((1, "config-source-name",
+                  mutated(lambda c: c.update(sources=[{"name": "bad!"}]))))
+    cases.append((1, "config-source-plantable entries",
+                  mutated(lambda c: c.update(
+                      sources=[{"name": "a", "plantable": "yes"}]))))
+    cases.append((1, "config-source-duplicate",
+                  mutated(lambda c: c.update(sources=[
+                      {"name": "a"}, {"name": "a", "plantable": False}]))))
+    cases.append((1, "config-source-is-audit-stream",
+                  mutated(lambda c: c.update(
+                      sources=[{"name": "log agent audit"}]))))
+    cases.append((1, "config-source-plantable-secondary",
+                  mutated(lambda c: c.update(
+                      sources=[{"name": "a"}, {"name": "b"}]))))
+    cases.append((1, "config-inspection-shape",
+                  mutated(lambda c: c.update(inspection={"bogus": 1}))))
+    cases.append((1, "config-inspection-gaps",
+                  mutated(lambda c: c.update(
+                      inspection={"challenge_gap_min_s": 30}))))
+    cases.append((1, "config-runtime-tests-empty",
+                  mutated(lambda c: c.update(runtime_tests=[]))))
+    cases.append((1, "config-runtime-test-shape",
+                  mutated(lambda c: c.update(runtime_tests=[
+                      {"name": n["name"], "bogus": 1}
+                      if isinstance(n, dict) else n
+                      for n in c["runtime_tests"]]))))
+    cases.append((1, "config-runtime-test names=",
+                  mutated(lambda c: c.update(
+                      runtime_tests=c["runtime_tests"] + ["bogus-test"]))))
+    cases.append((1, "config-runtime-tests-missing",
+                  mutated(lambda c: c.update(
+                      runtime_tests=c["runtime_tests"][:1]))))
+    cases.append((0, "CONFIG OK", run(base)))
+    assert len(cases) == sites + 1, (len(cases), sites)
+    for want_rc, needle, (rc, out) in cases:
+        assert rc == want_rc and needle in out, (needle, rc, out)
+
+
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
@@ -6127,7 +6226,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = list(range(120, 125)) + [131, 132, 133, 137, 141]
+    open_issues = list(range(120, 125)) + [131, 132, 133, 141]
     assert listed == open_issues, (listed, open_issues)
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
@@ -6164,5 +6263,7 @@ if __name__ == "__main__":
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
-    test_template_fidelity_125_126_127(); test_docs_live_state_140()
+    test_template_fidelity_125_126_127()
+    test_validate_config_shell_137()
+    test_docs_live_state_140()
     print("fixtures ok")

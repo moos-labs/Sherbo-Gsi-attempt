@@ -345,11 +345,11 @@ Verification: test
 Needs: utest
 Build: test-first failing by name, made-to-fail fixtures, fake Loki/fixed clock.
 
-### REQ-052 Pinned coverage definition whole log_agent.py co_lines denominator, settrace numerator, te
+### REQ-052 Pinned coverage definition every shipped python file co_lines denominator, settrace numerator, shell reject-site denominator
 `req~req-052~1`
 Verification: test
 Needs: utest
-Pinned coverage definition whole log_agent.py co_lines denominator, settrace numerator, test_seq_lock named exclusion, no exclusions/deletion to buy coverage; gate rejects below 90 and below ratchet; mechanical in fixtures.
+Pinned coverage definition: every shipped python file whole-file co_lines denominator, settrace numerator over every build test file, test_seq_lock named exclusion, shell validate-config.sh reject-site + OK denominator, no exclusions/deletion to buy coverage; gate rejects below 90 and below per-file ratchet; mechanical in fixtures, all build tests every build.
 
 ### REQ-053 Unknown/missing CLI reject by name.
 `req~req-053~1`
@@ -853,7 +853,6 @@ only after all other merges land.
 - #131 Run identity collides on re-run and concurrent attempts overwrite each other.
 - #132 Countdown/challenge failure paths: dispatch/query exceptions bypass warn-retry-stop; first challenge tolerance.
 - #133 Owner watch: structural anomalies only at end, pattern set cannot see anything strange.
-- #137 Coverage claim stale and scoped to one file: ratchet/numbers predate current code, other code unmeasured.
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
 
 ## Tests — two types, both necessary, 90% coverage
@@ -875,24 +874,39 @@ are never embedded in the template.
    tools/test_governance_gate.py, gate tools/governance_gate.py,
    #118/#119); made-to-fail fixtures; fake
    Loki and fixed clock so audit/owner/prove are testable without
-   real Grafana. Line coverage of the clean code target **90%**,
-   ratcheted — never drops. The definition is pinned (#49): whole-file
-   `clean/log_agent.py`; denominator = distinct lines in its
-   code-object line tables (`co_lines`); numerator = `settrace` +
-   `threading.settrace` line events while running every `test_*` in
-   `clean/test_log_agent.py` in file order except `test_seq_lock`
-   (multiprocessing), import of `log_agent` included. No line is
-   excluded from the denominator and no code is deleted or weakened to
-   buy coverage; tests assert behaviour (made-to-fail where a gate),
-   not mere execution. `clean/coverage_gate.py` measures exactly this
-   and rejects by name below the 90% floor (`REJECT
-   coverage-below-90`) and below the ratchet value measured on main
-   after #49, ratcheted to 99.52% (1694/1702) after #125/#126/#127
-   (`REJECT coverage-ratchet-drop`) — a drop that
-   stays above 90% still goes red; it runs
-   in the clean-audit fixtures step (a ~25 s re-run under trace,
-   inside the step timeout), so the ratchet is mechanical, not a
-   claim. Earlier figures (42.1% at the first baseline, 88.2% later)
+   real Grafana. Line coverage target **90%** on every shipped
+   file, ratcheted — never drops. The definition is pinned (#49,
+   scope extended #137): every shipped python file is a named
+   target — `clean/log_agent.py`, `clean/coverage_gate.py`,
+   `mutmut_config.py`, `mutmut_merge.py`,
+   `tools/governance_gate.py`, `tools/mutmut_parallel_plan.py`,
+   `tools/validate_dispatch_inputs.py` — whole-file; denominator =
+   distinct lines in its code-object line tables (`co_lines`);
+   numerator = `settrace` + `threading.settrace` line events while
+   running every `test_*` in every build-time test file
+   (`clean/test_log_agent.py`, `tools/test_mutmut_parallel_plan.py`,
+   `tools/test_governance_gate.py`, `tools/test_tools.py`) in file
+   order except `test_seq_lock` (multiprocessing), imports included.
+   The one shipped shell file, `tools/validate-config.sh`, carries
+   its own named denominator: its 33 reject sites plus the CONFIG
+   OK path, each exercised by name in
+   `test_validate_config_shell_137` (a new site without a case reds
+   the pinned count). No line is excluded from any denominator and
+   no code is deleted or weakened to buy coverage; tests assert
+   behaviour (made-to-fail where a gate), not mere execution.
+   `clean/coverage_gate.py` measures exactly this and rejects by
+   name below the 90% floor (`REJECT coverage-below-90`) and below
+   each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
+   that stays above 90% still goes red. Measured on main after
+   #137 (ratchet = measured floor): log_agent 1694/1702 = 99.53%
+   (ratchet 99.52), coverage_gate 103/104 = 99.04% (99.03),
+   mutmut_config 41/41 = 100%, mutmut_merge 108/115 = 93.91%,
+   governance_gate 104/110 = 94.55% (94.54),
+   mutmut_parallel_plan 65/67 = 97.01%,
+   validate_dispatch_inputs 59/59 = 100%. It runs in the CI
+   coverage step and the clean-audit fixtures step, and every
+   build test file runs in both fixtures steps every build, so
+   the ratchets are mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
    used different denominators and are superseded by this definition:
    on main `50cadc16` it measured 1062/1349 = 78.72% before #49 and
    1346/1358 = 99.12% after (the denominator grew by the
@@ -908,12 +922,13 @@ are never embedded in the template.
    Pool.map can hand all claims to one worker under parallel load
    and fail the distinct-pids assert though seq() is correct,
    proven 2026-12-24; the pinned gate excludes
-   it, the one named delta between the two measurements) (run
-   51481187008, head 81b23d08) measures 1172 statements, 10 missed,
-   546 branches, 18 partial = 98% branch coverage, consistent with
-   the settrace gate's 1346/1358 = 99.12% line figure on the same
-   head; the missed/partial lines are the live command exits named
-   above. The dispatch-only workflow
+   it, the one named delta between the two measurements) remeasured
+   #137 (run 51590437607, head 96f4c1d) measures 1397 statements,
+   8 missed, 676 branches, 16 partial = 99% branch coverage,
+   consistent with the settrace gate's 1694/1702 = 99.53% line
+   figure on the same code; the missed/partial lines are the live
+   command exits named above. (Earlier cross-check: run
+   51481187008, head 81b23d08, 1172/546/18 = 98%.) The dispatch-only workflow
    (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
    only and posts the report to the issue; its duplicate mutmut job
    retired (#138: the root .coverage copied into shard dirs matched

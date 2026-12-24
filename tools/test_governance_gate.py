@@ -106,8 +106,48 @@ def test_governance_templates_and_ci_119():
         assert needle in wf, needle
 
 
+# [utest->req~req-051~1]
+def test_governance_main_137():
+    # #137: CLI entry + remaining event branches, red by name
+    import contextlib
+    import io
+    import json as _json
+    def run(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    rc, out = run(["governance_gate.py"])
+    assert rc == 1 and "governance-usage" in out, out
+    rc, out = run(["governance_gate.py", "docs", ROOT])
+    assert rc == 0 and "governance docs PASS" in out, out
+    with tempfile.TemporaryDirectory() as td:
+        rc, out = run(["governance_gate.py", "docs", td])
+        assert rc == 1 and "live-log-watch-missing" in out, out
+        event = os.path.join(td, "event.json")
+        with open(event, "w") as f:
+            _json.dump({"pull_request": {"labels": [{"name": "bug"}],
+                                         "body": "no fields"}}, f)
+        rc, out = run(["governance_gate.py", "event", event])
+        assert rc == 1 and "governance-issue-ref-missing" in out, out
+        assert "governance-acceptance-missing" in out, out
+        with open(event, "w") as f:
+            _json.dump({"issue": {"labels": [{"name": "bug"}],
+                                  "body": ("Failing test: test_x\n"
+                                           "Red evidence: red\n"
+                                           "Acceptance: x\n"
+                                           "Live evidence: run 1")}}, f)
+        rc, out = run(["governance_gate.py", "event", event])
+        assert rc == 0 and "governance event PASS" in out, out
+        rc, out = run(["governance_gate.py", "event",
+                       os.path.join(td, "missing.json")])
+        assert rc == 1 and "governance-event-unreadable" in out, out
+    assert gov.check_event({}) == ["governance-event-unknown"]
+
+
 if __name__ == "__main__":
     test_live_log_watch_docs_118()
     test_governance_event_gate_119()
     test_governance_templates_and_ci_119()
+    test_governance_main_137()
     print("governance fixtures ok")

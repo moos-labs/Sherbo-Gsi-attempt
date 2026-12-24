@@ -1,28 +1,51 @@
 #!/usr/bin/env python3
-"""Build-time coverage gate (#49). Definition pinned in PLAN.md Tests:
-whole-file clean/log_agent.py; denominator = distinct lines in its
-code-object line tables (co_lines); numerator = settrace +
-threading.settrace line events while running every test_* in
-clean/test_log_agent.py in file order except test_seq_lock
-(multiprocessing), import of log_agent included. No line is excluded
-from the denominator. Below 90% rejects by name; the ratchet is that
-coverage on this definition never drops (PLAN.md records the measured
-value on main). Run from the repo root:
+"""Build-time coverage gate (#49, scope extended #137). Definition
+pinned in PLAN.md Tests: every shipped python file is a named target;
+denominator = distinct lines in its code-object line tables
+(co_lines); numerator = settrace + threading.settrace line events
+while running every test_* in every build-time test file in file
+order except test_seq_lock (multiprocessing), imports included.
+No line is excluded from any denominator. Below 90% rejects by
+name; each file's ratchet is its measured value on main and never
+drops. The one shipped shell file (tools/validate-config.sh) has
+its own named denominator — every reject site plus the OK path —
+exercised by test_validate_config_shell_137. Run from repo root:
 
     python3 clean/coverage_gate.py
 """
-import os, re, sys, threading, types
+import importlib.util
+import os
+import re
+import sys
+import threading
+import types
 
-TARGET = os.path.abspath(os.path.join(os.path.dirname(__file__), "log_agent.py"))
-TESTS = os.path.join(os.path.dirname(__file__), "test_log_agent.py")
-THRESHOLD = 90.0  # plan floor
-RATCHET = 99.52  # measured 1694/1702 after #125/#126/#127; never drops (PLAN.md)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+THRESHOLD = 90.0  # plan floor, every target
+# ratchet per target: measured on main, never drops (PLAN.md table)
+TARGETS = {
+    "clean/log_agent.py": 99.52,
+    "clean/coverage_gate.py": 99.03,
+    "mutmut_config.py": 100.0,
+    "mutmut_merge.py": 93.91,
+    "tools/governance_gate.py": 94.54,
+    "tools/mutmut_parallel_plan.py": 97.01,
+    "tools/validate_dispatch_inputs.py": 100.0,
+}
+TEST_FILES = (
+    "clean/test_log_agent.py",
+    "tools/test_mutmut_parallel_plan.py",
+    "tools/test_governance_gate.py",
+    "tools/test_tools.py",
+)
+EXCLUDED_TESTS = {"test_seq_lock"}  # multiprocessing, pinned exclusion
 
 
 def denominator(path):
     with open(path) as f:
         code = compile(f.read(), path, "exec")
     lines = set()
+
     def walk(c):
         for _, _, ln in c.co_lines():
             if ln:
@@ -30,46 +53,91 @@ def denominator(path):
         for k in c.co_consts:
             if isinstance(k, types.CodeType):
                 walk(k)
+
     walk(code)
     return lines
 
 
-def main():
-    denom = denominator(TARGET)
-    hit = set()
+def verdict(name, covered, denom, ratchet):
+    pct = 100.0 * covered / denom if denom else 0.0
+    line = (f"COVERAGE {name} {covered}/{denom} = {pct:.2f}% "
+            f"threshold={THRESHOLD:g}% ratchet={ratchet:g}%")
+    if pct < THRESHOLD:
+        return line, (f"REJECT coverage-below-90 target={name} "
+                      f"covered={covered} denominator={denom} "
+                      f"pct={pct:.2f}")
+    if pct < ratchet:
+        return line, (f"REJECT coverage-ratchet-drop target={name} "
+                      f"covered={covered} denominator={denom} "
+                      f"pct={pct:.2f} ratchet={ratchet:g}")
+    return line, None
+
+
+def make_tracer(targets, hits):
+    cache = {}
+
     def tracer(frame, event, arg):
-        if frame.f_code.co_filename == TARGET and event == "line":
-            hit.add(frame.f_lineno)
+        if event == "line":
+            filename = frame.f_code.co_filename
+            rel = cache.get(filename, False)
+            if rel is False:
+                rel = targets.get(os.path.abspath(filename))
+                cache[filename] = rel
+            if rel is not None:
+                hits[rel].add(frame.f_lineno)
         return tracer
-    sys.path.insert(0, os.path.dirname(TARGET))
-    with open(TESTS) as f:
-        order = re.findall(r"^def (test_\w+)", f.read(), re.M)
+
+    return tracer
+
+
+def run(targets_map, test_files, root=ROOT):
+    targets = {os.path.join(root, rel): rel for rel in targets_map}
+    hits = {rel: set() for rel in targets_map}
+    tracer = make_tracer(targets, hits)
+
+    for rel in ("clean", "tools", ""):
+        sys.path.insert(0, os.path.join(root, rel))
+    previous = sys.gettrace()
     sys.settrace(tracer)
     threading.settrace(tracer)
+    tests_run = 0
     try:
-        import test_log_agent
-        for name in order:
-            if name == "test_seq_lock":  # multiprocessing, pinned exclusion
-                continue
-            getattr(test_log_agent, name)()
+        for rel in test_files:
+            path = os.path.join(root, rel)
+            with open(path) as f:
+                order = re.findall(r"^def (test_\w+)", f.read(), re.M)
+            name = "gate_" + re.sub(r"\W", "_", rel)
+            spec = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            for test_name in order:
+                if test_name in EXCLUDED_TESTS:
+                    continue
+                getattr(module, test_name)()
+                tests_run += 1
     finally:
-        sys.settrace(None)
-        threading.settrace(None)
-    covered = len(hit & denom)
-    pct = 100.0 * covered / len(denom)
-    print(f"COVERAGE clean/log_agent.py {covered}/{len(denom)} = {pct:.2f}% "
-          f"threshold={THRESHOLD:g}% ratchet={RATCHET:g}% "
-          f"tests={len(order) - 1}", flush=True)
-    if pct < THRESHOLD:
-        print(f"REJECT coverage-below-90 covered={covered} "
-              f"denominator={len(denom)} pct={pct:.2f}", flush=True)
-        return 1
-    if pct < RATCHET:
-        print(f"REJECT coverage-ratchet-drop covered={covered} "
-              f"denominator={len(denom)} pct={pct:.2f} ratchet={RATCHET:g}",
-              flush=True)
-        return 1
-    return 0
+        sys.settrace(previous)
+        threading.settrace(previous)
+    lines, rejects = [], []
+    for rel, ratchet in targets_map.items():
+        denom = denominator(os.path.join(root, rel))
+        covered = len(hits[rel] & denom)
+        line, reject = verdict(rel, covered, len(denom), ratchet)
+        lines.append(line)
+        if reject:
+            rejects.append(reject)
+    lines.append(f"COVERAGE tests={tests_run} "
+                 f"targets={len(targets_map)}")
+    return lines, rejects
+
+
+def main():
+    lines, rejects = run(TARGETS, TEST_FILES)
+    for line in lines:
+        print(line, flush=True)
+    for reject in rejects:
+        print(reject, flush=True)
+    return 1 if rejects else 0
 
 
 if __name__ == "__main__":
