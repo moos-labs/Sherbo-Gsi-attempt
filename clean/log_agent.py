@@ -1861,8 +1861,12 @@ def diag(wtoken, rtoken, control, wait_s=720):
     would never converge); they stay the exempted class."""
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
-    cutoff = max((n for l in streamlines if (n := trailer_seq(l))),
-                 default=0)
+    # non-heartbeat high-water: a diag-step tee heartbeat already in
+    # the first query must not enter the cutoff (plant-source-direct
+    # never prints it, so pages can never carry it)
+    cutoff = max((n for l in streamlines if not is_heartbeat(l)
+                  and (n := trailer_seq(l))), default=0) or \
+        max((n for l in streamlines if (n := trailer_seq(l))), default=0)
     if pdir is None:
         result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,
                   "stream_lines": len(streamlines), "missing": len(streamlines),
@@ -1880,7 +1884,10 @@ def diag(wtoken, rtoken, control, wait_s=720):
                           "stream_lines": len(streamlines), "missing": 0,
                           "missing_sample": [], "tail_ok": False}
                 break
-            cutoff = max([cutoff] + [n for l in streamlines
+            # advance from both sides: a pre-diag line visible in the
+            # pages but not yet in Loki still raises the cutoff, so
+            # stream completeness cannot PASS on a lagging prefix
+            cutoff = max([cutoff] + [n for l in streamlines + page_lines
                                      if not is_heartbeat(l)
                                      and (n := trailer_seq(l))])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}

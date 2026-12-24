@@ -662,7 +662,8 @@ How the mix works (measured, not assumed):
   lag polls bounded until PASS or deadline, so a post-`AUDIT done`
   hole reds `diag-mismatch` instead of passing outside the old
   AUDIT-done cutoff. #184: measured pages tail lag exceeds 240 s
-  (plant-off/heartbeat-stale verdicted at that bound with the final
+  (plant-off run 51648735661 / heartbeat-stale run 51651544053
+  verdicted at that bound with the final
   REJECT / 17 tail lines still missing), so the poll bound is 720 s
   under a 15 m diag step timeout, and the cutoff advances while
   polling to pre-diag non-heartbeat seqs that only appear in later
@@ -834,7 +835,7 @@ Implemented (#38, completed #135): every step in every workflow
 mutmut-parallel, ci, pr-agent) carries its own `timeout-minutes`
 (checkout/validate/reset 2, folder/fixtures 5, diag 15,
 prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
-duration cap, under the 45 m job — owner/watch 27 above the 1500 s
+duration cap, under the 65 m job (setup + 40 m audit + 15 m diag) — owner/watch 27 above the 1500 s
 watch cap under the 30 m job, PR-Agent 14 under a 15 m job, mutmut
 steps bounded under their 350 m jobs); a fixture asserts no step in
 any workflow is unbounded, and every workflow declares explicit

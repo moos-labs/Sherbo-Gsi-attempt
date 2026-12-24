@@ -4118,7 +4118,7 @@ def test_mutmut99_arithmetic_exact_c():
             with contextlib.redirect_stdout(io.StringIO()):
                 assert log_agent.diag("w", "r", "none", wait_s=0) == 1
             assert re.fullmatch(
-                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=2 "
+                r"DIAG pages=2 lines=5 stream_lines=2 expected_seq=3 "
                 r"stream_complete=false missing=0 tail_ok=true exempted=0 verdict=FAIL "
                 r"reason=diag-stream-incomplete seq=0 run=\S+ mono=\d+",
                 pushed[-2][1]), pushed
@@ -13514,6 +13514,7 @@ def test_diag_lag_184():
                ".github/workflows/runner-handoff-120.yml"):
         text = open(os.path.join(root, wf)).read()
         block = text.split("- name: diag pages cross-check", 1)[1]
+        block = block.split("\n      - name:", 1)[0].split("\n  prove:", 1)[0]
         m = re.search(r"timeout-minutes: (\d+)", block)
         assert m and int(m.group(1)) == 15, (wf, m)
     lines = ["SEQ RESET run=r seq=1 run=r mono=0",
@@ -13533,8 +13534,10 @@ def test_diag_lag_184():
             calls.append(1)
             if len(calls) == 1:  # Loki lags too: REJECT not yet visible
                 return [[str(i), l] for i, l in enumerate(lines[:4])]
-            with open(page, "w") as f:  # pages heal through REJECT
+            with open(page, "w") as f:  # pages heal through REJECT first
                 f.write("\n".join(ts + l for l in lines) + "\n")
+            if len(calls) == 2:  # pages ahead of Loki: no prefix PASS
+                return [[str(i), l] for i, l in enumerate(lines[:4])]
             return [[str(i), l] for i, l in enumerate(lines + [hb6])]
         log_agent.find_diag_pages = lambda env=None: d
         log_agent.query = query
