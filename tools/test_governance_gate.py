@@ -182,6 +182,18 @@ def test_governance_closing_keyword_200():
     errors = gov.check_commits(
         [{"commit": {"message": "fix exactness\n\nFixes #141"}}])
     assert errors == ["governance-closing-keyword:#141"], errors
+    # CLI commits path, good/bad/unreadable
+    import json as _json
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "commits.json")
+        with open(path, "w") as f:
+            _json.dump([{"commit": {"message": "fix(#200): gate"}}], f)
+        assert gov.main(["governance_gate.py", "commits", path]) == 0
+        with open(path, "w") as f:
+            _json.dump([{"commit": {"message": "Fixes #141"}}], f)
+        assert gov.main(["governance_gate.py", "commits", path]) == 1
+        assert gov.main(["governance_gate.py", "commits",
+                         os.path.join(td, "missing.json")]) == 1
 
 
 if __name__ == "__main__":
