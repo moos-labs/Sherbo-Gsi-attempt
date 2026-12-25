@@ -614,6 +614,109 @@ def test_mutmut207_cli_flush_exact():
                           {"flush": True}), prints
 
 
+
+# [utest->req~req-051~1]
+def test_mutmut207b_log_exact():
+    # #207 second batch (run 51802487908): folder list call exact,
+    # watch done-source/dedup/break, recount init, diag default,
+    # control-check streamed-result gate
+    import contextlib, inspect, io, types
+    import log_agent
+    assert inspect.signature(log_agent.diag).parameters[
+        "poll_print_s"].default == 30
+    # recount init exact: echo allowance is 15 from zero
+    echo15 = [f"echo{i}" for i in range(15)]
+    acc = log_agent.accounting(["##[group]Run a"] + echo15, [])
+    assert acc["step_echo"] == 16 and acc["recount_exact"] is True, acc
+    acc = log_agent.accounting(echo15 + ["plain207"], [])
+    assert acc["recount_exact"] is True, acc
+    saved = {k: getattr(log_agent, k) for k in
+             ("query", "owner_push", "SOURCES", "SRC", "RUN", "time",
+              "gh_get", "fetch_job_log", "stream_results")}
+    def fake_clock(start=100.0):
+        clock = types.SimpleNamespace(now=start)
+        clock.time = lambda: clock.now
+        clock.monotonic = lambda: clock.now
+        clock.time_ns = lambda: int(clock.now * 10**9)
+        clock.sleep = lambda s: setattr(clock, "now", clock.now + s)
+        return clock
+    try:
+        # folder poll list call exact (method + path recorded)
+        calls = []
+        folders = {"n": 0}
+        def folder_http(method, url, body=None):
+            calls.append((method, url))
+            if url == "/api/user":
+                return 200, {"name": "gsi-attempt-folder",
+                             "isGrafanaAdmin": False,
+                             "uid": "service-account:7"}
+            if "/api/datasources/uid/" in url:
+                return 200, {"uid": "grafanacloud-logs", "type": "loki"}
+            if "grafanacloud-usage" in url:
+                return 200, {"data": {"result": [
+                    {"value": [0, str(30 * 86400 * 10**9)]}]}}
+            if url == "/api/folders" and method == "GET":
+                folders["n"] += 1
+                if folders["n"] > 4:
+                    raise KeyboardInterrupt("folder bound")
+                return (200, []) if folders["n"] == 1 else \
+                    (200, [{"uid": "u207", "title": "att207"}])
+            if url == "/api/folders" and method == "POST":
+                return 200, {"uid": "u207"}
+            return 500, {}
+        try:
+            log_agent.ensure_attempt_folder(
+                log_agent.GRAFANA_STACK_URL, "tok", "att207",
+                [{"name": "src207", "plantable": True}],
+                "grafanacloud-logs", http=folder_http,
+                wait_s=5, poll_s=0)
+        except RuntimeError:
+            pass
+        assert calls.count(("GET", "/api/folders")) == 2, calls
+        assert ("POST", "/api/folders") in calls, calls
+        # watch: AUDIT done on a secondary source is not done;
+        # dedup continue; break on primary done
+        log_agent.SOURCES = [{"name": "github-runner",
+                              "plantable": True},
+                             {"name": "ext207", "plantable": False}]
+        log_agent.SRC = "github-runner"; log_agent.RUN = "r207"
+        start = "AUDIT start control=none duration_s=90 seq=1 run=r mono=0"
+        done = "AUDIT done control=none challenges=1 heartbeats=1 seq=2 run=r mono=1"
+        def run_watch(polls):
+            clock = fake_clock(); log_agent.time = clock
+            calls = []
+            def fake_query(source, token, run=None, **kw):
+                calls.append(source)
+                if len(calls) > 10:
+                    raise KeyboardInterrupt("poll bound")
+                return polls[min(len(calls) - 1, len(polls) - 1)]
+            log_agent.query = fake_query
+            log_agent.owner_push = lambda s, line, tok: None
+            with contextlib.redirect_stdout(io.StringIO()):
+                res = log_agent.owner_watch("w", "r", "r207", 10,
+                                            poll_s=1)
+            return res, calls
+        # per-poll query order is SOURCES order: primary, ext
+        res, calls = run_watch([
+            [[100, start]], [[200, done]],
+            [[100, start]], [[200, done]],
+            [[100, start], [200, done]], [[200, done]]])
+        assert res["lines_read"] == 3, res
+        assert len(calls) == 6, calls
+        # start never streamed: primary AUDIT done ends it at once;
+        # secondary AUDIT done alone does not
+        res, calls = run_watch([
+            [[200, done]], [],
+            [[100, start], [200, done]], []])
+        assert res["lines_read"] == 1 and len(calls) == 2, (res, calls)
+        res, calls = run_watch([
+            [], [[200, done]],
+            [[100, start], [200, done]], []])
+        assert res["lines_read"] == 2 and len(calls) == 4, (res, calls)
+    finally:
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
 # [utest->req~req-036~1,req~req-037~1,req~req-051~1]
 def test_mutmut188_watch_exact():
     # #188 (fresh 4x8 run 51664326384, merge 51670384428/51670726059,
@@ -18313,7 +18416,7 @@ if __name__ == "__main__":
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_tail_early_reject_184()
     test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact(); test_mutmut219_survivors2_exact(); test_countdown_clock_starts_after_setup_209()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
-    test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact()
+    test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact(); test_mutmut207b_log_exact()
     test_tpkg_tpkg_rt_04_complete()
     test_tpkg_tpkg_graf_14_complete()
     test_tpkg_tpkg_tpl_08_complete()

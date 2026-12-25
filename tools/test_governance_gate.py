@@ -1767,6 +1767,126 @@ def test_tpkg_tpkg_gov_08_complete():
                          path, now]) == 1
         assert gov.main(["governance_gate.py", "repo-settings",
                          os.path.join(td, "missing.json"), now]) == 1
+# [utest->req~req-058~1]
+def test_mutmut207b_governance_exact():
+    # #207 second batch: live-record gap/terminal/main exact
+    import contextlib, io, json, os, tempfile
+    gap = gov._gap_interval_ok
+    assert gap("gap 10:00-10:05 watched") is True
+    assert gap("gap 10:05-10:05") is False
+    assert gap("gap 10:05-10:00") is False
+    assert gap("gap 24:00-24:05") is False
+    assert gap("gap 10:60-11:00") is False
+    assert gap("gap 10:60-11:01") is False
+    assert gap("gap 10:00-10:60") is False
+    assert gap("gap 10:00-24:00") is False
+    assert gap("gap 10:00-10:60") is False
+    assert gap("gap 2026-12-25T10:00:00Z-2026-12-25T10:05:00Z") is True
+    assert gap("gap 2026-12-25T10:05:00Z-2026-12-25T10:05:00Z") is False
+    assert gap("gap 2026-13-25T10:00:00Z-2026-12-25T10:05:00Z") is False
+    assert gap("no gap 10:00-10:05") is False
+    assert gap("gap" + "y" * 57 + "10:00-10:05") is True
+    assert gap("gap" + "y" * 58 + "10:00-10:05") is False
+    assert gov.LAUNCHED_WORKFLOWS == (
+        "clean-audit", "clean-owner", "coverage-mutmut",
+        "coverage-mutmut-merge", "grafana-effective",
+        "mutmut-parallel", "runner-handoff-120")
+    assert gov.RECORD_GRACE_S == 1800
+    base = {"event": "workflow_dispatch", "name": "mutmut-parallel",
+            "status": "completed",
+            "created_at": "2026-12-25T09:00:00Z",
+            "updated_at": "2026-12-25T10:00:00Z", "id": 111}
+    now = "2026-12-25T12:00:00Z"
+    assert gov.check_terminal_records([base], set(), now) == [
+        "live-log-record-missing:111"]
+    assert gov.check_terminal_records([base], {111}, now) == []
+    for change in ({"event": "push"}, {"name": "ci"},
+                   {"status": "in_progress"},
+                   {"created_at": "2026-12-25T08:08:10Z"},
+                   {"created_at": "bad"}, {"updated_at": "bad"}):
+        run = {**base, **change, "id": 112}
+        assert gov.check_terminal_records(
+            [run, {**base, "id": 113}], set(), now) == [
+            "live-log-record-missing:113"], change
+    epoch_run = {**base, "created_at": gov.RECORD_EPOCH, "id": 114}
+    assert gov.check_terminal_records([epoch_run], set(), now) == [
+        "live-log-record-missing:114"]
+    grace = {**base, "updated_at": "2026-12-25T11:30:00Z", "id": 115}
+    assert gov.check_terminal_records([grace], set(), now) == [
+        "live-log-record-missing:115"]
+    grace2 = {**base, "updated_at": "2026-12-25T11:30:01Z", "id": 116}
+    assert gov.check_terminal_records([grace2], set(), now) == []
+    assert gov.check_terminal_records(
+        [grace2, {**base, "id": 118}], set(), now) == [
+        "live-log-record-missing:118"]
+    owner = {**base, "name": "clean-owner", "id": 117}
+    assert gov.check_terminal_records([owner], set(), now) == [
+        "live-log-record-missing:117"]
+    # main live-records exact stdout / argv boundaries
+    with tempfile.TemporaryDirectory() as td:
+        runs = os.path.join(td, "runs.json")
+        recdir = os.path.join(td, "records"); os.makedirs(recdir)
+        json.dump({"workflow_runs": [base]}, open(runs, "w"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1, buf.getvalue()
+        assert buf.getvalue() == \
+            "REJECT live-log-record-missing:111\n", buf.getvalue()
+        json.dump([base], open(runs, "w"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1 and "missing:111" in buf.getvalue()
+        json.dump({"workflow_runs": []}, open(runs, "w"))
+        open(os.path.join(recdir, "222.md"), "w").write("Run: 999\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1
+        assert "REJECT live-log-record-run-mismatch:222.md\n" in \
+            buf.getvalue(), buf.getvalue()
+        # argv boundaries: defaults exact in a temp cwd
+        os.remove(os.path.join(recdir, "222.md"))
+        json.dump({"workflow_runs": []}, open(runs, "w"))
+        os.makedirs(os.path.join(td, "docs", "live-log-records"))
+        cwd = os.getcwd()
+        try:
+            os.chdir(td)
+            for argv in (["x", "live-records", runs],
+                         ["x", "live-records", runs, recdir],
+                         ["x", "live-records", runs, recdir, now]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gov.main(argv)
+                assert (rc, buf.getvalue()) == \
+                    (0, "live-records PASS\n"), (argv, buf.getvalue())
+            # records_dir argv[3] honoured without now argv[4]
+            open(os.path.join(recdir, "333.md"), "w").write("Run: 999\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = gov.main(["x", "live-records", runs, recdir])
+            assert rc == 1 and "run-mismatch:333.md" in buf.getvalue(), \
+                buf.getvalue()
+            os.remove(os.path.join(recdir, "333.md"))
+            # event path defaults to GITHUB_EVENT_PATH exact
+            event = os.path.join(td, "event.json")
+            json.dump({}, open(event, "w"))
+            saved = os.environ.get("GITHUB_EVENT_PATH")
+            os.environ["GITHUB_EVENT_PATH"] = event
+            try:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gov.main(["x", "event"])
+            finally:
+                if saved is None:
+                    os.environ.pop("GITHUB_EVENT_PATH", None)
+                else:
+                    os.environ["GITHUB_EVENT_PATH"] = saved
+            assert rc == 1 and "unreadable" not in buf.getvalue(), \
+                buf.getvalue()
+        finally:
+            os.chdir(cwd)
 
 # [utest->req~req-051~1]
 def test_tpkg_tpkg_gov_05_complete():
@@ -2261,6 +2381,7 @@ if __name__ == "__main__":
     test_tpkg_live_282_record_exactness()
     test_tpkg_live_282_complete()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
+    test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
     test_live_log_records_279_controls(); test_tdd_chronology_partial_pr_token()
     print("governance fixtures ok")
