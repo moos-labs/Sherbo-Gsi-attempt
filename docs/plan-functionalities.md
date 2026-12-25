@@ -11,13 +11,14 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**76/115 packages COMPLETE = 66.1%** (39 incomplete, each with an issue).
+**78/115 packages COMPLETE = 67.8%** (37 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
+
 | Section | Complete |
 |---|---|
 | Governance | 11/12 |
-| Template file | 6/9 |
+| Template file | 8/9 |
 | Per-attempt Grafana | 17/19 |
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
@@ -28,7 +29,7 @@ recounted in the #266/#268/#269 motion.
 | Tests | 3/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **76/115 = 66.1%** |
+| **Total** | **78/115 = 67.8%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
@@ -47,8 +48,8 @@ recounted in the #266/#268/#269 motion.
 
 ## Template file (one file only)
 - attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. **[TPKG-TPL-01 · COMPLETE · test_template_handoff_contract, live runs 51609092337/51790914503]**
-- Nothing else called template: controller code, audit workflow, generated runner workflow, system named distinctly. Parallel-mutmut template file distinct, named separately. **[TPKG-TPL-02 · INCOMPLETE · issue #271]**
-- Self-explaining _comment fields: what/how to fill, new-runner/owner-selector/dispatch steps, secret names never values; stripped before validation; non-text comment rejects by name. **[TPKG-TPL-03 · INCOMPLETE · issue #271]**
+- Nothing else called template: controller code, audit workflow, generated runner workflow, system named distinctly. Parallel-mutmut template file distinct, named separately. **[TPKG-TPL-02 · COMPLETE · test_tpkg_tpkg_tpl_02_complete]**
+- Self-explaining _comment fields: what/how to fill, new-runner/owner-selector/dispatch steps, secret names never values; stripped before validation; non-text comment rejects by name. **[TPKG-TPL-03 · COMPLETE · test_tpkg_tpkg_tpl_03_complete]**
 - Handoff: another agent with only filled template + repo link fills, launches, automatic Grafana linking per source; runtime test, must pass live. **[TPKG-TPL-04 · COMPLETE · test_tpkg_tpkg_tpl_04_complete regeneration byte-equality, fresh-agent live handoff run 51807766950 control=none duration_s=120 success folder/dashboard readback exact panels=2 PROOF identical/interleaved/uncovered=0]**
 - Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Build tests separate files, never embedded. **[TPKG-TPL-05 · COMPLETE · test_template_handoff_contract, test_template_fidelity_125_126_127, live 51790914503]**
 
