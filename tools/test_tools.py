@@ -2724,6 +2724,30 @@ def test_mutmut_207_merge_tmp_isolation():
     assert fixed == [], f"merge-fixed-tmp-paths:{fixed}"
 
 
+# [utest->req~req-058~1]
+def test_mutmut_207_coverage_env_isolation():
+    # #207: the nested merge shell runs a temp copy of
+    # mutmut_merge.py; inheriting the coverage process-start env
+    # measures that temp copy into .coverage, the temp dir is
+    # deleted, and mutmut --use-coverage then rejects every shard
+    # (Filepaths in .coverage not recognized, run 51855107476;
+    # local baseline .coverage held 14 missing
+    # /tmp/tmp*/work/mutmut_merge.py paths). clean_merge_env must
+    # strip every COVERAGE_* key beside MUTANT_UNDER_TEST.
+    merge = _merge_mod()
+    env = {"MUTANT_UNDER_TEST": "mutmut_merge.x",
+           "COVERAGE_PROCESS_START": "/x/.coveragerc",
+           "COVERAGE_FILE": "/x/.coverage", "COVERAGE": "keep",
+           "COV_CORE_SOURCE": "mutmut_merge",
+           "COV_CORE_DATAFILE": "/x/.coverage",
+           "PATH": "/bin", "ISSUE": "207"}
+    cleaned = merge.clean_merge_env(env)
+    assert cleaned == {"COVERAGE": "keep", "PATH": "/bin",
+                       "ISSUE": "207"}, \
+        f"merge-env-leak:COVERAGE {cleaned}"
+    assert "COVERAGE_FILE" in env, env
+
+
 if __name__ == "__main__":
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -2734,6 +2758,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")

@@ -41,12 +41,16 @@ VOLATILE_MISC_KEYS = {"baseline_time_elapsed", "hash_of_tests"}
 
 
 def clean_merge_env(env):
-    """Env for a nested merge process (#351): the merge must run
-    the original code, never the mutant under test, so
-    MUTANT_UNDER_TEST never leaks into it. Every other key is
-    preserved exact and the input mapping is not mutated."""
+    """Env for a nested merge process (#351, #207): the merge must
+    run the original code, never the mutant under test, so
+    MUTANT_UNDER_TEST never leaks into it; and it runs a temp
+    copy of this file, so the coverage subprocess env never
+    leaks either -- measured temp paths are deleted with the
+    temp dir and mutmut --use-coverage rejects the .coverage
+    filepaths. Every other key is preserved exact and the input
+    mapping is not mutated."""
     cleaned = dict(env)
-    cleaned.pop("MUTANT_UNDER_TEST", None)
+    for key in [k for k in cleaned if k == "MUTANT_UNDER_TEST" or k.startswith(("COVERAGE_", "COV_CORE_"))]: cleaned.pop(key)
     return cleaned
 
 
