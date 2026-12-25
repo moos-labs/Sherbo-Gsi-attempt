@@ -1036,6 +1036,7 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
+- #259 Reconstructed live-log marker accepts vague 'watched live gap' with no named gaps, bypassing 5-minute gap checks
 
 ## Tests — two types, both necessary, 90% coverage
 
