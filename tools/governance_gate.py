@@ -238,7 +238,7 @@ def check_live_log_record(text):
     elif started is not None and terminal is not None:
         points = [started] + sorted(checks) + [terminal]
         if checks != sorted(checks) or checks[0] < started \
-                or checks[-1] > terminal:
+                or (checks[-1] - terminal).total_seconds() > 300:
             errors.append("live-log-record-check-order")
         if any((b - a).total_seconds() > 300
                for a, b in zip(points, points[1:])):

@@ -3,6 +3,10 @@
     "head": "a3080a74",
     "run": 51727088679
   },
+  "concurrency-lock": {
+    "head": "999ece6",
+    "run": 51742605536
+  },
   "control-anomaly": {
     "head": "a3080a74",
     "run": 51725340166
@@ -47,6 +51,10 @@
     "head": "a3080a74",
     "run": 51727088679
   },
+  "grafana-effective-permission": {
+    "head": "999ece6",
+    "run": 51742601572
+  },
   "handoff-template": {
     "head": "ea769db",
     "run": 51609092337
@@ -55,9 +63,17 @@
     "head": "a3080a74",
     "run": 51727088679
   },
+  "live-log-record": {
+    "head": "999ece6",
+    "run": 51742601572
+  },
   "owner-watch": {
     "head": "a3080a74",
     "run": 51727088679
+  },
+  "second-attempt-rerun": {
+    "head": "999ece6",
+    "run": 51742601572
   },
   "stream-identity": {
     "head": "a3080a74",

@@ -76,7 +76,7 @@ Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log
 ### REQ-005 Tokens
 `req~req-005~1`
 Verification: inspection
-Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit), registry in docs/grafana-tokens.md, retention/permissions asserted live.
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214: write tokens push and cannot read, read tokens read and cannot push, owner-read LBAC filters a foreign source whose line provably exists; name-only scope proof never passes), registry in docs/grafana-tokens.md, retention/permissions asserted live.
 
 ### REQ-006 attempt.config.json is THE template
 `req~req-006~1`
@@ -129,7 +129,7 @@ One stream per source + special log agent audit stream.
 `req~req-014~1`
 Verification: test
 Needs: utest
-Attempt-scoped labels: every push attempt+job+source; queries/panels select attempt; other attempts cannot enter proof. Run identity carries `github.run_attempt` (`clean-<run_id>-<run_attempt>`, #131) so a re-run's lines never mix into the next attempt's proof/challenges/watch; prove/control-check inherit the audit job's run id as a job output, so re-running only failed jobs keeps the identity the audit streamed under; same-attempt runners are locked by an attempt concurrency group (queued, never cancelled) in clean-audit and generated runners alike.
+Attempt-scoped labels: every push attempt+job+source; queries/panels select attempt; other attempts cannot enter proof. Run identity carries `github.run_attempt` (`clean-<run_id>-<run_attempt>`, #131) so a re-run's lines never mix into the next attempt's proof/challenges/watch; prove/control-check inherit the audit job's run id as a job output, so re-running only failed jobs keeps the identity the audit streamed under; same-attempt runners are locked by an attempt concurrency group (queued, never cancelled) in clean-audit and generated runners alike; exercised live (#220): run 51742605536 stayed pending from 06:50:46Z until run 51742601572 completed 07:06:11Z, then started, and 51742601572 re-ran as run_attempt 2 with run identity clean-51742601572-2.
 
 ### REQ-015 Datasource uid verified Loki on pinned stack
 `req~req-015~1`
@@ -317,7 +317,7 @@ No blind runs; live reading guaranteed before launch, stdout unbuffered tee, ver
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118).
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
@@ -337,7 +337,7 @@ Checkpoint/resume designed before launch if runtime may exceed limit. Mandated b
 ### REQ-050 Two types both necessary, neither substitutes
 `req~req-050~1`
 Verification: inspection
-Two types both necessary, neither substitutes; 90% both.
+Two types both necessary, neither substitutes; 90% both. Runtime denominator pinned (#222): 20 named live behaviours in clean/coverage_gate.py RUNTIME_ITEMS, numerator from committed run evidence docs/runtime-coverage.json, gate at least 90% (18/20) in every build.
 
 ### REQ-051 Build
 `req~req-051~1`
@@ -365,7 +365,7 @@ coverage.py --branch cross-check independent.
 ### REQ-055 Runtime
 `req~req-055~1`
 Verification: demonstration
-Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour live, unexercised not claimed.
+Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour live, unexercised not claimed. Denominator 20 pinned items (#222: 5 embedded runtime tests, 9 controls, 900s proof, grafana-effective-permission, second-attempt-rerun, concurrency-lock, live-log-record, handoff-template), evidence per item in docs/runtime-coverage.json, below 90% rejects runtime-coverage-below-90 by name.
 
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
@@ -562,8 +562,17 @@ plus one special stream named `log agent audit`.
   folder/dashboard permissions and alert-rule state (exactly none —
   alerting is the owner watch, not a Grafana alert rule; the
   `grafanacloud-logs` datasource is Grafana-managed, verified never
-  provisioned). Loki tokens have no identity endpoint, so bootstrap
-  read-back by name is the named exception to in-runner scope proof.
+  provisioned). Effective permission is then probed live per token
+  (#214, `grafana-effective` in every clean-audit run and as a
+  dispatch-only workflow): write tokens push a nonce line and cannot
+  read it, read tokens read it and cannot push, owner-read reads the
+  configured source + audit stream and is LBAC-filtered from a
+  foreign probe source whose line clean-log-read provably finds;
+  any widening or denial rejects grafana-effective-* by name.
+  Probe lines carry a distinct `<attempt>-effective-probe` attempt
+  label so they never enter proof accounting. Name-only scope proof
+  never passes; Loki tokens have no identity endpoint, so the probe
+  is the effective-permission evidence.
   Registry + rotation procedure: `docs/grafana-tokens.md` (names/ids/
   scopes only, never values).
   Minting/rotating Grafana Cloud access policies and extending the
@@ -1252,6 +1261,14 @@ are never embedded in the template.
    challenges/heartbeats in the source itself, exact-line,
    interleaving and accounting proof, the 900 s run. Runtime coverage
    means every behaviour in this plan exercised live; no unexercised
-   path is claimed proven.
+   path is claimed proven. Its denominator is pinned (#222): the 20
+   RUNTIME_ITEMS in clean/coverage_gate.py (5 embedded runtime tests,
+   9 controls, exact/interleaving/accounting 900 s,
+   grafana-effective-permission, second-attempt-rerun,
+   concurrency-lock, live-log-record, handoff-template); the numerator
+   is items with committed run evidence in docs/runtime-coverage.json
+   (run id + head per item, unknown/malformed evidence rejects by
+   name); the coverage gate rejects below 90% (18/20) every build,
+   so runtime coverage can never silently shrink by redefinition.
 
 Neither type substitutes for the other.
