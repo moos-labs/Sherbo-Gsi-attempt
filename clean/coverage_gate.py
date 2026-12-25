@@ -55,7 +55,7 @@ DENOMINATORS = {
     "clean/log_agent.py": 1802,
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 48,
-    "mutmut_merge.py": 143,
+    "mutmut_merge.py": 148,
     "tools/governance_gate.py": 870,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,

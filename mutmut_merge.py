@@ -40,6 +40,16 @@ SKIPPED = "skipped"
 VOLATILE_MISC_KEYS = {"baseline_time_elapsed", "hash_of_tests"}
 
 
+def clean_merge_env(env):
+    """Env for a nested merge process (#351): the merge must run
+    the original code, never the mutant under test, so
+    MUTANT_UNDER_TEST never leaks into it. Every other key is
+    preserved exact and the input mapping is not mutated."""
+    cleaned = dict(env)
+    cleaned.pop("MUTANT_UNDER_TEST", None)
+    return cleaned
+
+
 def meta_reject(meta, code_hash, shard, expected_run_id):
     """Checkpoint meta schema (#286/#287): every field required and
     type-exact (shard an int, never true/3.0; the rest strings), no
