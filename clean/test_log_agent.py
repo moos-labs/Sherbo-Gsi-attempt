@@ -8567,7 +8567,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 330, 346]
+    open_issues = [207, 219, 279, 286, 287, 346]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -16629,7 +16629,7 @@ def test_accounting_independent_remainder_212():
             setattr(log_agent, k, v)
 
 # [utest->req~req-053~1]
-def test_cli_missing_args_named_reject_217():
+def test_log_agent_cli_missing_args_named_reject_217():
     # #217: every subcommand without its required args (or required env)
     # rejects by name with exit 1, never a traceback.
     import contextlib, io, runpy
@@ -18673,7 +18673,7 @@ def test_tpkg_tpkg_gov_10_complete():
 
 
 if __name__ == "__main__":
-    test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
+    test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
     test_template_missing_fields_reject_216()
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
