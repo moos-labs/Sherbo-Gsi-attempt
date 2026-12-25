@@ -8246,7 +8246,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -17159,6 +17159,135 @@ def test_tpkg_tpkg_rt_04_complete():
         for other in ("pre_job", "action_output", "post_job"):
             if other != cls:
                 assert sub[other] == acc[other], (cls, other, sub)
+# [utest->req~req-011~1]
+def test_tpkg_tpkg_graf_14_complete():
+    # #276 TPKG-GRAF-14: folder create list-lag bound is the DEFAULT
+    # wait_s=30/poll_s=2 (not only overridden bounds): signature defaults
+    # exact, both shipped call sites pass no override, and with a fake
+    # clock the default poll heals a lagging list, rejects a second
+    # same-title folder at once, and rejects never-listed
+    # folder-duplicate count=0 exactly at the 30s deadline.
+    import ast, inspect, types
+    import log_agent
+    sig = inspect.signature(log_agent.ensure_attempt_folder)
+    assert sig.parameters["wait_s"].default == 30, sig
+    assert sig.parameters["poll_s"].default == 2, sig
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for rel in ("clean/log_agent.py", "tools/mutmut_grafana.py"):
+        tree = ast.parse(open(os.path.join(root, rel)).read())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and ((isinstance(n.func, ast.Name)
+                       and n.func.id == "ensure_attempt_folder")
+                      or (isinstance(n.func, ast.Attribute)
+                          and n.func.attr == "ensure_attempt_folder"))]
+        assert calls, rel
+        for call in calls:
+            assert len(call.args) <= 5, (rel, call.lineno)
+            assert not {k.arg for k in call.keywords} & \
+                {"wait_s", "poll_s"}, (rel, call.lineno)
+    # PLAN states the same bound the defaults carry
+    plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
+    assert ("after a folder create the folder list is polled bounded "
+            "(30 s) until the created folder lists exact" in plan), "lag bound in PLAN"
+    def make_http(lag_lists, listed=None):
+        state = {"folders": [], "dash": None, "lists_after_create": 0}
+        folder = {"uid": "f1", "title": "lag-276",
+                  "hasAcl": False, "canAdmin": False, "canEdit": True}
+        def fake(method, path, body=None):
+            if path == "/api/user":
+                return 200, {"name": "gsi-attempt-folder",
+                             "isGrafanaAdmin": False}
+            if path.startswith("/api/datasources/uid/"):
+                return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
+            if path.startswith("/api/datasources/proxy/"):
+                return 200, {"data": {"result": [{"metric": {
+                    "limit_name": "retention_period", "stack_id": "1971745"},
+                    "value": [0, str(31 * 86400 * 10**9)]}]}}
+            if method == "GET" and path == "/api/folders":
+                if state["folders"]:
+                    state["lists_after_create"] += 1
+                    if listed is not None:
+                        return 200, listed
+                    if state["lists_after_create"] <= lag_lists:
+                        return 200, []
+                return 200, list(state["folders"])
+            if method == "POST" and path == "/api/folders":
+                state["folders"].append(folder)
+                return 200, folder
+            if method == "GET" and path == "/api/folders/f1":
+                return 200, folder
+            if method == "POST" and path == "/api/dashboards/db":
+                body["dashboard"]["version"] += 1
+                state["dash"] = body
+                return 200, {"uid": body["dashboard"]["uid"],
+                             "version": body["dashboard"]["version"]}
+            if method == "GET" and path.startswith("/api/dashboards/uid/"):
+                if state["dash"] is None:
+                    return 404, {}
+                d = state["dash"]
+                return 200, {"dashboard": d["dashboard"], "meta": {
+                    "folderUid": d["folderUid"], "canAdmin": False,
+                    "canEdit": True}}
+            raise AssertionError((method, path))
+        return fake, state
+    url = "https://pinkimpatiens2422.grafana.net"
+    srcs = [{"name": "github-runner", "plantable": True}]
+    saved_time = log_agent.time
+    def run_default(fake):
+        clock = {"now": 1000.0, "sleeps": []}
+        def sleep(s):
+            clock["sleeps"].append(s); clock["now"] += s
+        log_agent.time = types.SimpleNamespace(
+            monotonic=lambda: clock["now"], sleep=sleep,
+            time=lambda: clock["now"], time_ns=lambda: 10**18)
+        try:
+            return log_agent.ensure_attempt_folder(
+                url, "tok", "lag-276", srcs, "grafanacloud-logs",
+                http=fake), clock
+        finally:
+            log_agent.time = saved_time
+    # lag heals under the defaults: 2 empty lists, sleeps of exactly
+    # poll_s=2 between them, created folder accepted exact
+    fake, state = make_http(lag_lists=2)
+    out, clock = run_default(fake)
+    assert out["created"] is True and out["folder_uid"] == "f1", out
+    assert state["lists_after_create"] == 3, state
+    assert clock["sleeps"] == [2, 2], clock
+    # never listed: polls every 2s to the 30s deadline (lists at
+    # t=0,2,...,30 = 16 lists, 15 sleeps), then rejects count=0
+    fake, state = make_http(lag_lists=10**9)
+    try:
+        run_default(fake)
+        raise AssertionError("never-listed accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT folder-duplicate title=lag-276 "
+                          "count=0"), e
+    assert state["lists_after_create"] == 16, state
+    # second same-title folder (or wrong uid) rejects at once under
+    # the defaults: first post-create list, no sleep, no deadline wait
+    for listed, count in (
+            ([{"uid": "f1", "title": "lag-276"},
+              {"uid": "f2", "title": "lag-276"}], 2),
+            ([{"uid": "f2", "title": "lag-276"}], 1)):
+        fake, state = make_http(lag_lists=0, listed=listed)
+        clock = {"now": 1000.0, "sleeps": []}
+        log_agent.time = types.SimpleNamespace(
+            monotonic=lambda clock=clock: clock["now"],
+            sleep=clock["sleeps"].append,
+            time=lambda clock=clock: clock["now"],
+            time_ns=lambda: 10**18)
+        try:
+            log_agent.ensure_attempt_folder(
+                url, "tok", "lag-276", srcs, "grafanacloud-logs",
+                http=fake)
+            raise AssertionError(f"duplicate count={count} accepted")
+        except RuntimeError as e:
+            assert str(e) == (f"REJECT folder-duplicate title=lag-276 "
+                              f"count={count}"), e
+        finally:
+            log_agent.time = saved_time
+        assert state["lists_after_create"] == 1, state
+        assert clock["sleeps"] == [], clock
 
 
 if __name__ == "__main__":
@@ -17191,4 +17320,5 @@ if __name__ == "__main__":
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact()
     test_tpkg_tpkg_rt_04_complete()
+    test_tpkg_tpkg_graf_14_complete()
     print("fixtures ok")
