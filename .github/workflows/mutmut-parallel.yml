@@ -107,32 +107,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e; set -uo pipefail
-          CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py | sha256sum | cut -d' ' -f1)
+          CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py mutmut-parallel.template.yml .github/workflows/mutmut-parallel.yml .github/workflows/coverage-mutmut-merge.yml | sha256sum | cut -d' ' -f1)
           echo "CODE_HASH=$CODE_HASH" >> "$GITHUB_ENV"
           echo "group $GROUP shards [$SHARDS] of $TOTAL_SHARDS resume=$RESUME"
           echo "checkpoint: group $GROUP fresh" > /tmp/checkpoint.status
+          : > /tmp/restore.status
           for shard in $SHARDS; do
             mkdir -p "/tmp/s$shard"
             tar --exclude=.git --exclude=.mutmut-cache -cf - . | (cd "/tmp/s$shard" && tar -xf -)
-            [ "$RESUME" = "true" ] || continue
+            if [ "$RESUME" != "true" ]; then
+              echo "shard $shard fresh reason=resume-off" >> /tmp/restore.status; continue
+            fi
             # #138: resume failure rejects by name and starts fresh,
             # never a silent ignore/delete (PLAN checkpoint rule)
             if ! git fetch -q --depth=1 origin "mutmut-checkpoint-$TOTAL_SHARDS-$shard" 2>/dev/null; then
-              echo "REJECT checkpoint-resume-missing shard=$shard starting-fresh"; continue
+              echo "REJECT checkpoint-resume-missing shard=$shard starting-fresh"
+              echo "shard $shard fresh reason=checkpoint-resume-missing" >> /tmp/restore.status; continue
             fi
-            meta_hash=$(git show FETCH_HEAD:mutmut-checkpoint-meta.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['code_hash'])" 2>/dev/null)
-            if [ "$meta_hash" != "$CODE_HASH" ]; then
-              echo "REJECT checkpoint-resume-hash-mismatch shard=$shard starting-fresh"; continue
+            # #286: full meta schema validated (mutmut_merge.meta_reject),
+            # hash mismatch keeps its own reject name
+            meta_reason=$(git show FETCH_HEAD:mutmut-checkpoint-meta.json 2>/dev/null | CODE_HASH="$CODE_HASH" SHARD_I="$shard" python3 -c "import json,os,sys; sys.path.insert(0,'.'); import mutmut_merge; print(mutmut_merge.meta_reject(json.load(sys.stdin), os.environ['CODE_HASH'], int(os.environ['SHARD_I']), ''))" 2>/dev/null || echo meta-unreadable)
+            if [ "$meta_reason" = "meta-hash-mismatch" ]; then
+              echo "REJECT checkpoint-resume-hash-mismatch shard=$shard starting-fresh"
+              echo "shard $shard fresh reason=checkpoint-resume-hash-mismatch" >> /tmp/restore.status; continue
+            elif [ -n "$meta_reason" ]; then
+              echo "REJECT checkpoint-resume-meta-invalid shard=$shard detail=$meta_reason starting-fresh"
+              echo "shard $shard fresh reason=checkpoint-resume-meta-invalid" >> /tmp/restore.status; continue
             fi
             if ! git show FETCH_HEAD:.mutmut-cache > "/tmp/s$shard/.mutmut-cache" 2>/dev/null || [ ! -s "/tmp/s$shard/.mutmut-cache" ]; then
               rm -f "/tmp/s$shard/.mutmut-cache"
-              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"; continue
+              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"
+              echo "shard $shard fresh reason=checkpoint-resume-corrupt" >> /tmp/restore.status; continue
             fi
             if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null; then
               rm -f "/tmp/s$shard/.mutmut-cache"
-              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"; continue
+              echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"
+              echo "shard $shard fresh reason=checkpoint-resume-corrupt" >> /tmp/restore.status; continue
             fi
             echo "shard $shard checkpoint restored"
+            echo "shard $shard restored" >> /tmp/restore.status
           done
       - name: baseline (unmutated suite + coverage contexts)
         timeout-minutes: 15
@@ -172,9 +185,34 @@ jobs:
           ram=100*(1-mem.get('MemAvailable',0)/mem['MemTotal']) if mem.get('MemTotal') else 0
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF2
-          progress_body() { { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "updated $(date -u +%FT%TZ)"; cat /tmp/checkpoint.status 2>/dev/null; echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"; python3 /tmp/util.py 2>/dev/null || echo "util: unavailable"; echo '```'; for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo '```'; } > /tmp/progress.md; }
+          progress_body() {
+            util_rc=${util_rc:-0}
+            { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
+              echo "updated $(date -u +%FT%TZ)"
+              cat /tmp/checkpoint.status 2>/dev/null
+              cat /tmp/restore.status 2>/dev/null
+              echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"
+              python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }
+              echo '```'
+              for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
+              echo '```'
+            } > /tmp/progress.md
+            [ $util_rc -eq 0 ]
+          }
+          nap_for() {
+            # $1 now $2 next_patch $3 next_ckpt(0=none) $4 deadline(0=none):
+            # sleep only to the next due event, bounded 1..60s, so work
+            # inside a cycle cannot push PATCH/checkpoint past due (#286)
+            nap=$(( $2 - $1 ))
+            if [ "$3" -gt 0 ] && [ $(( $3 - $1 )) -lt $nap ]; then nap=$(( $3 - $1 )); fi
+            if [ "$4" -gt 0 ] && [ $(( $4 - $1 )) -lt $nap ]; then nap=$(( $4 - $1 )); fi
+            if [ $nap -gt 60 ]; then nap=60; fi
+            if [ $nap -lt 1 ]; then nap=1; fi
+            echo $nap
+          }
           checkpoint_shard() {
-            shard=$1; [ -s "/tmp/s$shard/.mutmut-cache" ] || return 0
+            shard=$1
+            if [ ! -s "/tmp/s$shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0; fi
             python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0;
             elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
@@ -189,10 +227,15 @@ jobs:
           # every mutant (empty cache, runs 51518603695/51519239330)
           # sequential per shard: parallel baselines contend and flake
           # (run 51520229033 shard0 1 failed under 2-parallel baseline)
-          for shard in $SHARDS; do : > "/tmp/s$shard/out"; ( cd "/tmp/s$shard" && set -o pipefail && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee baseline.out; echo $? > baseline.rc ); echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; exit 1; }; done
-          progress_body
+          for shard in $SHARDS; do : > "/tmp/s$shard/out"; done
+          # #286: live comment (with util + restored-vs-fresh) exists
+          # before baselines launch, or reject before any shard work
+          progress_body || { echo "REJECT mutmut-util-unavailable"; exit 1; }
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
+          for shard in $SHARDS; do ( cd "/tmp/s$shard" && set -o pipefail && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee baseline.out; echo $? > baseline.rc ); echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; exit 1; }; done
+          progress_body || { echo "REJECT mutmut-util-unavailable"; exit 1; }
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           # #160 runner wrapper: pytest in its own session, whole
           # process group killed on timeout -- `timeout` alone
           # killed pytest but a grandchild held the stdout pipe
@@ -211,38 +254,40 @@ jobs:
             ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"
           done
-          cycles=0; patch_fails=0; ckpt_fails=0; ckpt_every=0
+          cycles=0; patch_fails=0; ckpt_fails=0
           start_ts=$(date +%s)
-          if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then ckpt_every=$(( (CHECKPOINT_INTERVAL_S + 59) / 60 )); fi
+          next_patch=$((start_ts + 60)); next_ckpt=0; deadline=0
+          if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then next_ckpt=$((start_ts + CHECKPOINT_INTERVAL_S)); fi
+          if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then deadline=$((start_ts + MUTMUT_TIMEOUT_S)); fi
           while :; do
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
             [ $alive -eq 0 ] && break
-            nap=60
-            if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then
-              remain=$(( start_ts + MUTMUT_TIMEOUT_S - $(date +%s) ))
-              if [ $remain -lt 60 ]; then nap=$remain; [ $nap -lt 1 ] && nap=1; fi
-            fi
-            sleep $nap; cycles=$((cycles+1))
-            for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 400 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
-            if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - start_ts )) -ge "$MUTMUT_TIMEOUT_S" ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
-            if [ $ckpt_every -gt 0 ] && [ $((cycles % ckpt_every)) -eq 0 ]; then
+            sleep $(nap_for $(date +%s) $next_patch $next_ckpt $deadline); cycles=$((cycles+1))
+            now=$(date +%s)
+            for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
+            if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
+            if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ]; then
               if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
+              next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
               if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi
-            progress_body
-            python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; exit 1; }
-            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
-            if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
+            if [ $now -ge $next_patch ]; then
+              next_patch=$((next_patch + 60)); [ $next_patch -le $now ] && next_patch=$((now + 60))
+              progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
+              python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
+              if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
+              if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
+            fi
           done
           wait $pids 2>/dev/null || true
           # #207: final checkpoint retried and its rc honoured; a
           # single failed push lost shard 16's final cache (run
           # 51786126378 group 2, ram=88% at checkpoint)
-          for ckpt_try in 1 2 3; do checkpoint_all && break; sleep 10; done; ckpt_rc=$?
+          ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all; then ckpt_rc=0; break; fi; sleep 10; done
           progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
           for shard in $SHARDS; do echo "== shard $shard out tail =="; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -5; ( cd /tmp/s$shard && mutmut results 2>&1 | head -20 ); done
-          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || true; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 1500 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
+          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }; cat /tmp/restore.status 2>/dev/null; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
           for shard in $SHARDS; do
             rows=$(python3 -c "import sqlite3; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; print(c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0] if t else 0)" 2>/dev/null || echo 0)
             echo "shard $shard mutant rows=$rows"
@@ -254,5 +299,6 @@ jobs:
           progress_body; python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; exit 1; }
           python3 tools/mutmut_grafana.py prove || { echo "REJECT mutmut-grafana-prove"; exit 1; }
           if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost final"; exit 1; fi
+          if [ "${util_rc:-0}" -ne 0 ]; then echo "REJECT mutmut-util-unavailable final"; exit 1; fi
           if [ $rc -ne 0 ]; then exit $rc; fi
           exit $crc

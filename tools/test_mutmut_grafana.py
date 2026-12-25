@@ -139,11 +139,11 @@ def test_mutmut_grafana_rejects_224():
     assert mg.dashboard_sources(1) == [
         {"name": "runner-0-surface", "plantable": False},
         {"name": "runner-0-deep", "plantable": False}]
-    # deep tail capped at last 200, empty shards omitted, no surface
+    # deep uncapped (#286 no line loss), empty shards omitted
     s = mg.streams_for(run="7", group=2, shards=[3, 4], surface=[],
                        deep={3: [f"m{i}" for i in range(250)], 4: []})
-    assert len(s) == 1 and len(s[0]["values"]) == 200, s
-    assert s[0]["values"][0][1] == "m50" and s[0]["values"][-1][1] == "m249"
+    assert len(s) == 1 and len(s[0]["values"]) == 250, s
+    assert s[0]["values"][0][1] == "m0" and s[0]["values"][-1][1] == "m249"
     assert s[0]["stream"] == {"job": "mutmut-parallel",
                               "attempt": "mutmut-parallel", "run": "7",
                               "group": "2", "shard": "3",
@@ -165,7 +165,7 @@ def test_mutmut_grafana_rejects_224():
         mg.push_streams(mg.streams_for("7", 0, [], ["leak tok123"], {}),
                         "tok123")
         raise AssertionError("credential line shipped")
-    except RuntimeError as e:
+    except SystemExit as e:
         assert "credential-in-line" in str(e), e
     # auth header exact: pinned Grafana user id, basic scheme
     user = mg.log_agent.GRAFANA_HOME["user_id"]
@@ -377,18 +377,16 @@ def test_mutmut219_grafana_exact():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    # tail cap exact: 250 new lines ship the last 200 only
+    # tail exact: 250 new lines all ship (#286 no cap)
     with tempfile.TemporaryDirectory() as td:
         f = os.path.join(td, "out"); st = os.path.join(td, "state")
         open(f, "w").write(chr(10).join(f"line{i}" for i in range(250))
                            + chr(10))
-        assert mg.tail_new(f, st) == [f"line{i}"
-                                      for i in range(50, 250)]
+        assert mg.tail_new(f, st) == [f"line{i}" for i in range(250)]
         assert mg.tail_new(f, st) == []
         # corrupt state restarts from zero
         open(st, "w").write("not json")
-        assert mg.tail_new(f, st) == [f"line{i}"
-                                      for i in range(50, 250)]
+        assert mg.tail_new(f, st) == [f"line{i}" for i in range(250)]
 
     # main ensure/ship/prove prints exact, faked HTTP + folder
     saved_env = {k: os.environ.get(k) for k in (
@@ -442,7 +440,9 @@ def test_mutmut219_grafana_exact():
             "GRAFANA-LINK folder=mutmut-parallel "
             "dashboard=mutmut-parallel runners=2 sources=4\n"
             "GRAFANA-PROVE run=42-1 lines=1 selector="
-            + mg.selector("42-1", 0, "all", "runner-0-surface")
+            + mg.selector("42-1", 0, "all", "runner-0-surface") + "\n"
+            "GRAFANA-PROVE run=42-1 lines=1 selector="
+            + mg.selector("42-1", 1, "all", "runner-1-surface")
             + "\n"), buf.getvalue()
         ship_td = tempfile.mkdtemp()
         os.environ["MUTMUT_GRAFANA_TMP"] = ship_td
@@ -460,15 +460,17 @@ def test_mutmut219_grafana_exact():
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "prove"]) == 0
         assert buf.getvalue() == \
-            "GRAFANA-PROVE group=1 surface=1 deep=1\n", buf.getvalue()
+            "GRAFANA-PROVE group=1 surface=2 deep=1 shards=8:1\n", \
+            buf.getvalue()
         assert shipped[mg.selector("42-1", 1, "all",
                                    "runner-1-surface")] == \
-            ["surface-219"], shipped
+            ["grafana-link run=42-1", "surface-219"], shipped
         assert shipped[mg.selector("42-1", 1, "8",
                                    "runner-1-deep")] == \
             ["deep-219"], shipped
         assert [m for m, _u in requests_seen] == \
-            ["POST", "GET", "POST", "POST", "GET", "GET"], requests_seen
+            ["POST", "POST", "GET", "GET",
+             "POST", "POST", "GET", "GET"], requests_seen
     finally:
         mg.urllib.request.urlopen = orig_urlopen
         mg.log_agent.ensure_attempt_folder = orig_ensure
@@ -551,7 +553,8 @@ def test_mutmut207_grafana_exact():
     # main() fakes: exact env defaults, retry counts, sleeps, texts
     saved_env = dict(os.environ)
     orig = {k: getattr(mg, k) for k in
-            ("push_streams", "query_count", "tail_new")}
+            ("push_streams", "query_count", "tail_new", "tail_peek",
+             "tail_commit", "surface_peek", "surface_commit")}
     orig_ensure = mg.log_agent.ensure_attempt_folder
     orig_sleep = mg.time.sleep
     def reset_env(**kw):
@@ -585,7 +588,9 @@ def test_mutmut207_grafana_exact():
         assert calls["push"][0][0][0]["values"][0][1] == \
             "grafana-link run=local-1", calls
         assert calls["query"] == [("local-1", 0, "all",
-                                   "runner-0-surface", "rtok")], calls
+                                   "runner-0-surface", "rtok"),
+                                  ("local-1", 1, "all",
+                                   "runner-1-surface", "rtok")], calls
         assert "GRAFANA-PROVE run=local-1 lines=1" in buf.getvalue()
         # env run/attempt honoured exact
         calls["push"].clear(); calls["query"].clear()
@@ -611,7 +616,7 @@ def test_mutmut207_grafana_exact():
                   LOKI_READ_TOKEN="r")
         try:
             mg.main(["x", "ensure"]); raise AssertionError("dup accepted")
-        except RuntimeError as e:
+        except SystemExit as e:
             assert "folder-duplicate" in str(e), e
         assert n["ensure"] == 4, n
         assert calls["sleep"] == [15, 15, 15], calls
@@ -646,9 +651,15 @@ def test_mutmut207_grafana_exact():
         except SystemExit as e:
             assert str(e) == \
                 "REJECT mutmut-grafana-read-token-missing", e
-        # ship: default base /tmp + state filenames exact via tail_new
-        tail_calls = []
-        mg.tail_new = lambda p, s: (tail_calls.append((p, s)), ["x"])[1]
+        # ship: default base /tmp + state filenames exact via peek,
+        # commits only after push (#286)
+        tail_calls, commit_calls = [], []
+        mg.surface_peek = lambda p, s: (
+            tail_calls.append((p, s)), (["x"], "digest"))[1]
+        mg.tail_peek = lambda p, s: (
+            tail_calls.append((p, s)), (["x"], 7))[1]
+        mg.surface_commit = lambda s, p, d: commit_calls.append((s, p, d))
+        mg.tail_commit = lambda s, p, o: commit_calls.append((s, p, o))
         pushed = []
         mg.push_streams = lambda s, t: (pushed.append((s, t)), 2)[1]
         reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="w")
@@ -660,8 +671,23 @@ def test_mutmut207_grafana_exact():
             (tmp207 + "/s8/out", tmp207 + "/grafana-deep-8.state"),
             (tmp207 + "/s9/out", tmp207 + "/grafana-deep-9.state")], \
             tail_calls
+        assert commit_calls == [
+            (tmp207 + "/grafana-surface.state",
+             tmp207 + "/progress.md", "digest"),
+            (tmp207 + "/grafana-deep-8.state",
+             tmp207 + "/s8/out", 7),
+            (tmp207 + "/grafana-deep-9.state",
+             tmp207 + "/s9/out", 7)], commit_calls
         assert pushed[0][1] == "w"
-        reset_env(GROUP="1", SHARDS="8")
+        for k in ("tail_peek", "tail_commit", "surface_peek",
+                  "surface_commit"):
+            setattr(mg, k, orig[k])
+        ship_td2 = tempfile.mkdtemp()
+        os.makedirs(os.path.join(ship_td2, "s8"))
+        open(os.path.join(ship_td2, "progress.md"), "w").write("s\n")
+        open(os.path.join(ship_td2, "s8", "out"), "w").write("d\n")
+        reset_env(GROUP="1", SHARDS="8",
+                  MUTMUT_GRAFANA_TMP=ship_td2)
         mg.push_streams = orig["push_streams"]
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -670,7 +696,10 @@ def test_mutmut207_grafana_exact():
         except SystemExit as e:
             assert str(e) == "REJECT mutmut-grafana-token-missing", e
         # prove: either side empty rejects exact; token default ""
-        for surface, deep in ((1, 0), (0, 1), (0, 0)):
+        for surface, deep, want in (
+                (1, 0, "REJECT mutmut-grafana-prove empty-stream shard=8"),
+                (0, 1, "REJECT mutmut-grafana-prove empty-stream"),
+                (0, 0, "REJECT mutmut-grafana-prove empty-stream")):
             mg.query_count = lambda *a, s=surface, d=deep: \
                 s if a[3].endswith("surface") else d
             reset_env(GROUP="1", SHARDS="8", LOKI_READ_TOKEN="r")
@@ -679,8 +708,7 @@ def test_mutmut207_grafana_exact():
                     mg.main(["x", "prove"])
                 raise AssertionError((surface, deep))
             except SystemExit as e:
-                assert str(e) == \
-                    "REJECT mutmut-grafana-prove empty-stream", e
+                assert str(e) == want, e
         mg.query_count = orig["query_count"]
         reset_env(GROUP="1", SHARDS="8")
         try:

@@ -2058,7 +2058,8 @@ def test_direct_plant_fallback():
     log_agent.query = fake_query
     log_agent.push = lambda src, line, tok: pushed2.append((src, line))
     orig_urlopen = log_agent.urllib.request.urlopen
-    log_agent.urllib.request.urlopen = lambda req, timeout=30: None
+    log_agent.urllib.request.urlopen = lambda req, timeout=30: type(
+        'R', (), {'status': 204})()  # #278 dispatch receipt
     os.environ["GITHUB_TOKEN"] = "t"; os.environ["GITHUB_REPOSITORY"] = "o/r"
     try:
         buf = io.StringIO()
@@ -2239,6 +2240,7 @@ def test_response_time_and_retry():
             body = json.loads(req.data)
             state["nonces"].append(body["inputs"]["nonce"])
             state["dispatches"] += 1
+            return type("R", (), {"status": 204})()  # #278 receipt
         log_agent.query, log_agent.push = fake_query, lambda *a: None
         log_agent.urllib.request.urlopen = fake_open
         buf = io.StringIO()
@@ -2915,7 +2917,7 @@ def test_result_streaming_39():
 # [utest->req~req-007~1,req~req-016~1,req~req-018~1]
 def test_new_runner_and_owner_selector_30():
     # #30 remainder: (1) a new GitHub Action is generated per runner from
-    # the clean-audit template with the filled attempt config pinned in,
+    # the audit workflow with the filled attempt config pinned in,
     # dispatch-only, byte-stable, collisions/bad config rejected by name;
     # (2) the owner read LBAC selector is extended per source by a
     # bootstrap-only ensure: exact selector, policy identity/scopes/realm
@@ -2944,10 +2946,10 @@ def test_new_runner_and_owner_selector_30():
     pins = ("permissions:\n  actions: write\n  contents: read\n"
             + "".join(f"    timeout-minutes: {v}\n" for v in
                       (65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
-    template = ("name: clean-audit\non:\n  push:\n"
+    audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
@@ -2963,40 +2965,40 @@ def test_new_runner_and_owner_selector_30():
               "# Regenerate: python3 clean/log_agent.py new-runner my-runner <config>\n"
               "name: runner-my-runner\non:\n  workflow_dispatch:\n"
               "    inputs:\n"
-              "concurrency:\n  group: attempt-My Attempt\n"
+              "concurrency:\n  group: attempt-My Attempt\n  cancel-in-progress: false\n"
               + pins + "jobs:\n" + "".join(
                   f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: '{pinned}'\n"
                   f"      {run_lines[i]}\n"
                   for i in range(3)))
-    got = log_agent.generate_runner_workflow("my-runner", cfg, template,
+    got = log_agent.generate_runner_workflow("my-runner", cfg, audit_wf,
                                              ["clean-audit.yml"])
     assert got == golden, got
     # byte-stable/idempotent: same input, and shuffled config keys, same bytes
     shuffled = dict(reversed(list(cfg.items())))
     assert log_agent.generate_runner_workflow(
-        "my-runner", shuffled, template, []) == golden
-    # rejects by name: slug shape, collisions, bad config, template drift
+        "my-runner", shuffled, audit_wf, []) == golden
+    # rejects by name: slug shape, collisions, bad config, audit drift
     for bad in ("Bad Slug", "-x", "x-", "", "a" * 41, "a_b"):
         rejects(lambda b=bad: log_agent.generate_runner_workflow(
-            b, cfg, template, []), "runner-slug-invalid")
+            b, cfg, audit_wf, []), "runner-slug-invalid")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "my-runner", cfg, template, ["runner-my-runner.yml"]),
+        "my-runner", cfg, audit_wf, ["runner-my-runner.yml"]),
         "runner-slug-collision")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "clean-audit", cfg, template, ["clean-audit.yml"]),
+        "clean-audit", cfg, audit_wf, ["clean-audit.yml"]),
         "runner-slug-collision")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", {**cfg, "attempt": "bad;name"}, template, []),
+        "ok", {**cfg, "attempt": "bad;name"}, audit_wf, []),
         "config-attempt-name")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", {**cfg, "sources": [{"name": "bad|name"}]}, template, []),
+        "ok", {**cfg, "sources": [{"name": "bad|name"}]}, audit_wf, []),
         "config-source-name")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", {**cfg, "bogus": 1}, template, []), "config-unknown-key")
+        "ok", {**cfg, "bogus": 1}, audit_wf, []), "config-unknown-key")
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", cfg, template.replace("  push:\n    branches: [clean-log-agent]\n", ""), []),
+        "ok", cfg, audit_wf.replace("  push:\n    branches: [clean-log-agent]\n", ""), []),
         "runner-audit-workflow-drift")
-    # real template: derived, dispatch-only, nothing widened
+    # real audit workflow: derived, dispatch-only, nothing widened
     real = open(".github/workflows/clean-audit.yml").read()
     existing = sorted(os.listdir(".github/workflows"))
     out = log_agent.generate_runner_workflow("example-runner", cfg, real, existing)
@@ -3173,20 +3175,20 @@ def test_new_runner_and_owner_selector_30():
 
 
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", cfg, template.replace("  workflow_dispatch:\n",
+        "ok", cfg, audit_wf.replace("  workflow_dispatch:\n",
                                     "  workflow_dispatch:\n  schedule:\n"
                                     "    - cron: '0 0 * * *'\n"), []),
         "runner-generated-invalid")
     # generated output that still carries a push trigger rejects by name
     rejects(lambda: log_agent.generate_runner_workflow(
-        "ok", cfg, template + "  push:\n    branches: [x]\n", []),
+        "ok", cfg, audit_wf + "  push:\n    branches: [x]\n", []),
         "runner-generated-invalid")
     # quoted YAML trigger keys are still triggers: a quoted push/schedule
     # hiding beside workflow_dispatch must reject by name, not slip the scan
     for quoted in ('  "push":\n    branches: [x]\n',
                    "  'schedule':\n    - cron: '0 0 * * *'\n"):
         rejects(lambda q=quoted: log_agent.generate_runner_workflow(
-            "ok", cfg, template.replace("  workflow_dispatch:\n",
+            "ok", cfg, audit_wf.replace("  workflow_dispatch:\n",
                                         "  workflow_dispatch:\n" + q), []),
             "runner-generated-invalid")
     # default transport surfaces an HTTP error as (status, body), no raise
@@ -3409,11 +3411,11 @@ def test_cli_dispatch():
         # tee plant-off on empty stdin: no heartbeat, no push, clean exit
         code, out = run(["tee"], {"CONTROL": "plant-off"})
         assert code == 0 and "LOG TEE lines=0 pushed=0" in out, out
-        # new-runner / owner-selector in a temp tree (template copied)
+        # new-runner / owner-selector in a temp tree (audit workflow copied)
         with tempfile.TemporaryDirectory() as td:
             os.makedirs(f"{td}/.github/workflows")
-            template = open(".github/workflows/clean-audit.yml").read()
-            open(f"{td}/.github/workflows/clean-audit.yml", "w").write(template)
+            audit_wf = open(".github/workflows/clean-audit.yml").read()
+            open(f"{td}/.github/workflows/clean-audit.yml", "w").write(audit_wf)
             cfg = _full_cfg(attempt="CliAttempt")
             open(f"{td}/cfg.json", "w").write(json.dumps(cfg))
             os.chdir(td)
@@ -3723,7 +3725,7 @@ def test_network_fakes():
         sent = {}
         def fake_dispatch(req, timeout=30):
             sent["url"] = req.full_url; sent["body"] = json.loads(req.data)
-            return Resp(b"{}")
+            return Resp(b"", 204)  # #278 dispatch receipt status
         log_agent.urllib.request.urlopen = fake_dispatch
         log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
         assert sent["url"].endswith(
@@ -3772,9 +3774,9 @@ def test_small_reject_table():
             "config-datasource-uid")
         rejects(lambda: log_agent._validate_config(
             {"sources": [{"name": "s", "extra": 1}]}), "config-source-shape")
-        # runner template: attempt-config env anchor drift rejects
-        template = open(".github/workflows/clean-audit.yml").read()
-        drifted = template.replace(
+        # generated runner: attempt-config env anchor drift rejects
+        audit_wf = open(".github/workflows/clean-audit.yml").read()
+        drifted = audit_wf.replace(
             "ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}",
             "ATTEMPT_CONFIG_JSON: ''", 1)
         rejects(lambda: log_agent.generate_runner_workflow(
@@ -4870,8 +4872,8 @@ def test_mutmut101_control_check_prove_cli():
         assert "unknown-control" not in out.getvalue(), out.getvalue()
         with tempfile.TemporaryDirectory() as td:
             os.makedirs(f"{td}/.github/workflows")
-            template = open(".github/workflows/clean-audit.yml").read()
-            open(f"{td}/.github/workflows/clean-audit.yml", "w").write(template)
+            audit_wf = open(".github/workflows/clean-audit.yml").read()
+            open(f"{td}/.github/workflows/clean-audit.yml", "w").write(audit_wf)
             open(f"{td}/cfg.json", "w").write(json.dumps(
                 _full_cfg(attempt="Cli101")))
             os.chdir(td)
@@ -4945,14 +4947,14 @@ def test_mutmut99_arithmetic_exact_a():
     pins = ("permissions:\n  actions: write\n  contents: read\n"
             + "".join(f"    timeout-minutes: {v}\n" for v in
                       (65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
-    template = ("name: clean-audit\non:\n  push:\n"
+    audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
     cfg = _full_cfg(attempt="My Attempt")
     got = log_agent.generate_runner_workflow(
-        "my-runner", cfg, template + "XX\n\n", [])
+        "my-runner", cfg, audit_wf + "XX\n\n", [])
     assert got.splitlines()[-1] == "XX" and got.endswith("XX\n"), got[-80:]
     saved_validate = log_agent._validate_config
     log_agent._validate_config = lambda c: {
@@ -4961,7 +4963,7 @@ def test_mutmut99_arithmetic_exact_a():
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     try:
-        got = log_agent.generate_runner_workflow("my-runner", {}, template, [])
+        got = log_agent.generate_runner_workflow("my-runner", {}, audit_wf, [])
     finally:
         log_agent._validate_config = saved_validate
     assert got.count('"attempt":"O\'\'Brien"') == 3, got
@@ -5185,7 +5187,7 @@ def test_mutmut99_arithmetic_exact_b():
         os.environ.pop("GITHUB_REF_NAME", None)
         seen = {}
         class Resp:
-            status = 200
+            status = 204  # #278 dispatch receipt
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self): return b"{}"
@@ -5607,15 +5609,15 @@ def test_mutmut100_config_duration_workflow_boundaries():
         # workflow trigger parsing: quoted "on": at column 0 is the
         # trigger key; an X-prefixed or indented lookalike is not
         # (300, 304)
-        template = open(os.path.join(
+        audit_wf = open(os.path.join(
             saved_cwd, ".github/workflows/clean-audit.yml")).read()
         cfg = log_agent._validate_config(base)
         out = log_agent.generate_runner_workflow(
-            "mut100", cfg, template, ["clean-audit.yml"])
+            "mut100", cfg, audit_wf, ["clean-audit.yml"])
         assert "workflow_dispatch:" in out and "\n  push:" not in out
         for decoy in ('Xon:X\n  bogus:\n', '  on:\n  bogus:\n'):
             out = log_agent.generate_runner_workflow(
-                "mut100", cfg, template.replace(
+                "mut100", cfg, audit_wf.replace(
                     "\non:\n", "\n" + decoy + "on:\n", 1),
                 ["clean-audit.yml"])
             assert "workflow_dispatch:" in out, decoy
@@ -6008,10 +6010,13 @@ def test_mutmut100_diag_boundaries():
     import log_agent
     saved = {k: getattr(log_agent, k) for k in (
         "find_diag_pages", "query", "push", "time", "SRC", "RUN",
-        "read_diag_pages")}
+        "read_diag_pages", "SEQF")}
     saved_handler = signal.getsignal(signal.SIGALRM)
     try:
         with tempfile.TemporaryDirectory() as td:
+            # isolate seq counter: inherited fixture state (bound=1)
+            # makes the incomplete-stream case PASS by construction
+            log_agent.SEQF = os.path.join(td, "seq-absent")
             page = os.path.join(td, "page.log")
             with open(page, "w") as f:
                 f.write("line a\nAUDIT done control=none\nline b\n")
@@ -7135,7 +7140,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [15, 14],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -8260,7 +8265,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 270, 272, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -9117,8 +9122,10 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
                            "GITHUB_REPOSITORY": "o/r"})
         os.environ.pop("GITHUB_REF_NAME", None)
         seen = []
+        class _Receipt:
+            status = 204  # #278 dispatch receipt
         urllib.request.urlopen = lambda req, timeout=None: \
-            seen.append((req, timeout))
+            seen.append((req, timeout)) or _Receipt()
         log_agent.dispatch_owner({"mode": "watch", "duration_s": "840"})
         req, timeout = seen[0]
         assert timeout == 30, timeout
@@ -17411,6 +17418,524 @@ def test_tpkg_tpkg_tpl_08_complete():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-014~1]
+def test_tpkg_tpkg_tpl_04_complete():
+    # #274 TPKG-TPL-04/09 + TPKG-GRAF-06: the committed generated runner
+    # must equal current generator output byte-for-byte (regeneration
+    # comparison gate) - drift such as a missing grafana-effective step
+    # reds by name instead of silently shipping a stale handoff runner.
+    import json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    cfg = log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json"))
+    audit = read(".github/workflows/clean-audit.yml")
+    committed = read(".github/workflows/runner-handoff-120.yml")
+    existing = [f for f in os.listdir(
+        os.path.join(root, ".github/workflows"))
+        if f != "runner-handoff-120.yml"]
+    generated = log_agent.generate_runner_workflow(
+        "handoff-120", cfg, audit, existing)
+    assert committed == generated, (
+        "runner-handoff-120.yml drifted from generator output; "
+        "regenerate: python3 clean/log_agent.py new-runner handoff-120 "
+        "attempt.handoff-120.config.json")
+    # generated runner carries the current audit steps + lock + pinning
+    for needle in ("name: runner-handoff-120\n",
+                   "group: attempt-handoff-120-reproof\n",
+                   "cancel-in-progress: false\n",
+                   "grafana effective permission (#214)",
+                   "python3 clean/log_agent.py grafana-effective"):
+        assert needle in committed, needle
+    assert committed.count("ATTEMPT_CONFIG_JSON: '") == 3
+    assert "inputs.attempt_config" not in committed
+    assert "\n  push:" not in committed
+
+
+# [utest->req~req-014~1]
+def test_tpkg_tpkg_graf_10_complete():
+    # #275 TPKG-GRAF-10: run identity + same-attempt lock wiring exact in
+    # clean-audit and the generated runner, and the generator rejects a
+    # cancel-in-progress drift by name (queued, never cancelled) instead
+    # of inheriting a lock that cancels the running attempt.
+    import os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    audit = read(".github/workflows/clean-audit.yml")
+    runner = read(".github/workflows/runner-handoff-120.yml")
+    for wf in (audit, runner):
+        assert wf.count(
+            "RUN_ID: clean-${{ github.run_id }}-"
+            "${{ github.run_attempt }}") == 1
+        assert wf.count("RUN_ID: ${{ needs.audit.outputs.run_id }}") == 2
+        assert "run_id: ${{ steps.run-id.outputs.run_id }}" in wf
+        assert wf.count("cancel-in-progress: false") == 1
+    assert "group: attempt-handoff-120-reproof\n" in runner
+    cfg = log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json"))
+    drifted = audit.replace("cancel-in-progress: false",
+                            "cancel-in-progress: true", 1)
+    assert drifted != audit
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, drifted, [])
+        raise AssertionError("cancel drift accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT runner-audit-workflow-drift "
+                          "anchor=concurrency-cancel"), e
+    missing = audit.replace("  cancel-in-progress: false\n", "", 1)
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, missing, [])
+        raise AssertionError("cancel missing accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
+    # reviewer: a true value masked by a comment/unrelated false
+    # occurrence must still reject - the guard is scoped to the
+    # concurrency block, never a whole-file substring count
+    masked = drifted + "# cancel-in-progress: false\n"
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, masked, [])
+        raise AssertionError("cancel masked drift accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
+    # duplicate cancel key inside the block rejects too
+    dup = audit.replace("  cancel-in-progress: false\n",
+                        "  cancel-in-progress: false\n"
+                        "  cancel-in-progress: true\n", 1)
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, dup, [])
+        raise AssertionError("cancel duplicate accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
+
+
+# [utest->req~req-036~1]
+def test_tpkg_tpkg_chal_03_complete():
+    # #278 TPKG-CHAL-03: owner-only identity + strongest mechanical
+    # communication substitute. workflow_dispatch cannot guarantee
+    # delivery, so every dispatch must leave a validated 204 receipt
+    # line in the streamed log, and the audit-stream acknowledgement
+    # (exact ANSWER / WATCH-REPORT) is asserted bounded with retry-stop
+    # by the existing challenge/watch gates. A non-204 dispatch rejects
+    # by name instead of being silently assumed delivered.
+    import contextlib, io, json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    owner_wf = read(".github/workflows/clean-owner.yml")
+    # owner-only identity: contents:read only, owner token pair only,
+    # never the shared log write/read tokens
+    assert "permissions:\n  contents: read\n" in owner_wf
+    assert "LOKI_OWNER_READ_TOKEN" in owner_wf
+    assert "LOKI_OWNER_WRITE_TOKEN" in owner_wf
+    assert "secrets.LOKI_WRITE_TOKEN" not in owner_wf
+    assert "secrets.LOKI_READ_TOKEN" not in owner_wf
+    assert "actions: write" not in owner_wf
+    # dispatch receipt: exact line on 204, named reject otherwise
+    saved_env = dict(os.environ)
+    saved_open = log_agent.urllib.request.urlopen
+    os.environ.update({"GITHUB_TOKEN": "ght",
+                       "GITHUB_REPOSITORY": "o/r",
+                       "GITHUB_REF_NAME": "main"})
+    class Resp:
+        def __init__(self, status):
+            self.status = status
+    try:
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: Resp(204)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.dispatch_owner(
+                {"mode": "answer", "nonce": "aabbccdd", "run": "r1"})
+        assert out.getvalue() == (
+            "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+            "run=r1 nonce=aabbccdd status=204\n"), out.getvalue()
+        # watch dispatch carries no nonce: receipt names it none
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+        assert out.getvalue() == (
+            "AUDIT dispatch-receipt workflow=clean-owner mode=watch "
+            "run=r1 nonce=none status=204\n"), out.getvalue()
+        for status in (200, 201, 404, None):
+            log_agent.urllib.request.urlopen = (
+                lambda req, timeout=30, s=status: Resp(s))
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+                raise AssertionError(f"status {status} accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT dispatch-receipt workflow=clean-owner "
+                    f"mode=watch run=r1 status={status}"), e
+        # reviewer: real urlopen raises HTTPError on 404/5xx instead
+        # of returning a response - that path must reject by the
+        # same name, never escape as a raw traceback
+        import urllib.error
+        for code in (404, 500):
+            def raise_http(req, timeout=30, c=code):
+                raise urllib.error.HTTPError(
+                    req.full_url, c, "err", {}, None)
+            log_agent.urllib.request.urlopen = raise_http
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+                raise AssertionError(f"HTTPError {code} accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT dispatch-receipt workflow=clean-owner "
+                    f"mode=watch run=r1 status={code}"), e
+    finally:
+        log_agent.urllib.request.urlopen = saved_open
+        os.environ.clear(); os.environ.update(saved_env)
+    # receipt line is a known healthy shape for the owner watch
+    assert log_agent.anomaly_kind(
+        "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+        "run=r1 nonce=aabbccdd status=204 seq=3 run=r1 mono=1") is None
+
+
+
+# [utest->req~req-007~1]
+def test_tpkg_tpkg_tpl_02_complete():
+    # #271 TPKG-TPL-02: naming-drift gate. attempt.config.json is THE
+    # template; controller code / audit workflow / generated runner
+    # workflow / log-agent system are named distinctly in PLAN, AGENTS,
+    # README and the template comment; the parallel-mutmut template
+    # file is the one named exception (plus issue/PR templates); no
+    # code identifier, filename, workflow line or doc phrase calls the
+    # controller/audit/generated/system "template".
+    import ast, json, re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    def flat(p):
+        return " ".join(read(p).split())
+    # distinct names stated exact where each doc introduces the system
+    assert ("The template is ONE file: `attempt.config.json`"
+            in flat("PLAN.md"))
+    assert ("Nothing else is called the template: `clean/log_agent.py` "
+            "is the LLM-free controller code, "
+            "`.github/workflows/clean-audit.yml` is the audit workflow"
+            in flat("PLAN.md"))
+    assert ("the generated `runner-<slug>.yml` is that runner's "
+            "workflow, and the whole arrangement is the log-agent system"
+            in flat("PLAN.md"))
+    assert ("The template is ONE file, `attempt.config.json`, copied and "
+            "filled whenever a runner is needed; nothing else is called "
+            "the template" in flat("AGENTS.md"))
+    assert ("Clean GSI attempt log-agent system (the one template file "
+            "is `attempt.config.json`, copied and filled per runner)"
+            in flat("README.md"))
+    cfg = json.load(open(os.path.join(root, "attempt.config.json")))
+    assert ("Nothing else is called the template: clean/log_agent.py is "
+            "the controller code, clean-audit.yml is the audit workflow, "
+            "runner-<slug>.yml is a generated runner workflow."
+            in cfg["_comment"])
+    # mutmut exception pinned distinct, named separately everywhere
+    assert read("mutmut-parallel.template.yml").splitlines()[0] == \
+        "# mutmut parallel template — ONE file, copy/fill per " \
+        "development cycle."
+    assert ("ONE parallel-mutmut template file "
+            "`mutmut-parallel.template.yml` (distinct from the log-agent "
+            "template file `attempt.config.json` above; neither word use "
+            "refers to any other file)" in flat("PLAN.md"))
+    assert ("Parallel-mutmut template file distinct, named separately."
+            in flat("PLAN.md"))
+    assert ("Naming-drift gate over docs/code/workflows (#271, "
+            "`test_tpkg_tpkg_tpl_02_complete`)" in flat("PLAN.md"))
+    # filenames carrying "template": exactly the pinned exceptions
+    named = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in filenames:
+            if "template" in fn.lower():
+                named.append(os.path.relpath(
+                    os.path.join(dirpath, fn), root))
+        for d in dirnames:
+            if "template" in d.lower():
+                named.append(os.path.relpath(
+                    os.path.join(dirpath, d), root) + "/")
+    assert sorted(named) == [".github/ISSUE_TEMPLATE/",
+                             ".github/pull_request_template.md",
+                             "mutmut-parallel.template.yml"], named
+    # no identifier named template in code, except the mutmut planner
+    # (parse_template = the mutmut template file) and governance
+    # issue/PR-template constants
+    allowed_files = {"tools/mutmut_parallel_plan.py",
+                     "tools/test_mutmut_parallel_plan.py",
+                     "tools/governance_gate.py"}
+    drift = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in sorted(filenames):
+            if not fn.endswith(".py"):
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            if rel in allowed_files:
+                continue
+            tree = ast.parse(read(rel))
+            for node in ast.walk(tree):
+                name = getattr(node, "id", None) or \
+                    getattr(node, "arg", None) or \
+                    getattr(node, "name", None)
+                if name == "template":
+                    drift.append(f"{rel}:{node.lineno}")
+    assert drift == [], f"template identifier drift: {drift}"
+    # forbidden phrases in docs/code/workflows: controller/audit/
+    # generated/system called template, in either word order
+    forbidden = [
+        r"clean-audit template", r"audit[- ]workflow template",
+        r"runner template", r"controller template", r"system template",
+        r"template workflow", r"template controller",
+        r"runner-template-drift",
+        r"(?:log_agent\.py|clean-audit\.yml|runner-<slug>\.yml|"
+        r"controller code|audit workflow|generated runner workflow|"
+        r"log-agent system)\s+is\s+(?:the\s+)?template\b",
+        r"\btemplate\s+is\s+(?:the\s+)?(?:controller|audit workflow|"
+        r"generated runner|log-agent system)\b",
+    ]
+    hits = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in sorted(filenames):
+            if not fn.endswith((".py", ".yml", ".yaml", ".md", ".json",
+                                ".sh")):
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            if rel.startswith("docs/mutmut-survivors-"):
+                continue  # historical records name the old drift
+            for i, line in enumerate(read(rel).splitlines(), 1):
+                if "test_tpkg_tpkg_tpl_02_complete" in line:
+                    continue
+                low = line.lower()
+                if "nothing else is called the template" in low or \
+                        "nothing else called template" in low or \
+                        '"runner-template-drift" not in' in line:
+                    continue
+                for pat in forbidden:
+                    if re.search(pat, low):
+                        # the gate's own pattern list is not drift
+                        if rel == "clean/test_log_agent.py" and \
+                                ("r\"" in line or "r'" in line):
+                            continue
+                        hits.append(f"{rel}:{i}:{pat}")
+    assert hits == [], f"template naming drift: {hits}"
+    # workflow lines mentioning template: only the embedded runtime
+    # tests step (from the template file) and mutmut override inputs
+    wf_hits = []
+    wfdir = os.path.join(root, ".github/workflows")
+    for fn in sorted(os.listdir(wfdir)):
+        for i, line in enumerate(read(
+                os.path.join(".github/workflows", fn)).splitlines(), 1):
+            if "template" not in line.lower():
+                continue
+            if "embedded runtime tests (from template file)" in line:
+                continue
+            if fn == "mutmut-parallel.yml" and (
+                    "mutmut-parallel.template.yml" in line
+                    or "(0=template)" in line):
+                continue
+            if fn == "governance.yml" and "Docs/templates" in line:
+                continue
+            wf_hits.append(f"{fn}:{i}:{line.strip()}")
+    assert wf_hits == [], f"workflow template drift: {wf_hits}"
+
+
+# [utest->req~req-008~1]
+def test_tpkg_tpkg_tpl_03_complete():
+    # #271 TPKG-TPL-03: _comment content pinned. Every explanation in
+    # both template files (what it is, how to fill, new-runner /
+    # owner-selector / dispatch steps, secret names never values,
+    # per-field comments) is asserted phrase-exact, so deleting or
+    # softening an explanation reds; comments strip before validation
+    # and non-text comments reject config-comment-shape by name.
+    import copy, json, re
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    required_top = [
+        "THE TEMPLATE — ONE FILE ONLY (Muhammad, 2026-12-24).",
+        "Copy this file, fill it with the new runner's data, and that "
+        "is the whole handoff",
+        "given only this filled file + the repo link must be able to "
+        "launch runner(s) whose logs link automatically to Grafana, "
+        "one stream per log source listed below",
+        "Nothing else is called the template: clean/log_agent.py is "
+        "the controller code, clean-audit.yml is the audit workflow, "
+        "runner-<slug>.yml is a generated runner workflow.",
+        "HOW TO USE (no other explanation should be needed):",
+        "1. Copy this file; set 'attempt' to the new attempt name and "
+        "list every log source in 'sources' (name + plantable: true if "
+        "lines can be planted in that source's own log, false if "
+        "heartbeats/challenges must go direct into its Grafana stream)",
+        "The 'grafana' home is pinned (pinkimpatiens2422/logs-prod-039)",
+        "only datasource_uid may vary and is verified live on that stack",
+        "There is no run_id field: run identity is the workflow RUN_ID "
+        "(clean-<github.run_id>-<github.run_attempt>), and a run_id key "
+        "rejects unknown.",
+        "2. Generate the runner workflow: python3 clean/log_agent.py "
+        "new-runner <slug> <this-file>",
+        "writes .github/workflows/runner-<slug>.yml with this config "
+        "pinned in; dispatch-only, nothing widened, collisions reject "
+        "by name",
+        "3. Admit the sources to the owner read token, once per new "
+        "source (bootstrap; token from environment only, never a "
+        "runner secret)",
+        "GRAFANA_CLOUD_TOKEN=... python3 clean/log_agent.py "
+        "owner-selector <this-file>",
+        "4. Commit + push, then dispatch runner-<slug>.yml "
+        "(control=none, duration_s=900 for the goal run)",
+        "creates the attempt's Grafana folder + dashboard (one panel "
+        "per source plus 'log agent audit'), streams each source live "
+        "line-by-line, and runs the embedded runtime_tests below "
+        "automatically",
+        "Secrets are NEVER in this file: repo secrets "
+        "LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, "
+        "LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, "
+        "GRAFANA_FOLDER_TOKEN must already exist.",
+        "JSON has no comments, so explanation lives in '_comment' "
+        "fields; the controller strips them before validation "
+        "(text only).",
+        "runtime_tests are this template's OWN operation tests, "
+        "embedded here and executed by every run; the full set is "
+        "required (a subset rejects by name), each is announced "
+        "phase=announced then phase=executed, and prove gates each on "
+        "its real evidence (folder readback, heartbeat liveness, "
+        "challenge last-5, stream identity, owner watch). Build-time "
+        "tests that built the template live separately in "
+        "clean/test_log_agent.py.",
+    ]
+    required_nested = {
+        "_comment_attempt":
+            "Attempt name: becomes the Grafana folder title and the "
+            "attempt= label on every stream. Change per attempt.",
+        "grafana":
+            "Grafana home pinned: Moos stack pinkimpatiens2422, "
+            "logs-prod-039. push_url/query_url/user_id must equal these "
+            "exact values or config rejects config-grafana-home; "
+            "datasource_uid is verified live on that stack before any "
+            "run proceeds. These fields drive the controller's Loki "
+            "push/query/uid; a disagreeing LOKI_PUSH_URL/LOKI_USER_ID "
+            "env rejects config-grafana-env-mismatch.",
+        "sources":
+            "One entry per log source: each gets its own Grafana stream "
+            "+ dashboard panel automatically. plantable=true: "
+            "heartbeats/challenges planted in the source log itself "
+            "(planted@source); false: direct into stream "
+            "(planted@stream). ONLY the first (primary) source may be "
+            "plantable=true; every later source must be plantable=false "
+            "or config rejects by name "
+            "(config-source-plantable-secondary).",
+        "inspection":
+            "Random challenge gaps in seconds; may only narrow the "
+            "pinned 60-600 countdown, never widen it.",
+    }
+    required_runtime = {
+        "folder-readback": "Attempt folder + dashboard created/reused "
+                           "and read back exact, one panel per source "
+                           "+ audit.",
+        "heartbeat-liveness": "Fixed heartbeats per source; age over "
+                              "15s fails by name.",
+        "challenge-last5": "Random countdown challenge asks last 5 "
+                           "lines of every source; owner answers exact "
+                           "from Grafana.",
+        "stream-identity": "Prove job: exact-line identity vs job log, "
+                           "interleaving, whole-log accounting "
+                           "remainder 0.",
+        "owner-watch": "Owner log agent watches live, reports "
+                       "anomalies to audit stream; missing watch report "
+                       "fails proof.",
+    }
+    secret_names = ["LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
+                    "LOKI_OWNER_READ_TOKEN", "LOKI_OWNER_WRITE_TOKEN",
+                    "GRAFANA_FOLDER_URL", "GRAFANA_FOLDER_TOKEN",
+                    "GRAFANA_CLOUD_TOKEN"]
+    for fname in ("attempt.config.json",
+                  "attempt.handoff-120.config.json"):
+        raw = json.load(open(os.path.join(root, fname)))
+        top = raw["_comment"]
+        assert isinstance(top, list) and len(top) == 11, (fname, top)
+        joined = "\n".join(top)
+        for phrase in required_top:
+            assert phrase in joined, (fname, phrase)
+        assert raw["_comment_attempt"] == required_nested[
+            "_comment_attempt"], fname
+        assert raw["grafana"]["_comment"] == required_nested["grafana"]
+        assert raw["sources"][0]["_comment"] == required_nested["sources"]
+        assert raw["inspection"]["_comment"] == \
+            required_nested["inspection"]
+        assert [t["name"] for t in raw["runtime_tests"]] == \
+            list(required_runtime), fname
+        for t in raw["runtime_tests"]:
+            assert t["_comment"] == required_runtime[t["name"]], \
+                (fname, t)
+        # secret names never values: every secret name in the file is
+        # a bare name or a <placeholder> assignment, never a value
+        text = open(os.path.join(root, fname)).read()
+        for name in secret_names:
+            assert name in text, (fname, name)
+            for m in re.finditer(re.escape(name) + r"=(\S+)", text):
+                assert m.group(1).startswith("<") or \
+                    m.group(1) == "...", (fname, name, m.group(0))
+        paths = []
+        def collect(node, prefix=""):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    here = f"{prefix}.{k}" if prefix else k
+                    if k.startswith("_comment"):
+                        paths.append(here)
+                    collect(v, here)
+            elif isinstance(node, list):
+                for i, v in enumerate(node):
+                    collect(v, f"{prefix}.{i}")
+        collect(raw)
+        assert paths == ["_comment", "_comment_attempt",
+                         "grafana._comment", "sources.0._comment",
+                         "inspection._comment",
+                         "runtime_tests.0._comment",
+                         "runtime_tests.1._comment",
+                         "runtime_tests.2._comment",
+                         "runtime_tests.3._comment",
+                         "runtime_tests.4._comment"], (fname, paths)
+        # stripped before validation, recursively, result exact
+        cfg = log_agent.load_config(os.path.join(root, fname))
+        def has_comment(node):
+            if isinstance(node, dict):
+                return any(k.startswith("_comment") or has_comment(v)
+                           for k, v in node.items())
+            if isinstance(node, list):
+                return any(has_comment(v) for v in node)
+            return False
+        assert not has_comment(cfg), (fname, cfg)
+        assert cfg["runtime_tests"] == list(required_runtime), cfg
+    # non-text comment rejects by name at every depth/shape
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    for mutate in (
+            lambda c: c.update(_comment=5),
+            lambda c: c.update(_comment=["ok", 5]),
+            lambda c: c.update(_comment_attempt={"x": 1}),
+            lambda c: c["grafana"].update(_comment=None),
+            lambda c: c["sources"][0].update(_comment=[1]),
+            lambda c: c["runtime_tests"][0].update(_comment=5)):
+        cfg = copy.deepcopy(base); mutate(cfg)
+        try:
+            log_agent._validate_config(cfg)
+            raise AssertionError("non-text comment accepted")
+        except RuntimeError as e:
+            assert str(e) == "REJECT config-comment-shape", e
+    # PLAN states the same self-explaining contract
+    plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
+    assert ("explanation lives in `_comment` fields inside "
+            "`attempt.config.json` (what it is, how to fill it, the "
+            "exact new-runner / owner-selector / dispatch steps, secret "
+            "names never values), stripped by the controller before "
+            "validation, text only — a non-text comment rejects by name"
+            in plan), "PLAN _comment contract"
+    assert ("Comment content pinned phrase-exact in both template "
+            "files (#271, `test_tpkg_tpkg_tpl_03_complete`)" in plan)
+
 
 if __name__ == "__main__":
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
@@ -17444,4 +17969,6 @@ if __name__ == "__main__":
     test_tpkg_tpkg_rt_04_complete()
     test_tpkg_tpkg_graf_14_complete()
     test_tpkg_tpkg_tpl_08_complete()
+    test_tpkg_tpkg_tpl_04_complete(); test_tpkg_tpkg_graf_10_complete(); test_tpkg_tpkg_chal_03_complete()
+    test_tpkg_tpkg_tpl_02_complete(); test_tpkg_tpkg_tpl_03_complete()
     print("fixtures ok")

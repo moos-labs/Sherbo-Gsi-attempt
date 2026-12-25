@@ -448,6 +448,21 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             "RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}") != 1 \
             or audit_workflow.count("RUN_ID: ${{ needs.audit.outputs.run_id }}") != 2:
         raise RuntimeError("REJECT runner-audit-workflow-drift anchor=run-id")
+    # #275: same-attempt lock queues, never cancels - a cancel drift in
+    # clean-audit rejects by name instead of generating a runner whose
+    # second dispatch cancels the running attempt. Scoped to the
+    # concurrency block exact (reviewer): a true value masked by a
+    # comment or unrelated false occurrence, a duplicate key, or a
+    # second concurrency block all reject, never a substring count.
+    if len(re.findall(r"(?m)^concurrency:$", audit_workflow)) != 1 \
+            or len(re.findall(r"(?m)^\s*cancel-in-progress:",
+                              audit_workflow)) != 1 \
+            or not re.search(
+                r"(?m)^concurrency:\n(?:  #[^\n]*\n)*"
+                r"  group: attempt-[^\n]*\n"
+                r"  cancel-in-progress: false$", audit_workflow):
+        raise RuntimeError(
+            "REJECT runner-audit-workflow-drift anchor=concurrency-cancel")
     # #213: permissions/timeouts are pinned, never inherited drift —
     # a widened/narrowed/added/removed value in clean-audit rejects
     # by name instead of silently generating a drifted runner.
@@ -1348,7 +1363,26 @@ def dispatch_owner(inputs):
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/actions/workflows/clean-owner.yml/dispatches",
         data=body, headers={"Authorization": f"Bearer {gh}", "Accept": "application/vnd.github+json"})
-    urllib.request.urlopen(req, timeout=30)
+    # #278: workflow_dispatch cannot guarantee delivery, so the dispatch
+    # leaves a validated receipt in the streamed log (204 only, anything
+    # else rejects by name) and delivery itself is proven by the bounded
+    # audit-stream acknowledgement (exact ANSWER / WATCH-REPORT) that the
+    # challenge/watch gates already assert with warn-retry-stop.
+    mode, run = inputs.get("mode"), inputs.get("run")
+    try:
+        status = getattr(urllib.request.urlopen(req, timeout=30),
+                         "status", None)
+    except urllib.error.HTTPError as e:
+        # real urlopen raises on 404/5xx (reviewer): same named
+        # reject as a non-204 response, never a raw traceback
+        status = e.code
+    if status != 204:
+        raise RuntimeError(
+            f"REJECT dispatch-receipt workflow=clean-owner mode={mode} "
+            f"run={run} status={status}")
+    print(f"AUDIT dispatch-receipt workflow=clean-owner mode={mode} "
+          f"run={run} nonce={inputs.get('nonce', 'none')} status=204",
+          flush=True)
 
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
                  window_s=RESPONSE_WINDOW_S, poll_s=1, actual_offset_s=None):
@@ -1600,7 +1634,7 @@ ANOMALY_PATTERNS = [
 
 KNOWN_LINE_PATTERNS = [re.compile(p) for p in (
     r"^planted@(source|stream) ", r"^work line \d+",
-    r"^AUDIT (start|schedule|challenge|watch|watch-dispatched|done|buffered)\b",
+    r"^AUDIT (start|schedule|challenge|watch|watch-dispatched|dispatch-receipt|done|buffered)\b",
     r"^AUDIT cycle=\d+ .* exact=true\b",
     r"^(SEQ RESET|INPUTS OK|FOLDER|RUNTIME-TEST|LOG TEE|DIAG|COVERAGE|"
     r"OWNER answered|WATCH-REPORT|ANOMALY|ANSWER|PROOF|CONTROL-CHECK)\b",
