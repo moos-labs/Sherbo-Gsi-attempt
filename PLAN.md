@@ -1036,6 +1036,7 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
+- #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
 
 ## Tests — two types, both necessary, 90% coverage
 
