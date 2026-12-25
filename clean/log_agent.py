@@ -760,7 +760,7 @@ def seq_high_water():
     try:
         with open(SEQF + ".lock", "a+") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            return int(open(SEQF).read())
+            with open(SEQF) as fh: return int(fh.read())
     except (OSError, ValueError):
         return None
 
