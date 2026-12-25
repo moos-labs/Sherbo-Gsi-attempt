@@ -1453,6 +1453,17 @@ def test_agents_known_gaps_pointer_266():
         pointer, pointer + " (#207)"))
     assert "governance-agents-known-gaps-duplicated:#207" in errors, \
         errors
+    # a pointer hidden in an HTML comment is not a visible pointer
+    errors = mutated(lambda t: t.replace(
+        pointer, f"<!-- {pointer} -->"))
+    assert "governance-agents-known-gaps-pointer-missing" in errors, \
+        errors
+    # a copied queue in a paragraph without the Known-gaps wording
+    if len(listed) >= 3:
+        copied = " ".join(f"#{n}" for n in listed[:3])
+        errors = mutated(lambda t: t + f"\n\nOpen queue: {copied}\n")
+        assert (f"governance-agents-known-gaps-duplicated:"
+                f"#{listed[0]}") in errors, errors
 
 
 # [utest->req~req-051~1]

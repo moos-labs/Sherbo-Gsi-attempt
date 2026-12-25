@@ -316,14 +316,25 @@ def _check_docs_governance(root, wf):
         errors.append("governance-agents-not-english")
     # #266 audit: AGENTS points at PLAN Known gaps, never duplicates
     # the queue (a duplicated list silently stales, #166-#171 did).
+    # Visible text only: a pointer hidden in a comment/fence is none.
+    visible = re.sub(r"<!--.*?-->|```.*?```", "", agents, flags=re.S)
     if ("plan.md known gaps is the single source for the open queue"
-            not in _norm(agents)):
+            not in _norm(visible)):
         errors.append("governance-agents-known-gaps-pointer-missing")
-    for para in re.split(r"\n\s*\n", agents):
-        if "known gaps" in _norm(para):
-            for n in re.findall(r"#(\d+)", para):
-                errors.append(
-                    f"governance-agents-known-gaps-duplicated:#{n}")
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0] \
+        if "## Known gaps" in plan else ""
+    listed = {int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)}
+    for para in re.split(r"\n\s*\n", visible):
+        refs = [int(n) for n in re.findall(r"#(\d+)", para)]
+        # any ref in the Known-gaps paragraph, or a copied queue
+        # (>=3 current PLAN gap ids) in any other paragraph
+        if "known gaps" in _norm(para) or \
+                len(set(refs) & listed) >= 3:
+            for n in refs:
+                if "known gaps" in _norm(para) or n in listed:
+                    errors.append(
+                        "governance-agents-known-gaps-"
+                        f"duplicated:#{n}")
     readme = _read(root, "README.md") or ""
     for needle, slug in README_PINS:
         if _norm(needle) not in _norm(readme):
