@@ -5996,10 +5996,13 @@ def test_mutmut100_diag_boundaries():
     import log_agent
     saved = {k: getattr(log_agent, k) for k in (
         "find_diag_pages", "query", "push", "time", "SRC", "RUN",
-        "read_diag_pages")}
+        "read_diag_pages", "SEQF")}
     saved_handler = signal.getsignal(signal.SIGALRM)
     try:
         with tempfile.TemporaryDirectory() as td:
+            # isolate seq counter: inherited fixture state (bound=1)
+            # makes the incomplete-stream case PASS by construction
+            log_agent.SEQF = os.path.join(td, "seq-absent")
             page = os.path.join(td, "page.log")
             with open(page, "w") as f:
                 f.write("line a\nAUDIT done control=none\nline b\n")
