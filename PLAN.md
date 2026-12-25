@@ -88,13 +88,13 @@ attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana
 `req~req-007~1`
 Verification: test
 Needs: utest
-Nothing else called template: controller code, audit workflow, generated runner workflow, system named distinctly. Parallel-mutmut template file distinct, named separately.
+Nothing else called template: controller code, audit workflow, generated runner workflow, system named distinctly. Parallel-mutmut template file distinct, named separately. Naming-drift gate over docs/code/workflows (#271, `test_tpkg_tpkg_tpl_02_complete`).
 
 ### REQ-008 Self-explaining _comment fields
 `req~req-008~1`
 Verification: test
 Needs: utest
-Self-explaining _comment fields: what/how to fill, new-runner/owner-selector/dispatch steps, secret names never values; stripped before validation; non-text comment rejects by name.
+Self-explaining _comment fields: what/how to fill, new-runner/owner-selector/dispatch steps, secret names never values; stripped before validation; non-text comment rejects by name. Comment content pinned phrase-exact in both template files (#271, `test_tpkg_tpkg_tpl_03_complete`).
 
 ### REQ-009 Handoff
 `req~req-009~1`
@@ -1067,7 +1067,6 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
-- #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
 - #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
@@ -1088,7 +1087,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 76/115 COMPLETE = 66.1%
+package: 78/115 COMPLETE = 67.8%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
