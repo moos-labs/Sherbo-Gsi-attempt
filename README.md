@@ -121,9 +121,10 @@ kinds in the report fail prove as `watch-anomaly`.
 | `plant-source-direct` | `planted@source` line pushed direct, not printed | `plant-source-direct` |
 | `plant-source-lost` | tee drops `planted@source` lines | `plant-source-lost` |
 
-All nine controls are implemented and dispatchable; the
-final-head control + 900 s re-proof on current main is #141;
+All nine controls are implemented and dispatchable;
 control-check passes only on the exact reason set (#129).
+Final proof landed 2026-12-25 on main `a3080a74`: nine controls
+red by name, then 900 s run 51727088679 success.
 
 ## Credentials
 
@@ -173,8 +174,9 @@ challenges/heartbeats,
 exact-line/interleaving/accounting proof, the 900 s run
 (15 minutes continuous, `control=none`). The 2026-12-23 run
 51257752843 (PR #22) and the 2026-12-24 queue proof are
-historical, superseded heads; current main is not final-proved
-(final re-proof #141 after the open queue merges, incl. #121
+historical, superseded heads; final proof landed 2026-12-25 on
+main `a3080a74` (nine controls red by name, then 900 s run
+51727088679 success, exact/interleaved/uncovered=0; #121
 survivor follow-ups #166-#171, all closed 2026-12-24 by
 test_mutmut121_* exact assertions, equivalents proven in test
 comments); handoff re-proof #120 landed

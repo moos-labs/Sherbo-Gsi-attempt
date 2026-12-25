@@ -7004,14 +7004,21 @@ def test_docs_live_state_140():
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
                       "no code changed after the proof", "as they land",
-                      "land with their issues", "p2-example-run"):
+                      "land with their issues", "p2-example-run",
+                      "current main is not final-proved"):
             assert stale not in doc, stale
     controls = [c for c in log_agent.CONTROLS if c != "none"]
     assert len(controls) == 9, controls
     for c in controls:
         assert f"`{c}`" in readme and f"`{c}`" in agents, c
-    # historical proofs are labelled historical; final re-proof is pending
-    assert "#141" in plan and "not final-proved" in plan, "final proof state"
+    # historical proofs are labelled historical; final proof has landed,
+    # so no stale pending/not-final-proved claim survives in any doc
+    # (whitespace-normalised: a split line cannot evade the gate)
+    for doc in (plan, agents, readme):
+        flat = " ".join(doc.split())
+        assert "not final-proved" not in flat, "stale final proof state"
+        assert "final-head re-proof" not in flat, "stale final proof state"
+    assert "#141" in plan and "Final proof landed" in plan, "final proof state"
     assert "#120" in plan and "#121" in plan, "final proof queue"
     # survivor queue after #99/#100/#101 kills: re-triage #122/#123/#124
     for n in ("#99", "#100", "#101", "#122", "#123", "#124"):
