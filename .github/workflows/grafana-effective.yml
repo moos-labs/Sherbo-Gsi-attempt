@@ -1,0 +1,33 @@
+name: grafana-effective
+# #214: effective-permission probe live in CI with only the four
+# scoped Loki tokens (bootstrap never a runner secret). Dispatch-only.
+on:
+  workflow_dispatch:
+concurrency:
+  group: grafana-effective
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  probe:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
+      LOKI_OWNER_WRITE_TOKEN: ${{ secrets.LOKI_OWNER_WRITE_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate effective probe inputs
+        timeout-minutes: 2
+        run: python3 -c "import json; json.load(open('attempt.config.json')); print('INPUTS OK kind=grafana-effective')"
+      - name: grafana effective permission probe
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py grafana-effective attempt.config.json 2>&1 | tee /tmp/grafana-effective.out

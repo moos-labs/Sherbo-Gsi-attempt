@@ -284,6 +284,141 @@ GRAFANA_POLICIES = {
 }
 RETENTION_FLOOR_DAYS = 14  # Grafana Cloud free-tier floor; live value read back
 
+# #214 effective permission: policy name/scope read-back proves what a
+# policy says, not what its token can do. The probe proves each token
+# live against Loki: write tokens push and cannot read, read tokens
+# read and cannot push, and owner-read LBAC admits the configured
+# sources + audit stream while filtering a foreign source whose probe
+# line provably exists (clean-log-read finds it first).
+EFFECTIVE_TOKEN_ENV = {
+    "clean-log-write": "LOKI_WRITE_TOKEN",
+    "clean-log-read": "LOKI_READ_TOKEN",
+    "clean-owner-read": "LOKI_OWNER_READ_TOKEN",
+    "clean-owner-write": "LOKI_OWNER_WRITE_TOKEN",
+}
+
+
+def effective_tokens_from_env(env):
+    return {policy: env.get(var, "")
+            for policy, var in EFFECTIVE_TOKEN_ENV.items()}
+
+
+def _loki_probe_http(attempt):
+    def call(op, source, token, nonce):
+        line = f"GRAFANA-EFFECTIVE-PROBE nonce={nonce} source={source}"
+        try:
+            if op == "push":
+                body = json.dumps({"streams": [{
+                    "stream": {"job": "clean-log-agent",
+                               "attempt": attempt, "source": source},
+                    "values": [[str(time.time_ns()), line]]}]}).encode()
+                with urllib.request.urlopen(
+                        _req(PUSH, token, body), timeout=30) as r:
+                    return r.status, False
+            end = time.time_ns()
+            q = stream_selector(source, attempt) + f' |= "{nonce}"'
+            url = (f"{QUERY}?query=" + urllib.parse.quote(q)
+                   + f"&start={end - 3600 * 10**9}&end={end}"
+                   + "&limit=10&direction=backward")
+            with urllib.request.urlopen(_req(url, token), timeout=30) as r:
+                data = json.load(r)
+            found = any(nonce in v[1]
+                        for s in data["data"]["result"]
+                        for v in s["values"])
+            return 200, found
+        except urllib.error.HTTPError as e:
+            return e.code, False
+    return call
+
+
+def effective_grafana_probe(tokens, attempt, sources, http=None,
+                            nonce=None, attempts=7, sleep_s=2):
+    tokens = tokens or {}
+    unknown = sorted(set(tokens) - set(GRAFANA_POLICIES))
+    if unknown:
+        raise RuntimeError("REJECT grafana-effective-token-unknown "
+                           f"policies={','.join(unknown)}")
+    for policy in GRAFANA_POLICIES:
+        if not tokens.get(policy):
+            raise RuntimeError(
+                "REJECT grafana-effective-token-missing "
+                f"policy={policy} env={EFFECTIVE_TOKEN_ENV[policy]}")
+    nonce = nonce or hashlib.sha256(os.urandom(16)).hexdigest()[:16]
+    if not re.fullmatch(r"[0-9a-f]{8,64}", nonce):
+        raise RuntimeError(f"REJECT grafana-effective-nonce-invalid "
+                           f"nonce={nonce!r}")
+    names = [s.get("name") if isinstance(s, dict) else s
+             for s in sources or []]
+    if not names or not all(isinstance(n, str) and n for n in names):
+        raise RuntimeError("REJECT grafana-effective-sources-empty")
+    allowed = names[0]
+    foreign = "grafana-audit-probe"
+    while foreign in names or foreign == AUDIT_SRC:
+        foreign += "-foreign"
+    http = http or _loki_probe_http(attempt)
+    checks = 0
+    pushes = [("clean-log-write", n) for n in names]
+    pushes += [("clean-log-write", foreign),
+               ("clean-owner-write", AUDIT_SRC)]
+    for policy, source in pushes:
+        status, _ = http("push", source, tokens[policy], nonce)
+        checks += 1
+        if status not in (200, 204):
+            raise RuntimeError(
+                "REJECT grafana-effective-write-denied "
+                f"policy={policy} source={source} http={status}")
+    for policy in ("clean-log-read", "clean-owner-read"):
+        status, _ = http("push", allowed, tokens[policy], nonce)
+        checks += 1
+        if status not in (401, 403):
+            raise RuntimeError(
+                "REJECT grafana-effective-write-allowed "
+                f"policy={policy} http={status}")
+    for policy in ("clean-log-write", "clean-owner-write"):
+        status, _ = http("query", allowed, tokens[policy], nonce)
+        checks += 1
+        if status not in (401, 403):
+            raise RuntimeError(
+                "REJECT grafana-effective-read-allowed "
+                f"policy={policy} http={status}")
+    want = tuple([("clean-log-read", n) for n in names]
+                 + [("clean-log-read", foreign)]
+                 + [("clean-owner-read", n) for n in names]
+                 + [("clean-owner-read", AUDIT_SRC)])
+    missing = [(p, s, 0) for p, s in want]
+    for attempt_no in range(attempts):
+        still = []
+        for policy, source, _ in missing:
+            status, found = http("query", source, tokens[policy], nonce)
+            checks += 1
+            if status != 200 or not found:
+                still.append((policy, source, status))
+        missing = still
+        if not missing:
+            break
+        if attempt_no < attempts - 1:
+            time.sleep(sleep_s)
+    if missing:
+        policy, source, status = missing[0]
+        raise RuntimeError(
+            "REJECT grafana-effective-read-denied "
+            f"policy={policy} source={source} http={status}")
+    # foreign line exists (clean-log-read found it above); owner-read
+    # must be filtered by LBAC, not merely unlucky
+    status, found = http("query", foreign,
+                         tokens["clean-owner-read"], nonce)
+    checks += 1
+    if status != 200:
+        raise RuntimeError(
+            "REJECT grafana-effective-read-denied "
+            f"policy=clean-owner-read source={foreign} http={status}")
+    if found:
+        raise RuntimeError(
+            "REJECT grafana-effective-lbac-widened "
+            f"source={foreign}")
+    return {"effective": "exact", "checks": checks, "nonce": nonce,
+            "foreign_source": foreign}
+
 def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     """Derive .github/workflows/runner-<slug>.yml from clean-audit.yml with
     the filled attempt config pinned in. Dispatch-only (a generated runner
@@ -323,7 +458,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             "REJECT runner-audit-workflow-drift anchor=permissions")
     if [int(v) for v in re.findall(
             r"timeout-minutes: (\d+)", audit_workflow)] != [
-            65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8]:
+            65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8]:
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=timeouts")
     pinned = json.dumps(conf, sort_keys=True, separators=(",", ":"))
@@ -528,18 +663,31 @@ def _folder_permissions(back, uid):
                            f"canEdit={back.get('canEdit')}")
 
 def audit_grafana(cloud_token, url, folder_token, attempt, sources, ds_uid,
-                  cloud_http=None, stack_http=None):
+                  cloud_http=None, stack_http=None, effective_tokens=None,
+                  loki_http=None):
     """#134 bootstrap audit, run before dispatch (bootstrap token env-only,
     never a runner secret): every access policy read back by name with
     exact id/scopes/status/realm/selector, folder SA identity, datasource,
     retention, folder/dashboard permission state and alert-rule state
-    read back exact. Any widening rejects by name."""
+    read back exact, then #214 effective permission probed live per
+    token. Name-only scope proof never passes. Any widening rejects
+    by name."""
     if not cloud_token:
         raise RuntimeError("REJECT grafana-audit-token-missing "
                            "env=GRAFANA_CLOUD_TOKEN")
     if not folder_token:
         raise RuntimeError("REJECT grafana-audit-token-missing "
                            "env=GRAFANA_FOLDER_TOKEN")
+    effective_tokens = effective_tokens or {}
+    unknown = sorted(set(effective_tokens) - set(GRAFANA_POLICIES))
+    if unknown:
+        raise RuntimeError("REJECT grafana-effective-token-unknown "
+                           f"policies={','.join(unknown)}")
+    for policy in GRAFANA_POLICIES:
+        if not effective_tokens.get(policy):
+            raise RuntimeError(
+                "REJECT grafana-effective-token-missing "
+                f"policy={policy} env={EFFECTIVE_TOKEN_ENV[policy]}")
     cloud_http = cloud_http or _cloud_http
     base = "https://grafana.com/api/v1/accesspolicies"
     status, data = cloud_http(
@@ -610,10 +758,14 @@ def audit_grafana(cloud_token, url, folder_token, attempt, sources, ds_uid,
     if code != 200 or alerts != []:
         raise RuntimeError(f"REJECT alert-rules-unexpected http={code} "
                            f"count={len(alerts) if isinstance(alerts, list) else '?'}")
+    effective = effective_grafana_probe(
+        effective_tokens, attempt, sources, http=loki_http)
     return {"policies": sorted(GRAFANA_POLICIES),
             "retention_days": retention, "alert_rules": 0,
             "folder_uid": uid, "dashboard_uid": dash_uid,
-            "dashboard_version": dash.get("version")}
+            "dashboard_version": dash.get("version"),
+            "effective": effective["effective"],
+            "effective_checks": effective["checks"]}
 
 def dash_uid_for(attempt):
     slug = re.sub(r"[^a-z0-9-]", "-", attempt.lower()).strip("-")
@@ -2492,22 +2644,40 @@ if __name__ == "__main__":
         except RuntimeError as e:
             print(e, flush=True); sys.exit(1)
         print(f"INPUTS OK kind={vkind} duration_s={dur}", flush=True); sys.exit(0)
-    if cmd in ("new-runner", "owner-selector", "grafana-audit"):
-        # #30/#134 bootstrap/template work, never inside a runner
+    if cmd in ("new-runner", "owner-selector", "grafana-audit",
+               "grafana-effective"):
+        # #30/#134 bootstrap/template work; grafana-effective (#214)
+        # needs only the four scoped tokens, so it also runs in CI
         try:
-            if cmd == "grafana-audit":
+            if cmd == "grafana-effective":
+                cfg = load_config(sys.argv[2]) if len(sys.argv) > 2 else CONFIG
+                # distinct attempt label: probe lines never enter
+                # this attempt's proof accounting
+                res = effective_grafana_probe(
+                    effective_tokens_from_env(os.environ),
+                    cfg["attempt"] + "-effective-probe", cfg["sources"])
+                print(f"GRAFANA-EFFECTIVE effective={res['effective']} "
+                      f"checks={res['checks']} "
+                      f"foreign_source={res['foreign_source']}",
+                      flush=True)
+            elif cmd == "grafana-audit":
                 cfg = load_config(sys.argv[2]) if len(sys.argv) > 2 else CONFIG
                 res = audit_grafana(
                     os.environ.get("GRAFANA_CLOUD_TOKEN", ""),
                     os.environ.get("GRAFANA_URL", GRAFANA_STACK_URL),
                     os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
-                    cfg["attempt"], cfg["sources"], cfg["grafana"]["datasource_uid"])
+                    cfg["attempt"], cfg["sources"],
+                    cfg["grafana"]["datasource_uid"],
+                    effective_tokens=effective_tokens_from_env(os.environ))
                 print(f"GRAFANA-AUDIT policies={','.join(res['policies'])} "
                       f"retention_days={res['retention_days']} "
                       f"alert_rules={res['alert_rules']} "
                       f"folder_uid={res['folder_uid']} "
                       f"dashboard_version={res['dashboard_version']} "
-                      f"permissions=exact readback=exact", flush=True)
+                      f"permissions=exact readback=exact "
+                      f"effective={res['effective']} "
+                      f"effective_checks={res['effective_checks']}",
+                      flush=True)
             elif cmd == "new-runner":
                 if len(sys.argv) < 4:  # #217: slug and config both required
                     raise RuntimeError("REJECT config-required "
@@ -2592,6 +2762,6 @@ if __name__ == "__main__":
         sys.exit(prove(r, control, w))
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
-          "owner-selector,grafana-audit,audit,folder,reset-seq,tee,owner,watch,diag,"
+          "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
           "control-check,prove,runtime-tests", flush=True)
     sys.exit(1)

@@ -14,6 +14,7 @@ exercised by test_validate_config_shell_137. Run from repo root:
     python3 clean/coverage_gate.py
 """
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -42,6 +43,58 @@ TEST_FILES = (
     "tools/test_mutmut_grafana.py",
 )
 EXCLUDED_TESTS = {"test_seq_lock"}  # multiprocessing, pinned exclusion
+
+# #222 runtime coverage denominator, pinned: 20 named live behaviours
+# (5 embedded runtime tests + 9 controls + 900s proof + effective
+# permission + second-attempt rerun + concurrency lock + live-log
+# record + handoff). Numerator = items with committed run evidence
+# in docs/runtime-coverage.json; gate >=90% (18/20), same floor as
+# build coverage. An item leaves the numerator only by losing its
+# evidence, never by shrinking this denominator.
+RUNTIME_ITEMS = (
+    "folder-readback", "heartbeat-liveness", "challenge-last5",
+    "stream-identity", "owner-watch",
+    "control-plant-off", "control-heartbeat-stale", "control-lossy",
+    "control-buffered", "control-diag-tail-broken", "control-diag-hang",
+    "control-plant-source-direct", "control-plant-source-lost",
+    "control-anomaly", "exact-interleaving-accounting-900s",
+    "grafana-effective-permission", "second-attempt-rerun",
+    "concurrency-lock", "live-log-record", "handoff-template",
+)
+RUNTIME_EVIDENCE = "docs/runtime-coverage.json"
+
+
+def runtime_verdict(evidence):
+    denom = len(RUNTIME_ITEMS)
+    if not isinstance(evidence, dict):
+        return (f"RUNTIME-COVERAGE 0/{denom} = 0.00% threshold=90%",
+                "REJECT runtime-coverage-evidence-invalid shape=not-object")
+    unknown = sorted(set(evidence) - set(RUNTIME_ITEMS))
+    if unknown:
+        return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                f"threshold=90%",
+                "REJECT runtime-coverage-unknown-item "
+                f"items={','.join(unknown)}")
+    for item, ev in sorted(evidence.items()):
+        if not isinstance(ev, dict) or set(ev) != {"run", "head"} \
+                or not isinstance(ev.get("run"), int) \
+                or isinstance(ev.get("run"), bool) or ev["run"] <= 0 \
+                or not isinstance(ev.get("head"), str) \
+                or not re.fullmatch(r"[0-9a-f]{7,40}", ev["head"]):
+            return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                    f"threshold=90%",
+                    "REJECT runtime-coverage-evidence-invalid "
+                    f"item={item}")
+    covered = len(evidence)
+    pct = 100.0 * covered / denom
+    line = (f"RUNTIME-COVERAGE {covered}/{denom} = {pct:.2f}% "
+            f"threshold=90%")
+    if pct < THRESHOLD:
+        missing = ",".join(i for i in RUNTIME_ITEMS if i not in evidence)
+        return line, ("REJECT runtime-coverage-below-90 "
+                      f"covered={covered} denominator={denom} "
+                      f"pct={pct:.2f} missing={missing}")
+    return line, None
 
 
 def denominator(path):
@@ -136,6 +189,15 @@ def run(targets_map, test_files, root=ROOT):
 
 def main():
     lines, rejects = run(TARGETS, TEST_FILES)
+    try:
+        with open(os.path.join(ROOT, RUNTIME_EVIDENCE)) as f:
+            evidence = json.load(f)
+    except (OSError, ValueError):
+        evidence = None
+    line, reject = runtime_verdict(evidence)
+    lines.append(line)
+    if reject:
+        rejects.append(reject)
     for line in lines:
         print(line, flush=True)
     for reject in rejects:

@@ -38,6 +38,9 @@ must pass before any subsequent dispatch:
 
 ```sh
 GRAFANA_CLOUD_TOKEN=<bootstrap> GRAFANA_FOLDER_TOKEN=<folder-sa> \
+LOKI_WRITE_TOKEN=<clean-log-write> LOKI_READ_TOKEN=<clean-log-read> \
+LOKI_OWNER_READ_TOKEN=<clean-owner-read> \
+LOKI_OWNER_WRITE_TOKEN=<clean-owner-write> \
   python3 clean/log_agent.py grafana-audit attempt.config.json
 ```
 
@@ -45,9 +48,14 @@ This reads every policy back by name (id, scopes, status, realm,
 selector exact), the folder SA identity, the datasource, live logs
 retention (`retention_period` limit metric, floor 14 days, exact
 value reported), folder/dashboard permission state and alert-rule
-state. Any widening rejects by name. Loki tokens have no identity
-endpoint, so this bootstrap read-back by name is the named exception
-to in-runner scope proof; the folder step additionally asserts
+state, then probes effective permission live per token (#214):
+write tokens push and cannot read, read tokens read and cannot
+push, owner-read is LBAC-filtered from a foreign probe source whose
+line clean-log-read provably finds. Any widening or denial rejects
+grafana-effective-* by name; name-only scope proof never passes.
+The same probe runs in every clean-audit run (`grafana-effective`
+step) and as the dispatch-only grafana-effective workflow, needing
+only the four scoped tokens. The folder step additionally asserts
 retention and permission state live on every run.
 
 ## Rotate

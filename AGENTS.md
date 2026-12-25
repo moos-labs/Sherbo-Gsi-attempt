@@ -25,7 +25,9 @@ service, used only to mint, rotate and revoke; day-to-day work uses
 scoped narrow tokens minted from it. Secrets live in repo secrets /
 the vault, never in this repo or a log line. Token registry +
 pre-use read-back audit: `docs/grafana-tokens.md` /
-`clean/log_agent.py grafana-audit` (#134). Legacy p1–p5 deleted
+`clean/log_agent.py grafana-audit` (#134), effective permission
+probed live per token (#214, `grafana-effective` step in every
+clean-audit run). Legacy p1–p5 deleted
 (#136); clean-owner is the only owner, no schedule triggers.
 
 ## How it works (summary — PLAN.md governs)

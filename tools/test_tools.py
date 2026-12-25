@@ -190,6 +190,15 @@ def test_coverage_gate_units_137():
     import contextlib
     import io
     saved_run = gate.run
+    saved_evidence = gate.RUNTIME_EVIDENCE
+    # #222 main() also gates runtime coverage; unit-isolate it with a
+    # full-evidence temp file (committed evidence gated separately)
+    import json as _json
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as _f:
+        _json.dump({item: {"run": 12345678901, "head": "abc1234"}
+                    for item in gate.RUNTIME_ITEMS}, _f)
+        gate.RUNTIME_EVIDENCE = _f.name
     try:
         gate.run = lambda *a: (["COVERAGE x 1/1"], ["REJECT y"])
         buf = io.StringIO()
@@ -200,8 +209,16 @@ def test_coverage_gate_units_137():
         gate.run = lambda *a: (["COVERAGE x 1/1"], [])
         with contextlib.redirect_stdout(io.StringIO()):
             assert gate.main() == 0
+        # missing runtime evidence file rejects, never silently passes
+        gate.RUNTIME_EVIDENCE = "/tmp/no-such-runtime-evidence.json"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert gate.main() == 1
+        assert "runtime-coverage-evidence-invalid" in buf.getvalue()
     finally:
         gate.run = saved_run
+        gate.RUNTIME_EVIDENCE = saved_evidence
+        os.unlink(_f.name)
 
 
 # [utest->req~req-058~1]
@@ -429,6 +446,50 @@ def test_mutmut_runner_exit_map_185():
     assert "cat > /tmp/mutmut_runner.py" not in wf, "inline runner back"
 
 
+# [utest->req~req-051~1,req~req-052~1]
+def test_runtime_coverage_denominator_222():
+    # #222: runtime coverage has a pinned denominator (20 named live
+    # behaviours) and a >=90% gate over committed run evidence;
+    # unknown/malformed evidence and a drop below 90 reject by name.
+    import json as _json
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    assert len(gate.RUNTIME_ITEMS) == 20, gate.RUNTIME_ITEMS
+    assert len(set(gate.RUNTIME_ITEMS)) == 20
+    for item in ("folder-readback", "heartbeat-liveness",
+                 "challenge-last5", "stream-identity", "owner-watch",
+                 "control-plant-off", "control-anomaly",
+                 "exact-interleaving-accounting-900s",
+                 "grafana-effective-permission",
+                 "second-attempt-rerun", "concurrency-lock",
+                 "live-log-record", "handoff-template"):
+        assert item in gate.RUNTIME_ITEMS, item
+    full = {item: {"run": 12345678901, "head": "abc1234"}
+            for item in gate.RUNTIME_ITEMS}
+    line, reject = gate.runtime_verdict(full)
+    assert reject is None and "20/20 = 100.00%" in line, (line, reject)
+    # 18/20 = 90 exactly passes; 17/20 = 85 rejects by name
+    eighteen = dict(list(full.items())[:18])
+    line, reject = gate.runtime_verdict(eighteen)
+    assert reject is None and "18/20 = 90.00%" in line, (line, reject)
+    line, reject = gate.runtime_verdict(dict(list(full.items())[:17]))
+    assert "runtime-coverage-below-90" in reject, reject
+    for bad, want in (
+            ({**full, "invented": {"run": 1, "head": "abc1234"}},
+             "runtime-coverage-unknown-item"),
+            ({**full, "owner-watch": {"run": "x", "head": "abc1234"}},
+             "runtime-coverage-evidence-invalid"),
+            ({**full, "owner-watch": {"run": 123, "head": "zz"}},
+             "runtime-coverage-evidence-invalid"),
+            ("not-a-dict", "runtime-coverage-evidence-invalid")):
+        line, reject = gate.runtime_verdict(bad)
+        assert want in reject, (want, reject)
+    # committed evidence file is the gate input and must pass >=90
+    path = os.path.join(ROOT, "docs/runtime-coverage.json")
+    evidence = _json.load(open(path))
+    line, reject = gate.runtime_verdict(evidence)
+    assert reject is None, (line, reject)
+
 # [utest->req~req-053~1]
 def test_cli_missing_args_named_reject_217():
     # #217: shipped CLIs without required args reject by name, never a
@@ -468,4 +529,5 @@ if __name__ == "__main__":
     test_coverage_gate_units_137()
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
+    test_runtime_coverage_denominator_222()
     print("tools tests PASS")
