@@ -1000,11 +1000,7 @@ closes one removes its line here and updates the pinned list in
 
 - #207 Fresh mutmut proof stale after controller changes
 - #209 Two-source live proof missing
-- #210 Prove accounting extra lines by count not identity
-- #211 Diag pages set membership misses duplicate loss
-- #212 Accounting remainder tautological
 - #214 Grafana token scope checked by name not effective permission
-- #217 CLI subcommands without args traceback
 - #219 Mutmut covers 1 of 9 shipped files
 - #220 Second-attempt rerun and concurrency lock unexercised live
 - #221 Live-log 5m reading record not in repo per run
