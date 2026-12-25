@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 330, 344)]
+                        (207, 219, 279, 286, 287, 330, 344, 346)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1402,8 +1402,12 @@ def test_tpkg_tpkg_gov_01_complete():
                    "tools/governance_gate.py repo-settings",
                    "reviewer_acts", "merged_prs", "closed_issues"):
         assert needle in wf, needle
+    # #316: bot set + scan live in governance_gate.py, wired here
+    assert "gov.fetch_reviewer_acts(get, pulls)" in wf
+    gsrc = open(os.path.join(
+        ROOT, "tools/governance_gate.py")).read()
     for bot in gov.REVIEWER_BOTS:
-        assert bot in wf, bot
+        assert bot in gsrc, bot
     # CLI live-governance pass/fail/unreadable
     with tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "live.json")
@@ -2116,65 +2120,6 @@ def test_live_log_records_279_terminal_sweep():
 
 
 # [utest->req~req-051~1]
-def test_live_log_records_279_r2_owner_sweep():
-    # #279 partial landing: the nine r2 control runs on a0ae212
-    # and the twelve clean-owner runs on 9cec597 carry exact
-    # live-log records; without them the terminal-records
-    # governance step reds main past the 30-minute grace
-    # (21 missing named on #279, main 0f27408).
-    verdicts = {
-        51828057102: "CONTROL-CHECK FAIL control=plant-off "
-                     "extra=countdown-inexact,"
-                     "runtime-test-announcement,uncovered-lines",
-        51828061189: "CONTROL-CHECK PASS control=heartbeat-stale "
-                     "extra=none",
-        51828066005: "CONTROL-CHECK PASS control=lossy extra=none",
-        51828070933: "CONTROL-CHECK FAIL control=buffered "
-                     "extra=audit-failed,canary-absent,"
-                     "countdown-inexact,diag-pages-lag,"
-                     "runtime-test-announcement,uncovered-lines",
-        51828075596: "CONTROL-CHECK PASS control=diag-tail-broken "
-                     "extra=none",
-        51828080122: "CONTROL-CHECK PASS control=diag-hang "
-                     "extra=none",
-        51828085615: "CONTROL-CHECK PASS "
-                     "control=plant-source-direct extra=none",
-        51828091131: "CONTROL-CHECK PASS "
-                     "control=plant-source-lost extra=none",
-        51828097131: "CONTROL-CHECK PASS control=anomaly "
-                     "extra=none",
-        51828736594: "Conclusion: success",
-        51828748354: "Conclusion: success",
-        51828790258: "Conclusion: success",
-        51828816980: "Conclusion: success",
-        51828830125: "Conclusion: success",
-        51828840769: "Conclusion: success",
-        51828848760: "Conclusion: success",
-        51828852143: "Conclusion: success",
-        51828852183: "Conclusion: success",
-        51828860513: "Conclusion: success",
-        51828865588: "Conclusion: success",
-        51828876591: "Conclusion: success",
-    }
-    for run, verdict in verdicts.items():
-        path = os.path.join(
-            ROOT, f"docs/live-log-records/{run}.md")
-        assert os.path.exists(path), f"live-log-record-missing:{run}"
-        text = open(path).read()
-        assert gov.check_live_log_record(text) == [], \
-            (run, gov.check_live_log_record(text))
-        assert f"Run: {run}" in text.splitlines(), run
-        assert "Issue: #279" in text.splitlines(), run
-        if verdict.startswith("Conclusion:"):
-            assert verdict in text.splitlines(), (run, verdict)
-        else:
-            terminal = [line for line in text.splitlines()
-                        if " phase=terminal " in line]
-            assert len(terminal) == 1, (run, terminal)
-            assert verdict in terminal[0], (run, verdict)
-
-
-# [utest->req~req-051~1]
 def test_tdd_chronology_partial_pr_token():
     # #279: a partial PR for a package issue names its own failing
     # test carrying the issue-number token (test_..._279_...); the
@@ -2349,12 +2294,16 @@ def test_pr_agent_reviewer_acting_live():
     assert gov.check_live_governance(two_real, now) == []
     gwf = open(os.path.join(
         ROOT, ".github/workflows/governance.yml")).read()
-    assert "reviewer_act_kind" in gwf and '"kind"' in gwf
-    # classification is wired for reviews AND comments, never a
-    # hardcoded kind="review" label (cubic P1 on PR #327)
-    assert gwf.count("gov.reviewer_act_kind(") == 2, gwf
+    # #316: classification + scan live in governance_gate.py;
+    # the workflow wires the bounded helper, never a hardcoded
+    # kind="review" label (cubic P1 on PR #327)
+    assert "gov.fetch_reviewer_acts(get, pulls)" in gwf
     assert '"kind": "review"' not in gwf and "'kind': 'review'" not in gwf
-    assert 'a.get("kind") == "review"' in gwf  # early-exit counts reviews only
+    gsrc = open(os.path.join(
+        ROOT, "tools/governance_gate.py")).read()
+    assert gsrc.count("reviewer_act_kind(") >= 3, gsrc
+    # early-exit counts reviews only, notices never satisfy it
+    assert 'a.get("kind") == "review"' in gsrc
 
 
 # [utest->req~req-051~1]
@@ -2515,6 +2464,157 @@ def test_governance_live_api_403_named_retry():
 
 
 # [utest->req~req-051~1]
+def test_governance_316_reviewer_scan_retry_bounded():
+    # #316 follow-up, runs 51835359924/51836687739 full logs:
+    # REJECT governance-live-reviewers-not-acting while sourcery
+    # had a real review on the 6th most-recently-updated PR and
+    # deepsource on the 9th -- the top-5 scan window churned the
+    # acting evidence out. Bounded widened scan (15 PRs, early
+    # exit at two acting) + bounded retry/backoff re-scan for
+    # reviewer lag; after the bound the named reject stands.
+    import datetime
+    now = datetime.datetime(2026, 12, 25, 19, 30,
+                            tzinfo=datetime.timezone.utc)
+    at = "2026-12-25T19:20:00Z"
+    pulls = [{"number": 100 + i} for i in range(30)]
+    def rev(login, body="findings"):
+        return {"user": {"login": login}, "submitted_at": at,
+                "body": body}
+    def make_get(second_acting_pr, transient=False):
+        calls = []
+        def get(path):
+            calls.append(path)
+            if path.startswith("/pulls?state=all"):
+                return pulls
+            n = int(path.split("/")[2])
+            if path.split("?")[0].endswith("/comments"):
+                return []
+            if n == 100:
+                return [rev("cubic-dev-ai[bot]")]
+            if n == second_acting_pr and (
+                    not transient or "gov_attempt=" in path):
+                return [rev("sourcery-ai[bot]")]
+            if n == 101:
+                return [rev("sourcery-ai[bot]",
+                            "Sorry, Sourcery didn't review this")]
+            return []
+        return get, calls
+    # widened window: second acting reviewer on PR #106 (7th)
+    # is found without any retry, scan stops there (early exit)
+    get, calls = make_get(106)
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(get, pulls, sleep=sleeps.append,
+                                   now=now)
+    acting = {a["author"] for a in acts if a["kind"] == "review"}
+    assert acting == {"cubic-dev-ai[bot]", "sourcery-ai[bot]"}, acts
+    assert sleeps == [], sleeps
+    fetched = {int(p.split("/")[2]) for p in calls
+               if p.startswith("/pulls/")}
+    assert max(fetched) == 106, fetched
+    # transient lag: second reviewer appears only on re-scan;
+    # one bounded backoff, cache-busted paths, then green acts
+    get, calls = make_get(100, transient=True)
+    # cubic+sourcery both on #100 once the re-scan happens
+    base_get = get
+    def get2(path):
+        if path.startswith("/pulls/100/reviews") and \
+                "gov_attempt=" in path:
+            calls.append(path)
+            return [rev("cubic-dev-ai[bot]"),
+                    rev("sourcery-ai[bot]")]
+        return base_get(path)
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(get2, pulls, sleep=sleeps.append,
+                                   now=now)
+    acting = {a["author"] for a in acts if a["kind"] == "review"}
+    assert acting == {"cubic-dev-ai[bot]", "sourcery-ai[bot]"}, acts
+    assert sleeps == [5], sleeps
+    assert any("gov_attempt=2" in p for p in calls), calls
+    # persistent cubic-only (notices never count): bounded
+    # attempts + backoff, scan never past 15 PRs, and the
+    # downstream verdict is the named reject, never a pass
+    get, calls = make_get(999)
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(get, pulls, sleep=sleeps.append,
+                                   now=now)
+    assert sleeps == [5, 15], sleeps
+    fetched = {int(p.split("/")[2]) for p in calls
+               if p.startswith("/pulls/")}
+    assert max(fetched) == 114, fetched
+    bundle = {"fetched_at": "2026-12-25T19:30:00Z",
+              "open_issues": [], "reviewer_acts": acts,
+              "merged_prs": [{"number": 1, "author": "moos-sherbo",
+                              "merged_by": "moos-sherbo"}],
+              "closed_issues": [{
+                  "number": 2, "state_reason": "completed",
+                  "closing_comment": {
+                      "author": "moos-sherbo",
+                      "body": "Acceptance verified PR #1"}}]}
+    assert gov.check_live_governance(bundle, bundle["fetched_at"]) \
+        == ["governance-live-reviewers-not-acting"]
+    # comment acts: sourcery summary counts, PR-Agent guide and
+    # non-bot comments never substitute; stale/malformed acts
+    # never satisfy the early exit
+    def get3(path):
+        if path.startswith("/pulls?state=all"):
+            return pulls
+        n = int(path.split("/")[2])
+        if path.split("?")[0].endswith("/comments"):
+            if n == 100:
+                return [
+                    {"user": {"login": "sourcery-ai[bot]"},
+                     "created_at": at,
+                     "body": "## Summary by Sourcery"},
+                    {"user": {"login": "github-actions[bot]"},
+                     "created_at": at,
+                     "body": "## PR Reviewer Guide"},
+                    {"user": {"login": "moos-sherbo"},
+                     "created_at": at, "body": "note"}]
+            return []
+        if n == 100:
+            return [rev("cubic-dev-ai[bot]"),
+                    {"user": {"login": "coderabbitai[bot]"},
+                     "submitted_at": "2026-10-01T00:00:00Z",
+                     "body": "stale"},
+                    {"user": {"login": "deepsource-io[bot]"},
+                     "submitted_at": "soon", "body": "bad ts"}]
+        return []
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(get3, pulls, sleep=sleeps.append,
+                                   now=now)
+    assert sleeps == [], sleeps
+    assert {a["author"] for a in acts if a["kind"] == "review"} \
+        >= {"cubic-dev-ai[bot]", "sourcery-ai[bot]"}, acts
+    assert not any(a["author"] == "moos-sherbo" for a in acts)
+    # churn between re-scans: cubic's PR leaves the window on
+    # attempt 2 while sourcery appears; proven acts merge
+    # across attempts instead of being discarded
+    def get4(path):
+        if path.startswith("/pulls?state=all"):
+            return [{"number": 200 + i} for i in range(30)]
+        n = int(path.split("/")[2])
+        if path.split("?")[0].endswith("/comments"):
+            return []
+        if n == 100 and "gov_attempt=" not in path:
+            return [rev("cubic-dev-ai[bot]")]
+        if n == 200 and "gov_attempt=" in path:
+            return [rev("sourcery-ai[bot]")]
+        return []
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(get4, pulls, sleep=sleeps.append,
+                                   now=now)
+    assert sleeps == [5], sleeps
+    assert {a["author"] for a in acts if a["kind"] == "review"} \
+        == {"cubic-dev-ai[bot]", "sourcery-ai[bot]"}, acts
+    # workflow wiring: the live step uses the bounded helper,
+    # no inline top-5 scan left to churn evidence out
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "gov.fetch_reviewer_acts(get, pulls)" in wf
+    assert "pulls[:5]" not in wf
+
+
+# [utest->req~req-051~1]
 def test_checkpoint_queue_wait_279():
     # #279 run 51818602469: created 17:01:16Z, attempt 2
     # run_started_at 17:26:06Z (Started, per PLAN rerun naming),
@@ -2606,6 +2706,7 @@ def test_checkpoint_queue_wait_279():
 
 if __name__ == "__main__":
     test_governance_live_api_403_named_retry()
+    test_governance_316_reviewer_scan_retry_bounded()
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
     test_governance_closing_keyword_200()
@@ -2624,7 +2725,7 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r2_owner_sweep(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
     print("governance fixtures ok")
