@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 330, 346)]
+                        (207, 219, 279, 286, 287, 346)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2020,7 +2020,7 @@ def test_tpkg_tpkg_gov_05_complete():
 
 
 # [utest->req~req-051~1]
-def test_mutmut207_merge_live_log_record_51808700259():
+def test_mutmut207_merge_live_log_record_file_51808700259():
     # #207: merge run 51808700259 terminal failure must carry its
     # exact live-log record on main; without it the terminal-records
     # governance step reds every PR past the grace window.
@@ -2811,9 +2811,100 @@ def test_checkpoint_queue_wait_279():
     assert "Job-Started: 2026-12-25T17:33:55Z" in record, record
     assert "Checkpoint: not-needed queued-under-limit" in \
         record, record
+# [utest->req~req-051~1,req~req-061~1]
+def test_no_duplicate_test_function_names():
+    # #330: a duplicate test function name shadows the earlier
+    # definition within a file and makes the enumerated name
+    # ambiguous across files, so the traceability enumeration can
+    # count a test that never runs by that name. The governance
+    # docs gate rejects every duplicate by name, within and across
+    # every test_*.py; existing duplicates are renamed truthfully
+    # (REQ tags unchanged), never silently dropped where the bodies
+    # differ.
+    assert gov.check_duplicate_tests(ROOT) == [], \
+        gov.check_duplicate_tests(ROOT)
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "sub"))
+        with open(os.path.join(td, "test_a.py"), "w") as fh:
+            fh.write("def test_alpha():\n    pass\n"
+                     "def test_alpha():\n    pass\n"
+                     "def helper():\n    pass\n"
+                     "def helper():\n    pass\n"
+                     "async def test_beta():\n    pass\n")
+        with open(os.path.join(td, "sub", "test_b.py"), "w") as fh:
+            fh.write("def test_alpha():\n    pass\n"
+                     "def test_alpha():\n    pass\n"
+                     "def test_beta():\n    pass\n"
+                     "def outer():\n"
+                     "    def test_gamma():\n        pass\n"
+                     "def test_gamma():\n    pass\n")
+        with open(os.path.join(td, "sub", "test_c.py"), "w") as fh:
+            fh.write("def test_broken(:\n")
+        with open(os.path.join(td, "sub", "test_d.py"), "wb") as fh:
+            # declared non-UTF-8 source parses (PEP 263); its
+            # duplicate still rejects by name, never a decode crash
+            fh.write(b"# coding: latin-1\n# caf\xe9\n"
+                     b"def test_alpha():\n    pass\n")
+        with open(os.path.join(td, "sub", "test_e.py"), "wb") as fh:
+            fh.write(b"def test_epsilon():\n    pass\n\xff\xfe\n")
+        with open(os.path.join(td, "not_a_test.py"), "w") as fh:
+            fh.write("def test_alpha():\n    pass\n")
+        os.makedirs(os.path.join(td, ".git"))
+        with open(os.path.join(td, ".git", "test_evil.py"), "w") as fh:
+            fh.write("def test_alpha():\n    pass\n")
+        expected = [
+            "governance-duplicate-test:test_a.py:test_alpha",
+            "governance-duplicate-test:sub/test_b.py:test_alpha",
+            "governance-duplicate-test:sub/test_b.py:test_beta",
+            "governance-duplicate-test:sub/test_b.py:test_gamma",
+            "governance-test-parse:sub/test_c.py",
+            "governance-duplicate-test:sub/test_d.py:test_alpha",
+            "governance-test-parse:sub/test_e.py",
+        ]
+        assert gov.check_duplicate_tests(td) == expected, \
+            gov.check_duplicate_tests(td)
+        assert [e for e in gov.check_docs(td)
+                if "duplicate-test" in e or "test-parse" in e] == \
+            expected
+    # truthful renames of the duplicates found on main 9056d921:
+    # the byte-identical governance copy is removed (one exact
+    # record-file test kept under its own name), the #207
+    # issue-named merge test in tools keeps the original name, and
+    # the two #217 CLI tests name the CLIs they actually exercise.
+    gov_tests = open(os.path.join(
+        ROOT, "tools/test_governance_gate.py")).read()
+    tools_tests = open(os.path.join(
+        ROOT, "tools/test_tools.py")).read()
+    clean_tests = open(os.path.join(
+        ROOT, "clean/test_log_agent.py")).read()
+    assert gov_tests.count(
+        "def test_mutmut207_merge_live_log_record_file_"
+        "51808700259():") == 1
+    assert "def test_mutmut207_merge_live_log_record_" \
+        "51808700259():" not in gov_tests
+    assert tools_tests.count(
+        "def test_mutmut207_merge_live_log_record_"
+        "51808700259():") == 1
+    assert clean_tests.count(
+        "def test_log_agent_cli_missing_args_named_reject_217():"
+    ) == 1
+    assert tools_tests.count(
+        "def test_mutmut_tools_cli_missing_args_named_reject_217():"
+    ) == 1
+    assert "def test_cli_missing_args_named_reject_217():" \
+        not in clean_tests + tools_tests
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #330 " not in gaps, gaps
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    assert "test_log_agent_cli_missing_args_named_reject_217" in funcs
+    assert "test_mutmut_tools_cli_missing_args_named_reject_217" \
+        in funcs
 
 
 if __name__ == "__main__":
+    test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
     test_governance_316_reviewer_scan_retry_bounded()
     test_issue_test_first_fields_215()
@@ -2834,7 +2925,8 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r2_owner_sweep(); test_live_log_records_279_r3(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r2_owner_sweep(); test_live_log_records_279_r3(); test_tdd_chronology_partial_pr_token()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
+    test_mutmut207_merge_live_log_record_file_51808700259()
     print("governance fixtures ok")

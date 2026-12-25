@@ -12,6 +12,7 @@
 
 Every failure is named: REJECT governance-<name> / live-log-watch-... .
 """
+import ast
 import datetime
 import json
 import os
@@ -379,8 +380,51 @@ def _read(root, rel):
         return fh.read()
 
 
-def check_docs(root="."):
+def check_duplicate_tests(root="."):
+    """#330: duplicate test function names reject by name.
+
+    A second definition shadows the first within a file, and the
+    same name across test files makes the enumerated test ambiguous
+    (the traceability enumeration counts definitions, so a shadowed
+    test can be counted yet never run by name). Every test_*.py
+    under root is AST-scanned; each repeated test_* name, within or
+    across files, rejects as governance-duplicate-test:<file>:<name>
+    and an unparseable test file as governance-test-parse:<file>,
+    never a traceback or a silent skip."""
     errors = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d != ".git")
+        for fn in sorted(filenames):
+            if not (fn.startswith("test_") and fn.endswith(".py")):
+                continue
+            rel = os.path.relpath(
+                os.path.join(dirpath, fn), root).replace(os.sep, "/")
+            try:
+                with open(os.path.join(root, rel), "rb") as fh:
+                    # bytes: ast honours the PEP 263 coding cookie,
+                    # a declared non-UTF-8 source parses instead of
+                    # dying on decode before the named reject
+                    tree = ast.parse(fh.read())
+            except (SyntaxError, ValueError, UnicodeDecodeError):
+                errors.append(f"governance-test-parse:{rel}")
+                continue
+            for node in ast.walk(tree):
+                if not (isinstance(node, (ast.FunctionDef,
+                                          ast.AsyncFunctionDef))
+                        and node.name.startswith("test_")):
+                    continue
+                if node.name in seen:
+                    error = (f"governance-duplicate-test:{rel}:"
+                             f"{node.name}")
+                    if error not in errors:
+                        errors.append(error)
+                seen.add(node.name)
+    return errors
+
+
+def check_docs(root="."):
+    errors = check_duplicate_tests(root)
     for rel in LIVE_LOG_FILES:
         text = _read(root, rel)
         if text is None:

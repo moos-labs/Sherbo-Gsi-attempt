@@ -529,7 +529,7 @@ def test_runtime_coverage_denominator_222():
     assert reject is None, (line, reject)
 
 # [utest->req~req-053~1]
-def test_cli_missing_args_named_reject_217():
+def test_mutmut_tools_cli_missing_args_named_reject_217():
     # #217: shipped CLIs without required args reject by name, never a
     # traceback (merge usage/cache, planner template path).
     sys.path.insert(0, ROOT)
@@ -2195,7 +2195,7 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 48,
         "mutmut_merge.py": 143,
-        "tools/governance_gate.py": 845,
+        "tools/governance_gate.py": 870,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 188,
@@ -2281,7 +2281,7 @@ def test_tpkg_tpkg_test_03_complete():
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
-                   "948/982 = 96.54%", "ratchet 96.53",
+                   "1058/1092 = 96.89%", "ratchet 96.53",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
         assert needle in plan, needle
@@ -2683,7 +2683,7 @@ def test_mutmut_287_merge_workflow_shell_exact():
 
 
 if __name__ == "__main__":
-    test_cli_missing_args_named_reject_217()
+    test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
     test_mutmut_parallel_guard_160()
     test_mutmut_merge_accounting_139()
