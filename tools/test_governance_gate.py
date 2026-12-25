@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325, 326)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 316, 320, 321, 325, 326)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1767,6 +1767,126 @@ def test_tpkg_tpkg_gov_08_complete():
                          path, now]) == 1
         assert gov.main(["governance_gate.py", "repo-settings",
                          os.path.join(td, "missing.json"), now]) == 1
+# [utest->req~req-058~1]
+def test_mutmut207b_governance_exact():
+    # #207 second batch: live-record gap/terminal/main exact
+    import contextlib, io, json, os, tempfile
+    gap = gov._gap_interval_ok
+    assert gap("gap 10:00-10:05 watched") is True
+    assert gap("gap 10:05-10:05") is False
+    assert gap("gap 10:05-10:00") is False
+    assert gap("gap 24:00-24:05") is False
+    assert gap("gap 10:60-11:00") is False
+    assert gap("gap 10:60-11:01") is False
+    assert gap("gap 10:00-10:60") is False
+    assert gap("gap 10:00-24:00") is False
+    assert gap("gap 10:00-10:60") is False
+    assert gap("gap 2026-12-25T10:00:00Z-2026-12-25T10:05:00Z") is True
+    assert gap("gap 2026-12-25T10:05:00Z-2026-12-25T10:05:00Z") is False
+    assert gap("gap 2026-13-25T10:00:00Z-2026-12-25T10:05:00Z") is False
+    assert gap("no gap 10:00-10:05") is False
+    assert gap("gap" + "y" * 57 + "10:00-10:05") is True
+    assert gap("gap" + "y" * 58 + "10:00-10:05") is False
+    assert gov.LAUNCHED_WORKFLOWS == (
+        "clean-audit", "clean-owner", "coverage-mutmut",
+        "coverage-mutmut-merge", "grafana-effective",
+        "mutmut-parallel", "runner-handoff-120")
+    assert gov.RECORD_GRACE_S == 1800
+    base = {"event": "workflow_dispatch", "name": "mutmut-parallel",
+            "status": "completed",
+            "created_at": "2026-12-25T09:00:00Z",
+            "updated_at": "2026-12-25T10:00:00Z", "id": 111}
+    now = "2026-12-25T12:00:00Z"
+    assert gov.check_terminal_records([base], set(), now) == [
+        "live-log-record-missing:111"]
+    assert gov.check_terminal_records([base], {111}, now) == []
+    for change in ({"event": "push"}, {"name": "ci"},
+                   {"status": "in_progress"},
+                   {"created_at": "2026-12-25T08:08:10Z"},
+                   {"created_at": "bad"}, {"updated_at": "bad"}):
+        run = {**base, **change, "id": 112}
+        assert gov.check_terminal_records(
+            [run, {**base, "id": 113}], set(), now) == [
+            "live-log-record-missing:113"], change
+    epoch_run = {**base, "created_at": gov.RECORD_EPOCH, "id": 114}
+    assert gov.check_terminal_records([epoch_run], set(), now) == [
+        "live-log-record-missing:114"]
+    grace = {**base, "updated_at": "2026-12-25T11:30:00Z", "id": 115}
+    assert gov.check_terminal_records([grace], set(), now) == [
+        "live-log-record-missing:115"]
+    grace2 = {**base, "updated_at": "2026-12-25T11:30:01Z", "id": 116}
+    assert gov.check_terminal_records([grace2], set(), now) == []
+    assert gov.check_terminal_records(
+        [grace2, {**base, "id": 118}], set(), now) == [
+        "live-log-record-missing:118"]
+    owner = {**base, "name": "clean-owner", "id": 117}
+    assert gov.check_terminal_records([owner], set(), now) == [
+        "live-log-record-missing:117"]
+    # main live-records exact stdout / argv boundaries
+    with tempfile.TemporaryDirectory() as td:
+        runs = os.path.join(td, "runs.json")
+        recdir = os.path.join(td, "records"); os.makedirs(recdir)
+        json.dump({"workflow_runs": [base]}, open(runs, "w"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1, buf.getvalue()
+        assert buf.getvalue() == \
+            "REJECT live-log-record-missing:111\n", buf.getvalue()
+        json.dump([base], open(runs, "w"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1 and "missing:111" in buf.getvalue()
+        json.dump({"workflow_runs": []}, open(runs, "w"))
+        open(os.path.join(recdir, "222.md"), "w").write("Run: 999\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["x", "live-records", runs, recdir, now])
+        assert rc == 1
+        assert "REJECT live-log-record-run-mismatch:222.md\n" in \
+            buf.getvalue(), buf.getvalue()
+        # argv boundaries: defaults exact in a temp cwd
+        os.remove(os.path.join(recdir, "222.md"))
+        json.dump({"workflow_runs": []}, open(runs, "w"))
+        os.makedirs(os.path.join(td, "docs", "live-log-records"))
+        cwd = os.getcwd()
+        try:
+            os.chdir(td)
+            for argv in (["x", "live-records", runs],
+                         ["x", "live-records", runs, recdir],
+                         ["x", "live-records", runs, recdir, now]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gov.main(argv)
+                assert (rc, buf.getvalue()) == \
+                    (0, "live-records PASS\n"), (argv, buf.getvalue())
+            # records_dir argv[3] honoured without now argv[4]
+            open(os.path.join(recdir, "333.md"), "w").write("Run: 999\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = gov.main(["x", "live-records", runs, recdir])
+            assert rc == 1 and "run-mismatch:333.md" in buf.getvalue(), \
+                buf.getvalue()
+            os.remove(os.path.join(recdir, "333.md"))
+            # event path defaults to GITHUB_EVENT_PATH exact
+            event = os.path.join(td, "event.json")
+            json.dump({}, open(event, "w"))
+            saved = os.environ.get("GITHUB_EVENT_PATH")
+            os.environ["GITHUB_EVENT_PATH"] = event
+            try:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gov.main(["x", "event"])
+            finally:
+                if saved is None:
+                    os.environ.pop("GITHUB_EVENT_PATH", None)
+                else:
+                    os.environ["GITHUB_EVENT_PATH"] = saved
+            assert rc == 1 and "unreadable" not in buf.getvalue(), \
+                buf.getvalue()
+        finally:
+            os.chdir(cwd)
 
 # [utest->req~req-051~1]
 def test_tpkg_tpkg_gov_05_complete():
@@ -2063,7 +2183,188 @@ def test_tpkg_live_282_complete():
     assert "Watch: cron:live-watch-282 fired" in record
 
 
+# [utest->req~req-051~1]
+def test_mutmut207_merge_live_log_record_51808700259():
+    # #207: merge run 51808700259 terminal failure must carry its
+    # exact live-log record on main; without it the terminal-records
+    # governance step reds every PR past the grace window.
+    path = os.path.join(
+        ROOT, "docs/live-log-records/51808700259.md")
+    assert os.path.exists(path), \
+        "live-log-record-missing:51808700259"
+    text = open(path).read()
+    assert gov.check_live_log_record(text) == [], \
+        gov.check_live_log_record(text)
+    for line in ("# Live-log record run 51808700259",
+                 "Run: 51808700259",
+                 "Workflow: coverage-mutmut-merge",
+                 "Issue: #207",
+                 "Head: a7f8ed4",
+                 "Started: 2026-12-25T15:40:49Z",
+                 "Terminal: 2026-12-25T15:41:36Z",
+                 "Conclusion: failure",
+                 "Run-Attempt: 1",
+                 "Concurrency: ran"):
+        assert line in text.splitlines(), line
+    assert "REJECT merge-schema-mismatch" in text
+    assert "hash_of_tests" in text
+
+
+
+# [utest->req~req-051~1]
+def test_governance_live_api_403_named_retry():
+    # #316: live-settings fetch died unnamed on urllib HTTPError 403
+    # (run 51813398443) under event fan-out; bounded named retry on
+    # 403/429 honouring Retry-After / rate-limit reset, cache +
+    # call budget bounding fan-out, never an unnamed traceback.
+    import io, json as _json, urllib.error
+    class Resp:
+        def __init__(self, payload):
+            self._b = _json.dumps(payload).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return self._b
+    def err(code, headers, body):
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", code, "e", headers,
+            io.BytesIO(body.encode()))
+    def opener_of(queue, calls):
+        def opener(req, timeout=30):
+            calls.append(req)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return Resp(item)
+        return opener
+    # 403 secondary rate limit + Retry-After, then success
+    calls, sleeps = [], []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(403, {"Retry-After": "7"},
+                              '{"message":"secondary rate limit"}'),
+                          {"ok": 1}], calls),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 1} and sleeps == [7], (out, sleeps)
+    assert calls[0].get_header("User-agent") == \
+        "moos-governance-gate", calls[0].headers
+    assert calls[0].get_header("Authorization") == "Bearer tok"
+    # 429 + x-ratelimit-reset honoured
+    sleeps = []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(429, {"x-ratelimit-remaining": "0",
+                                    "x-ratelimit-reset": "1030"},
+                              '{"message":"API rate limit exceeded"}'),
+                          {"ok": 2}], []),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 2} and sleeps == [30], (out, sleeps)
+    # rate-limit reset already past: wait floor, never a zero-wait
+    # retry burst that burns all attempts in one second
+    sleeps = []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(403, {"x-ratelimit-remaining": "0",
+                                    "x-ratelimit-reset": "900"},
+                              '{"message":"API rate limit exceeded"}'),
+                          {"ok": 3}], []),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 3} and sleeps and sleeps[0] >= 5, sleeps
+    # persistent rate-limited 403: bounded attempts + total wait,
+    # then rejects by name, never a bare HTTPError
+    calls, sleeps = [], []
+    try:
+        gov.api_get(
+            "https://api.github.com/repos/o/r", "tok",
+            opener=opener_of(
+                [err(403, {"Retry-After": "10"},
+                     '{"message":"secondary rate limit"}')] * 9,
+                calls),
+            sleep=sleeps.append, now=lambda: 1000.0)
+        raise AssertionError("persistent 403 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == \
+            "governance-live-api-403:rate-limited", exc.name
+    assert len(calls) == gov.LIVE_API_MAX_ATTEMPTS, len(calls)
+    assert sum(sleeps) <= gov.LIVE_API_MAX_WAIT_S, sleeps
+    # plain 403 forbidden: one bounded retry (secondary limits can
+    # arrive headerless), then named forbidden
+    calls, sleeps = [], []
+    try:
+        gov.api_get(
+            "https://api.github.com/repos/o/r", "tok",
+            opener=opener_of([err(403, {}, "Forbidden")] * 9, calls),
+            sleep=sleeps.append, now=lambda: 1000.0)
+        raise AssertionError("plain 403 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-403:forbidden", \
+            exc.name
+    assert 1 < len(calls) <= gov.LIVE_API_MAX_ATTEMPTS, len(calls)
+    assert sum(sleeps) <= gov.LIVE_API_MAX_WAIT_S, sleeps
+    # non-retryable status rejects by name at once
+    calls = []
+    try:
+        gov.api_get("https://api.github.com/repos/o/r", "tok",
+                    opener=opener_of([err(404, {}, "Not Found")],
+                                     calls),
+                    sleep=lambda s: None, now=lambda: 1000.0)
+        raise AssertionError("404 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-404:http", exc.name
+    assert len(calls) == 1, len(calls)
+    # fan-out bound: cache dedupes repeat paths, budget caps calls
+    calls = []
+    get = gov.make_api_get(
+        "o/r", "tok", opener=opener_of([{"a": 1}, {"b": 2}], calls),
+        sleep=lambda s: None, now=lambda: 1000.0, budget=2)
+    assert get("") == {"a": 1} and get("") == {"a": 1}
+    assert get("/issues") == {"b": 2} and len(calls) == 2, calls
+    try:
+        get("/pulls")
+        raise AssertionError("call budget must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-call-budget", exc.name
+    # budget counts retry attempts too, not only distinct paths
+    calls = []
+    get = gov.make_api_get(
+        "o/r", "tok",
+        opener=opener_of([err(503, {}, "unavailable"), {"c": 3}],
+                         calls),
+        sleep=lambda s: None, now=lambda: 1000.0, budget=2)
+    assert get("") == {"c": 3} and len(calls) == 2, calls
+    try:
+        get("/issues")
+        raise AssertionError("retry attempts must consume budget")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-call-budget", exc.name
+    # workflow: every live fetch goes through the bounded helper,
+    # no bare urlopen left to die unnamed
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "urlopen" not in wf, "bare urlopen in governance.yml"
+    # every fetch block pairs the bounded helper with the named
+    # reject hook: five blocks, five of each, no unpaired fetch
+    assert wf.count("make_api_get") == 5, wf.count("make_api_get")
+    assert wf.count("install_named_api_reject()") == 5, \
+        wf.count("install_named_api_reject()")
+    # named reject hook: REJECT line, no traceback
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        gov.named_api_excepthook(
+            gov.LiveApiError,
+            gov.LiveApiError("governance-live-api-403:rate-limited",
+                             "remaining=0"),
+            None)
+    assert buf.getvalue().startswith(
+        "REJECT governance-live-api-403:rate-limited"), buf.getvalue()
+    assert "Traceback" not in buf.getvalue()
+
+
 if __name__ == "__main__":
+    test_governance_live_api_403_named_retry()
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
     test_governance_closing_keyword_200()
@@ -2080,6 +2381,7 @@ if __name__ == "__main__":
     test_tpkg_live_282_record_exactness()
     test_tpkg_live_282_complete()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
+    test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
     test_live_log_records_279_controls(); test_tdd_chronology_partial_pr_token()
     print("governance fixtures ok")
