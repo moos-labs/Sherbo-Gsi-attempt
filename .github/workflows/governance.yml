@@ -36,3 +36,32 @@ jobs:
         run: |
           set -o pipefail
           python3 -u tools/governance_gate.py event "$EVENT_PATH" 2>&1 | tee /tmp/governance-event.log
+      - name: PR commit closing-keyword gate (#200)
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          commits, page = [], 1
+          while True:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/${{ github.repository }}"
+                  f"/pulls/{os.environ['PR_NUMBER']}/commits"
+                  f"?per_page=100&page={page}",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  batch = json.load(resp)
+              commits.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+          json.dump(commits, open("/tmp/pr-commits.json", "w"))
+          print(f"pr commits fetched: {len(commits)}")
+          PY
+          python3 -u tools/governance_gate.py commits /tmp/pr-commits.json 2>&1 | tee /tmp/governance-commits.log

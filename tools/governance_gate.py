@@ -54,6 +54,36 @@ WORKFLOW_NEEDLES = ("issues:", "pull_request:",
 
 PLACEHOLDERS = ("", "todo", "tbd", "n/a", "none", "-", "<fill in>")
 
+# #200: GitHub auto-closes an issue when a merged PR's title/body or a
+# commit message carries a closing keyword + issue ref — anywhere,
+# including a review bot's appended summary ("Fixes #141" in cubic's
+# summary closed #141 twice before acceptance). No PR may carry one;
+# issues close manually only after acceptance is verified. Negations
+# ("does not close #141") and conventional prefixes ("fix(#141):")
+# are not closing keywords and stay green.
+_CLOSING_RE = re.compile(
+    r"(?i)(?<!not )(?<!n't )(?<!never )"
+    r"\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)"
+    r"\b(?!\()[^.\n]*?#(\d+)")
+
+
+def _closing_keywords(text):
+    return [f"governance-closing-keyword:#{n}"
+            for n in _CLOSING_RE.findall(text or "")]
+
+
+def check_commits(commits):
+    if not isinstance(commits, list):
+        return ["governance-commits-malformed"]
+    errors = []
+    for entry in commits:
+        message = ((entry.get("commit") or {}).get("message")
+                   if isinstance(entry, dict) else None)
+        if not isinstance(message, str):
+            return ["governance-commits-malformed"]
+        errors.extend(_closing_keywords(message))
+    return errors
+
 
 def _norm(text):
     return re.sub(r"\s+", " ", text.lower()).replace("/ ", "/")
@@ -133,6 +163,8 @@ def check_event(payload):
             errors.append("governance-acceptance-missing")
         if not _field(body, "Live evidence"):
             errors.append("governance-live-evidence-missing")
+        errors.extend(_closing_keywords(pr.get("title")))
+        errors.extend(_closing_keywords(body))
     elif "issue" in payload:
         issue = payload["issue"]
         if not _real_labels(issue):
@@ -145,11 +177,19 @@ def check_event(payload):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("docs", "event"):
-        print("REJECT governance-usage: docs [root] | event [event.json]")
+    if len(argv) < 2 or argv[1] not in ("docs", "event", "commits"):
+        print("REJECT governance-usage: docs [root] | event [event.json]"
+              " | commits [commits.json]")
         return 1
     if argv[1] == "docs":
         errors = check_docs(argv[2] if len(argv) > 2 else ".")
+    elif argv[1] == "commits":
+        try:
+            with open(argv[2]) as fh:
+                errors = check_commits(json.load(fh))
+        except (IndexError, OSError, ValueError) as exc:
+            print(f"REJECT governance-commits-unreadable: {exc}")
+            return 1
     else:
         path = argv[2] if len(argv) > 2 else os.environ.get(
             "GITHUB_EVENT_PATH", "")
