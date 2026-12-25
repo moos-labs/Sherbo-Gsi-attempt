@@ -926,10 +926,10 @@ cross-check success, prove success, i.e. `verdict=PASS`,
 `uncovered=0` by the prove gate. Code and docs changed after that
 head (template self-explanation + embedded runtime tests
 #104/#105/#106, parallel-mutmut template #107, survivor kills
-#99/#100/#101, traceability #115), so current main is
-not final-proved. The final-head re-proof — nine controls red by
-name, then the 900 s run, on the final head after all merges — is
-#141 (handoff re-proof #120 landed 2026-12-24, run 51609092337;
+#99/#100/#101, traceability #115), so that proof covered a
+superseded head. The final-head re-proof — nine controls red by
+name, then the 900 s run, on the final head after all merges —
+landed under #141 (handoff re-proof #120 landed 2026-12-24, run 51609092337;
 full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
 51629316403, merge 51639525067: total 3708 = killed 3217 +
 survived 487 + suspicious 4 + timeout 0, survivors named by
@@ -944,7 +944,7 @@ anomaly 51725340166 — then 900 s `control=none` run 51727088679 on
 the same head, completed success: challenges 3/3 exact, DIAG
 verdict=PASS missing=0 tail_ok=true, PROOF identical=true
 (exact-line-ordered), interleaved=true, uncovered=0, total=sum=652.
-#141 and #184 close on this evidence; Known gaps is empty.
+#141 and #184 closed on this evidence; Known gaps is empty.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
