@@ -1285,6 +1285,8 @@ def test_tpkg_tpkg_gov_01_complete():
     # explanation in English + README clean path. Made-to-fail each.
     import json as _json
     assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    # #266 audit follow-up: AGENTS Known-gaps pointer, no duplication
+    test_agents_known_gaps_pointer_266()
     assert gov.PLAN_MIN_NON_GAP_CHARS == 91092
     assert gov.REVIEWER_BOTS == (
         "coderabbitai[bot]", "cubic-dev-ai[bot]", "sourcery-ai[bot]",
