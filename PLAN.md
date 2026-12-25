@@ -715,7 +715,8 @@ How the mix works (measured, not assumed):
   PASSes; a missing tail line (missing>0) stays red.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
-  sides sits in a named class with its own count and reason.
+  sides sits in a named class with its own count and reason
+  (claim and classes pinned by `test_tpkg_tpkg_rt_04_complete`, #277).
 
 Proof, computed from the artefacts, never asserted:
 
@@ -1048,7 +1049,6 @@ backfilled check times (#233). Open queue:
 - #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
 - #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
 - #276 TPKG-GRAF-14 folder list-lag default bound unasserted
-- #277 TPKG-RT-04 realtime-unavailable claim unpinned
 - #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #280 TPKG-CTRL-04 TPKG-CTRL-09 dispatch inputs not exact for every workflow
@@ -1069,8 +1069,9 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 (`TPKG-<section>-<nn>`) beside it; a package is COMPLETE only when
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
-Measured 2026-12-25 on main `a7787843`: 56/115 COMPLETE = 48.7%
-(build-time 77/115 = 67.0%, runtime/live 83/115 = 72.2%).
+Measured 2026-12-25 on main `a7787843`, updated per completed
+package: 57/115 COMPLETE = 49.6%
+(build-time 78/115 = 67.8%, runtime/live 83/115 = 72.2%).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field

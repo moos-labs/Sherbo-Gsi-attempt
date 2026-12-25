@@ -7904,7 +7904,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -16731,6 +16731,92 @@ def test_countdown_clock_starts_after_setup_209():
     assert rc == 0, rc
     assert challenged and challenged[0] <= 3, challenged
 
+# [utest->req~req-028~1]
+def test_tpkg_tpkg_rt_04_complete():
+    # #277 TPKG-RT-04: the 100%-realtime-unavailable claim is pinned
+    # where PLAN states it (REQ-028 + the runner-log prose), no doc may
+    # claim the whole job log / preamble / actions / post-job realtime,
+    # and each unavailable part sits in its own named accounting class
+    # with its own count (preamble=pre_job, actions=action_output,
+    # post-job=post_job), recount-exact.
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    plan = read("PLAN.md")
+    flat = " ".join(plan.split())
+    # REQ-028 statement exact, inside its own section
+    req28 = plan.split("### REQ-028", 1)[1].split("### REQ-029", 1)[0]
+    assert ("Named classes for lines not both sides, own count/reason; "
+            "100% realtime preamble/actions/post-job unavailable stated."
+            in " ".join(req28.split())), req28
+    # prose statement exact: unavailable, named class, count + reason
+    assert ("100% realtime including preamble, actions and post-job is "
+            "not available on a hosted runner; every line that cannot be "
+            "on both sides sits in a named class with its own count and "
+            "reason (claim and classes pinned by "
+            "`test_tpkg_tpkg_rt_04_complete`, #277)." in flat), \
+        "realtime-unavailable claim removed"
+    # diag is never sold as the realtime claim either
+    assert ("independent cross-check only — not streamed, not a "
+            "realtime claim" in flat), "diag realtime disclaimer removed"
+    # no doc upgrades the claim: whole-log / preamble / actions /
+    # post-job realtime-available phrasing reds by name
+    for name in ("PLAN.md", "AGENTS.md", "README.md",
+                 "docs/plan-functionalities.md"):
+        text = " ".join(read(name).split()).lower()
+        for banned in ("100% realtime including preamble, actions and "
+                       "post-job is available",
+                       "whole job log streams realtime",
+                       "entire job log streams realtime",
+                       "preamble streams realtime",
+                       "post-job streams realtime",
+                       "actions stream realtime"):
+            assert banned not in text, (name, banned)
+    # the inventory entry itself carries the claim exact
+    funcs = " ".join(read("docs/plan-functionalities.md").split())
+    assert ("Named classes for lines not both sides, own count/reason; "
+            "100% realtime preamble/actions/post-job unavailable stated. "
+            "**[TPKG-RT-04 · COMPLETE · test_tpkg_tpkg_rt_04_complete]**"
+            in funcs), "RT-04 inventory claim"
+    # each unavailable part is its own named class, own count and own
+    # reason: preamble = before the first Run group (tee not started),
+    # action_output = action-step output (no shell to tee),
+    # post_job = post-job cleanup after the last step (tee ended)
+    # preamble lines before the first Run group, action-step output,
+    # and post-job cleanup lines, none of them in the stream
+    joblog = [
+        "2026-01-01T00:00:00Z Current runner version: '2.0'",
+        "2026-01-01T00:00:01Z Prepare workflow directory",
+        "2026-01-01T00:00:02Z ##[group]Run actions/checkout@v4",
+        "2026-01-01T00:00:03Z Syncing repository",
+        "2026-01-01T00:00:04Z ##[endgroup]",
+        "2026-01-01T00:00:05Z ##[group]Run echo hi",
+        "2026-01-01T00:00:06Z work line seq=1 run=r mono=1",
+        "2026-01-01T00:00:07Z ##[endgroup]",
+        "2026-01-01T00:00:08Z Post job cleanup.",
+        "2026-01-01T00:00:09Z Cleaning up orphan processes",
+    ]
+    stream = ["work line seq=1 run=r mono=1"]
+    acc = log_agent.accounting(joblog, stream)
+    assert acc["pre_job"] == 2, acc
+    assert acc["action_output"] == 2, acc
+    assert acc["post_job"] == 2, acc
+    assert acc["compared"] == 1 and acc["uncovered"] == 0, acc
+    assert acc["group_headers"] == 2, acc
+    assert acc["step_echo"] == 1, acc
+    assert acc["total"] == acc["sum"] == len(joblog), acc
+    assert acc["recount_exact"] is True, acc
+    assert acc["independent_remainder"] == 0, acc
+    # dropping any one unavailable part moves only its own class
+    for drop, cls in ((0, "pre_job"), (3, "action_output"),
+                      (9, "post_job")):
+        sub = log_agent.accounting(joblog[:drop] + joblog[drop + 1:],
+                                   stream)
+        assert sub[cls] == acc[cls] - 1, (cls, sub)
+        for other in ("pre_job", "action_output", "post_job"):
+            if other != cls:
+                assert sub[other] == acc[other], (cls, other, sub)
 
 
 if __name__ == "__main__":
@@ -16761,4 +16847,5 @@ if __name__ == "__main__":
     test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact(); test_mutmut219_survivors2_exact(); test_countdown_clock_starts_after_setup_209()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact()
+    test_tpkg_tpkg_rt_04_complete()
     print("fixtures ok")
