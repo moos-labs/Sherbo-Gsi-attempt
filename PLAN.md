@@ -375,13 +375,13 @@ Covering-test selection (coverage contexts are 1-based, mutation line_number 0-b
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
 Verification: demonstration
-Live-progress comment before launch or reject; PATCH 60s bounded tail 2000B CR split; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta code/test/config hash every 300s inside run; restore only exact hash, mismatch/missing/corrupt reject fresh; 3 checkpoint failures reject; short timeout proof save/restore.
+Live-progress comment before baselines/launch or reject, carrying per-shard restored-vs-fresh and per-core/RAM util (util failure rejects mutmut-util-unavailable, never a silent unavailable line); PATCH 60s bounded tail 2000B CR split in comment and watch-loop echo, cycle sleep bounded to the next due patch/checkpoint/deadline so in-cycle work cannot push either past due; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta hash over mutated code, tests, template and both mutmut workflows, pushed by elapsed checkpoint_interval_s (default 300, sub-60s intervals honoured, never rounded up to the patch cycle) inside run; restore only exact hash with full meta schema validated (missing/invalid meta rejects checkpoint-resume-meta-invalid, mismatch/missing/corrupt reject fresh); 3 checkpoint failures reject; final checkpoint retried 3x with its own rc honoured (#265: a lost final cache rejects checkpoint-lost final, never sleep's rc); short timeout proof save/restore.
 
 ### REQ-058 Parallel
 `req~req-058~1`
 Verification: test
 Needs: utest
-Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard, merge exact accounting schema/conflict/incomplete/skipped classes, meta validation expected run id, honest red; per-shard guard (#160): each shard process under `ulimit -v 3145728` (3 GiB address space; per-process bound only — 8 concurrent shards can still exhaust runner memory in aggregate, so this does not guarantee the job cannot OOM) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so one allocating mutant is bounded inside its shard process and a hanging mutant is detected in 300 s.
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard (missing/empty/0-row cache never pushes, checkpoint-empty-cache logged and skip recorded), merge exact accounting schema/conflict/incomplete/skipped classes with skipped-in-every-shard an honest red (REJECT merge-skipped-all, never a green merge), meta validation full schema + expected run id with missing fields never defaulting to expected, survivors paginated by bytes under the comment limit, honest red; per-shard guard (#160): each shard process under `ulimit -v 3145728` (3 GiB address space; per-process bound only — 8 concurrent shards can still exhaust runner memory in aggregate, so this does not guarantee the job cannot OOM) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so one allocating mutant is bounded inside its shard process and a hanging mutant is detected in 300 s.
 
 ### REQ-059 Survivors named/classified
 `req~req-059~1`
@@ -404,7 +404,7 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 `req~req-062~1`
 Verification: test
 Needs: utest
-Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle, API query proof live; failure rejects by name.
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped (request chunking bounds size; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback.
 
 ## The template file — one file only
 
@@ -1196,7 +1196,11 @@ are never embedded in the template.
    baseline tees live, and the watch loop echoes every shard's
    live tail to the job log each cycle beside the 60 s
    live-progress comment — no shard output is hidden until EOF. The mutmut step additionally
-   PATCHes one live-progress issue comment every 60 s with a
+   PATCHes one live-progress issue comment every 60 s (created
+   before the per-shard baselines, carrying per-shard
+   restored-vs-fresh; cycle sleep is bounded to the next due
+   patch/checkpoint/deadline, and a util sampler failure rejects
+   by name) with a
    bounded output tail (last 2000 bytes, carriage returns split —
    mutmut's progress is one growing line, and an unbounded tail
    outgrows the comment and kills the run, as runs 51488269038
@@ -1205,9 +1209,11 @@ are never embedded in the template.
    posted first — no blind runs, live reading guaranteed before
    launch and verified advancing after it. The mutmut step also
    checkpoints `.mutmut-cache` (consistent sqlite snapshot plus a
-   meta file carrying the hash of the mutated code, tests and
-   mutmut config) to its namespaced checkpoint branch every
-   `checkpoint_interval_s` (default 300) from inside the run —
+   meta file carrying the hash of the mutated code, tests, the
+   parallel template and both mutmut workflows) to its namespaced
+   checkpoint branch every
+   `checkpoint_interval_s` by elapsed time (default 300) from
+   inside the run —
    a post-job cache save does not run on timeout/cancel, so the
    periodic push is the resume guarantee — and a later dispatch
    restores it only when the code hash matches exactly (mismatch,
@@ -1222,8 +1228,11 @@ are never embedded in the template.
    dispatch proves the save/restore path before a full run relies
    on it (the `mutmut_timeout_s` dispatch input on
    mutmut-parallel.yml, honoured in the watch loop: final checkpoint,
-   then stop; resume hash-mismatch/missing/corrupt rejects by name —
-   `REJECT checkpoint-resume-*` — and starts fresh, never silent).
+   then stop; resume hash-mismatch/meta-invalid/missing/corrupt
+   rejects by name —
+   `REJECT checkpoint-resume-*` — and starts fresh, never silent;
+   the final checkpoint is retried 3x and its own rc honoured, a
+   lost final cache rejecting `checkpoint-lost final` (#265)).
    mutmut 2.5.1 is sequential (one mutant at a time, each
    spawning a fresh pytest whose startup dominates the ~6 s per
    mutant), so a single runner idles at ~7% per core; the job
@@ -1244,19 +1253,26 @@ are never embedded in the template.
    count can never overwrite them — a failed 32 attempt overwrote
    six final 16-shard checkpoints on 2026-12-24 — legacy 16-shard
    branches keep the un-namespaced name as an explicit fallback for
-   shards=16 only; survivors post complete in paginated comments,
+   shards=16 only; survivors post complete in byte-paginated
+   comments,
    never truncated; a shard never pushes a
-   0-mutant cache over a good checkpoint, `checkpoint-empty-cache`
-   push skipped, after a baseline-failed shard did exactly that),
-   validates its meta
-   (code hash, shard identity, optional expected run id so branches
+   missing/empty/0-mutant cache over a good checkpoint,
+   `checkpoint-empty-cache`
+   push skipped and recorded, after a baseline-failed shard did
+   exactly that),
+   validates its meta full schema
+   (code hash, shard identity, run id/head/saved-at present, optional
+   expected run id so branches
    overwritten by another sharded run reject instead of mixing;
+   missing fields never default to expected;
    missing/meta-mismatch/corrupt shard rejects by name) and merges
    with exact accounting (mutmut_merge.py: identical non-status rows
    per mutant id or REJECT merge-schema-mismatch, two real statuses
    REJECT merge-conflict, untested in any shard is incomplete,
-   skipped in every shard is the uncovered-line class), posting the
-   merged accounting and survivors; honest red on incomplete or
+   skipped in every shard is the uncovered-line class and an honest
+   red, REJECT merge-skipped-all), posting the
+   merged accounting and survivors; honest red on incomplete,
+   skipped-all or
    survivors. Mutation result (#71, terminal): 16-shard run
    51497339318 plus rerun 51508410397 of the six shards whose
    checkpoints a later 32-shard attempt overwrote (1,3,7,9,11,12),
