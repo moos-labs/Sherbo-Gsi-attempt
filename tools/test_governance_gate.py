@@ -2165,7 +2165,13 @@ def test_live_log_records_279_r2_owner_sweep():
             (run, gov.check_live_log_record(text))
         assert f"Run: {run}" in text.splitlines(), run
         assert "Issue: #279" in text.splitlines(), run
-        assert verdict in text, (run, verdict)
+        if verdict.startswith("Conclusion:"):
+            assert verdict in text.splitlines(), (run, verdict)
+        else:
+            terminal = [line for line in text.splitlines()
+                        if " phase=terminal " in line]
+            assert len(terminal) == 1, (run, terminal)
+            assert verdict in terminal[0], (run, verdict)
 
 
 # [utest->req~req-051~1]
