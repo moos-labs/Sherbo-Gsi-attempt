@@ -266,6 +266,45 @@ def _parse_ts(value):
         return None
 
 
+def _gap_interval_ok(text):
+    """A named gap interval: HH:MM-HH:MM or full-ISO range with
+    real clock times, end after start, tied to a positive gap
+    label just before it — a negated "no gaps" or an unrelated
+    range elsewhere in the marker names no gap (#259)."""
+    low = text.lower()
+    spans = []
+    for m in re.finditer(
+            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)-"
+            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)", text):
+        start, end = _parse_ts(m.group(1)), _parse_ts(m.group(2))
+        if start is not None and end is not None and end > start:
+            spans.append(m.start())
+    for m in re.finditer(
+            r"(?<![\dT])(\d{2}):(\d{2})-(\d{2}):(\d{2})(?![\d:])",
+            text):
+        ah, am, bh, bm = (int(g) for g in m.groups())
+        if ah < 24 and bh < 24 and am < 60 and bm < 60 \
+                and bh * 60 + bm > ah * 60 + am:
+            spans.append(m.start())
+    for pos in spans:
+        label = low[max(0, pos - 60):pos]
+        if "gap" in label and not re.search(
+                r"\b(no|without|zero)\s+gaps?\b|gap-free", label):
+            return True
+    return False
+
+
+def _reconstructed_shape_ok(marker):
+    """#234/#259: reconstructed-at + sources, or watched live +
+    named gap intervals. The word "gap" alone names nothing."""
+    if re.search(r"reconstructed \d{4}-\d{2}-\d{2}T"
+                 r"\d{2}:\d{2}:\d{2}Z from \S", marker):
+        return True
+    low = marker.lower()
+    return "watched live" in low and "gap" in low \
+        and _gap_interval_ok(marker)
+
+
 def check_live_log_record(text):
     """#221 auditable per-run live-log record: named fields, checks at
     most 5 minutes apart from start to terminal, each check carrying
@@ -311,16 +350,14 @@ def check_live_log_record(text):
     phases = re.findall(r"(?m)^- \S+ phase=(\S+)", text or "")
     if not phases or not phases[-1].startswith("terminal"):
         errors.append("live-log-record-terminal-check-missing")
-    recon = re.search(r"(?m)^Reconstructed:[ \t]*(.+)$", text or "")
+    recon = re.search(r"(?m)^Reconstructed:[ \t]*(.*)$", text or "")
     reconstructed = bool(recon)
-    if recon and not (
-            re.search(r"reconstructed \d{4}-\d{2}-\d{2}T"
-                      r"\d{2}:\d{2}:\d{2}Z from \S", recon.group(1))
-            or ("watched live" in recon.group(1)
-                and "gap" in recon.group(1))):
-        # #234: a bare Reconstructed line is not evidence; the gap
-        # shape (reconstructed-at + sources, or watched + named
-        # gaps) is required
+    if recon and not _reconstructed_shape_ok(recon.group(1)):
+        # #234/#259: a bare or vague Reconstructed line is not
+        # evidence; the gap shape (reconstructed-at + sources, or
+        # watched live + named gap intervals with times) is
+        # required, and an empty marker rejects by name instead of
+        # silently meaning "watched"
         errors.append("live-log-record-reconstructed-invalid")
     if not checks:
         errors.append("live-log-record-checks-missing")
