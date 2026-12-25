@@ -7812,9 +7812,12 @@ def test_template_fidelity_125_126_127():
         with tempfile.NamedTemporaryFile("w", suffix=".json",
                                          delete=False) as f:
             json.dump(obj, f); path = f.name
-        r = subprocess.run(["bash", "tools/validate-config.sh", path],
-                           cwd=root, capture_output=True, text=True,
-                           timeout=30, check=False)
+        try:
+            r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                               cwd=root, capture_output=True, text=True,
+                               timeout=30, check=False)
+        finally:
+            os.unlink(path)
         assert clean_ok == valid == (r.returncode == 0), \
             (obj, clean_ok, clean_msg, r.returncode, r.stdout)
         if not valid:
@@ -8265,7 +8268,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 270, 272, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316]
+    open_issues = [207, 219, 265, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -17734,9 +17737,9 @@ def test_tpkg_tpkg_tpl_02_complete():
                 continue
             if "embedded runtime tests (from template file)" in line:
                 continue
-            if fn == "mutmut-parallel.yml" and (
-                    "mutmut-parallel.template.yml" in line
-                    or "(0=template)" in line):
+            if "mutmut-parallel.template.yml" in line:
+                continue  # named exception file, referenced by name
+            if fn == "mutmut-parallel.yml" and "(0=template)" in line:
                 continue
             if fn == "governance.yml" and "Docs/templates" in line:
                 continue
@@ -17937,6 +17940,193 @@ def test_tpkg_tpkg_tpl_03_complete():
             "files (#271, `test_tpkg_tpkg_tpl_03_complete`)" in plan)
 
 
+# [utest->req~req-006~1,req~req-017~1]
+def test_tpkg_tpkg_tpl_07_complete():
+    # #272 TPKG-TPL-07: multi-absent template fields are ALL named in
+    # one config-missing-field reject, clean and shell validators in
+    # parity: every subset of absent top fields, absent grafana/
+    # inspection sub-fields combined with absent top fields, and
+    # absent source plantable (incl. string shorthand) combined with
+    # the rest. Present-but-valid fields never mask an absent one.
+    import copy, itertools, json, re, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    top = ("attempt", "grafana", "sources", "inspection",
+           "runtime_tests")
+    def expected(cfg):
+        absent = [f for f in top if f not in cfg]
+        if isinstance(cfg.get("grafana"), dict):
+            absent += [f"grafana.{f}" for f in
+                       ("push_url", "query_url", "user_id",
+                        "datasource_uid") if f not in cfg["grafana"]]
+        if isinstance(cfg.get("inspection"), dict):
+            absent += [f"inspection.{f}" for f in
+                       ("challenge_gap_min_s", "challenge_gap_max_s")
+                       if f not in cfg["inspection"]]
+        if isinstance(cfg.get("sources"), list):
+            absent += [f"sources.{i}.plantable"
+                       for i, item in enumerate(cfg["sources"])
+                       if isinstance(item, str)
+                       or (isinstance(item, dict)
+                           and "plantable" not in item)]
+        return absent
+    def check(cfg):
+        want = expected(cfg)
+        assert want, cfg
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"absent {want} default-filled")
+        except RuntimeError as e:
+            assert str(e) == ("REJECT config-missing-field fields=" +
+                              ",".join(want)), (want, e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        shell_fields = re.findall(
+            r"REJECT: config-missing-field field=(\S+)", r.stdout)
+        assert r.returncode == 1 and shell_fields == want, \
+            (want, r.returncode, r.stdout, r.stderr)
+    # every non-empty subset of absent top fields ({} and
+    # attempt-only included), present fields valid
+    for size in range(1, len(top) + 1):
+        for drop in itertools.combinations(top, size):
+            cfg = copy.deepcopy(base)
+            for f in drop:
+                del cfg[f]
+            check(cfg)
+    # absent sub-fields combined: grafana + inspection partial, with
+    # and without absent top fields
+    cfg = copy.deepcopy(base)
+    cfg["grafana"] = {"datasource_uid": "grafanacloud-logs"}
+    cfg["inspection"] = {}
+    check(cfg)
+    cfg = copy.deepcopy(base)
+    del cfg["attempt"]; del cfg["runtime_tests"]
+    cfg["grafana"] = {}
+    cfg["inspection"] = {"challenge_gap_max_s": 600}
+    check(cfg)
+    # absent plantable combined: object without plantable, string
+    # shorthand, multiple sources, plus absent top/sub fields
+    cfg = copy.deepcopy(base)
+    cfg["sources"] = [{"name": "github-runner"},
+                      {"name": "ext-log", "plantable": False}]
+    del cfg["attempt"]
+    check(cfg)
+    cfg = copy.deepcopy(base)
+    cfg["sources"] = ["github-runner"]
+    del cfg["grafana"]; del cfg["inspection"]
+    check(cfg)
+    cfg = copy.deepcopy(base)
+    cfg["sources"] = [{"name": "github-runner"},
+                      {"name": "ext-log", "plantable": False}]
+    cfg["grafana"] = {"push_url": base["grafana"]["push_url"]}
+    check(cfg)
+    # present-but-bad precedence: an absent field never masks a
+    # present invalid value, which rejects by its own name first
+    def check_bad(cfg, want):
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"present-but-bad accepted, want {want}")
+        except RuntimeError as e:
+            assert str(e) == want, (want, e)
+    cfg = copy.deepcopy(base); del cfg["sources"]
+    cfg["attempt"] = "BAD SLUG!"
+    check_bad(cfg, "REJECT config-attempt-name attempt='BAD SLUG!'")
+    cfg = copy.deepcopy(base); del cfg["grafana"]["datasource_uid"]
+    cfg["inspection"]["challenge_gap_min_s"] = 30
+    check_bad(cfg, "REJECT config-inspection-gaps min=30 max=600")
+    cfg = copy.deepcopy(base); del cfg["attempt"]
+    cfg["sources"] = [{"name": "a"}, {"name": "b"}]
+    check_bad(cfg, "REJECT config-source-plantable-secondary name=b")
+    cfg = copy.deepcopy(base); del cfg["sources"]; cfg["bogus"] = 1
+    check_bad(cfg, "REJECT config-unknown-key keys=['bogus']")
+    # run-id explanation names the run_attempt identity in both files
+    for name in ("attempt.config.json",
+                 "attempt.handoff-120.config.json"):
+        text = open(os.path.join(root, name)).read()
+        assert "clean-<github.run_id>-<github.run_attempt>" in text, name
+
+# [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
+def test_tpkg_tpkg_gov_10_complete():
+    # #270 TPKG-GOV-10/GRAF-17/GRAF-19: inactive policy status
+    # rejects by name in the audit (mutation), the registry doc is
+    # secret-scanned beyond its policy rows, and the committed
+    # live evidence (grafana-audit at head, folder SA cannot list,
+    # mint/use/revoke with revoked-use denied, dispatched
+    # grafana-effective run) is present and secret-free.
+    import copy, re, log_agent
+    srcs = [{"name": "github-runner", "plantable": True}]
+    def policies(status="active"):
+        out = []
+        for name, (pid, scopes) in log_agent.GRAFANA_POLICIES.items():
+            p = {"id": pid, "name": name, "scopes": list(scopes),
+                 "status": status,
+                 "realms": [{"type": "stack", "identifier": "1971745",
+                             "labelPolicies": (
+                                 [{"selector":
+                                   log_agent.owner_read_selector(srcs)}]
+                                 if name == "clean-owner-read" else [])}]}
+            out.append(p)
+        return out
+    eff = {p: "x" for p in log_agent.GRAFANA_POLICIES}
+    for status in ("inactive", "disabled", None):
+        bad = policies()
+        bad[0]["status"] = status
+        try:
+            log_agent.audit_grafana(
+                "bootstrap", "https://pinkimpatiens2422.grafana.net",
+                "foldertok", "Sherbo-Gsi-attempt", srcs,
+                "grafanacloud-logs",
+                cloud_http=lambda m, u, t, b=None: (200, {"items": bad}),
+                stack_http=lambda m, p, b=None: (200, {}),
+                effective_tokens=eff,
+                loki_http=lambda *a: (200, True))
+            raise AssertionError(status)
+        except RuntimeError as e:
+            assert "grafana-policy-realm" in str(e), (status, e)
+    secret_re = re.compile(
+        r"(glc_[A-Za-z0-9+/=_-]{16,}|ghp_[A-Za-z0-9]{16,}|"
+        r"github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|"
+        r"re_[A-Za-z0-9]{16,}|xox[bpars]-[A-Za-z0-9-]{10,}|"
+        r"AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+        r"Bearer\s+[A-Za-z0-9+/=_.-]{24,})")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    registry = open(os.path.join(root, "docs/grafana-tokens.md")).read()
+    # whole registry scanned, not only the policy table rows
+    assert not secret_re.search(registry), "registry-secret-value"
+    assert secret_re.search(registry + "\nglc_" + "B" * 24), \
+        "secret scan must go red on a planted value"
+    ev_path = os.path.join(root, "docs/grafana-audit-evidence.md")
+    assert os.path.exists(ev_path), "grafana-audit-evidence-missing"
+    ev = open(ev_path).read()
+    assert not secret_re.search(ev), "evidence-secret-value"
+    for marker in (
+            "GRAFANA-AUDIT policies=clean-log-read,clean-log-write,"
+            "clean-owner-read,clean-owner-write retention_days=31 "
+            "alert_rules=0",
+            "effective=exact effective_checks=12",
+            "FOLDER-SA GET /api/serviceaccounts/search http=403",
+            "FOLDER-SA GET /api/access-control/roles http=403",
+            "FOLDER-SA GET /api/v1/accesspolicies http=401",
+            "MINT policy=clean-log-write http=200",
+            "MINT policy=clean-owner-read http=200",
+            "REVOKE policy=clean-log-write",
+            "http=204",
+            "REVOKED-USE policy=clean-log-write loki push http=401",
+            "grafana-effective run 51807135635 completed success",
+            "never values"):
+        assert marker in ev, marker
+    # live-log record for the dispatched run is committed
+    rec = os.path.join(root, "docs/live-log-records/51807135635.md")
+    assert os.path.exists(rec), "live-log-record-missing:51807135635"
+    assert "Workflow: grafana-effective" in open(rec).read()
+
+
+
 if __name__ == "__main__":
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
@@ -17946,7 +18136,7 @@ if __name__ == "__main__":
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_list_lag_bound_279(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
-    test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
+    test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
     test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete()
@@ -17971,4 +18161,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_tpl_08_complete()
     test_tpkg_tpkg_tpl_04_complete(); test_tpkg_tpkg_graf_10_complete(); test_tpkg_tpkg_chal_03_complete()
     test_tpkg_tpkg_tpl_02_complete(); test_tpkg_tpkg_tpl_03_complete()
+    test_tpkg_tpkg_tpl_07_complete()
     print("fixtures ok")

@@ -76,7 +76,7 @@ Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log
 ### REQ-005 Tokens
 `req~req-005~1`
 Verification: inspection
-Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214: write tokens push and cannot read, read tokens read and cannot push, owner-read LBAC filters a foreign source whose line provably exists; name-only scope proof never passes), registry in docs/grafana-tokens.md, All-services registry (#267): docs/token-services.md cross-checks every token-factory service plus Grafana -- one bootstrap, pinned mint verdict, scoped day-to-day or named none-reason, mint/rotate/revoke-only or named exception with blocker and unlock route, secret-value scan, bootstrap markers absent from every workflow; live scoped-narrow and Resend mint-use-revoke probes 2026-12-25. retention/permissions asserted live. Mechanically pinned (#223): the governance docs gate cross-checks every registry policy (name, id, scope, repo secret) against the controller policy table and rejects by name if the bootstrap token name appears in any workflow file.
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214: write tokens push and cannot read, read tokens read and cannot push, owner-read LBAC filters a foreign source whose line provably exists; name-only scope proof never passes), registry in docs/grafana-tokens.md, Grafana audit live evidence (#270): docs/grafana-audit-evidence.md records the bootstrap mint-only audit at head (every policy read back by name, retention/permissions exact, effective probe exact), folder SA cannot list service accounts/roles/policies, mint-use-revoke with revoked-use denied, and the dispatched grafana-effective run; inactive policy status rejects by name and the registry is secret-scanned whole. All-services registry (#267): docs/token-services.md cross-checks every token-factory service plus Grafana -- one bootstrap, pinned mint verdict, scoped day-to-day or named none-reason, mint/rotate/revoke-only or named exception with blocker and unlock route, secret-value scan, bootstrap markers absent from every workflow; live scoped-narrow and Resend mint-use-revoke probes 2026-12-25. retention/permissions asserted live. Mechanically pinned (#223): the governance docs gate cross-checks every registry policy (name, id, scope, repo secret) against the controller policy table and rejects by name if the bootstrap token name appears in any workflow file.
 
 ### REQ-006 attempt.config.json is THE template
 `req~req-006~1`
@@ -1070,8 +1070,6 @@ backfilled check times (#233). Open queue:
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
-- #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
-- #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
@@ -1082,6 +1080,8 @@ backfilled check times (#233). Open queue:
 - #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
 - #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 - #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
+- #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
+- #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1091,7 +1091,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 78/115 COMPLETE = 67.8%
+package: 82/115 COMPLETE = 71.3%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
