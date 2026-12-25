@@ -476,7 +476,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             "REJECT runner-audit-workflow-drift anchor=permissions")
     if [int(v) for v in re.findall(
             r"timeout-minutes: (\d+)", audit_workflow)] != [
-            65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8]:
+            65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8]:
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=timeouts")
     pinned = json.dumps(conf, sort_keys=True, separators=(",", ":"))

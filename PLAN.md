@@ -933,7 +933,7 @@ Implemented (#38, completed #135): every step in every workflow
 (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge,
 mutmut-parallel, ci, pr-agent, governance, grafana-effective,
 runner-handoff-120, traceability) carries its own `timeout-minutes`
-(checkout/validate/reset 2, folder/fixtures 5, diag 15,
+(checkout/validate/reset 2, folder 5, fixtures 15, diag 15,
 prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
 duration cap, under the 65 m job (setup + 40 m audit + 15 m diag) — owner/watch 27 above the 1500 s
 watch cap under the 30 m job, PR-Agent attempts 7 + backoff 11 + retry 7 under a 27 m job (#326), mutmut
@@ -942,7 +942,14 @@ any workflow is unbounded and pins the exact timeout-minutes sequence
 (job then steps, file order) of every workflow plus the named bounds
 (diag 15, audit 40 under 65, owner/watch 27 under 30, PR-Agent
 7+11+7 under 27, mutmut shard step 320 under 350) (#281), and every workflow declares explicit
-top-level `permissions` (clean-owner included).
+top-level `permissions` (clean-owner included). The fixtures bound
+is 15 m, not 5 m (#336): the step runs every suite plus coverage
+(measured 157 s, not the stale ~25 s comment) plus OpenFastTrace
+through per-line tee pushes, measured 302 s with every suite PASS
+before the 5 m bound killed plant-off run 51828057102 pre-trace;
+15 m is >2x headroom, pinned by `test_fixtures_step_timeout_bound`
+and the exact sequence pins including the generator drift anchor in
+`clean/log_agent.py`.
 
 Dispatch inputs are hardened (#42, completed #135): `control` and
 owner `mode` are typed choice inputs (control options exactly the
