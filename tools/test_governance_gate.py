@@ -623,7 +623,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 259)]
+                        (207, 219)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -700,6 +700,47 @@ def test_mutmut219_survivors_governance_exact():
     assert gov.check_docs() == []
     assert gov._field("Acceptance: `tbd`", "Acceptance") is None
     assert gov._field("Acceptance: real", "Acceptance") == "real"
+
+
+# [utest->req~req-051~1]
+def test_reconstructed_vague_marker_259():
+    # #259: a vague watched-live marker naming no gap interval must
+    # not bypass the 5-minute check-gap enforcement; an empty marker
+    # rejects by name instead of silently meaning "watched".
+    base = ("# Live-log record run 123\nRun: 123\n"
+            "Workflow: clean-audit\nIssue: #259\nHead: abc1234\n"
+            "Started: 2026-12-25T08:00:00Z\n"
+            "Terminal: 2026-12-25T09:00:00Z\n"
+            "Conclusion: success\nRun-Attempt: 1\n"
+            "Concurrency: ran\n{marker}"
+            "Checks:\n"
+            "- 2026-12-25T08:00:30Z phase=audit "
+            "lines_read=\"x\" rate=1/min eta=59m cpu_ram=\"none\"\n"
+            "- 2026-12-25T09:00:00Z phase=terminal "
+            "lines_read=\"y\" rate=done eta=0m cpu_ram=\"none\"\n")
+    for marker in ("Reconstructed: watched live gap\n",
+                   "Reconstructed: watched live, gaps occurred\n",
+                   "Reconstructed: watched live; gap 99:99-99:99\n",
+                   "Reconstructed: watched live; gap 08:43-08:37\n",
+                   "Reconstructed: watched live; no gaps occurred "
+                   "08:00-09:00\n",
+                   "Reconstructed: watched live 08:00-09:00; "
+                   "gap occurred\n",
+                   "Reconstructed:\n",
+                   "Reconstructed:   \n"):
+        errors = gov.check_live_log_record(base.format(marker=marker))
+        assert "live-log-record-reconstructed-invalid" in errors, \
+            (marker, errors)
+    # watched live with named gap intervals (times) still passes,
+    # in both HH:MM-HH:MM and full-ISO range shapes
+    for marker in (
+            "Reconstructed: watched live via Grafana Loki; gaps "
+            "over 5 minutes occurred (08:37-08:43, 08:53-09:01) "
+            "and are named here\n",
+            "Reconstructed: watched live; gap "
+            "2026-12-25T08:05:00Z-2026-12-25T09:00:00Z named\n"):
+        assert gov.check_live_log_record(
+            base.format(marker=marker)) == [], marker
 
 
 # [utest->req~req-051~1]
@@ -902,6 +943,6 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact()
+    test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     print("governance fixtures ok")

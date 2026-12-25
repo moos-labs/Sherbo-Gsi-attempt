@@ -317,7 +317,7 @@ No blind runs; live reading guaranteed before launch, stdout unbuffered tee, ver
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120); event-triggered gate workflows are not launched runs. The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gaps) or it rejects live-log-record-reconstructed-invalid (#234).
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120); event-triggered gate workflows are not launched runs. The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; the word gap alone, or an empty marker, names nothing) or it rejects live-log-record-reconstructed-invalid (#234, #259).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
@@ -1036,7 +1036,6 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
-- #259 Reconstructed live-log marker accepts vague 'watched live gap' with no named gaps, bypassing 5-minute gap checks
 
 ## Tests — two types, both necessary, 90% coverage
 
