@@ -2194,7 +2194,7 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/log_agent.py": 1802,
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 48,
-        "mutmut_merge.py": 143,
+        "mutmut_merge.py": 148,
         "tools/governance_gate.py": 870,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
@@ -2596,6 +2596,9 @@ def test_mutmut_287_merge_workflow_shell_exact():
                        SHARDS=str(shards), CODE_HASH_INPUT="abc",
                        EXPECTED_RUN_ID=expected, GITHUB_RUN_ID="999",
                        GITHUB_SHA="deadbeef", GH_TOKEN="x")
+            # #351: the nested merge must run the original
+            # mutmut_merge.py, never the mutant under test
+            env = merge.clean_merge_env(env)
             p = subprocess.run(["bash", "-c", script], cwd=work, env=env,
                                capture_output=True, text=True, timeout=120)
             logs = ""
@@ -2683,6 +2686,29 @@ def test_mutmut_287_merge_workflow_shell_exact():
 
 
 # [utest->req~req-058~1]
+def test_mutmut351_merge_env_isolation():
+    # #351: run_merge must not leak MUTANT_UNDER_TEST into the
+    # nested merge shell; with it leaked, the nested
+    # mutmut_merge.py executes the mutant under test, the exact
+    # assertions fail for every mutant, and a fresh proof rejects
+    # mutmut-parallel-empty-shard on every shard (run
+    # 51847677063, full group-1 job log read).
+    merge = _merge_mod()
+    env = {"MUTANT_UNDER_TEST": "mutmut_merge.x", "PATH": "/bin",
+           "ISSUE": "351"}
+    cleaned = merge.clean_merge_env(env)
+    assert cleaned == {"PATH": "/bin", "ISSUE": "351"}, cleaned
+    assert env == {"MUTANT_UNDER_TEST": "mutmut_merge.x",
+                   "PATH": "/bin", "ISSUE": "351"}, env
+    assert merge.clean_merge_env({}) == {}
+    src = open(os.path.join(ROOT, "tools/test_tools.py")).read()
+    body = src.split("def test_mutmut_287_merge_workflow_shell_exact",
+                     1)[1].split("\ndef test_mutmut351", 1)[0]
+    assert "env = merge.clean_merge_env(env)" in body, \
+        "merge-env-leak:MUTANT_UNDER_TEST"
+
+
+# [utest->req~req-058~1]
 def test_mutmut_207_merge_tmp_isolation():
     # #207: 8 parallel mutmut processes on one runner each execute
     # this merge shell (baseline + every mutant); fixed shared
@@ -2708,6 +2734,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut_207_merge_tmp_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")
