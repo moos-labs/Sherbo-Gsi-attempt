@@ -269,6 +269,19 @@ def test_governance_token_mechanical_223():
         ("docs/grafana-tokens.md",
          lambda t: t.replace("never a runner secret", "a runner secret"),
          "governance-token-registry-missing:bootstrap-not-runner-secret"),
+        ("clean/log_agent.py",
+         lambda t: t.replace("83d4d805-3856-401b-a8ae-ea9e8a0dc858", "x"),
+         "governance-token-registry-missing:clean-log-read"),
+        ("docs/grafana-tokens.md",
+         lambda t: t.replace(
+             "1c182715-3980-44e4-88f8-c2005e941557", "SWAP").replace(
+             "83d4d805-3856-401b-a8ae-ea9e8a0dc858",
+             "1c182715-3980-44e4-88f8-c2005e941557").replace(
+             "SWAP", "83d4d805-3856-401b-a8ae-ea9e8a0dc858"),
+         "governance-token-registry-missing:clean-log-write"),
+        ("docs/grafana-tokens.md",
+         lambda t: t + "\n| `clean-extra` | `00000000-0000-0000-0000-000000000000` | `logs:read` | stack `1971745` | `LOKI_EXTRA_TOKEN` |\n",
+         "governance-token-registry-unexpected:clean-extra"),
         (".github/workflows/governance.yml",
          lambda t: t + "\n# GRAFANA_CLOUD_TOKEN\n",
          "governance-bootstrap-in-workflow:governance.yml"),

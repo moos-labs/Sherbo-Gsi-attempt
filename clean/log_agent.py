@@ -317,7 +317,8 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     # a widened/narrowed/added/removed value in clean-audit rejects
     # by name instead of silently generating a drifted runner.
     if audit_workflow.count(
-            "permissions:\n  actions: write\n  contents: read\n") != 1:
+            "permissions:\n  actions: write\n  contents: read\n") != 1 \
+            or len(re.findall(r"(?m)^\s*permissions:", audit_workflow)) != 1:
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=permissions")
     if [int(v) for v in re.findall(

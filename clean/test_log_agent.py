@@ -14689,7 +14689,7 @@ def test_runner_generator_permission_timeout_drift_213():
     # #213: the generator must not silently inherit permission/timeout
     # drift from clean-audit.yml; widened, narrowed, added or removed
     # values reject by name before any runner is generated.
-    import copy, json, os
+    import copy, json
     import log_agent
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     wf = open(os.path.join(root, ".github/workflows/clean-audit.yml")).read()
@@ -14710,6 +14710,9 @@ def test_runner_generator_permission_timeout_drift_213():
          "anchor=timeouts"),
         (wf.replace("    timeout-minutes: 10\n", "", 1),
          "anchor=timeouts"),
+        (wf.replace("  audit:\n", "  audit:\n    permissions:\n"
+                    "      contents: write\n", 1),
+         "anchor=permissions"),
     ]
     for bad, want in drifts:
         try:
@@ -14726,7 +14729,7 @@ def test_template_missing_fields_reject_216():
     # shell validators reject it by name, field by field. The run-id
     # explanation names the run_attempt identity (#131), not the stale
     # clean-<github run id> form.
-    import copy, json, os, subprocess, tempfile
+    import copy, json, subprocess, tempfile
     import log_agent
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     base = json.load(open(os.path.join(root, "attempt.config.json")))
@@ -14766,6 +14769,8 @@ def test_template_missing_fields_reject_216():
                            check=False)
         assert r.returncode == 1 and "config-missing-field" in r.stdout \
             and field in r.stdout, (field, r.stdout, r.stderr)
+        if field == "sources":
+            assert "config-sources-empty" not in r.stdout, r.stdout
 
 
 if __name__ == "__main__":

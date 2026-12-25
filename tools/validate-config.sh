@@ -120,7 +120,7 @@ fi
 
 # 3. sources: "name" or {"name": ..., "plantable": bool}
 nsrc=$(jq -r 'if (.sources|type)=="array" then (.sources|length) else 0 end' "$cfg")
-if [ "${nsrc:-0}" = "0" ]; then
+if jqok 'has("sources")' && [ "${nsrc:-0}" = "0" ]; then
   reject "config-sources-empty (must be a non-empty array)"
 else
   shape_bad=$(jq -r '[.sources[] | select(

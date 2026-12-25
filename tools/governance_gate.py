@@ -167,11 +167,25 @@ def check_docs(root="."):
             errors.append(error)
     registry = _read(root, "docs/grafana-tokens.md") or ""
     controller = _read(root, "clean/log_agent.py") or ""
+    rows = {m.group(1): m.groups()[1:] for m in re.finditer(
+        r"(?m)^\| `([\w-]+)` \| `([0-9a-f-]{36})` \| `(logs:\w+)`"
+        r" \|[^|]*\| `(\w+)` \|$", registry)}
+    owner_id = re.search(
+        r'OWNER_READ_POLICY_ID = "([0-9a-f-]{36})"', controller)
+    entries = {}
+    for m in re.finditer(
+            r'"([\w-]+)": \((?:"([0-9a-f-]{36})"|OWNER_READ_POLICY_ID),'
+            r'\s*\("(logs:\w+)",\)\)', controller):
+        entries[m.group(1)] = (
+            m.group(2) or (owner_id.group(1) if owner_id else ""),
+            m.group(3))
     for name, policy_id, scope, secret in TOKEN_POLICIES:
-        if not all(v in registry
-                   for v in (name, policy_id, scope, secret)) or \
-                not all(v in controller for v in (name, policy_id, scope)):
+        if rows.get(name) != (policy_id, scope, secret) or \
+                entries.get(name) != (policy_id, scope):
             errors.append(f"governance-token-registry-missing:{name}")
+    for name in sorted(set(rows) | set(entries)):
+        if name not in {p[0] for p in TOKEN_POLICIES}:
+            errors.append(f"governance-token-registry-unexpected:{name}")
     wfdir = os.path.join(root, ".github/workflows")
     if os.path.isdir(wfdir):
         for fn in sorted(os.listdir(wfdir)):
