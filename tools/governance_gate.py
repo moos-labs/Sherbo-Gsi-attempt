@@ -314,6 +314,16 @@ def _check_docs_governance(root, wf):
             errors.append(f"governance-agents-log-agent-missing:{slug}")
     if agents and sum(ord(c) > 127 for c in agents) / len(agents) > 0.02:
         errors.append("governance-agents-not-english")
+    # #266 audit: AGENTS points at PLAN Known gaps, never duplicates
+    # the queue (a duplicated list silently stales, #166-#171 did).
+    if ("plan.md known gaps is the single source for the open queue"
+            not in _norm(agents)):
+        errors.append("governance-agents-known-gaps-pointer-missing")
+    for para in re.split(r"\n\s*\n", agents):
+        if "known gaps" in _norm(para):
+            for n in re.findall(r"#(\d+)", para):
+                errors.append(
+                    f"governance-agents-known-gaps-duplicated:#{n}")
     readme = _read(root, "README.md") or ""
     for needle, slug in README_PINS:
         if _norm(needle) not in _norm(readme):
