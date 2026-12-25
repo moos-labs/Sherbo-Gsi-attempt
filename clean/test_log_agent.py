@@ -6989,6 +6989,18 @@ def test_docs_live_state_140():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = []
     assert listed == open_issues, (listed, open_issues)
+    if not open_issues:
+        # Empty Known gaps is allowed only with the final-proof manifest
+        # pinned in PLAN: nine control runs + 900s run on one head.
+        for run_id in ("51715097712", "51717010171", "51718357920",
+                       "51720763422", "51721838251", "51722697904",
+                       "51723505536", "51725335799", "51725340166",
+                       "51727088679"):
+            assert run_id in plan, run_id
+        for needle in ("a3080a74", "CONTROL-CHECK PASS extra=none",
+                       "identical=true", "interleaved=true",
+                       "uncovered=0"):
+            assert needle in plan, needle
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
                       "no code changed after the proof", "as they land",
