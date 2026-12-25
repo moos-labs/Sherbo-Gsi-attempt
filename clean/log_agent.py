@@ -118,9 +118,12 @@ def _validate_config(cfg):
     if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):
         raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")
     raw = cfg.get("sources")
-    if raw is None and "sources" not in cfg:  # #216 absent, not empty
-        raise RuntimeError("REJECT config-missing-field fields=sources")
-    if not isinstance(raw, list) or not raw:
+    if "sources" not in cfg:
+        # #272: absent sources is named with every other absent field
+        # in the config-missing-field reject below, never alone here;
+        # present fields still validate by their own name first
+        raw = []
+    elif not isinstance(raw, list) or not raw:
         raise RuntimeError("REJECT config-sources-empty")
     sources, seen = [], set()
     for item in raw:

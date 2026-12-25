@@ -1067,7 +1067,6 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
-- #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
@@ -1078,6 +1077,8 @@ backfilled check times (#233). Open queue:
 - #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
 - #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 - #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
+- #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
+- #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1087,7 +1088,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 78/115 COMPLETE = 67.8%
+package: 79/115 COMPLETE = 68.7%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
