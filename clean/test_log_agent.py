@@ -6998,8 +6998,9 @@ def test_docs_live_state_140():
     assert len(controls) == 9, controls
     for c in controls:
         assert f"`{c}`" in readme and f"`{c}`" in agents, c
-    # historical proofs are labelled historical; final re-proof is pending
-    assert "#141" in plan and "not final-proved" in plan, "final proof state"
+    # historical proofs are labelled historical; final proof landed
+    assert "#141" in plan and "Final-head proof 2026-12-25" in plan
+    assert "not final-proved" not in plan and "Until #141 lands" not in plan
     assert "#120" in plan and "#121" in plan, "final proof queue"
     # survivor queue after #99/#100/#101 kills: re-triage #122/#123/#124
     for n in ("#99", "#100", "#101", "#122", "#123", "#124"):

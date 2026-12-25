@@ -926,16 +926,16 @@ cross-check success, prove success, i.e. `verdict=PASS`,
 `uncovered=0` by the prove gate. Code and docs changed after that
 head (template self-explanation + embedded runtime tests
 #104/#105/#106, parallel-mutmut template #107, survivor kills
-#99/#100/#101, traceability #115), so current main is
-not final-proved. The final-head re-proof — nine controls red by
-name, then the 900 s run, on the final head after all merges — is
+#99/#100/#101, traceability #115), so that head was
+not yet final-proved then. The final-head re-proof — nine controls red by
+name, then the 900 s run, on the final head after all merges — was
 #141 (handoff re-proof #120 landed 2026-12-24, run 51609092337;
 full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
 51629316403, merge 51639525067: total 3708 = killed 3217 +
 survived 487 + suspicious 4 + timeout 0, survivors named by
 class in docs/mutmut-survivors-121.md, follow-ups #166-#171;
 #166/#167/#168 closed 2026-12-24, see Tests below).
-Until #141 lands, no green claim covers current main.
+That pending state ended with the proof below.
 
 Final-head proof 2026-12-25 on main `a3080a74`: the nine controls
 red by name on that head (prove failure + control-check success
@@ -988,12 +988,12 @@ rerun 51681323692 + exact merge 51685169428: total 3723 =
 killed 3675 + survived 48 (exactly the equivalents proven in
 docs/mutmut-survivors-188.md) + suspicious 0 + timeout 0,
 untested 0, conflicts []; #188/#183 close on that accounting): the
-queue below is open and authorised. Every
+queue below is empty. Every
 unimplemented or unproven plan item is one of these issues; a PR
 that closes one removes its line here and updates the pinned list
 in `test_docs_live_state_140` in the same motion — docs and issues
-must never drift apart again. Final proof #141 runs only after
-all other merges land, including the #121 survivor follow-ups.
+must never drift apart again. Final proof #141 landed
+2026-12-25 on `a3080a74` after all other merges (Done means).
 
 - (none — queue empty; final-head proof on `a3080a74` recorded under Done means above.)
 
