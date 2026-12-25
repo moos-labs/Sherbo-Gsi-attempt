@@ -405,6 +405,8 @@ def test_mutmut219_governance_exact():
     assert gov.WORKFLOW_NEEDLES == (
         "issues:", "pull_request:", "tools/governance_gate.py docs",
         "tools/governance_gate.py event",
+        "tools/governance_gate.py known-gaps",
+        "tools/governance_gate.py live-records",
         "tools/test_governance_gate.py", "timeout-minutes:")
     assert gov.REQ_PINS == (
         ("PLAN.md", "req~req-001~1", "governance-req-missing:req-001"),
@@ -560,7 +562,8 @@ def test_mutmut219_governance_exact():
         return rc, buf.getvalue()
     usage = ("REJECT governance-usage: docs [root] | event "
              "[event.json] | commits [commits.json] | live-record "
-             "[record.md] | known-gaps [issues.json] [exempt...]\n")
+             "[record.md] | known-gaps [issues.json] [exempt...] "
+             "| live-records [runs.json] [records-dir] [now-iso]\n")
     assert run(["governance_gate.py"]) == (1, usage)
     assert run(["governance_gate.py", "docs", ROOT]) == (
         0, "governance docs PASS\n")
@@ -596,7 +599,7 @@ def test_known_gaps_live_234():
               "Conclusion: success\nRun-Attempt: 1\n"
               "Concurrency: ran\n"
               "Reconstructed: no live watch happened; reconstructed "
-              "2026-12-25 from GitHub API + Grafana Loki, gap named\n"
+              "2026-12-25T09:02:32Z from GitHub API + Grafana Loki, gap named\n"
               "Checks:\n"
               "- 2026-12-25T09:05:00Z phase=terminal "
               "lines_read=\"GRAFANA-EFFECTIVE effective=exact "
@@ -620,7 +623,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 234, 243, 246, 249, 251, 253, 255)]
+                        (207, 219)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -699,6 +702,113 @@ def test_mutmut219_survivors_governance_exact():
     assert gov._field("Acceptance: real", "Acceptance") == "real"
 
 
+# [utest->req~req-051~1]
+def test_terminal_records_243():
+    # #243/#246/#249/#251/#253/#255 root fix: every terminal launched
+    # (workflow_dispatch experiment) run since the #221 record rule
+    # landed must have docs/live-log-records/<id>.md; missing rejects
+    # by name. Event-triggered gate workflows are not launched runs.
+    now = "2026-12-25T14:00:00Z"
+    def run(rid, name="clean-audit", event="workflow_dispatch",
+            status="completed", created="2026-12-25T12:00:00Z",
+            updated="2026-12-25T12:10:00Z"):
+        return {"id": rid, "name": name, "event": event,
+                "status": status, "created_at": created,
+                "updated_at": updated}
+    assert gov.check_terminal_records([run(1)], {1}, now) == []
+    assert gov.check_terminal_records([run(2)], {1}, now) == [
+        "live-log-record-missing:2"]
+    # in-flight, just-terminal (grace for the watcher to commit),
+    # pre-rule, and event-triggered runs are not required yet/ever
+    assert gov.check_terminal_records(
+        [run(3, status="in_progress")], set(), now) == []
+    assert gov.check_terminal_records(
+        [run(4, updated="2026-12-25T13:45:00Z")], set(), now) == []
+    assert gov.check_terminal_records(
+        [run(5, created="2026-12-25T06:00:00Z",
+             updated="2026-12-25T06:10:00Z")], set(), now) == []
+    assert gov.check_terminal_records(
+        [run(6, name="governance", event="pull_request"),
+         run(7, name="ci", event="push"),
+         run(8, name="clean-owner")], {8}, now) == []
+    assert gov.check_terminal_records(
+        [run(9, name="mutmut-parallel"),
+         run(10, name="coverage-mutmut-merge"),
+         run(11, name="grafana-effective"),
+         run(12, name="runner-handoff-120"),
+         run(13, name="coverage-mutmut")], set(), now) == [
+        f"live-log-record-missing:{n}" for n in (9, 10, 11, 12, 13)]
+    # #234: known-gaps exemption is verified, never self-declared:
+    # only an Issue ref whose Known-gaps line this PR removes exempts
+    body = "Issue: #234\nIssue: #999\n"
+    patch = "@@\n-- #234 PLAN gap\n - #207 other\n"
+    assert gov.closing_exempt(body, patch) == [234]
+    assert gov.closing_exempt(body, "") == []
+    assert gov.closing_exempt("", patch) == []
+    # #234: a bare Reconstructed line is not evidence; the gap shape
+    # (no-watch + reconstructed-at + sources, or watched + named
+    # gaps) is required, malformed rejects by name
+    record = ("# Live-log record run 42\nRun: 42\n"
+              "Workflow: clean-audit\nIssue: #209\nHead: abc1234\n"
+              "Started: 2026-12-25T12:00:00Z\n"
+              "Terminal: 2026-12-25T12:10:00Z\n"
+              "Conclusion: success\nRun-Attempt: 1\n"
+              "Concurrency: ran\nReconstructed: {note}\nChecks:\n"
+              "- 2026-12-25T14:00:00Z phase=terminal "
+              "lines_read=\"done\" rate=done eta=0m "
+              "cpu_ram=\"no sampler reporting\"\n")
+    good = record.format(
+        note="no live watch happened; reconstructed "
+             "2026-12-25T14:00:00Z from GitHub API run record + "
+             "full job logs, gap named, no check times backfilled")
+    assert gov.check_live_log_record(good) == [], \
+        gov.check_live_log_record(good)
+    for note in ("x", "reconstructed sometime from memory",
+                 "no live watch happened"):
+        errs = gov.check_live_log_record(record.format(note=note))
+        assert "live-log-record-reconstructed-invalid" in errs, errs
+    # live-records CLI: pass, missing by name, mismatch, unreadable
+    import contextlib, io, json as _json
+    def run_lr(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        recdir = os.path.join(td, "records")
+        os.makedirs(recdir)
+        with open(os.path.join(recdir, "42.md"), "w") as f:
+            f.write(good)
+        runs = os.path.join(td, "runs.json")
+        with open(runs, "w") as f:
+            _json.dump({"workflow_runs": [
+                {"id": 42, "name": "clean-audit",
+                 "event": "workflow_dispatch", "status": "completed",
+                 "created_at": "2026-12-25T12:00:00Z",
+                 "updated_at": "2026-12-25T12:10:00Z"}]}, f)
+        assert run_lr(["governance_gate.py", "live-records", runs,
+                       recdir, now]) == (0, "live-records PASS\n")
+        with open(runs, "w") as f:
+            _json.dump([{"id": 43, "name": "clean-audit",
+                         "event": "workflow_dispatch",
+                         "status": "completed",
+                         "created_at": "2026-12-25T12:00:00Z",
+                         "updated_at": "2026-12-25T12:10:00Z"}], f)
+        rc, out = run_lr(["governance_gate.py", "live-records", runs,
+                          recdir, now])
+        assert rc == 1 and "live-log-record-missing:43" in out, out
+        with open(os.path.join(recdir, "99.md"), "w") as f:
+            f.write(good)
+        rc, out = run_lr(["governance_gate.py", "live-records", runs,
+                          recdir, now])
+        assert rc == 1 and \
+            "live-log-record-run-mismatch:99.md" in out, out
+        rc, out = run_lr(["governance_gate.py", "live-records",
+                          os.path.join(td, "missing.json"), recdir,
+                          now])
+        assert rc == 1 and \
+            out.startswith("REJECT live-log-records-unreadable: "), out
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -709,5 +819,5 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_mutmut219_survivors_governance_exact()
+    test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact()
     print("governance fixtures ok")

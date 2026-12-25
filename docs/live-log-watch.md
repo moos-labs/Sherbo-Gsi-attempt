@@ -43,4 +43,10 @@ no gap over 5 minutes, terminal check at the terminal state.
 explicitly that no sampler is reporting. The deterministic gate
 `python3 tools/governance_gate.py live-record docs/live-log-records/<run-id>.md`
 rejects a missing field, a >5m gap or a missing terminal state by
-name; a run without its record is not claimed watched.
+name; a run without its record is not claimed watched. The
+governance workflow additionally enumerates terminal launched runs
+(workflow_dispatch experiment workflows, since the record rule
+landed 2026-12-25T08:08:11Z) against this directory on every run
+and rejects live-log-record-missing:<run-id> by name after a
+30-minute terminal grace (#243); a Reconstructed: record must
+carry its gap shape or reject by name (#234).

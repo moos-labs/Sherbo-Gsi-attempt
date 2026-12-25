@@ -84,6 +84,8 @@ TEMPLATE_FILES = (".github/ISSUE_TEMPLATE/work-item.md",
 WORKFLOW_NEEDLES = ("issues:", "pull_request:",
                     "tools/governance_gate.py docs",
                     "tools/governance_gate.py event",
+                    "tools/governance_gate.py known-gaps",
+                    "tools/governance_gate.py live-records",
                     "tools/test_governance_gate.py",
                     "timeout-minutes:")
 
@@ -309,8 +311,17 @@ def check_live_log_record(text):
     phases = re.findall(r"(?m)^- \S+ phase=(\S+)", text or "")
     if not phases or not phases[-1].startswith("terminal"):
         errors.append("live-log-record-terminal-check-missing")
-    reconstructed = bool(re.search(
-        r"(?m)^Reconstructed:[ \t]*\S", text or ""))
+    recon = re.search(r"(?m)^Reconstructed:[ \t]*(.+)$", text or "")
+    reconstructed = bool(recon)
+    if recon and not (
+            re.search(r"reconstructed \d{4}-\d{2}-\d{2}T"
+                      r"\d{2}:\d{2}:\d{2}Z from \S", recon.group(1))
+            or ("watched live" in recon.group(1)
+                and "gap" in recon.group(1))):
+        # #234: a bare Reconstructed line is not evidence; the gap
+        # shape (reconstructed-at + sources, or watched + named
+        # gaps) is required
+        errors.append("live-log-record-reconstructed-invalid")
     if not checks:
         errors.append("live-log-record-checks-missing")
     elif reconstructed:
@@ -328,6 +339,58 @@ def check_live_log_record(text):
                for a, b in zip(points, points[1:])):
             errors.append("live-log-record-check-gap")
     return errors
+
+
+# #243 root fix: launched = workflow_dispatch experiment workflows
+# (event-triggered gate workflows ci/governance/pr-agent/traceability
+# are not launched runs). The record rule landed 2026-12-25T08:08:11Z
+# (#221, commit 006af68); earlier runs are out of scope. A terminal
+# run gets a 30-minute grace for its watcher to commit the record
+# with the work it watched; after that a missing record rejects by
+# name on every governance run until the record lands.
+LAUNCHED_WORKFLOWS = ("clean-audit", "clean-owner", "coverage-mutmut",
+                      "coverage-mutmut-merge", "grafana-effective",
+                      "mutmut-parallel", "runner-handoff-120")
+RECORD_EPOCH = "2026-12-25T08:08:11Z"
+RECORD_GRACE_S = 1800
+
+
+def check_terminal_records(runs, record_ids, now):
+    """Every terminal launched run since RECORD_EPOCH (past the
+    grace) must have docs/live-log-records/<id>.md."""
+    epoch = _parse_ts(RECORD_EPOCH)
+    moment = _parse_ts(now)
+    errors = []
+    for run in runs or []:
+        if not isinstance(run, dict):
+            continue
+        if run.get("event") != "workflow_dispatch" or \
+                run.get("name") not in LAUNCHED_WORKFLOWS or \
+                run.get("status") != "completed":
+            continue
+        created = _parse_ts(run.get("created_at") or "")
+        updated = _parse_ts(run.get("updated_at") or "")
+        if created is None or updated is None or created < epoch:
+            continue
+        if moment is not None and \
+                (moment - updated).total_seconds() < RECORD_GRACE_S:
+            continue
+        if run.get("id") not in set(record_ids):
+            errors.append(run.get("id"))
+    return [f"live-log-record-missing:{rid}"
+            for rid in sorted(errors)]
+
+
+def closing_exempt(body, plan_patch):
+    """#234: known-gaps exemption is verified, never self-declared.
+    Only an Issue ref in the PR body whose Known-gaps line this PR
+    itself removes from PLAN.md is exempt (manual close follows
+    merge); a bare Issue ref exempts nothing."""
+    refs = [int(n) for n in
+            re.findall(r"(?m)^Issue: #(\d+)", body or "")]
+    removed = {int(n) for n in
+               re.findall(r"(?m)^-- #(\d+) ", plan_patch or "")}
+    return [n for n in refs if n in removed]
 
 
 def check_known_gaps(plan_text, open_issues, exempt=()):
@@ -349,11 +412,47 @@ def check_known_gaps(plan_text, open_issues, exempt=()):
 
 def main(argv):
     if len(argv) < 2 or argv[1] not in (
-            "docs", "event", "commits", "live-record", "known-gaps"):
+            "docs", "event", "commits", "live-record", "known-gaps",
+            "live-records"):
         print("REJECT governance-usage: docs [root] | event [event.json]"
               " | commits [commits.json] | live-record [record.md]"
-              " | known-gaps [issues.json] [exempt...]")
+              " | known-gaps [issues.json] [exempt...]"
+              " | live-records [runs.json] [records-dir] [now-iso]")
         return 1
+    if argv[1] == "live-records":
+        try:
+            with open(argv[2]) as fh:
+                payload = json.load(fh)
+            runs = payload.get("workflow_runs") \
+                if isinstance(payload, dict) else payload
+            records_dir = argv[3] if len(argv) > 3 else \
+                "docs/live-log-records"
+            now = argv[4] if len(argv) > 4 else \
+                datetime.datetime.now(
+                    datetime.timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ")
+            record_ids, errors = set(), []
+            for fn in sorted(os.listdir(records_dir)):
+                m = re.fullmatch(r"(\d+)\.md", fn)
+                if not m:
+                    continue
+                record_ids.add(int(m.group(1)))
+                with open(os.path.join(records_dir, fn)) as fh:
+                    text = fh.read()
+                if not re.search(rf"(?m)^Run: {m.group(1)}$", text):
+                    errors.append(
+                        f"live-log-record-run-mismatch:{fn}")
+                errors += check_live_log_record(text)
+            errors += check_terminal_records(runs, record_ids, now)
+        except (IndexError, OSError, ValueError) as exc:
+            print(f"REJECT live-log-records-unreadable: {exc}")
+            return 1
+        for error in errors:
+            print(f"REJECT {error}")
+        if errors:
+            return 1
+        print("live-records PASS")
+        return 0
     if argv[1] == "known-gaps":
         try:
             with open(argv[2]) as fh:

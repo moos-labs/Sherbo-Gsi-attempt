@@ -13,6 +13,8 @@ on:
 permissions:
   contents: read
   issues: read
+  actions: read
+  pull-requests: read
 jobs:
   traceability:
     uses: ./.github/workflows/traceability.yml
@@ -37,7 +39,9 @@ jobs:
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import json, os, re, urllib.request
+          import json, os, sys, urllib.request
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
           issues, page = [], 1
           while True:
               req = urllib.request.Request(
@@ -58,8 +62,23 @@ jobs:
               event = json.load(open(os.environ["EVENT_PATH"]))
           except (OSError, ValueError):
               event = {}
-          body = (event.get("pull_request") or {}).get("body") or ""
-          exempt = re.findall(r"(?m)^Issue: #(\d+)", body)
+          pr = event.get("pull_request") or {}
+          body = pr.get("body") or ""
+          # #234: exemption verified, never self-declared -- only an
+          # Issue ref whose Known-gaps line this PR removes exempts
+          patch = ""
+          if pr.get("number"):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/${{ github.repository }}"
+                  f"/pulls/{pr['number']}/files?per_page=100",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  for f in json.load(resp):
+                      if f.get("filename") == "PLAN.md":
+                          patch = f.get("patch") or ""
+          exempt = [str(n) for n in gov.closing_exempt(body, patch)]
           open("/tmp/known-gaps-exempt.txt", "w").write(" ".join(exempt))
           print(f"open fetched: {len(issues)} exempt: {exempt}")
           PY
@@ -101,3 +120,44 @@ jobs:
           print(f"pr commits fetched: {len(commits)}")
           PY
           python3 -u tools/governance_gate.py commits /tmp/pr-commits.json 2>&1 | tee /tmp/governance-commits.log
+
+      - name: Terminal launched runs vs live-log records (#243)
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          # per launched workflow, fully paginated: the all-runs
+          # list would bury launched runs under gate-workflow runs
+          runs = []
+          for wf in ("clean-audit.yml", "clean-owner.yml",
+                     "coverage-mutmut.yml",
+                     "coverage-mutmut-merge.yml",
+                     "grafana-effective.yml", "mutmut-parallel.yml",
+                     "runner-handoff-120.yml"):
+              page = 1
+              while True:
+                  q = urllib.parse.urlencode(
+                      {"per_page": 100, "page": page,
+                       "created": ">=2026-12-25T08:08:11Z"})
+                  req = urllib.request.Request(
+                      "https://api.github.com/repos/"
+                      f"${{ github.repository }}"
+                      f"/actions/workflows/{wf}/runs?{q}",
+                      headers={"Authorization":
+                               f"Bearer {os.environ['GH_TOKEN']}",
+                               "Accept":
+                               "application/vnd.github+json"})
+                  with urllib.request.urlopen(req,
+                                              timeout=30) as resp:
+                      batch = json.load(resp)["workflow_runs"]
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+          json.dump(runs, open("/tmp/runs.json", "w"))
+          print(f"runs fetched: {len(runs)}")
+          PY
+          python3 -u tools/governance_gate.py live-records /tmp/runs.json docs/live-log-records 2>&1 | tee /tmp/governance-live-records.log

@@ -317,7 +317,7 @@ No blind runs; live reading guaranteed before launch, stdout unbuffered tee, ver
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named).
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120); event-triggered gate workflows are not launched runs. The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gaps) or it rejects live-log-record-reconstructed-invalid (#234).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
@@ -1022,21 +1022,20 @@ proof are listed here as issues with a real label; a PR that
 closes one removes its line here and updates the pinned list in
 `test_docs_live_state_140` in the same motion; the governance
 workflow also compares this list against the live open-issue set
-every run (#234, in-flight closing PR issue ref exempt), so an
-unlisted open gap or a listed closed gap rejects by name. A run
+every run (#234; exemption is verified, never self-declared: only
+an Issue ref whose Known-gaps line the same PR removes from this
+file is exempt, manual close following merge), so an
+unlisted open gap or a listed closed gap rejects by name. The same
+workflow enumerates terminal launched runs against
+docs/live-log-records/ and rejects a missing record by name
+(#243), so the recurring missing-record class is mechanical, not
+audit-dependent. A run
 nobody watched live is recorded only as an explicit
 `Reconstructed:` live-log record naming the gap, never with
 backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
-- #234 PLAN Known gaps omits open #233; test_docs_live_state_140 hardcoded pin passes anyway
-- #243 Live-log records missing for terminal runs 51759615936 and 51767402175
-- #246 Live-log record missing for terminal mutmut-parallel run 51770072846
-- #249 Live-log record missing for terminal mutmut-parallel run 51772392786
-- #251 Live-log record missing for terminal clean-audit run 51780001277; prove accounting failed
-- #253 Live-log records missing for terminal clean-audit runs 51781181348 and 51782403395; prove countdown-inexact
-- #255 Live-log record missing for terminal clean-audit run 51784779471
 
 ## Tests — two types, both necessary, 90% coverage
 
