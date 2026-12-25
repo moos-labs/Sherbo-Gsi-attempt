@@ -72,14 +72,25 @@ def push_streams(streams, token):
     for s in streams:
         for _, line in s["values"]:
             log_agent.guard(line, token)
-    body = json.dumps({"streams": streams}).encode()
-    req = urllib.request.Request(
-        log_agent.GRAFANA_HOME["push_url"], data=body, method="POST",
-        headers={"Authorization": _auth(token),
-                 "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        if r.status not in (200, 204):
-            raise SystemExit(f"REJECT mutmut-grafana-push http={r.status}")
+    # Loki rejects oversized pushes (HTTP 400 killed group 0 of run
+    # 51754837992 at 1421 lines): chunk to <=100 values per request
+    # and cap each line, so ship size is bounded by construction
+    chunks = []
+    for s in streams:
+        values = [[ts, line[:4000]] for ts, line in s["values"]]
+        for i in range(0, len(values), 100):
+            chunks.append({"stream": s["stream"],
+                           "values": values[i:i + 100]})
+    for chunk in chunks:
+        body = json.dumps({"streams": [chunk]}).encode()
+        req = urllib.request.Request(
+            log_agent.GRAFANA_HOME["push_url"], data=body, method="POST",
+            headers={"Authorization": _auth(token),
+                     "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            if r.status not in (200, 204):
+                raise SystemExit(
+                    f"REJECT mutmut-grafana-push http={r.status}")
     return sum(len(s["values"]) for s in streams)
 
 def query_count(run, group, shard, source, token, minutes=30):

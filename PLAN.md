@@ -370,7 +370,7 @@ Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
 Verification: demonstration
-Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185), survivors rerun-all; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
+Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all nine coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
 
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
@@ -1016,6 +1016,8 @@ closes one removes its line here and updates the pinned list in
 - #207 Fresh mutmut proof stale after controller changes
 - #209 Two-source live proof missing
 - #219 Mutmut covers 1 of 9 shipped files
+- #233 Live-log record missing for launched run 51752729476; PLAN workflow timeout list stale
+- #234 PLAN Known gaps omits open #233; test_docs_live_state_140 hardcoded pin passes anyway
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1105,8 +1107,14 @@ are never embedded in the template.
    retired (#138: the root .coverage copied into shard dirs matched
    no measured path there, so --use-coverage skipped every mutant,
    and resume failures were silent) — the sole mutmut runner is
-   .github/workflows/mutmut-parallel.yml (covering-test selection by
-   coverage context, survivors re-checked with --rerun-all); every long step streams its output live
+   .github/workflows/mutmut-parallel.yml (#219: --paths-to-mutate
+   names every shipped python file — the nine coverage-gate targets
+   — baseline coverage contexts are measured over all of them from
+   every build test file, covering-test selection appends exact
+   nodeids from the covering file, survivors re-checked with
+   --rerun-all against every build test file, and the checkpoint
+   code hash covers every mutated and test file in both the
+   parallel and merge workflows); every long step streams its output live
    to the Actions log through tee (unbuffered producer, pipefail
    so the step exit stays the producer's), the captured file
    still feeding the existing tail/report posting unchanged —
