@@ -935,7 +935,16 @@ full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
 survived 487 + suspicious 4 + timeout 0, survivors named by
 class in docs/mutmut-survivors-121.md, follow-ups #166-#171;
 #166/#167/#168 closed 2026-12-24, see Tests below).
-Until #141 lands, no green claim covers current main.
+Final proof landed 2026-12-25 on main `a3080a74`: the nine controls
+red by name, CONTROL-CHECK PASS extra=none each — heartbeat-stale
+51715097712, plant-off 51717010171, lossy 51718357920, buffered
+51720763422, diag-tail-broken 51721838251, diag-hang 51722697904,
+plant-source-direct 51723505536, plant-source-lost 51725335799,
+anomaly 51725340166 — then 900 s `control=none` run 51727088679 on
+the same head, completed success: challenges 3/3 exact, DIAG
+verdict=PASS missing=0 tail_ok=true, PROOF identical=true
+(exact-line-ordered), interleaved=true, uncovered=0, total=sum=652.
+#141 and #184 close on this evidence; Known gaps is empty.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
@@ -967,21 +976,12 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-Live state read 2026-12-24 (accounting head `ba0a833d`, #188 kill batch +
-1008 fast-kill merged in PR #189/#190/#191; final fresh 4x8
-rerun 51681323692 + exact merge 51685169428: total 3723 =
-killed 3675 + survived 48 (exactly the equivalents proven in
-docs/mutmut-survivors-188.md) + suspicious 0 + timeout 0,
-untested 0, conflicts []; #188/#183 close on that accounting): the
-queue below is open and authorised. Every
-unimplemented or unproven plan item is one of these issues; a PR
-that closes one removes its line here and updates the pinned list
-in `test_docs_live_state_140` in the same motion — docs and issues
-must never drift apart again. Final proof #141 runs only after
-all other merges land, including the #121 survivor follow-ups.
-
-- #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #184 Diag-pages cross-check lags final REJECT line (root causes: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query, then cutoff advancing unbounded into diag-era seqs, plant-off run 51686742594; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs bounded by the seq counter at diag start, DIAG-POLL progress every 30s, diag-pages-lag vs diag-tail-broken distinguished, early-reject tail present by construction when bound reached + missing=0 (heartbeat-stale 51694688332); live plant-off + heartbeat-stale control proof with diag green on the final head still owed).
+None. Final proof landed 2026-12-25 on main `a3080a74` (nine
+controls red by name, then 900 s run 51727088679 success, exact/
+interleaved/uncovered=0; see Done means). Every unimplemented or
+unproven plan item would be listed here as an issue with a real
+label; a PR that closes one removes its line here and updates the
+pinned list in `test_docs_live_state_140` in the same motion.
 
 ## Tests — two types, both necessary, 90% coverage
 
