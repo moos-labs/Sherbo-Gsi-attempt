@@ -998,11 +998,18 @@ def test_mutmut219_merge_exact():
                  "suspicious": 1, "skipped_all": 1, "untested": 0,
                  "conflicts": [], "other_statuses": {},
                  "complete": False}, a
-    # empty-string status is untested, exact reject line
+    # empty-string status is untested progress: a real status in
+    # another shard wins (#287 shard 18 periodic cache); untested
+    # with no real status anywhere stays incomplete exact
     r, a = _merge([[(1, "", 10)], [(1, "ok_killed", 10)]])
+    assert r.returncode == 0, r.stdout
+    assert a["killed"] == 1 and a["untested"] == 0 \
+        and a["per_shard_owned"] == [0, 1] \
+        and a["complete"] is True, a
+    r, a = _merge([[(1, "", 10)], [(1, "skipped", 10)]])
     assert r.returncode == 1
     assert r.stdout.splitlines()[1] == "REJECT merge-incomplete untested=1"
-    assert a["untested"] == 1 and a["per_shard_owned"] == [0, 1], a
+    assert a["untested"] == 1 and a["per_shard_owned"] == [0, 0], a
     # conflict exact second line + accounting
     r, a = _merge([[(1, "ok_killed", 10), (2, "bad_timeout", 11)],
                    [(1, "bad_survived", 10), (2, "ok_suspicious", 11)]])
@@ -1851,6 +1858,94 @@ def test_tpkg_tpkg_mut_01_complete():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+
+# [utest->req~req-058~1]
+def test_mutmut287_hash_of_tests_volatile_exact():
+    # #287 / merge run 51808700259: MiscData hash_of_tests differs
+    # per runner (shard 0 vs shard 24) although run/head/code_hash
+    # and SourceFile/Line identity match. It is volatile per-runner
+    # progress like baseline_time_elapsed, never schema identity;
+    # every other MiscData row still rejects by name.
+    import contextlib
+    import importlib.util
+    import io
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_merge287", os.path.join(ROOT, "mutmut_merge.py"))
+    merge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(merge)
+    with tempfile.TemporaryDirectory() as td:
+        def cache(name, rows, misc):
+            path = os.path.join(td, name)
+            _cache(path, rows)
+            con = sqlite3.connect(path)
+            con.executemany("INSERT INTO MiscData VALUES (?, ?)", misc)
+            con.commit(); con.close()
+            return path
+        a_path = cache("a.cache", [(1, "ok_killed", 10),
+                                   (2, "skipped", 11)],
+                       [("hash_of_tests", "2293303b"),
+                        ("version", "4")])
+        b_path = cache("b.cache", [(1, "skipped", 10),
+                                   (2, "ok_killed", 11)],
+                       [("hash_of_tests", "c18cb61f"),
+                        ("version", "4")])
+        # volatile rows excluded from identity, real rows kept exact
+        assert merge.load(a_path)[3] == {"MiscData": [("version", "4")]}
+        assert merge.load(b_path)[3] == {"MiscData": [("version", "4")]}
+        out = os.path.join(td, "merged.cache")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = merge.main(["mutmut_merge.py", "--out", out,
+                             a_path, b_path])
+        assert rc == 0, buf.getvalue()
+        assert json.loads(buf.getvalue()) == {
+            "shards": 2, "total": 2, "per_shard_owned": [1, 1],
+            "killed": 2, "survived": 0, "timeout": 0,
+            "suspicious": 0, "skipped_all": 0, "untested": 0,
+            "conflicts": [], "other_statuses": {},
+            "complete": True}, buf.getvalue()
+        # hash_of_tests absent in one shard is still volatile
+        c_path = cache("c.cache", [(1, "skipped", 10),
+                                   (2, "ok_killed", 11)],
+                       [("version", "4")])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert merge.main(["mutmut_merge.py", "--out", out,
+                               a_path, c_path]) == 0, buf.getvalue()
+        # a real owner status wins over a lagging shard's untested
+        # row (shard 18 periodic cache, run 51802487908: 583
+        # untested rows, 567 with a real status elsewhere; exact
+        # accounting is untested=16, never 583)
+        r, a = _merge([[(1, "untested", 10), (2, "untested", 11)],
+                       [(1, "ok_killed", 10), (2, "skipped", 11)]])
+        assert r.returncode == 1, r.stdout
+        assert r.stdout.splitlines()[1] == \
+            "REJECT merge-incomplete untested=1", r.stdout
+        assert a == {"shards": 2, "total": 2,
+                     "per_shard_owned": [0, 1], "killed": 1,
+                     "survived": 0, "timeout": 0, "suspicious": 0,
+                     "skipped_all": 0, "untested": 1,
+                     "conflicts": [], "other_statuses": {},
+                     "complete": False}, a
+        # empty-string status is untested progress, same precedence
+        r, a = _merge([[(1, "", 10)], [(1, "ok_killed", 10)]])
+        assert r.returncode == 0, r.stdout
+        assert a["killed"] == 1 and a["untested"] == 0 \
+            and a["complete"] is True, a
+        # a differing real MiscData field still rejects by name,
+        # even when hash_of_tests also differs
+        d_path = cache("d.cache", [(1, "skipped", 10),
+                                   (2, "ok_killed", 11)],
+                       [("hash_of_tests", "c18cb61f"),
+                        ("version", "5")])
+        try:
+            merge.main(["mutmut_merge.py", "--out", out, a_path, d_path])
+            raise AssertionError("real MiscData mismatch accepted")
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT merge-schema-mismatch %s table/ids/other-tables "
+                "differ from %s" % (d_path, a_path)), e
+
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -1861,5 +1956,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact()
     print("tools tests PASS")
