@@ -638,7 +638,14 @@ rejects it by name (`config-source-plantable-secondary`) until
 per-source planting/streaming is implemented and proven with a
 two-source runtime run. Secondary streams therefore carry direct
 heartbeats/challenges/canary/seeds by design, and the challenge asks
-the last 5 lines of every source.
+the last 5 lines of every source. Two-source live proof landed
+(#209): run 51790914503 on main `bda80145`, sources `github-runner`
+(plantable) + `ext-log` (direct) in one run, PROOF verdict=PASS
+identical=true interleaved=true uncovered=0 total=498 sum=498
+challenges 2/2 exact answers=2 secondary_heartbeats=ext-log:59
+secondary_stale=none watch_lines=143 watch_anomalies=0 diag=pass;
+owner-read selector widened for the proof and narrowed back exact
+(`{source=~"github-runner|log agent audit"}`) read back after.
 
 Every planted line starts with a label saying which kind it is:
 
@@ -750,10 +757,11 @@ Proof, computed from the artefacts, never asserted:
   previous actual start plus its gap, and the proof rejects a
   schedule or actual start that is not exact by name
   (`countdown-inexact`); first actual within 3 s is the pinned
-  tolerance (#132), because watch dispatch and secondary seeding run
-  after the countdown clock starts — the scheduled 1 s offset is
-  exact, the actual start is bounded by that named tolerance and
-  never silently wider. An unfittable narrowed-gap/duration combo
+  tolerance (#132); the countdown clock starts at schedule
+  announcement after setup (watch dispatch, canaries, secondary
+  seeds — #209), so setup time is not challenge lateness — the
+  scheduled 1 s offset is exact, the actual start is bounded by
+  that named tolerance and never silently wider. An unfittable narrowed-gap/duration combo
   (e.g. gaps 600–600 at duration 900) rejects pre-launch at dispatch
   validation (`config-inspection-gaps-cannot-fit`), not at runtime
   after watch/folder/fixtures; buffered is exempt because it defers
@@ -1021,7 +1029,6 @@ nobody watched live is recorded only as an explicit
 backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
-- #209 Two-source live proof missing
 - #219 Mutmut covers 1 of 9 shipped files
 - #234 PLAN Known gaps omits open #233; test_docs_live_state_140 hardcoded pin passes anyway
 - #243 Live-log records missing for terminal runs 51759615936 and 51767402175

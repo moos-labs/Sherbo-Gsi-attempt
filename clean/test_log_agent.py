@@ -7360,7 +7360,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 209, 219, 234, 243, 246, 249, 251, 253, 255]
+    open_issues = [207, 219, 234, 243, 246, 249, 251, 253, 255]
     assert listed == open_issues, (listed, open_issues)
     if not open_issues:
         # Empty Known gaps is allowed only with the final-proof manifest
