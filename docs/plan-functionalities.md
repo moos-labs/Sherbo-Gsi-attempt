@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**90/115 packages COMPLETE = 78.3%** (25 incomplete, each with an issue).
+**92/115 packages COMPLETE = 80.0%** (23 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
@@ -28,12 +28,12 @@ recounted in the #266/#268/#269 motion.
 | Live log watch | 8/8 |
 | Tests | 3/10 |
 | Mutmut | 3/13 |
-| Requirements traceability | 2/4 |
-| **Total** | **90/115 = 78.3%** |
+| Requirements traceability | 4/4 |
+| **Total** | **92/115 = 80.0%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
-- Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. **[TPKG-GOV-02 · COMPLETE · test_tpkg_tpkg_gov_01_complete reviewer configs pinned, live-governance re-query every governance run (reviewers acting, Moos merges, no Ins author)]**
+- Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. **[TPKG-GOV-02 · COMPLETE · test_tpkg_tpkg_gov_01_complete reviewer configs pinned, live-governance re-query every governance run (reviewers acting, Moos merges, no Ins author), test_governance_live_api_403_named_retry bounded named 403/429 retry + fan-out bound (#316)]**
 - Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. **[TPKG-GOV-03 · COMPLETE · test_tpkg_tpkg_gov_01_complete live open-issue labels + completed closes, known-gaps live comparison, closing-keyword gate]**
 - Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. **[TPKG-GOV-04 · COMPLETE · test_tpkg_tpkg_gov_01_complete AGENTS log-agent English + README clean-path pins, repo-settings live public]**
 - Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret. **[TPKG-GOV-05 · COMPLETE · test_tpkg_tpkg_gov_05_complete, docs/token-services.md all-services registry cross-check + live scoped-narrow and Resend mint-use-revoke probes 2026-12-25]**
@@ -43,7 +43,7 @@ recounted in the #266/#268/#269 motion.
 - REQ-003 no closing keyword in any PR title/body/commit (#200): gate rejects governance-closing-keyword:#N, negations and fix(#N): prefixes stay green; governance is a required status check on main, body edit re-runs gate and blocks merge until cleaned; issues close manually only after acceptance verified. **[TPKG-GOV-08 · COMPLETE · test_tpkg_tpkg_gov_08_complete closing-keyword incl. URL form, governance required check in live ruleset, manual completed close]**
 - Known gaps list compared against live open-issue set every governance run (#234): exemption verified, never self-declared — only an Issue ref whose Known-gaps line the same PR removes is exempt, manual close after merge; unlisted open gap or listed closed gap rejects by name; pinned list in test_docs_live_state_140 updated same motion. **[TPKG-GOV-09 · COMPLETE · test_known_gaps_live_234, test_terminal_records_243, governance live comparison]**
 - REQ-005 every Grafana policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214); registry docs/grafana-tokens.md names/ids/scopes only, never values; retention/permissions asserted live. **[TPKG-GOV-10 · COMPLETE · test_tpkg_tpkg_gov_10_complete, docs/grafana-audit-evidence.md live audit + folder-SA cannot-list + mint-use-revoke + grafana-effective run 51807135635]**
-- Main protected by ruleset (#135): PR required, fixtures CI check required, force-push/deletion blocked, merged branches deleted, secret scanning + push protection enabled; repo Actions settings require SHA pinning; legacy p1-p5 workflows/tools deleted, no schedule trigger anywhere, clean-owner only owner path (#136). **[TPKG-GOV-11 · COMPLETE · test_tpkg_tpkg_gov_08_complete repo-settings live re-query + docs/github-settings-evidence.json 30-day freshness, legacy/schedule/clean-owner pins]**
+- Main protected by ruleset (#135): PR required, fixtures CI check required, force-push/deletion blocked, merged branches deleted, secret scanning + push protection enabled; repo Actions settings require SHA pinning; legacy p1-p5 workflows/tools deleted, no schedule trigger anywhere, clean-owner only owner path (#136). **[TPKG-GOV-11 · COMPLETE · test_tpkg_tpkg_gov_08_complete repo-settings live re-query + docs/github-settings-evidence.json 30-day freshness, legacy/schedule/clean-owner pins, test_governance_live_api_403_named_retry bounded named 403/429 retry (#316)]**
 - Every workflow declares explicit top-level permissions, clean-owner included (#135). **[TPKG-GOV-12 · COMPLETE · test_workflow_hardening_all_135 every workflow top-level permissions]**
 
 ## Template file (one file only)
@@ -175,7 +175,7 @@ recounted in the #266/#268/#269 motion.
 - REQ-062 parallel mutmut Grafana auto-link deep+surface (#163): folder/dashboard ensured before launch, marker read back for every runner surface, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped commit-after-push, final prove per-shard deep by name, ship failure checkpoints + kills shard groups, network/HTTP failures reject by name never traceback. **[TPKG-MUT-13 · INCOMPLETE · issue #286]**
 
 ## Requirements traceability (REQ-061)
-- REQ-061 stable REQ-nnn IDs in PLAN.md (req~req-nnn~1), every build-time test tagged [utest->req~req-nnn~1] with IDs it proves; deterministic mature tool OpenFastTrace (since 2015; immature 0.x trial-only) runs every build. **[TPKG-TRACE-01 · INCOMPLETE · issue #288]**
+- REQ-061 stable REQ-nnn IDs in PLAN.md (req~req-nnn~1), every build-time test tagged [utest->req~req-nnn~1] with IDs it proves; deterministic mature tool OpenFastTrace (since 2015; immature 0.x trial-only) runs every build. **[TPKG-TRACE-01 · COMPLETE · test_tpkg_tpkg_trace_01_complete demonstration tag class registry exact, tagged=testable exact, OFT PASS]**
 - Reusable .github/workflows/traceability.yml gate fires every push + PR, every build workflow needs it, clean-audit fixtures also run it so generated runners inherit; only clean-owner (gating delays live answers) and pr-agent exempt, named in plan + gate test. **[TPKG-TRACE-02 · COMPLETE · test_traceability_gate triggers/needs/exemptions]**
 - Gate computes requirements coverage, writes gap list (-v failures, gaps named), enumerates every build-time test function, untagged fails by name, tagged set must equal testable set exactly, fails any uncovered testable requirement (drop = new uncovered, red by name). **[TPKG-TRACE-03 · COMPLETE · test_traceability_gate enumeration, OpenFastTrace -v failures every build]**
-- Models propose functionalities/links only, deterministic tool judges; runtime items demonstration, governance inspection, both stay named in denominator never silently excluded, headline = build-covered / all functionalities; baseline before gate 40/60 = 66.7% build-covered. **[TPKG-TRACE-04 · INCOMPLETE · issue #289]**
+- Models propose functionalities/links only, deterministic tool judges; runtime items demonstration, governance inspection, both stay named in denominator never silently excluded, headline = build-covered / all functionalities; baseline before gate 40/60 = 66.7% build-covered. **[TPKG-TRACE-04 · COMPLETE · test_tpkg_tpkg_trace_04_complete computed headline, baseline 40/60 pinned, models-propose-only mechanical]**
