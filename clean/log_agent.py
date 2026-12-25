@@ -2490,9 +2490,11 @@ if __name__ == "__main__":
         try:
             if cmd == "grafana-effective":
                 cfg = load_config(sys.argv[2]) if len(sys.argv) > 2 else CONFIG
+                # distinct attempt label: probe lines never enter
+                # this attempt's proof accounting
                 res = effective_grafana_probe(
                     effective_tokens_from_env(os.environ),
-                    cfg["attempt"], cfg["sources"])
+                    cfg["attempt"] + "-effective-probe", cfg["sources"])
                 print(f"GRAFANA-EFFECTIVE effective={res['effective']} "
                       f"checks={res['checks']} "
                       f"foreign_source={res['foreign_source']}",
