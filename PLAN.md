@@ -1026,6 +1026,8 @@ backfilled check times (#233). Open queue:
 - #234 PLAN Known gaps omits open #233; test_docs_live_state_140 hardcoded pin passes anyway
 - #243 Live-log records missing for terminal runs 51759615936 and 51767402175
 - #246 Live-log record missing for terminal mutmut-parallel run 51770072846
+- #249 Live-log record missing for terminal mutmut-parallel run 51772392786
+- #251 Live-log record missing for terminal clean-audit run 51780001277; prove accounting failed
 
 ## Tests — two types, both necessary, 90% coverage
 
