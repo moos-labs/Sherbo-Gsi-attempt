@@ -59,11 +59,45 @@ jobs:
         timeout-minutes: 2
         run: |
           set -o pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          def _reject_const(_c):
+              raise ValueError(f"invalid JSON constant {_c}")
+          _cfg = os.environ.get("ATTEMPT_CONFIG_JSON", "")
+          if _cfg:
+              try:
+                  _parsed = json.loads(_cfg, parse_constant=_reject_const)
+              except ValueError as _e:
+                  print("REJECT config-unreadable "
+                        f"env=ATTEMPT_CONFIG_JSON: {_e}", flush=True)
+                  sys.exit(1)
+              if not isinstance(_parsed, dict):
+                  print("REJECT config-not-object "
+                        "env=ATTEMPT_CONFIG_JSON", flush=True)
+                  sys.exit(1)
+          PY
           python3 clean/log_agent.py tee reset < /dev/null
       - name: validate dispatch inputs (#42)
         timeout-minutes: 2
         run: |
           set -o pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          def _reject_const(_c):
+              raise ValueError(f"invalid JSON constant {_c}")
+          _cfg = os.environ.get("ATTEMPT_CONFIG_JSON", "")
+          if _cfg:
+              try:
+                  _parsed = json.loads(_cfg, parse_constant=_reject_const)
+              except ValueError as _e:
+                  print("REJECT config-unreadable "
+                        f"env=ATTEMPT_CONFIG_JSON: {_e}", flush=True)
+                  sys.exit(1)
+              if not isinstance(_parsed, dict):
+                  print("REJECT config-not-object "
+                        "env=ATTEMPT_CONFIG_JSON", flush=True)
+                  sys.exit(1)
+          PY
           python3 clean/log_agent.py validate audit 2>&1 | python3 clean/log_agent.py tee
       - name: attempt folder
         timeout-minutes: 5
@@ -143,7 +177,26 @@ jobs:
         timeout-minutes: 2
       - name: whole-log accounting and interleaving proof
         timeout-minutes: 8
-        run: python3 clean/log_agent.py prove
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          def _reject_const(_c):
+              raise ValueError(f"invalid JSON constant {_c}")
+          _cfg = os.environ.get("ATTEMPT_CONFIG_JSON", "")
+          if _cfg:
+              try:
+                  _parsed = json.loads(_cfg, parse_constant=_reject_const)
+              except ValueError as _e:
+                  print("REJECT config-unreadable "
+                        f"env=ATTEMPT_CONFIG_JSON: {_e}", flush=True)
+                  sys.exit(1)
+              if not isinstance(_parsed, dict):
+                  print("REJECT config-not-object "
+                        "env=ATTEMPT_CONFIG_JSON", flush=True)
+                  sys.exit(1)
+          PY
+          python3 clean/log_agent.py prove
   control-check:
     needs: [audit, prove]
     if: always() && inputs.control != 'none' && inputs.control != ''
@@ -163,4 +216,23 @@ jobs:
         timeout-minutes: 2
       - name: control red by name
         timeout-minutes: 8
-        run: python3 clean/log_agent.py control-check
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          def _reject_const(_c):
+              raise ValueError(f"invalid JSON constant {_c}")
+          _cfg = os.environ.get("ATTEMPT_CONFIG_JSON", "")
+          if _cfg:
+              try:
+                  _parsed = json.loads(_cfg, parse_constant=_reject_const)
+              except ValueError as _e:
+                  print("REJECT config-unreadable "
+                        f"env=ATTEMPT_CONFIG_JSON: {_e}", flush=True)
+                  sys.exit(1)
+              if not isinstance(_parsed, dict):
+                  print("REJECT config-not-object "
+                        "env=ATTEMPT_CONFIG_JSON", flush=True)
+                  sys.exit(1)
+          PY
+          python3 clean/log_agent.py control-check

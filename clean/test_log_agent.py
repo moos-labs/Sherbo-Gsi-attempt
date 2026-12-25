@@ -6805,6 +6805,348 @@ def test_workflow_hardening_all_135():
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
 
+def _tpkg_workflows():
+    import glob
+    return {f: open(f).read() for f in sorted(
+        glob.glob(".github/workflows/*.yml")
+        + glob.glob(".github/workflows/*.yaml"))}
+
+
+def _tpkg_inputs(text):
+    # Exact dispatch-input declarations: name -> {type, required,
+    # default, options} with absent keys omitted, values unquoted.
+    import re
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines)
+                  if l == "    inputs:"), None)
+    if start is None:
+        return {}
+    out, current, in_options = {}, None, False
+    for line in lines[start + 1:]:
+        if line and not line.startswith("      "):
+            break
+        m = re.fullmatch(r"      (\w+):\s*(\{.*\})?\s*", line)
+        if m:
+            current = m.group(1)
+            out[current] = {}
+            in_options = False
+            if m.group(2):
+                for kv in re.finditer(
+                        r"(\w+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)",
+                        m.group(2)):
+                    if kv.group(1) != "description":
+                        out[current][kv.group(1)] = \
+                            kv.group(2).strip().strip("\"'")
+            continue
+        if current is None:
+            continue
+        m = re.fullmatch(r"        (\w+):\s*(.*?)\s*", line)
+        if m:
+            in_options = m.group(1) == "options"
+            if in_options:
+                out[current]["options"] = (
+                    [v.strip() for v in
+                     m.group(2).strip("[]").split(",") if v.strip()]
+                    if m.group(2) else [])
+            elif m.group(1) != "description":
+                out[current][m.group(1)] = m.group(2).strip("\"'")
+            continue
+        m = re.fullmatch(r"          - (\S+)", line)
+        if m and in_options:
+            out[current]["options"].append(m.group(1))
+    return out
+
+
+def _tpkg_config_json_gate(text):
+    # The pre-import config-JSON format gate snippet, dedented, or None.
+    import textwrap
+    marker = "python3 - <<'PY'\n"
+    if marker not in text:
+        return None
+    body = text.split(marker, 1)[1]
+    lines = []
+    for line in body.splitlines():
+        if line.strip() == "PY":
+            break
+        lines.append(line)
+    return textwrap.dedent("\n".join(lines))
+
+
+# [utest->req~req-041~1]
+def test_tpkg_tpkg_ctrl_04_complete():
+    # TPKG-CTRL-04 (#280): validation gate runs before any work that
+    # imports the controller, in every workflow carrying a config-JSON
+    # string input; invalid JSON rejects by name at the gate, never as
+    # an import traceback. Env-only inputs, no shell interpolation,
+    # asserted for every workflow (not only clean-audit/clean-owner).
+    import re, subprocess
+    wf = _tpkg_workflows()
+    for f, text in wf.items():
+        in_run = False
+        for line in text.splitlines():
+            if re.match(r"\s+run: \|", line):
+                in_run = True
+                continue
+            if in_run and line.strip() and \
+                    len(line) - len(line.lstrip()) <= 8:
+                in_run = False
+            if re.search(r"\binputs\.\w+", line):
+                assert not in_run and "run:" not in line, (f, line)
+                assert re.match(
+                    r"\s+([A-Z_]+:|group:|if:)", line), (f, line)
+    # gate order: validate step before seq reset / folder / fixtures /
+    # audit work, and before the owner work step
+    for f in (".github/workflows/clean-audit.yml",
+              ".github/workflows/runner-handoff-120.yml"):
+        text = wf[f]
+        gate = text.index("validate dispatch inputs")
+        for work in ("attempt folder", "fixtures", "- name: audit"):
+            assert gate < text.index(work), (f, work)
+        # JSON format gate runs inside seq reset before its controller
+        # import; validate piped to tee must stay after seq reset
+        # (tee heartbeat needs seq state on a fresh runner)
+        seq = text.index("- name: seq reset")
+        assert seq < gate, f
+        seq_block = text[seq:text.index("log_agent.py", seq)]
+        assert _tpkg_config_json_gate(seq_block) is not None, f
+    owner = wf[".github/workflows/clean-owner.yml"]
+    assert owner.index("validate dispatch inputs") < \
+        owner.index("owner answer or live watch")
+    for f, work in (
+            (".github/workflows/coverage-mutmut.yml",
+             "- name: coverage.py --branch cross-check"),
+            (".github/workflows/coverage-mutmut-merge.yml",
+             "- name: merge shard caches"),
+            (".github/workflows/mutmut-parallel.yml", "- id: plan")):
+        text = wf[f]
+        assert text.index("validate dispatch inputs") < \
+            text.index(work), (f, work)
+        # mutmut job needs the plan job, so its inputs were gated there
+    assert "needs: plan" in wf[".github/workflows/mutmut-parallel.yml"]
+    # config-JSON format gate: present before the first controller
+    # import in every job receiving the config string (audit validate,
+    # prove, control-check, owner validate), and it executes: empty and
+    # valid object pass, invalid JSON and non-object reject by name
+    # with no traceback.
+    for f, jobs in (
+            (".github/workflows/clean-audit.yml",
+             ("validate dispatch inputs",
+              "whole-log accounting and interleaving proof",
+              "control red by name")),
+            (".github/workflows/runner-handoff-120.yml",
+             ("validate dispatch inputs",
+              "whole-log accounting and interleaving proof",
+              "control red by name")),
+            (".github/workflows/clean-owner.yml",
+             ("validate dispatch inputs",))):
+        text = wf[f]
+        for job in jobs:
+            block = text[text.index(job):]
+            block = block[:block.index("log_agent.py")]
+            assert _tpkg_config_json_gate(block) is not None, (f, job)
+    # execute the gate extracted from EVERY block above, not only
+    # clean-audit's first: an arbitrary heredoc cannot go green
+    gate_srcs = []
+    for f, jobs in (
+            (".github/workflows/clean-audit.yml",
+             ("seq reset", "validate dispatch inputs",
+              "whole-log accounting and interleaving proof",
+              "control red by name")),
+            (".github/workflows/runner-handoff-120.yml",
+             ("seq reset", "validate dispatch inputs",
+              "whole-log accounting and interleaving proof",
+              "control red by name")),
+            (".github/workflows/clean-owner.yml",
+             ("validate dispatch inputs",))):
+        text = wf[f]
+        for job in jobs:
+            block = text[text.index(job):]
+            block = block[:block.index("log_agent.py")]
+            src = _tpkg_config_json_gate(block)
+            assert src is not None, (f, job)
+            gate_srcs.append((f, job, src))
+    for f, job, gate_src in gate_srcs:
+        for value, want_rc, want in (
+                ("", 0, ""), ('{"attempt": "x"}', 0, ""),
+                ("{not json", 1, "REJECT config-unreadable"),
+                ('[1, 2]', 1, "REJECT config-not-object"),
+                ('"text"', 1, "REJECT config-not-object"),
+                ("NaN", 1, "REJECT config-unreadable"),
+                ('{"x": Infinity}', 1, "REJECT config-unreadable"),
+                ('{"x": -Infinity}', 1, "REJECT config-unreadable")):
+            env = dict(os.environ, ATTEMPT_CONFIG_JSON=value)
+            r = subprocess.run([sys.executable, "-c", gate_src],
+                               env=env, capture_output=True, text=True,
+                               timeout=30, check=False)
+            assert r.returncode == want_rc, (f, job, value,
+                                             r.returncode, r.stdout,
+                                             r.stderr)
+            assert want in r.stdout, (f, job, value, r.stdout)
+            assert "Traceback" not in r.stderr, (f, job, value,
+                                                 r.stderr)
+
+
+# [utest->req~req-041~1]
+def test_tpkg_tpkg_ctrl_09_complete():
+    # TPKG-CTRL-09 (#280): exact type/required/default/options for
+    # every dispatch input of every workflow; control options exact in
+    # runner-handoff-120 too; string inputs format-validated by name
+    # (config JSON at the gate above, nonce/run/challenge-ts in the
+    # controller gate, shard subset/code hash in the mutmut gate).
+    import importlib.util, re
+    import log_agent
+    wf = _tpkg_workflows()
+    controls = list(log_agent.CONTROLS)
+    audit_inputs = {
+        "control": {"type": "choice", "default": "none",
+                    "options": controls},
+        "duration_s": {"type": "number", "default": "90"}}
+    expected = {
+        ".github/workflows/ci.yml": {},
+        ".github/workflows/clean-audit.yml": {
+            **audit_inputs,
+            "attempt_config": {"type": "string", "required": "false",
+                               "default": ""}},
+        ".github/workflows/clean-owner.yml": {
+            "mode": {"type": "choice", "required": "false",
+                     "default": "answer",
+                     "options": ["answer", "watch"]},
+            "nonce": {"type": "string", "required": "false",
+                      "default": ""},
+            "run": {"type": "string", "required": "true"},
+            "challenge_ts": {"type": "string", "required": "false",
+                             "default": ""},
+            "duration_s": {"type": "number", "required": "false",
+                           "default": "600"},
+            "config": {"type": "string", "required": "false",
+                       "default": ""}},
+        ".github/workflows/coverage-mutmut-merge.yml": {
+            "issue": {"type": "number", "required": "true"},
+            "shards": {"type": "number", "required": "false",
+                       "default": "32"},
+            "expected_run_id": {"type": "number", "required": "false",
+                                "default": "0"},
+            "code_hash": {"type": "string", "required": "false",
+                          "default": ""}},
+        ".github/workflows/coverage-mutmut.yml": {
+            "issue": {"type": "number", "required": "true"}},
+        ".github/workflows/governance.yml": {},
+        ".github/workflows/grafana-effective.yml": {},
+        ".github/workflows/mutmut-parallel.yml": {
+            "issue": {"type": "number", "required": "true"},
+            "total_shards": {"type": "number", "required": "false",
+                             "default": "0"},
+            "runners": {"type": "number", "required": "false",
+                        "default": "0"},
+            "parallel_per_runner": {"type": "number",
+                                    "required": "false",
+                                    "default": "0"},
+            "shard_subset": {"type": "string", "required": "false",
+                             "default": "all"},
+            "resume": {"type": "boolean", "required": "false",
+                       "default": "false"},
+            "checkpoint_interval_s": {"type": "number",
+                                      "required": "false",
+                                      "default": "0"},
+            "mutmut_timeout_s": {"type": "number",
+                                 "required": "false", "default": "0"}},
+        ".github/workflows/pr-agent.yml": {},
+        ".github/workflows/runner-handoff-120.yml": audit_inputs,
+        ".github/workflows/traceability.yml": {},
+    }
+    assert set(wf) == set(expected), sorted(wf)
+    for f, want in expected.items():
+        got = _tpkg_inputs(wf[f])
+        assert got == want, (f, got, want)
+        # every declared input is consumed via env/if/group, and no
+        # undeclared input is referenced
+        referenced = set(re.findall(r"\binputs\.(\w+)", wf[f]))
+        assert referenced == set(want), (f, referenced, want)
+    # string formats reject by name in the code gates
+    for bad, name in (
+            ({"mode": "answer", "run": "clean-1", "nonce": "zz",
+              "challenge_ts": "1"}, "nonce-invalid"),
+            ({"mode": "answer", "run": "a;rm", "nonce": "abcd1234",
+              "challenge_ts": "1"}, "run-invalid"),
+            ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234",
+              "challenge_ts": "x"}, "challenge-ts-invalid")):
+        try:
+            log_agent.validate_dispatch("owner", bad)
+            raise AssertionError(bad)
+        except RuntimeError as e:
+            assert name in str(e), (bad, e)
+    spec = importlib.util.spec_from_file_location(
+        "vdi280", "tools/validate_dispatch_inputs.py")
+    vdi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vdi)
+    for kind, env, name in (
+            ("coverage-mutmut-merge",
+             {"ISSUE": "71", "SHARDS": "32", "EXPECTED_RUN_ID": "0",
+              "CODE_HASH": "zz"}, "code-hash-invalid"),
+            ("mutmut-parallel",
+             {"ISSUE": "107", "TOTAL_SHARDS": "0", "RUNNERS": "0",
+              "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "0,,1",
+              "RESUME": "false", "CHECKPOINT_INTERVAL_S": "0",
+              "MUTMUT_TIMEOUT_S": "0"}, "shard-subset-invalid")):
+        try:
+            vdi.validate(kind, env)
+            raise AssertionError((kind, env))
+        except RuntimeError as e:
+            assert name in str(e), (kind, env, e)
+    assert _tpkg_config_json_gate(
+        wf[".github/workflows/clean-owner.yml"]) is not None, \
+        "owner config JSON format gate missing"
+
+
+# [utest->req~req-040~1]
+def test_tpkg_tpkg_ctrl_08_complete():
+    # TPKG-CTRL-08 (#281): exact timeout-minutes sequence (job then
+    # steps, in file order) for every workflow, plus the named bounds:
+    # diag 15, audit 40 under 65 job, owner/watch 27 under 30 job,
+    # PR-Agent 14 under 15 job, mutmut shard step 320 under 350 job,
+    # prove/control-check 8 under 10 job. A presence-only check would
+    # pass any value; this pins every value.
+    import re
+    wf = _tpkg_workflows()
+    expected = {
+        ".github/workflows/ci.yml": [20, 2, 10, 5],
+        ".github/workflows/clean-audit.yml":
+            [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+        ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
+        ".github/workflows/coverage-mutmut-merge.yml": [30, 2, 2, 25],
+        ".github/workflows/coverage-mutmut.yml": [20, 2, 2, 18],
+        ".github/workflows/governance.yml": [5, 2, 2, 2, 2, 2, 2],
+        ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
+        ".github/workflows/mutmut-parallel.yml":
+            [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
+        ".github/workflows/pr-agent.yml": [15, 14],
+        ".github/workflows/runner-handoff-120.yml":
+            [65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+        ".github/workflows/traceability.yml": [5, 2, 2, 3],
+    }
+    assert set(wf) == set(expected), sorted(wf)
+    seq = {}
+    for f, want in expected.items():
+        seq[f] = [int(v) for v in
+                  re.findall(r"timeout-minutes: (\d+)", wf[f])]
+        assert seq[f] == want, (f, seq[f], want)
+    audit = seq[".github/workflows/clean-audit.yml"]
+    assert audit[0] == 65 and audit[9] == 40 and audit[10] == 15
+    assert audit[9] < audit[0]  # 1200s cap + retries under job bound
+    assert seq[".github/workflows/clean-owner.yml"][-1] == 27 < 30
+    assert seq[".github/workflows/pr-agent.yml"] == [15, 14]
+    assert 14 < 15
+    mut = seq[".github/workflows/mutmut-parallel.yml"]
+    assert mut[5] == 350 and mut[-1] == 320 < 350
+    assert seq[".github/workflows/coverage-mutmut.yml"][-1] == 18 < 20
+    assert seq[".github/workflows/coverage-mutmut-merge.yml"][-1] \
+        == 25 < 30
+    assert seq[".github/workflows/traceability.yml"] == [5, 2, 2, 3]
+    assert seq[".github/workflows/governance.yml"][0] == 5
+    assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5]
+    assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
+
+
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
 def test_grafana_audit_134():
     # #134: every token policy read back by name (id/scopes/realm/selector
@@ -7904,7 +8246,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -16831,6 +17173,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
     test_grafana_effective_permission_214()
     test_traceability_gate()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
     test_template_fidelity_125_126_127()

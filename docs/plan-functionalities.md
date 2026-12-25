@@ -11,8 +11,8 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
-**57/115 packages COMPLETE = 49.6%** (58 incomplete, each with an issue).
-Build-time complete 78/115 = 67.8%; runtime/live complete 83/115 =
+**60/115 packages COMPLETE = 52.2%** (55 incomplete, each with an issue).
+Build-time complete 81/115 = 70.4%; runtime/live complete 83/115 =
 72.2% (a package counts in a type only when no gap of that type was
 found; 11 packages lack both types, so the type counts overlap).
 
@@ -24,13 +24,13 @@ found; 11 packages lack both types, so the type counts overlap).
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
 | Challenges and log agent | 9/10 |
-| Controls and hardening | 3/9 |
+| Controls and hardening | 6/9 |
 | Done means | 0/3 |
 | Live log watch | 0/8 |
 | Tests | 2/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **57/115 = 49.6%** |
+| **Total** | **60/115 = 52.2%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · INCOMPLETE · issue #266]**
@@ -122,13 +122,13 @@ found; 11 packages lack both types, so the type counts overlap).
 - Controls red by name own reason before green: plant-off, heartbeat-stale, lossy, buffered, diag-tail-broken, diag-hang, plant-source-direct, plant-source-lost, anomaly/anomaly-not-reported. **[TPKG-CTRL-01 · INCOMPLETE · issue #279]**
 - Plant-source multiset job log vs stream generic gate every run. **[TPKG-CTRL-02 · COMPLETE · test_plant_source_controls exact multiset, live 51790914503]**
 - Every step timeout-minutes bounded named; fixture asserts none unbounded. **[TPKG-CTRL-03 · COMPLETE · test_workflow_hardening_all_135 every step timeout-minutes]**
-- Dispatch inputs typed choices, duration number; validation gate + entry reject unknown/out-of-range by name; env only no shell interpolation. **[TPKG-CTRL-04 · INCOMPLETE · issue #280]**
+- Dispatch inputs typed choices, duration number; validation gate + entry reject unknown/out-of-range by name; env only no shell interpolation. **[TPKG-CTRL-04 · COMPLETE · test_tpkg_tpkg_ctrl_04_complete gate-order + config-JSON format gate executed, env-only every workflow]**
 - Actions pinned full 40-char SHA + version comment; fixture no mutable ref. **[TPKG-CTRL-05 · COMPLETE · test_workflow_hardening_all_135 SHA pins every uses:]**
 
 - REQ-038 exact reason set (#129): prove suppresses only each control's named consequences (suppressed= on PROOF), control-check passes only expected reason + control-cannot-be-goal marker, any extra reason reds by name (extra=); plant-off plants nothing at all (no heartbeat/canary/challenge/STREAM-ONLY/seed printed or pushed, audit completes AUDIT done then reds); heartbeat-stale beats once per run then silence; buffered holds direct planted@stream pushes to same EOF/audit-end flush. **[TPKG-CTRL-06 · INCOMPLETE · issue #279]**
 - Named control consequences measured: buffered suppresses heartbeat-stale (held pushes drain serially at EOF, heartbeat thread stopped); plant-source-direct suppresses audit-failed + countdown-inexact; runtime-test-announcement never suppressed, announcements anchored line-start so DIAG-DETAIL quoting RUNTIME-TEST is no phantom. **[TPKG-CTRL-07 · INCOMPLETE · issue #279]**
-- REQ-040 timeouts every workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, mutmut-parallel, ci, pr-agent, governance, grafana-effective, runner-handoff-120, traceability): checkout/validate/reset 2, folder/fixtures 5, diag 15, prove/control-check 8, audit 40 (above 900s goal + 1200s cap, under 65m job), owner/watch 27 (above 1500s cap, under 30m job), PR-Agent 14 under 15m, mutmut bounded under 350m jobs. **[TPKG-CTRL-08 · INCOMPLETE · issue #281]**
-- REQ-041 dispatch inputs every workflow: control/mode choice (options exactly clean-code controls), durations/issue/shard/run-id number, resume boolean, string inputs (config JSON, nonce/run/challenge-ts, shard subset, code hash) declared type:string format-validated; tools/validate_dispatch_inputs.py for mutmut workflows, 0 = template value for parallel overrides; code gate is what env/code path hits. **[TPKG-CTRL-09 · INCOMPLETE · issue #280]**
+- REQ-040 timeouts every workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, mutmut-parallel, ci, pr-agent, governance, grafana-effective, runner-handoff-120, traceability): checkout/validate/reset 2, folder/fixtures 5, diag 15, prove/control-check 8, audit 40 (above 900s goal + 1200s cap, under 65m job), owner/watch 27 (above 1500s cap, under 30m job), PR-Agent 14 under 15m, mutmut bounded under 350m jobs. **[TPKG-CTRL-08 · COMPLETE · test_tpkg_tpkg_ctrl_08_complete exact timeout sequence every workflow + named bounds]**
+- REQ-041 dispatch inputs every workflow: control/mode choice (options exactly clean-code controls), durations/issue/shard/run-id number, resume boolean, string inputs (config JSON, nonce/run/challenge-ts, shard subset, code hash) declared type:string format-validated; tools/validate_dispatch_inputs.py for mutmut workflows, 0 = template value for parallel overrides; code gate is what env/code path hits. **[TPKG-CTRL-09 · COMPLETE · test_tpkg_tpkg_ctrl_09_complete exact type/required/default/options every input, string formats reject by name]**
 
 ## Done means
 - Continuous >=900s control=none, only Grafana/heartbeats/random tests, exact/interleaving/accounting green same run, controls red same head before. **[TPKG-DONE-01 · INCOMPLETE · issue #279]**
