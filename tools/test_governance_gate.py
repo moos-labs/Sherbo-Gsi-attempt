@@ -808,6 +808,7 @@ def test_terminal_records_243():
                           now])
         assert rc == 1 and \
             out.startswith("REJECT live-log-records-unreadable: "), out
+# [utest->req~req-058~1]
 def test_mutmut207_governance_exact():
     # #207/#219 fresh 4x8 run 51786126378 survivors: exact lists/text
     import io, contextlib, json, subprocess
