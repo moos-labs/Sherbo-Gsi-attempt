@@ -1137,6 +1137,114 @@ def test_mutmut219_merge_exact():
             ("ok_killed",)
         con.close()
 
+# [utest->req~req-058~1]
+def test_mutmut219_survivors_tools_exact():
+    # req-058 req-052
+    import subprocess
+    # dispatch validator boundaries exact via subprocess (mutated file)
+    def cli(kind, env):
+        e = dict(os.environ); e.update(env)
+        p = subprocess.run([sys.executable,
+                            "tools/validate_dispatch_inputs.py", kind],
+                           capture_output=True, text=True, env=e)
+        return p.returncode, p.stdout
+    assert cli("coverage-mutmut", {"ISSUE": "1"}) == (
+        0, "INPUTS OK kind=coverage-mutmut issue=1\n")
+    assert cli("coverage-mutmut", {"ISSUE": "999999"})[0] == 0
+    assert cli("coverage-mutmut", {"ISSUE": "1000000"}) == (
+        1, "REJECT issue-invalid issue='1000000' allowed=1..999999\n")
+    assert cli("coverage-mutmut", {"ISSUE": "0"}) == (
+        1, "REJECT issue-invalid issue='0' allowed=1..999999\n")
+    assert cli("", {})[0] == 1
+    p = subprocess.run([sys.executable,
+                        "tools/validate_dispatch_inputs.py"],
+                       capture_output=True, text=True)
+    assert p.returncode == 1
+    assert p.stdout == "REJECT unknown-kind kind=''\n", p.stdout
+    # parallel plan CLI default template exact
+    p = subprocess.run([sys.executable, "tools/mutmut_parallel_plan.py"],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout
+    import json
+    plan = json.loads(p.stdout)
+    assert plan["total_shards"] == 32 and plan["runners"] == 4
+    assert plan["parallel_per_runner"] == 8
+    assert plan["shards"] == list(range(32))
+
+# [utest->req~req-052~1]
+def test_mutmut219_survivors_coverage_config_runner_exact():
+    # req-052 req-058
+    import importlib.util, tempfile
+    def load(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    gate = load("gate219", "clean/coverage_gate.py")
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, "tools"))
+        open(os.path.join(td, "target219.py"), "w").write(
+            "def f():\n    return 1\n")
+        open(os.path.join(td, "test_a.py"), "w").write(
+            "import target219\ndef test_a():\n    assert target219.f() == 1\n"
+            "def test_seq_lock():\n    raise AssertionError\n")
+        open(os.path.join(td, "test_b.py"), "w").write(
+            "def test_b():\n    assert True\ndef test_c():\n"
+            "    assert True\n")
+        lines, rejects = gate.run({"target219.py": 90.0},
+                                  ("test_a.py", "test_b.py"), root=td)
+        assert lines[-1] == "COVERAGE tests=3 targets=1", lines
+        assert rejects == [], rejects
+    # mutmut_config suffix matching exact
+    mc = load("mc219", "mutmut_config.py")
+    class Ctx:
+        pass
+    for fname, data, want in (
+            ("/tmp/s3/tools/x.py", {"/else/tools/x.py": {5: [
+                "tools/test_tools.py::test_a|run"]}}, True),
+            ("/tmp/s3/tools/x.py", {"/else/other/x.py": {5: [
+                "tools/test_tools.py::test_a|run"]}}, True)):
+        ctx = Ctx()
+        ctx.current_line_index = 4
+        ctx.filename = fname
+        ctx.skip = False
+        ctx.config = type("C", (), {"coverage_data": data,
+                                    "test_command": "run"})()
+        os.environ.pop("MUTMUT_SHARD", None)
+        mc.pre_mutation(ctx)
+        assert ctx.config.test_command == \
+            'run "tools/test_tools.py::test_a"', ctx.config.test_command
+    # runner timeout kill sequence exact
+    runner = load("runner219", "tools/mutmut_runner.py")
+    calls = []
+    class FakeP:
+        pid = 4242
+        def __init__(self, argv, start_new_session=False):
+            calls.append(("popen", argv, start_new_session))
+            self.n = 0
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            self.n += 1
+            if self.n <= 2:
+                raise runner.subprocess.TimeoutExpired("x", timeout)
+            return 5
+    orig_popen, orig_killpg = runner.subprocess.Popen, runner.os.killpg
+    runner.subprocess.Popen = FakeP
+    runner.os.killpg = lambda pid, sig: calls.append(("killpg", pid, sig))
+    try:
+        assert runner.main(["tools/test_tools.py::test_a"]) == 1
+    finally:
+        runner.subprocess.Popen = orig_popen
+        runner.os.killpg = orig_killpg
+    assert calls[1:] == [("wait", 300),
+                         ("killpg", 4242, runner.signal.SIGTERM),
+                         ("wait", 10),
+                         ("killpg", 4242, runner.signal.SIGKILL),
+                         ("wait", None)], calls
+    assert calls[0][1][-1] == "tools/test_tools.py::test_a"
+    assert calls[0][2] is True
+
 
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
@@ -1148,5 +1256,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact()
     print("tools tests PASS")
