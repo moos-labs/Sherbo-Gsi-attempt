@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 320, 321, 325, 326, 330)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 320, 321, 330)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2455,6 +2455,96 @@ def test_governance_live_api_403_named_retry():
     assert "- #316 " not in gaps, gaps
 
 
+# [utest->req~req-051~1]
+def test_checkpoint_queue_wait_279():
+    # #279 run 51818602469: created 17:01:16Z, attempt 2
+    # run_started_at 17:26:06Z (Started, per PLAN rerun naming),
+    # first job started 17:33:55Z after concurrency queueing,
+    # terminal 17:43:31Z; created-to-terminal is 2535s but the
+    # jobs ran 576s, so a checkpoint was truthfully not needed
+    # and clean-audit has no checkpoint mechanism to claim
+    # designed. The synthetic fixture below stretches Terminal
+    # to 18:00:00Z so Started-to-Terminal alone exceeds 1800s:
+    # naming Job-Started (earliest job started_at) measures the
+    # checkpoint duration job-start-to-terminal excluding the
+    # queue wait, without that named truth the long span still
+    # rejects, and a genuinely long job still rejects.
+    queued = ("# Live-log record run 51818602469\n"
+              "Run: 51818602469\n"
+              "Workflow: clean-audit\n"
+              "Issue: #279\n"
+              "Head: ef3e6aa\n"
+              "Started: 2026-12-25T17:26:06Z\n"
+              "Job-Started: 2026-12-25T17:33:55Z\n"
+              "Terminal: 2026-12-25T18:00:00Z\n"
+              "Conclusion: success\n"
+              "Run-Attempt: 2\n"
+              "Concurrency: queued-then-ran\n"
+              "Live-Route: none-reconstructed\n"
+              "Watch: none-reconstructed\n"
+              "Full-Log: not-applicable\n"
+              "Checkpoint: not-needed queued-under-limit\n"
+              "Reconstructed: reconstructed "
+              "2026-12-25T18:20:00Z from GitHub API run/jobs "
+              "record, gap interval 2026-12-25T17:26:06Z-"
+              "2026-12-25T18:00:00Z named\n"
+              "Checks:\n"
+              "- 2026-12-25T18:20:00Z phase=terminal "
+              "lines_read=\"jobs audit=success prove=success\" "
+              "rate=done eta=0m "
+              "cpu_ram=\"no sampler reporting\" "
+              "browser=none-reconstructed\n")
+    assert gov.check_live_log_record(queued) == [], \
+        gov.check_live_log_record(queued)
+    # made-to-fail: queue wait unnamed, the 2034s span rejects
+    unnamed = queued.replace(
+        "Job-Started: 2026-12-25T17:33:55Z\n", "")
+    assert "live-log-record-checkpoint-required" in \
+        gov.check_live_log_record(unnamed), \
+        gov.check_live_log_record(unnamed)
+    # made-to-fail: job itself ran over the limit (2034s) even
+    # after excluding the queue wait
+    long_job = queued.replace("2026-12-25T17:33:55Z",
+                              "2026-12-25T17:26:06Z")
+    assert "live-log-record-checkpoint-required" in \
+        gov.check_live_log_record(long_job), \
+        gov.check_live_log_record(long_job)
+    # boundary: exactly 1800s of job time passes, 1801s rejects
+    edge = queued.replace("2026-12-25T17:33:55Z",
+                          "2026-12-25T17:30:00Z")
+    assert gov.check_live_log_record(edge) == [], \
+        gov.check_live_log_record(edge)
+    over = queued.replace("2026-12-25T17:33:55Z",
+                          "2026-12-25T17:29:59Z")
+    assert "live-log-record-checkpoint-required" in \
+        gov.check_live_log_record(over), \
+        gov.check_live_log_record(over)
+    # made-to-fail: Job-Started malformed, before Started, or
+    # after Terminal rejects by its own name, never silently
+    # shortening the measured duration
+    for bad in ("soon", "2026-12-25T17:26:05Z",
+                "2026-12-25T18:00:01Z"):
+        errors = gov.check_live_log_record(
+            queued.replace("2026-12-25T17:33:55Z", bad))
+        assert "live-log-record-job-started-invalid" in errors, \
+            (bad, errors)
+    dup = queued.replace(
+        "Job-Started: 2026-12-25T17:33:55Z\n",
+        "Job-Started: 2026-12-25T17:33:55Z\n"
+        "Job-Started: 2026-12-25T17:33:55Z\n")
+    assert "live-log-record-field-duplicate:Job-Started" in \
+        gov.check_live_log_record(dup), \
+        gov.check_live_log_record(dup)
+    # the landed record itself carries the named queue truth
+    record = open(os.path.join(
+        ROOT, "docs/live-log-records/51818602469.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    assert "Job-Started: 2026-12-25T17:33:55Z" in record, record
+    assert "Checkpoint: not-needed queued-under-limit" in \
+        record, record
+
+
 if __name__ == "__main__":
     test_governance_live_api_403_named_retry()
     test_issue_test_first_fields_215()
@@ -2477,4 +2567,5 @@ if __name__ == "__main__":
     test_agents_known_gaps_pointer_266()
     test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token()
     test_pr_agent_reviewer_acting_live()
+    test_checkpoint_queue_wait_279()
     print("governance fixtures ok")

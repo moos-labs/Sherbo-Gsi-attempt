@@ -160,7 +160,7 @@ WORKFLOW_NEEDLES = ("issues:", "pull_request:",
 # exact record/prelaunch fields; removing one is red by name.
 WATCH_BODY_PINS = ("Live-Route:", "Watch:", "browser=moos-browser",
                    "Full-Log:", "Checkpoint:", "runner-<slug>",
-                   "prelaunch")
+                   "prelaunch", "Job-Started:")
 
 PLACEHOLDERS = ("", "todo", "tbd", "n/a", "none", "-", "<fill in>")
 
@@ -837,6 +837,18 @@ LIVE_RECORD_FIELDS = ("Run", "Workflow", "Issue", "Head", "Started",
 # named none-reconstructed absence on a Reconstructed record.
 LIVE_EXACT_FIELDS = ("Live-Route", "Watch", "Full-Log", "Checkpoint")
 LIVE_EXACT_EPOCH = "2026-12-25T16:00:00Z"
+# #279 run 51818602469: optional Job-Started (earliest job
+# started_at) names the concurrency queue wait between Started
+# (run creation) and the first job actually running. When it is
+# present and valid, the checkpoint duration is measured
+# job-start-to-terminal, excluding that queue wait — a queued
+# run whose jobs ran under the limit truthfully needs no
+# checkpoint, and a workflow with no checkpoint mechanism must
+# not claim designed. Absent or invalid, the full
+# Started-to-Terminal span is measured, so the queue truth must
+# be named to be excluded; a job span over the limit still
+# rejects not-needed.
+LIVE_OPTIONAL_FIELDS = ("Job-Started",)
 LIVE_CHECK_FIELDS = ("phase", "lines_read", "rate", "eta", "cpu_ram")
 _CHECK_RE = re.compile(
     r'^- (\S+) phase=(\S+) lines_read=("[^"]+"|\S+) rate=(\S+) '
@@ -962,7 +974,8 @@ def check_live_log_record(text):
     browser= q5m evidence per check. Every defect rejects by name."""
     errors = []
     fields = {}
-    for name in LIVE_RECORD_FIELDS + LIVE_EXACT_FIELDS:
+    for name in LIVE_RECORD_FIELDS + LIVE_EXACT_FIELDS + \
+            LIVE_OPTIONAL_FIELDS:
         found = re.findall(rf"(?m)^{re.escape(name)}:[ \t]*(.*)$",
                            text or "")
         if len(found) > 1:
@@ -974,7 +987,7 @@ def check_live_log_record(text):
                 fields[name].lower() in PLACEHOLDERS:
             errors.append(f"live-log-record-field:{name}")
     allowed = set(LIVE_RECORD_FIELDS) | set(LIVE_EXACT_FIELDS) | \
-        {"Reconstructed", "Checks"}
+        set(LIVE_OPTIONAL_FIELDS) | {"Reconstructed", "Checks"}
     for name in re.findall(r"(?m)^([A-Z][A-Za-z-]*):", text or ""):
         if name not in allowed:
             errors.append(f"live-log-record-field-unknown:{name}")
@@ -1009,6 +1022,16 @@ def check_live_log_record(text):
     if started is not None and terminal is not None \
             and terminal < started:
         errors.append("live-log-record-terminal-before-started")
+    job_started = _parse_ts(fields["Job-Started"]) \
+        if fields["Job-Started"] else None
+    if fields["Job-Started"] and (job_started is None or
+            (started is not None and job_started < started) or
+            (terminal is not None and job_started > terminal)):
+        # a Job-Started outside Started..Terminal (or malformed)
+        # names no queue wait; it must never shorten the
+        # measured checkpoint duration
+        errors.append("live-log-record-job-started-invalid")
+        job_started = None
     recon = re.search(r"(?m)^Reconstructed:[ \t]*(.*)$", text or "")
     reconstructed = bool(recon)
     if recon and not _reconstructed_shape_ok(recon.group(1)):
@@ -1037,11 +1060,15 @@ def check_live_log_record(text):
         state = _checkpoint_state(fields["Checkpoint"])
         if state is None:
             errors.append("live-log-record-checkpoint-invalid")
-        elif state == "not-needed" and started is not None \
-                and terminal is not None and \
-                (terminal - started).total_seconds() > 1800:
+        elif state == "not-needed" and terminal is not None \
+                and (job_started or started) is not None and \
+                (terminal - (job_started or started)
+                 ).total_seconds() > 1800:
             # a long run may exceed the job limit: checkpoint/
-            # resume must be designed in, not waved away
+            # resume must be designed in, not waved away. The
+            # measured span is job-start-to-terminal when a
+            # valid Job-Started names the queue wait (#279),
+            # else the full Started-to-Terminal span
             errors.append("live-log-record-checkpoint-required")
     checks = []
     for line in (text or "").splitlines():
