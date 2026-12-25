@@ -10,16 +10,10 @@ COMPLETE only when its tests cover the functionality fully - build-time
 and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
-Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
-**62/115 packages COMPLETE = 53.9%** (53 incomplete, each with an issue).
-Build-time complete 83/115 = 72.2%; runtime/live complete 84/115 =
-73.0% (a package counts in a type only when no gap of that type was
-found; 10 packages lack both types, so the type counts overlap).
-
-| Section | Complete |
-|---|---|
-| Governance | 3/12 |
-| Template file | 4/9 |
+Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
+**70/115 packages COMPLETE = 60.9%** (45 incomplete, each with an issue).
+Build-time/runtime-live type split as last recounted, not
+recounted in the #266/#268/#269 motion.
 | Per-attempt Grafana | 15/19 |
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
@@ -27,24 +21,24 @@ found; 10 packages lack both types, so the type counts overlap).
 | Controls and hardening | 6/9 |
 | Done means | 0/3 |
 | Live log watch | 0/8 |
-| Tests | 2/10 |
+| Tests | 3/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **62/115 = 53.9%** |
+| **Total** | **70/115 = 60.9%** |
 
 ## Governance
-- PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · INCOMPLETE · issue #266]**
-- Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. **[TPKG-GOV-02 · INCOMPLETE · issue #266]**
-- Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. **[TPKG-GOV-03 · INCOMPLETE · issue #266]**
-- Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. **[TPKG-GOV-04 · INCOMPLETE · issue #266]**
+- PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
+- Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. **[TPKG-GOV-02 · COMPLETE · test_tpkg_tpkg_gov_01_complete reviewer configs pinned, live-governance re-query every governance run (reviewers acting, Moos merges, no Ins author)]**
+- Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. **[TPKG-GOV-03 · COMPLETE · test_tpkg_tpkg_gov_01_complete live open-issue labels + completed closes, known-gaps live comparison, closing-keyword gate]**
+- Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. **[TPKG-GOV-04 · COMPLETE · test_tpkg_tpkg_gov_01_complete AGENTS log-agent English + README clean-path pins, repo-settings live public]**
 - Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret. **[TPKG-GOV-05 · INCOMPLETE · issue #267]**
 
 - REQ-001..005 mechanical pins (#223): governance docs gate rejects by name if REQ id / single-plan-source statement / AGENTS.md plan pointer / Ins-no-role statement / repo slug in README is removed; registry policies cross-checked against controller policy table; bootstrap token name in any workflow file rejects. **[TPKG-GOV-06 · COMPLETE · test_governance_token_mechanical_223, test_mutmut219_governance_exact, governance docs gate]**
-- REQ-003 issue/PR templates require real label, failing test by name + red evidence before code, acceptance and live evidence; deterministic LLM-free governance gate checks label + TDD fields on every issue/PR event, red by name; issue itself carries Failing test:/Red evidence:/Acceptance:/Live evidence: fields, placeholders reject (#215). **[TPKG-GOV-07 · INCOMPLETE · issue #268]**
-- REQ-003 no closing keyword in any PR title/body/commit (#200): gate rejects governance-closing-keyword:#N, negations and fix(#N): prefixes stay green; governance is a required status check on main, body edit re-runs gate and blocks merge until cleaned; issues close manually only after acceptance verified. **[TPKG-GOV-08 · INCOMPLETE · issue #269]**
+- REQ-003 issue/PR templates require real label, failing test by name + red evidence before code, acceptance and live evidence; deterministic LLM-free governance gate checks label + TDD fields on every issue/PR event, red by name; issue itself carries Failing test:/Red evidence:/Acceptance:/Live evidence: fields, placeholders reject (#215). **[TPKG-GOV-07 · COMPLETE · test_tpkg_tpkg_gov_07_complete every event type gated, tdd-chronology base-red/head-green on every open PR]**
+- REQ-003 no closing keyword in any PR title/body/commit (#200): gate rejects governance-closing-keyword:#N, negations and fix(#N): prefixes stay green; governance is a required status check on main, body edit re-runs gate and blocks merge until cleaned; issues close manually only after acceptance verified. **[TPKG-GOV-08 · COMPLETE · test_tpkg_tpkg_gov_08_complete closing-keyword incl. URL form, governance required check in live ruleset, manual completed close]**
 - Known gaps list compared against live open-issue set every governance run (#234): exemption verified, never self-declared — only an Issue ref whose Known-gaps line the same PR removes is exempt, manual close after merge; unlisted open gap or listed closed gap rejects by name; pinned list in test_docs_live_state_140 updated same motion. **[TPKG-GOV-09 · COMPLETE · test_known_gaps_live_234, test_terminal_records_243, governance live comparison]**
 - REQ-005 every Grafana policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214); registry docs/grafana-tokens.md names/ids/scopes only, never values; retention/permissions asserted live. **[TPKG-GOV-10 · INCOMPLETE · issue #270]**
-- Main protected by ruleset (#135): PR required, fixtures CI check required, force-push/deletion blocked, merged branches deleted, secret scanning + push protection enabled; repo Actions settings require SHA pinning; legacy p1-p5 workflows/tools deleted, no schedule trigger anywhere, clean-owner only owner path (#136). **[TPKG-GOV-11 · INCOMPLETE · issue #269]**
+- Main protected by ruleset (#135): PR required, fixtures CI check required, force-push/deletion blocked, merged branches deleted, secret scanning + push protection enabled; repo Actions settings require SHA pinning; legacy p1-p5 workflows/tools deleted, no schedule trigger anywhere, clean-owner only owner path (#136). **[TPKG-GOV-11 · COMPLETE · test_tpkg_tpkg_gov_08_complete repo-settings live re-query + docs/github-settings-evidence.json 30-day freshness, legacy/schedule/clean-owner pins]**
 - Every workflow declares explicit top-level permissions, clean-owner included (#135). **[TPKG-GOV-12 · COMPLETE · test_workflow_hardening_all_135 every workflow top-level permissions]**
 
 ## Template file (one file only)
@@ -149,7 +143,7 @@ found; 10 packages lack both types, so the type counts overlap).
 
 ## Tests
 - Two types both necessary, neither substitutes; 90% both. **[TPKG-TEST-01 · INCOMPLETE · issue #279]**
-- Build: test-first failing by name, made-to-fail fixtures, fake Loki/fixed clock. **[TPKG-TEST-02 · INCOMPLETE · issue #268]**
+- Build: test-first failing by name, made-to-fail fixtures, fake Loki/fixed clock. **[TPKG-TEST-02 · COMPLETE · test_tpkg_tpkg_gov_07_complete made-to-fail chronology fixtures, base-red/head-green executed live per PR]**
 - Pinned coverage definition whole log_agent.py co_lines denominator, settrace numerator, test_seq_lock named exclusion, no exclusions/deletion to buy coverage; gate rejects below 90 and below ratchet; mechanical in fixtures. [Superseded scope (REQ-052): every shipped python file (9 targets) plus shell reject-site denominator; see additions below.] **[TPKG-TEST-03 · INCOMPLETE · issue #283]**
 - Unknown/missing CLI reject by name. **[TPKG-TEST-04 · COMPLETE · test_cli_dispatch unknown/missing command named reject]**
 - coverage.py --branch cross-check independent. **[TPKG-TEST-05 · INCOMPLETE · issue #284]**

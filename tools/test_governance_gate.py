@@ -45,7 +45,7 @@ def test_live_log_watch_docs_118():
 
 # [utest->req~req-051~1]
 def test_governance_event_gate_119():
-    good_pr = {"pull_request": {
+    good_pr = {"action": "opened", "pull_request": {
         "labels": [{"name": "audit"}],
         "body": ("Issue: #119\n"
                  "Failing test: test_governance_event_gate_119\n"
@@ -73,7 +73,7 @@ def test_governance_event_gate_119():
     assert "governance-red-evidence-missing" in errors, errors
     assert "governance-live-evidence-missing" in errors, errors
 
-    good_issue = {"issue": {
+    good_issue = {"action": "opened", "issue": {
         "labels": [{"name": "bug"}],
         "body": ("Failing test: test_governance_event_gate_119\n"
                  "Red evidence: acceptance-only issue passed the gate\n"
@@ -138,7 +138,7 @@ def test_governance_main_137():
         assert rc == 1 and "governance-issue-ref-missing" in out, out
         assert "governance-acceptance-missing" in out, out
         with open(event, "w") as f:
-            _json.dump({"issue": {"labels": [{"name": "bug"}],
+            _json.dump({"action": "opened", "issue": {"labels": [{"name": "bug"}],
                                   "body": ("Failing test: test_x\n"
                                            "Red evidence: red\n"
                                            "Acceptance: x\n"
@@ -163,7 +163,7 @@ def test_governance_closing_keyword_200():
             "Red evidence: red\n"
             "Acceptance: gate red by name on closing keywords\n"
             "Live evidence: pending; this PR does not close #141\n")
-    good = {"pull_request": {"title": "fix(#141): exactness",
+    good = {"action": "opened", "pull_request": {"title": "fix(#141): exactness",
                              "labels": [{"name": "bug"}], "body": base}}
     assert gov.check_event(good) == [], gov.check_event(good)
     for poison in ("Fixes #141 control exactness",
@@ -300,7 +300,7 @@ def test_issue_test_first_fields_215():
             "Red evidence: acceptance-only issue passed\n"
             "Acceptance: each missing field red by name\n"
             "Live evidence: governance event run green\n")
-    good = {"issue": {"labels": [{"name": "governance"}], "body": body}}
+    good = {"action": "opened", "issue": {"labels": [{"name": "governance"}], "body": body}}
     assert gov.check_event(good) == [], gov.check_event(good)
     for field, error in (
             ("Failing test", "governance-failing-test-missing"),
@@ -389,7 +389,10 @@ def test_mutmut219_governance_exact():
         "docs/grafana-tokens.md", "clean/log_agent.py",
         ".github/ISSUE_TEMPLATE/work-item.md",
         ".github/pull_request_template.md",
-        ".github/workflows/governance.yml")
+        ".github/workflows/governance.yml",
+        ".coderabbit.yaml", "cubic.yaml", ".sourcery.yaml",
+        ".deepsource.toml", ".github/workflows/pr-agent.yml",
+        "docs/github-settings-evidence.json")
     assert gov.LIVE_LOG_PHRASES == (
         "no blind runs", "browser", "every 5 minutes", "per-core",
         "full untruncated log", "before any redispatch", "rate",
@@ -407,8 +410,12 @@ def test_mutmut219_governance_exact():
         "tools/governance_gate.py event",
         "tools/governance_gate.py known-gaps",
         "tools/governance_gate.py live-records",
-        "tools/test_governance_gate.py", "timeout-minutes:",
-        "runner-")
+        "tools/test_governance_gate.py",
+        "tools/governance_gate.py repo-settings",
+        "tools/governance_gate.py live-governance",
+        "tools/governance_gate.py tdd-chronology",
+        "fetch-depth: 0", "pull_request_review:",
+        "timeout-minutes:", "runner-")
     assert gov.REQ_PINS == (
         ("PLAN.md", "req~req-001~1", "governance-req-missing:req-001"),
         ("PLAN.md", "req~req-002~1", "governance-req-missing:req-002"),
@@ -478,7 +485,29 @@ def test_mutmut219_governance_exact():
         + ["governance-token-registry-missing:clean-log-write",
            "governance-token-registry-missing:clean-log-read",
            "governance-token-registry-missing:clean-owner-read",
-           "governance-token-registry-missing:clean-owner-write"]), \
+           "governance-token-registry-missing:clean-owner-write",
+           "governance-plan-shortened",
+           "governance-agents-log-agent-missing:owner",
+           "governance-agents-log-agent-missing:answers-only",
+           "governance-agents-log-agent-missing:audit-stream",
+           "governance-agents-log-agent-missing:dedicated-tokens",
+           "governance-agents-log-agent-missing:not-memory",
+           "governance-agents-log-agent-missing:reads-live",
+           "governance-readme-clean-path-missing:clean-path",
+           "governance-readme-clean-path-missing:clean-audit",
+           "governance-readme-clean-path-missing:clean-owner",
+           "governance-readme-clean-path-missing:only-owner",
+           "governance-readme-clean-path-missing:controls",
+           "governance-readme-clean-path-missing:template",
+           "governance-reviewer-config:coderabbit",
+           "governance-reviewer-config:cubic",
+           "governance-reviewer-config:sourcery",
+           "governance-reviewer-config:deepsource",
+           "governance-reviewer-config:pr-agent",
+           "governance-workflow-event-types:issues",
+           "governance-workflow-event-types:pull_request",
+           "governance-workflow-event-types:pull_request_review",
+           "governance-settings-evidence-missing"]), \
         errors
     # field extraction and placeholders exact
     body = "Failing test: test_x\nRed evidence:  red  \n"
@@ -515,6 +544,7 @@ def test_mutmut219_governance_exact():
     assert gov._real_labels({"labels": [{"name": ""}, {}]}) == []
     # check_event exact error lists
     assert gov.check_event({"issue": {"labels": [], "body": ""}}) == [
+        "governance-event-action-missing",
         "governance-label-missing",
         "governance-failing-test-missing",
         "governance-red-evidence-missing",
@@ -524,7 +554,8 @@ def test_mutmut219_governance_exact():
         "title": "x", "labels": [{"name": "bug"}],
         "body": "Failing test: test_x\nRed evidence: r\n"
                 "Acceptance: a\nLive evidence: l\n"}}) == \
-        ["governance-issue-ref-missing"]
+        ["governance-event-action-missing",
+         "governance-issue-ref-missing"]
     # live-log record gap boundary: 300s passes, 301s rejects exact
     record = ("# Live-log record run 123\nRun: 123\n"
               "Workflow: clean-audit\nIssue: #220\nHead: abc1234\n"
@@ -564,8 +595,11 @@ def test_mutmut219_governance_exact():
     usage = ("REJECT governance-usage: docs [root] | event "
              "[event.json] | commits [commits.json] | live-record "
              "[record.md] | known-gaps [issues.json] [exempt...] "
-             "| live-records [runs.json] [records-dir] [now-iso]"
-             " | prelaunch [prelaunch.md]\n")
+             "| live-records [runs.json] [records-dir] [now-iso] "
+             "| prelaunch [prelaunch.md] "
+             "| repo-settings [settings.json] [now-iso] "
+             "| live-governance [live.json] [now-iso] "
+             "| tdd-chronology [chronology.json]\n")
     assert run(["governance_gate.py"]) == (1, usage)
     assert run(["governance_gate.py", "docs", ROOT]) == (
         0, "governance docs PASS\n")
@@ -625,7 +659,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289)]
+                        (207, 219, 265, 267, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -932,7 +966,7 @@ def test_mutmut207_governance_exact():
         with contextlib.redirect_stdout(buf):
             rc = gov.main(["governance_gate.py", "event", ev])
         assert rc == 1 and buf.getvalue().splitlines()[0] == \
-            "REJECT governance-label-missing", buf.getvalue()
+            "REJECT governance-event-action-missing", buf.getvalue()
 
 
 # [utest->req~req-051~1]
@@ -1211,6 +1245,439 @@ def test_tpkg_live_282_record_exactness():
             "live-log-record-file-unknown:notes.md" in out, out
 
 
+
+# [utest->req~req-051~1]
+def test_tpkg_tpkg_gov_01_complete():
+    # #266 TPKG-GOV-01..04: plan-in-place/no-amendments/never-shortened,
+    # free reviewers acting + Moos merges, every open item a labelled
+    # issue + close-only-completed, public repo + AGENTS log-agent
+    # explanation in English + README clean path. Made-to-fail each.
+    import json as _json
+    assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    assert gov.PLAN_MIN_NON_GAP_CHARS == 91092
+    assert gov.REVIEWER_BOTS == (
+        "coderabbitai[bot]", "cubic-dev-ai[bot]", "sourcery-ai[bot]",
+        "deepsource-io[bot]", "github-actions[bot]")
+    def mutated(rel, fn, extra=None):
+        with tempfile.TemporaryDirectory() as td:
+            for name in gov.DOC_FILES:
+                path = os.path.join(td, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                text = open(os.path.join(ROOT, name)).read()
+                if name == rel:
+                    text = fn(text)
+                open(path, "w").write(text)
+            if extra:
+                open(os.path.join(td, extra), "w").write("# second plan\n")
+            return gov.check_docs(td)
+    cases = [
+        ("PLAN.md", lambda t: t + "\n## Amendments\n- later\n",
+         "governance-plan-amendments-present"),
+        ("PLAN.md", lambda t: t[:len(t) // 2],
+         "governance-plan-shortened"),
+        ("AGENTS.md", lambda t: t.replace(
+            "log agent belongs to the attempt owner", "agent belongs"),
+         "governance-agents-log-agent-missing:owner"),
+        ("AGENTS.md", lambda t: t + "\n" + "arabic " * 0 + "\u0633" * 600,
+         "governance-agents-not-english"),
+        ("README.md", lambda t: t.replace("## The clean path",
+                                          "## A path"),
+         "governance-readme-clean-path-missing:clean-path"),
+        (".coderabbit.yaml", lambda t: t.replace("enabled: true",
+                                                 "enabled: false"),
+         "governance-reviewer-config:coderabbit"),
+        ("cubic.yaml", lambda t: t.replace("enabled: true",
+                                           "enabled: false"),
+         "governance-reviewer-config:cubic"),
+        (".sourcery.yaml", lambda t: t.replace("summary: true",
+                                               "summary: false"),
+         "governance-reviewer-config:sourcery"),
+        (".deepsource.toml", lambda t: t.replace(
+            'name = "secrets"\nenabled = true',
+            'name = "secrets"\nenabled = false'),
+         "governance-reviewer-config:deepsource"),
+        (".github/workflows/pr-agent.yml", lambda t: t.replace(
+            "auto_review: true", "auto_review: false"),
+         "governance-reviewer-config:pr-agent"),
+    ]
+    for rel, fn, want in cases:
+        errors = mutated(rel, fn)
+        assert want in errors, (rel, want, errors)
+    errors = mutated("PLAN.md", lambda t: t, extra="PLAN-amendments.md")
+    assert "governance-plan-source-duplicate:PLAN-amendments.md" in errors, \
+        errors
+    # live bundle: reviewers acting, Moos merges, labelled open issues,
+    # closed only completed, evidence fresh
+    now = "2026-12-25T16:00:00Z"
+    good = {
+        "fetched_at": now,
+        "open_issues": [{"number": 266, "labels": [{"name": "audit"}]}],
+        "reviewer_acts": [
+            {"author": "coderabbitai[bot]", "at": "2026-12-25T15:00:00Z",
+             "pr": 290},
+            {"author": "cubic-dev-ai[bot]", "at": "2026-12-24T15:00:00Z",
+             "pr": 264}],
+        "merged_prs": [{"number": 290, "author": "moos-sherbo",
+                        "merged_by": "moos-sherbo",
+                        "merged_at": "2026-12-25T15:20:23Z"}],
+        "closed_issues": [{"number": 259, "state_reason": "completed",
+                           "closed_at": "2026-12-25T14:46:12Z",
+                           "closing_comment": {
+                               "author": "moos-sherbo",
+                               "body": "Acceptance verified, PR #263 "
+                                       "merged to main 0daa4340"}}]}
+    assert gov.check_live_governance(good, now) == []
+    def mut(fn):
+        bundle = copy.deepcopy(good)
+        fn(bundle)
+        return gov.check_live_governance(bundle, now)
+    assert "governance-live-issue-unlabelled:#999" in mut(
+        lambda b: b["open_issues"].append(
+            {"number": 999, "labels": [{"name": "Review effort 3/5"}]}))
+    assert "governance-live-reviewers-not-acting" in mut(
+        lambda b: b.update(reviewer_acts=b["reviewer_acts"][:1]))
+    assert "governance-live-reviewers-not-acting" in mut(
+        lambda b: [a.update(at="2026-10-01T00:00:00Z")
+                   for a in b["reviewer_acts"]])
+    assert "governance-live-merge-not-moos:#290" in mut(
+        lambda b: b["merged_prs"][0].update(merged_by="someone-else"))
+    assert "governance-live-author-ins:#290" in mut(
+        lambda b: b["merged_prs"][0].update(author="ins-assistant"))
+    assert "governance-live-reviewers-not-acting" in mut(
+        lambda b: b.update(reviewer_acts=[
+            b["reviewer_acts"][0],
+            {"author": "github-actions[bot]",
+             "at": "2026-12-25T15:00:00Z", "pr": 290}]))
+    assert "governance-live-close-evidence-missing:#259" in mut(
+        lambda b: b["closed_issues"][0].update(closing_comment={
+            "author": "moos-sherbo", "body": "done"}))
+    assert "governance-live-close-not-completed:#259" in mut(
+        lambda b: b["closed_issues"][0].update(
+            state_reason="not_planned"))
+    assert "governance-live-evidence-stale" in mut(
+        lambda b: b.update(fetched_at="2026-12-20T16:00:00Z"))
+    assert gov.check_live_governance({}, now) != []
+    assert gov.check_live_governance(None, now) == [
+        "governance-live-malformed"]
+    # workflow re-queries live state every governance run
+    wf = open(os.path.join(ROOT, ".github/workflows/governance.yml")).read()
+    for needle in ("tools/governance_gate.py live-governance",
+                   "tools/governance_gate.py repo-settings",
+                   "reviewer_acts", "merged_prs", "closed_issues"):
+        assert needle in wf, needle
+    for bot in gov.REVIEWER_BOTS:
+        assert bot in wf, bot
+    # CLI live-governance pass/fail/unreadable
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "live.json")
+        _json.dump(good, open(path, "w"))
+        assert gov.main(["governance_gate.py", "live-governance",
+                         path, now]) == 0
+        _json.dump({}, open(path, "w"))
+        assert gov.main(["governance_gate.py", "live-governance",
+                         path, now]) == 1
+        assert gov.main(["governance_gate.py", "live-governance",
+                         os.path.join(td, "missing.json"), now]) == 1
+
+
+# [utest->req~req-051~1]
+def test_tpkg_tpkg_gov_07_complete():
+    # #268 TPKG-GOV-07 + TPKG-TEST-02: TDD chronology mechanically
+    # proven (named test red on base+test-files, green on head, issue
+    # before PR/commits, evidence real) and literally every issue/PR
+    # event type gated.
+    import json as _json
+    assert gov.EVENT_TYPES == {
+        "issues": ("opened", "edited", "deleted", "transferred",
+                   "pinned", "unpinned", "closed", "reopened",
+                   "assigned", "unassigned", "labeled", "unlabeled",
+                   "locked", "unlocked", "milestoned", "demilestoned",
+                   "typed", "untyped"),
+        "pull_request": ("opened", "edited", "closed", "reopened",
+                         "assigned", "unassigned", "review_requested",
+                         "review_request_removed", "labeled",
+                         "unlabeled", "synchronize",
+                         "converted_to_draft", "locked", "unlocked",
+                         "ready_for_review", "auto_merge_enabled",
+                         "auto_merge_disabled", "enqueued", "dequeued",
+                         "milestoned", "demilestoned"),
+        "pull_request_review": ("submitted", "edited", "dismissed")}
+    body = ("Issue: #268\n"
+            "Failing test: test_tpkg_tpkg_gov_07_complete\n"
+            "Red evidence: test_tpkg_tpkg_gov_07_complete "
+            "AttributeError check_tdd_chronology\n"
+            "Acceptance: chronology gate red by name\n"
+            "Live evidence: governance run 123 PASS\n")
+    issue_body = body.split("\n", 1)[1]
+    for action in gov.EVENT_TYPES["pull_request"]:
+        payload = {"action": action, "pull_request": {
+            "title": "test(#268): chronology",
+            "labels": [{"name": "test-improvement"}], "body": body}}
+        assert gov.check_event(payload) == [], (action, payload)
+    for action in gov.EVENT_TYPES["issues"]:
+        payload = {"action": action, "issue": {
+            "labels": [{"name": "test-improvement"}], "body": issue_body,
+            "state_reason": "completed"}}
+        assert gov.check_event(payload) == [], (action, payload)
+    for action in gov.EVENT_TYPES["pull_request_review"]:
+        payload = {"action": action, "review": {},
+                   "pull_request": {
+                       "title": "test(#268): chronology",
+                       "labels": [{"name": "test-improvement"}],
+                       "body": body}}
+        assert gov.check_event(payload) == [], (action, payload)
+    # unknown/missing action and not-completed close reject by name
+    bad = {"action": "exploded", "issue": {
+        "labels": [{"name": "bug"}], "body": issue_body}}
+    assert "governance-event-action-unknown:issues:exploded" in \
+        gov.check_event(bad)
+    bad = {"issue": {"labels": [{"name": "bug"}], "body": issue_body}}
+    assert "governance-event-action-missing" in gov.check_event(bad)
+    bad = {"action": "closed", "issue": {
+        "labels": [{"name": "bug"}], "body": issue_body,
+        "state_reason": "not_planned"}}
+    assert "governance-issue-close-not-completed" in gov.check_event(bad)
+    # chronology bundle: red on base, green on head, issue first
+    good = {
+        "issue": {"number": 268, "created_at": "2026-12-25T14:00:00Z",
+                  "body": issue_body,
+                  "labels": [{"name": "test-improvement"}]},
+        "pr": {"number": 300, "created_at": "2026-12-25T15:00:00Z",
+               "title": "test(#268): chronology", "body": body,
+               "base_sha": "a" * 40, "head_sha": "b" * 40},
+        "failing_test": "test_tpkg_tpkg_gov_07_complete",
+        "test_defined_in": ["tools/test_governance_gate.py"],
+        "changed_files": ["tools/test_governance_gate.py",
+                          "tools/governance_gate.py"],
+        "base_result": {"exit_code": 1,
+                        "output": "FAIL test_tpkg_tpkg_gov_07_complete "
+                                  "AttributeError"},
+        "head_result": {"exit_code": 0, "output": "ok"},
+        "commits": [{"sha": "b" * 40,
+                     "message": "test(#268): chronology",
+                     "author_date": "2026-12-25T15:30:00Z"}],
+        "plan_chars": {"base": 91092, "head": 92000},
+        "gaps_removed": 1}
+    assert gov.check_tdd_chronology(good) == []
+    def mut(fn):
+        bundle = copy.deepcopy(good)
+        fn(bundle)
+        return gov.check_tdd_chronology(bundle)
+    cases = [
+        (lambda b: b["issue"].update(
+            created_at="2026-12-25T16:00:00Z"),
+         "governance-tdd-issue-after-pr"),
+        (lambda b: b.update(failing_test="test_other"),
+         "governance-tdd-test-name-mismatch"),
+        (lambda b: b.update(test_defined_in=[]),
+         "governance-tdd-test-not-defined"),
+        (lambda b: b.update(changed_files=["tools/governance_gate.py"]),
+         "governance-tdd-test-not-in-diff"),
+        (lambda b: b["base_result"].update(exit_code=0),
+         "governance-tdd-base-not-red"),
+        (lambda b: b["base_result"].update(output="some failure"),
+         "governance-tdd-base-red-unnamed"),
+        (lambda b: b["head_result"].update(exit_code=1),
+         "governance-tdd-head-not-green"),
+        (lambda b: b["commits"][0].update(
+            author_date="2026-12-25T13:00:00Z"),
+         "governance-tdd-commit-before-issue"),
+        (lambda b: b["commits"][0].update(message="Fixes #268"),
+         "governance-closing-keyword:#268"),
+        (lambda b: b["pr"].update(body=body.replace(
+            "AttributeError check_tdd_chronology", "it failed")),
+         "governance-tdd-red-evidence-unreal"),
+        (lambda b: b["pr"].update(body=body.replace(
+            "governance run 123 PASS", "later")),
+         "governance-tdd-live-evidence-unreal"),
+        (lambda b: b.update(commits=[]),
+         "governance-tdd-commits-missing"),
+        (lambda b: b.update(plan_chars={"base": 92000,
+                                        "head": 91092}),
+         "governance-tdd-plan-shortened"),
+        (lambda b: b.update(plan_chars={"base": 91092,
+                                        "head": 91092}),
+         "governance-tdd-gap-not-folded"),
+        (lambda b: b["pr"].update(body=body.replace(
+            "governance run 123 PASS", "12345 PASS")),
+         "governance-tdd-live-evidence-unreal"),
+    ]
+    for fn, want in cases:
+        assert want in mut(fn), (want, mut(fn))
+    assert gov.check_tdd_chronology(None) == [
+        "governance-tdd-malformed"]
+    # every linked issue checked, never only the first
+    assert gov.check_tdd_chronology({"checks": [good, good]}) == []
+    second_bad = copy.deepcopy(good)
+    second_bad["base_result"]["exit_code"] = 0
+    assert "governance-tdd-base-not-red" in gov.check_tdd_chronology(
+        {"checks": [good, second_bad]})
+    assert gov.check_tdd_chronology({"checks": []}) == [
+        "governance-tdd-checks-missing"]
+    # workflow executes base-red/head-green on every PR
+    wf = open(os.path.join(ROOT, ".github/workflows/governance.yml")).read()
+    for needle in ("tools/governance_gate.py tdd-chronology",
+                   "fetch-depth: 0", "worktree", "base_result",
+                   "head_result", "pull_request_review:"):
+        assert needle in wf, needle
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "chrono.json")
+        _json.dump(good, open(path, "w"))
+        assert gov.main(["governance_gate.py", "tdd-chronology",
+                         path]) == 0
+        _json.dump({}, open(path, "w"))
+        assert gov.main(["governance_gate.py", "tdd-chronology",
+                         path]) == 1
+        assert gov.main(["governance_gate.py", "tdd-chronology",
+                         os.path.join(td, "missing.json")]) == 1
+
+
+# [utest->req~req-051~1]
+def test_tpkg_tpkg_gov_08_complete():
+    # #269 TPKG-GOV-08 + TPKG-GOV-11: external ruleset/settings gated
+    # (live repo+ruleset re-query every governance run, admin-only
+    # settings from committed evidence with 30-day freshness), closing
+    # keyword URL form gated, squash/merge message forms pinned.
+    import json as _json
+    for text, want in (
+            ("Fixes https://github.com/moos-labs/"
+             "Sherbo-Gsi-attempt/issues/141",
+             ["governance-closing-keyword:#141"]),
+            ("closes moos-labs/Sherbo-Gsi-attempt#141",
+             ["governance-closing-keyword:#141"]),
+            ("does not close https://github.com/moos-labs/"
+             "Sherbo-Gsi-attempt/issues/141", []),
+            ("fix(#141): exactness", [])):
+        assert gov._closing_keywords(text) == want, text
+    evidence = _json.load(open(os.path.join(
+        ROOT, "docs/github-settings-evidence.json")))
+    now = evidence["fetched_at"]
+    assert now >= "2026-12-25T00:00:00Z", now
+    assert gov.check_repo_settings(evidence, now) == [], \
+        gov.check_repo_settings(evidence, now)
+    def mut(fn):
+        bundle = copy.deepcopy(evidence)
+        fn(bundle)
+        return gov.check_repo_settings(bundle, now)
+    cases = [
+        (lambda b: b["repo"].update(private=True),
+         "governance-settings-private"),
+        (lambda b: b["repo"].update(visibility="private"),
+         "governance-settings-visibility"),
+        (lambda b: b["repo"].update(full_name="someone/else"),
+         "governance-settings-full-name"),
+        (lambda b: b["repo"].update(default_branch="dev"),
+         "governance-settings-default-branch"),
+        (lambda b: b["repo"].update(delete_branch_on_merge=False),
+         "governance-settings-delete-branch-on-merge"),
+        (lambda b: b["repo"]["security_and_analysis"]
+         ["secret_scanning"].update(status="disabled"),
+         "governance-settings-secret-scanning"),
+        (lambda b: b["repo"]["security_and_analysis"]
+         ["secret_scanning_push_protection"].update(status="disabled"),
+         "governance-settings-push-protection"),
+        (lambda b: b["repo"].update(
+            squash_merge_commit_title="PR_TITLE"),
+         "governance-settings-squash-title"),
+        (lambda b: b["repo"].update(
+            squash_merge_commit_message="PR_BODY"),
+         "governance-settings-squash-message"),
+        (lambda b: b["repo"].update(merge_commit_title="PR_TITLE"),
+         "governance-settings-merge-title"),
+        (lambda b: b["repo"].update(merge_commit_message="PR_BODY"),
+         "governance-settings-merge-message"),
+        (lambda b: b["actions_permissions"].update(
+            sha_pinning_required=False),
+         "governance-settings-sha-pinning"),
+        (lambda b: b["actions_permissions"].update(enabled=False),
+         "governance-settings-actions-enabled"),
+        (lambda b: b.update(rulesets=[]),
+         "governance-settings-ruleset-missing"),
+        (lambda b: b["rulesets"][0].update(enforcement="disabled"),
+         "governance-settings-ruleset-enforcement"),
+        (lambda b: b["rulesets"][0].update(
+            bypass_actors=[{"actor_id": 1}]),
+         "governance-settings-ruleset-bypass"),
+        (lambda b: b["rulesets"][0].update(
+            current_user_can_bypass="always"),
+         "governance-settings-ruleset-bypass"),
+        (lambda b: b["rulesets"][0]["conditions"]["ref_name"].update(
+            include=["refs/heads/dev"]),
+         "governance-settings-ruleset-target"),
+    ]
+    for fn, want in cases:
+        assert want in mut(fn), (want, mut(fn))
+    def drop_rule(kind):
+        def fn(b):
+            b["rulesets"][0]["rules"] = [
+                r for r in b["rulesets"][0]["rules"]
+                if r["type"] != kind]
+        return fn
+    for kind in ("deletion", "non_fast_forward", "pull_request",
+                 "required_status_checks"):
+        want = f"governance-settings-rule-missing:{kind}"
+        assert want in mut(drop_rule(kind)), (kind, mut(drop_rule(kind)))
+    def rule_param(kind, key, value):
+        def fn(b):
+            for r in b["rulesets"][0]["rules"]:
+                if r["type"] == kind:
+                    r["parameters"][key] = value
+        return fn
+    assert "governance-settings-required-checks" in mut(rule_param(
+        "required_status_checks", "required_status_checks",
+        [{"context": "fixtures"}]))
+    assert "governance-settings-approving-reviews" in mut(rule_param(
+        "pull_request", "required_approving_review_count", 1))
+    assert "governance-settings-merge-methods" in mut(rule_param(
+        "pull_request", "allowed_merge_methods", ["squash"]))
+    # freshness: live fetch and committed evidence both bounded
+    stale = copy.deepcopy(evidence)
+    assert "governance-settings-evidence-stale" in \
+        gov.check_repo_settings(stale, "2027-03-01T00:00:00Z")
+    assert gov.check_repo_settings(None, now) == [
+        "governance-settings-malformed"]
+    assert "governance-settings-ruleset-count" in mut(
+        lambda b: b.update(rulesets=b["rulesets"] * 2))
+    live_stale = copy.deepcopy(evidence)
+    live_stale["evidence_fetched_at"] = now
+    assert "governance-settings-live-stale" in \
+        gov.check_repo_settings(live_stale, "2026-12-25T20:00:00Z")
+    # malformed committed evidence rejects by name in docs gate
+    with tempfile.TemporaryDirectory() as td:
+        for name in gov.DOC_FILES:
+            path = os.path.join(td, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            text = open(os.path.join(ROOT, name)).read()
+            if name == "docs/github-settings-evidence.json":
+                text = "{not json"
+            open(path, "w").write(text)
+        assert "governance-settings-evidence-missing" in \
+            gov.check_docs(td)
+    # legacy/schedule/clean-owner pins (GOV-11 remainder)
+    wfdir = os.path.join(ROOT, ".github/workflows")
+    names = sorted(os.listdir(wfdir))
+    assert "clean-owner.yml" in names
+    for name in names:
+        text = open(os.path.join(wfdir, name)).read()
+        assert "\n  schedule:" not in text, name
+        assert not any(name.startswith(f"p{i}-") for i in range(1, 6)), \
+            name
+    wf = open(os.path.join(wfdir, "governance.yml")).read()
+    for needle in ("tools/governance_gate.py repo-settings",
+                   "/rulesets", "github-settings-evidence.json",
+                   "evidence_fetched_at", 'committed["repo"]'):
+        assert needle in wf, needle
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "settings.json")
+        _json.dump(evidence, open(path, "w"))
+        assert gov.main(["governance_gate.py", "repo-settings",
+                         path, now]) == 0
+        _json.dump({}, open(path, "w"))
+        assert gov.main(["governance_gate.py", "repo-settings",
+                         path, now]) == 1
+        assert gov.main(["governance_gate.py", "repo-settings",
+                         os.path.join(td, "missing.json"), now]) == 1
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -1225,4 +1692,5 @@ if __name__ == "__main__":
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_live_01_complete()
     test_tpkg_live_282_record_exactness()
+    test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     print("governance fixtures ok")

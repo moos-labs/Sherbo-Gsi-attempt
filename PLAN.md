@@ -56,22 +56,22 @@ headline percentage is build-covered / all functionalities. Baseline
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
 Verification: inspection
-PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. Mechanically pinned (#223): `tools/governance_gate.py docs` rejects by name if this REQ id, the single-plan-source statement, or AGENTS.md pointing here is removed.
+PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. Mechanically pinned (#223): `tools/governance_gate.py docs` rejects by name if this REQ id, the single-plan-source statement, or AGENTS.md pointing here is removed. Behaviour gated (#266): an amendments heading (`governance-plan-amendments-present`), a second plan/amendments file (`governance-plan-source-duplicate:<path>`), or shrinking the plan body below the pinned non-Known-gaps floor (`governance-plan-shortened`; removing a gap line and folding the fix in cannot shrink it) each reject by name in `test_tpkg_tpkg_gov_01_complete`.
 
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md.
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers.
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes.
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes. Chronology gated mechanically (#268): literally every issue/pull_request/pull_request_review event type triggers the gate (workflow types equal the gate EVENT_TYPES table exactly, unknown/missing action and not-completed close reject by name), and on every open PR the governance workflow runs every linked issue's named failing test in a base worktree carrying only the PR test files (must go red by name) and on head (must pass), with issue-before-PR/commits, real red/live evidence, plan body never shortened versus base and removed gap lines folded in (head plan body grows) checked by `tdd-chronology`. Closing-keyword URL form (`.../issues/N`, no `#`) rejects too (#269). External state gated (#269): every governance run re-queries the live repo + ruleset (`repo-settings`: public, PR required, fixtures+governance required checks, deletion/force-push blocked, no bypass actors, merged branches deleted, squash/merge-commit message forms pinned so no closing keyword rides a merge); admin-only fields (secret scanning + push protection, Actions SHA-pinning, delete-branch-on-merge, squash/merge message forms — all omitted from the workflow token repo read, proven live on PR #298) come from committed `docs/github-settings-evidence.json`, live-queried by Moos and freshness-gated at 30 days (`governance-settings-evidence-stale`).
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
 Verification: inspection
-Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. Mechanically pinned (#223): the governance docs gate rejects by name if the repo slug leaves README.md.
+Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. Mechanically pinned (#223): the governance docs gate rejects by name if the repo slug leaves README.md. Content gated (#266): AGENTS.md must explain the log agent (owner, answers-only, audit stream, dedicated tokens, not-from-memory, reads-live) in English, README.md must describe the clean path (clean-audit/clean-owner, only owner path, controls, template), and repo visibility is asserted live public by `repo-settings` (#269).
 
 ### REQ-005 Tokens
 `req~req-005~1`
@@ -1056,10 +1056,7 @@ backfilled check times (#233). Open queue:
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
-- #266 TPKG-GOV-01..04 governance prose pins do not prove the behaviours
 - #267 TPKG-GOV-05 token bootstrap discipline unproven beyond Grafana
-- #268 TPKG-GOV-07 TPKG-TEST-02 TDD chronology not mechanically proven
-- #269 TPKG-GOV-08 TPKG-GOV-11 external ruleset/settings have no gate or live evidence
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
 - #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
 - #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
@@ -1084,8 +1081,9 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 62/115 COMPLETE = 53.9%
-(build-time 83/115 = 72.2%, runtime/live 84/115 = 73.0%).
+package: 70/115 COMPLETE = 60.9%
+(build-time/runtime-live type split as last recounted, not
+recounted in the #266/#268/#269 motion).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field
