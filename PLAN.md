@@ -984,19 +984,16 @@ closes one removes its line here and updates the pinned list in
 `test_docs_live_state_140` in the same motion. Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
-- #208 PLAN stale mutmut/coverage numbers
 - #209 Two-source live proof missing
 - #210 Prove accounting extra lines by count not identity
 - #211 Diag pages set membership misses duplicate loss
 - #212 Accounting remainder tautological
 - #214 Grafana token scope checked by name not effective permission
 - #217 CLI subcommands without args traceback
-- #218 coverage.py branch cross-check stale/controller only
 - #219 Mutmut covers 1 of 9 shipped files
 - #220 Second-attempt rerun and concurrency lock unexercised live
 - #221 Live-log 5m reading record not in repo per run
 - #222 Runtime 90% coverage denominator undefined
-- #224 Single-link requirements thin tests
 
 ## Tests — two types, both necessary, 90% coverage
 
