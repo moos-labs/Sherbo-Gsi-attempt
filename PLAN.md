@@ -1023,12 +1023,14 @@ are never embedded in the template.
    target — `clean/log_agent.py`, `clean/coverage_gate.py`,
    `mutmut_config.py`, `mutmut_merge.py`,
    `tools/governance_gate.py`, `tools/mutmut_parallel_plan.py`,
-   `tools/validate_dispatch_inputs.py` — whole-file; denominator =
+   `tools/validate_dispatch_inputs.py`, `tools/mutmut_grafana.py`,
+   `tools/mutmut_runner.py` (targets=9, #208) — whole-file; denominator =
    distinct lines in its code-object line tables (`co_lines`);
    numerator = `settrace` + `threading.settrace` line events while
    running every `test_*` in every build-time test file
    (`clean/test_log_agent.py`, `tools/test_mutmut_parallel_plan.py`,
-   `tools/test_governance_gate.py`, `tools/test_tools.py`) in file
+   `tools/test_governance_gate.py`, `tools/test_tools.py`,
+   `tools/test_mutmut_grafana.py`) in file
    order except `test_seq_lock` (multiprocessing), imports included.
    The one shipped shell file, `tools/validate-config.sh`, carries
    its own named denominator: its 34 reject sites plus the CONFIG
@@ -1040,14 +1042,16 @@ are never embedded in the template.
    `clean/coverage_gate.py` measures exactly this and rejects by
    name below the 90% floor (`REJECT coverage-below-90`) and below
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
-   that stays above 90% still goes red. Measured on main after
-   #137 (ratchet = measured floor), log_agent re-measured after
-   #131–#133: 1808/1816 local, 1807/1815 CI = 99.56%
-   (ratchet 99.55), coverage_gate 103/104 = 99.04% (99.03),
+   that stays above 90% still goes red. Measured fresh 2026-12-25
+   on main `b72ea5d7` plus the #208/#218/#224 tests (ratchet =
+   measured floor, targets=9): log_agent 1884/1887 = 99.84%
+   (ratchet 99.83), coverage_gate 105/106 = 99.06% (99.05),
    mutmut_config 41/41 = 100%, mutmut_merge 108/115 = 93.91%,
-   governance_gate 104/110 = 94.55% (94.54),
+   governance_gate 129/135 = 95.56% (95.55),
    mutmut_parallel_plan 65/67 = 97.01%,
-   validate_dispatch_inputs 59/59 = 100%. It runs in the CI
+   validate_dispatch_inputs 59/59 = 100%,
+   mutmut_grafana 136/138 = 98.55% (98.54),
+   mutmut_runner 23/24 = 95.83%. It runs in the CI
    coverage step and the clean-audit fixtures step, and every
    build test file runs in both fixtures steps every build, so
    the ratchets are mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
@@ -1060,19 +1064,21 @@ are never embedded in the template.
    exercised by the runtime tests instead. An unknown or missing CLI
    command rejects by name (`REJECT unknown-command`), never a silent
    exit 0 (#49). Independent cross-check (#71, Muhammad's order):
-   coverage.py --branch over the same file, fixtures via the script
-   entrypoint (which includes test_seq_lock — four explicit
-   processes released by a Barrier, each claiming 10 seqs, because
-   Pool.map can hand all claims to one worker under parallel load
-   and fail the distinct-pids assert though seq() is correct,
-   proven 2026-12-24; the pinned gate excludes
-   it, the one named delta between the two measurements) remeasured
-   #137 (run 51590437607, head 96f4c1d) measures 1397 statements,
-   8 missed, 676 branches, 16 partial = 99% branch coverage,
-   consistent with the settrace gate's 1694/1702 = 99.53% line
-   figure on the same code; the missed/partial lines are the live
-   command exits named above. (Earlier cross-check: run
-   51481187008, head 81b23d08, 1172/546/18 = 98%.) The dispatch-only workflow
+   coverage.py --branch over every shipped python file (#218: all
+   nine targets, not the controller alone), fixtures via every
+   build test file's script entrypoint with --append (which
+   includes test_seq_lock — four explicit processes released by a
+   Barrier, each claiming 10 seqs, because Pool.map can hand all
+   claims to one worker under parallel load and fail the
+   distinct-pids assert though seq() is correct, proven
+   2026-12-24; the pinned gate excludes it, the one named delta
+   between the two measurements). Fresh 2026-12-25 measurement:
+   2102 statements, 18 missed, 1008 branches, 31 partial = 98%
+   branch coverage over the nine shipped files, consistent with
+   the settrace gate table above; the missed/partial lines are
+   chiefly the live command exits named above. (Earlier
+   controller-only cross-checks: #137 run 51590437607 and run
+   51481187008, superseded by the all-shipped scope.) The dispatch-only workflow
    (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
    only and posts the report to the issue; its duplicate mutmut job
    retired (#138: the root .coverage copied into shard dirs matched
@@ -1207,13 +1213,22 @@ are never embedded in the template.
    name a neighbouring token (e.g. retry range(n)->range(n+1)
    filed condition/boundary); disposition is by the actual
    regenerated mutation, recorded in
-   docs/mutmut-survivors-121.md follow-up. Guard
+   docs/mutmut-survivors-121.md follow-up. Terminal fresh 4x8
+   rerun after the survivor kills (#188, #208 fold): run
+   51681323692 on main `ba0a833d`, exact merge 51685169428:
+   total 3723 = killed 3675 + survived 48 + suspicious 0 +
+   timeout 0, untested 0, conflicts 0; the 48 survived are
+   exactly the proven equivalents named in
+   docs/mutmut-survivors-188.md, zero unexplained survivors.
+   That accounting supersedes the #121 figures above as the
+   current mutmut result; #121 remains the historical record of
+   the queue it opened. Guard
    (#160) live-proven in that run: RAM 6-23% across groups,
    shard11 hang cleared by the 300 s group-kill cap, all groups
    all-visited. Tests rerun on that head: clean fixtures ok,
    parallel-plan/governance/tools/mutmut-grafana PASS, coverage
    gate PASS log_agent 1836/1843 = 99.62% (ratchet 99.55%),
-   tests=93, targets=8. Superseded attempts 51604536279 and
+   tests=93, eight targets then (targets=9 now, #208). Superseded attempts 51604536279 and
    51618541026 are recorded in the survivors doc, not counted. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
