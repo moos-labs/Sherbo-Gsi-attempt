@@ -107,6 +107,14 @@ jobs:
         run: |
           set -o pipefail
           python3 clean/log_agent.py folder 2>&1 | python3 clean/log_agent.py tee
+      - name: grafana effective permission (#214)
+        timeout-minutes: 5
+        env:
+          LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
+          LOKI_OWNER_WRITE_TOKEN: ${{ secrets.LOKI_OWNER_WRITE_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 clean/log_agent.py grafana-effective 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
         timeout-minutes: 5
         run: |

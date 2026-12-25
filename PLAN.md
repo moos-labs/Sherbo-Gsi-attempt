@@ -773,7 +773,17 @@ Proof, computed from the artefacts, never asserted:
   log source's own stream, asking for the last 5 lines of every
   source to be put in the audit branch by the log agent.
 - The log agent belongs to the attempt owner — no other-party agent;
-  communication between owner agent and his log subagent is direct and guaranteed.
+  communication between owner agent and his log subagent is direct.
+  Delivery guarantee, mechanically (#278): workflow_dispatch cannot
+  guarantee delivery, so every owner dispatch leaves a validated
+  204 `AUDIT dispatch-receipt` line in the streamed log (non-204
+  rejects `dispatch-receipt` by name) and delivery is proven only by
+  the bounded audit-stream acknowledgement — exact `ANSWER` within
+  the 180 s challenge window and `WATCH-REPORT` within 150 s of
+  `AUDIT done` — with warn-retry-stop on failure. Residual, stated
+  plainly: a dispatch that never starts is detected by the missing
+  acknowledgement and stops the run by name; it is never silently
+  assumed delivered, and no stronger guarantee is claimed.
 - The log agent reads the logs live, line by line, moment by moment, and
   reports anything strange, erroneous or unexpected to its owner.
   Implemented (#36, completed #133): the audit dispatches the owner's
@@ -1059,9 +1069,6 @@ backfilled check times (#233). Open queue:
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
 - #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
 - #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
-- #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
-- #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
-- #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
@@ -1071,6 +1078,7 @@ backfilled check times (#233). Open queue:
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
 - #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
+- #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1080,7 +1088,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 71/115 COMPLETE = 61.7%
+package: 76/115 COMPLETE = 66.1%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
