@@ -910,7 +910,10 @@ prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
 duration cap, under the 65 m job (setup + 40 m audit + 15 m diag) — owner/watch 27 above the 1500 s
 watch cap under the 30 m job, PR-Agent 14 under a 15 m job, mutmut
 steps bounded under their 350 m jobs); a fixture asserts no step in
-any workflow is unbounded, and every workflow declares explicit
+any workflow is unbounded and pins the exact timeout-minutes sequence
+(job then steps, file order) of every workflow plus the named bounds
+(diag 15, audit 40 under 65, owner/watch 27 under 30, PR-Agent 14
+under 15, mutmut shard step 320 under 350) (#281), and every workflow declares explicit
 top-level `permissions` (clean-owner included).
 
 Dispatch inputs are hardened (#42, completed #135): `control` and
@@ -925,7 +928,14 @@ every dispatch workflow (`tools/validate_dispatch_inputs.py` for the
 mutmut workflows; 0 means template value for parallel overrides).
 Choice inputs cannot be dispatched invalid via the API, so the code
 gate is what an env/code path hits. Inputs reach shell only through
-env, never interpolation.
+env, never interpolation, asserted for every workflow; exact
+type/required/default/options of every dispatch input (control
+options exact in runner-handoff-120 too) and gate-before-work order
+are pinned by fixture, and the config-JSON string is format-checked
+(object or empty, invalid rejects config-unreadable/config-not-object
+by name) before the first controller import in the audit validate,
+prove, control-check and owner validate steps, so invalid JSON never
+tracebacks at import (#280).
 
 Every action reference is pinned to a full 40-character commit SHA with
 its version in a comment (#43) — `actions/checkout` v4.4.0 and
@@ -1051,8 +1061,6 @@ backfilled check times (#233). Open queue:
 - #276 TPKG-GRAF-14 folder list-lag default bound unasserted
 - #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
-- #280 TPKG-CTRL-04 TPKG-CTRL-09 dispatch inputs not exact for every workflow
-- #281 TPKG-CTRL-08 workflow timeout exact values unasserted
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
 - #284 TPKG-TEST-05 TPKG-TEST-10 coverage.py branch cross-check has no gate
@@ -1070,8 +1078,8 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 57/115 COMPLETE = 49.6%
-(build-time 78/115 = 67.8%, runtime/live 83/115 = 72.2%).
+package: 60/115 COMPLETE = 52.2%
+(build-time 81/115 = 70.4%, runtime/live 83/115 = 72.2%).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field

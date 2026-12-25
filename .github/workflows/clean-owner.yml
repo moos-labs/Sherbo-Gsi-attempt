@@ -38,7 +38,26 @@ jobs:
           RUN_IN: ${{ inputs.run }}
           CHALLENGE_TS: ${{ inputs.challenge_ts }}
           DURATION_S: ${{ inputs.duration_s }}
-        run: python3 clean/log_agent.py validate owner
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          def _reject_const(_c):
+              raise ValueError(f"invalid JSON constant {_c}")
+          _cfg = os.environ.get("ATTEMPT_CONFIG_JSON", "")
+          if _cfg:
+              try:
+                  _parsed = json.loads(_cfg, parse_constant=_reject_const)
+              except ValueError as _e:
+                  print("REJECT config-unreadable "
+                        f"env=ATTEMPT_CONFIG_JSON: {_e}", flush=True)
+                  sys.exit(1)
+              if not isinstance(_parsed, dict):
+                  print("REJECT config-not-object "
+                        "env=ATTEMPT_CONFIG_JSON", flush=True)
+                  sys.exit(1)
+          PY
+          python3 clean/log_agent.py validate owner
       - name: owner answer or live watch (#36)
         timeout-minutes: 27  # watch max 1500s (#42) + margin, under 30m job
         env:
