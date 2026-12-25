@@ -1090,7 +1090,6 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
-- #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
 - #284 TPKG-TEST-05 TPKG-TEST-10 coverage.py branch cross-check has no gate
@@ -1098,6 +1097,7 @@ backfilled check times (#233). Open queue:
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
+- #336 Clean-audit fixtures step 5m timeout below measured 302s workload, controls abort pre-audit
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1107,7 +1107,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 92/115 COMPLETE = 80.0%
+package: 93/115 COMPLETE = 80.9%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 

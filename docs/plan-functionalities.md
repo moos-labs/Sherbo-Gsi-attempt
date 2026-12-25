@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**92/115 packages COMPLETE = 80.0%** (23 incomplete, each with an issue).
+**93/115 packages COMPLETE = 80.9%** (22 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
@@ -27,9 +27,9 @@ recounted in the #266/#268/#269 motion.
 | Done means | 0/3 |
 | Live log watch | 8/8 |
 | Tests | 3/10 |
-| Mutmut | 3/13 |
+| Mutmut | 4/13 |
 | Requirements traceability | 4/4 |
-| **Total** | **92/115 = 80.0%** |
+| **Total** | **93/115 = 80.9%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
@@ -170,7 +170,7 @@ recounted in the #266/#268/#269 motion.
 - REQ-058 per-shard guard (#160): each shard ulimit -v 3145728 (3 GiB per-process only, aggregate OOM still possible, stated), test runner group-kill wrapper (pytest own session, process-group SIGTERM/SIGKILL 300s cap; timeout alone left pipe-holding grandchild), stated in live-progress comment. **[TPKG-MUT-08 · COMPLETE · test_mutmut_parallel_guard_160 ulimit/session/group-kill]**
 - REQ-060 planner limits (#139): unknown/duplicate template keys, checkpoint interval outside 1..3600, total/runners/parallel above 128/16/16 reject by name; invalid non-empty MUTMUT_SHARD rejects mutmut-shard-invalid instead of owning every line; each shard baseline streams live tee; parallel shard producers named tee exception (per-shard file, baseline tee live, watch loop echoes every shard live tail each cycle beside 60s comment). **[TPKG-MUT-09 · INCOMPLETE · issue #286]**
 - Merge fetch namespaced mutmut-checkpoint-<total>-<shard> every total (#139), legacy 16-shard un-namespaced explicit fallback shards=16 only; survivors post complete byte-paginated comments never truncated; missing/empty/0-mutant cache never pushed over good checkpoint (checkpoint-empty-cache logged skip); merge identity excludes tested_against_hash and volatile MiscData baseline_time_elapsed/hash_of_tests (every other MiscData row exact), real status wins over lagging untested rows with untested exact only when no real status exists, ok_/bad_ normalized, reserved-word sqlite column quoted. **[TPKG-MUT-10 · INCOMPLETE · issue #286]**
-- Checkpoint defects fixed: final checkpoint_all retried 3x with its own rc honoured (lost final cache rejects checkpoint-lost final, #265), terminal comment before Grafana ship/prove (lost shard checkpoint root defects); resume hash-mismatch/missing/corrupt rejects checkpoint-resume-* starts fresh never silent; mutmut_timeout_s honoured watch loop final checkpoint then stop. **[TPKG-MUT-11 · INCOMPLETE · issue #265]**
+- Checkpoint defects fixed: final checkpoint_all retried 3x with its own rc honoured (lost final cache rejects checkpoint-lost final, #265), terminal comment before Grafana ship/prove (lost shard checkpoint root defects); resume hash-mismatch/missing/corrupt rejects checkpoint-resume-* starts fresh never silent; mutmut_timeout_s honoured watch loop final checkpoint then stop. **[TPKG-MUT-11 · COMPLETE · test_final_checkpoint_retry_rc_265 three-fail rc=1/tries=3, succeed-at-2 rc=0/tries=2, succeed-at-1 rc=0/tries=1; test_mutmut207_final_checkpoint_comment_order]**
 - REQ-059 zero unexplained standard: killed + proven equivalents = total, suspicious/timeout/untested/conflicts = 0 on fresh resume=false exact merge closes #207/#219; non-killed named by class in survivors docs, disposition by actual regenerated mutation not neighbouring-token class label. **[TPKG-MUT-12 · INCOMPLETE · issue #207]**
 - REQ-062 parallel mutmut Grafana auto-link deep+surface (#163): folder/dashboard ensured before launch, marker read back for every runner surface, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped commit-after-push, final prove per-shard deep by name, ship failure checkpoints + kills shard groups, network/HTTP failures reject by name never traceback. **[TPKG-MUT-13 · INCOMPLETE · issue #286]**
 

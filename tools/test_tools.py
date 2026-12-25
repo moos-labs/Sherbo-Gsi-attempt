@@ -1588,6 +1588,15 @@ def test_final_checkpoint_retry_rc_265():
             assert p.stdout.strip() == \
                 f"rc={want_rc} tries={want_tries}", (line, p.stdout,
                                                       p.stderr)
+    # completion fold: Known gaps no longer lists #265 and
+    # TPKG-MUT-11 is COMPLETE with this test as evidence
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #265 " not in gaps, gaps
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    assert "[TPKG-MUT-11 \u00b7 COMPLETE \u00b7 " \
+        "test_final_checkpoint_retry_rc_265" in funcs
 
 
 # [utest->req~req-058~1]
