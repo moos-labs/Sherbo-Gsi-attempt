@@ -7904,8 +7904,20 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265]
+    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
+    # test-package inventory: 115 unique TPKG codes, status each,
+    # header total matches, incomplete names an open issue
+    funcs = read("docs/plan-functionalities.md")
+    pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
+    assert len(pkgs) == 115, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 115
+    done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
+    assert f"{done}/115 packages COMPLETE" in funcs, done
+    for code, st, note in pkgs:
+        if st == "INCOMPLETE":
+            m = re.search(r"issue #(\d+)", note)
+            assert m and int(m.group(1)) in open_issues, (code, note)
     if not open_issues:
         # Empty Known gaps is allowed only with the final-proof manifest
         # pinned in PLAN: nine control runs + 900s run on one head.

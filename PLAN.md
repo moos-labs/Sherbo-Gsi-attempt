@@ -1037,8 +1037,40 @@ backfilled check times (#233). Open queue:
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
+- #266 TPKG-GOV-01..04 governance prose pins do not prove the behaviours
+- #267 TPKG-GOV-05 token bootstrap discipline unproven beyond Grafana
+- #268 TPKG-GOV-07 TPKG-TEST-02 TDD chronology not mechanically proven
+- #269 TPKG-GOV-08 TPKG-GOV-11 external ruleset/settings have no gate or live evidence
+- #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
+- #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
+- #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
+- #273 TPKG-TPL-08 runtime-test announcement exactly-one unproven for all five
+- #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
+- #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
+- #276 TPKG-GRAF-14 folder list-lag default bound unasserted
+- #277 TPKG-RT-04 realtime-unavailable claim unpinned
+- #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
+- #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
+- #280 TPKG-CTRL-04 TPKG-CTRL-09 dispatch inputs not exact for every workflow
+- #281 TPKG-CTRL-08 workflow timeout exact values unasserted
+- #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
+- #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
+- #284 TPKG-TEST-05 TPKG-TEST-10 coverage.py branch cross-check has no gate
+- #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
+- #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
+- #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
+- #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
+- #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 
 ## Tests — two types, both necessary, 90% coverage
+
+Test packages (Muhammad, 2026-12-25): every functionality in
+`docs/plan-functionalities.md` carries its test-package code
+(`TPKG-<section>-<nn>`) beside it; a package is COMPLETE only when
+fully covered (build-time and runtime/live where applicable), partial
+is INCOMPLETE with a GitHub issue until the package completes.
+Measured 2026-12-25 on main `a7787843`: 56/115 COMPLETE = 48.7%
+(build-time 77/115 = 67.0%, runtime/live 83/115 = 72.2%).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field
