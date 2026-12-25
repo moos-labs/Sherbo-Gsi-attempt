@@ -3368,13 +3368,19 @@ def test_prove_diag_tee_branches():
             assert rc == 1 and "reason=diag-hang" in out.getvalue(), out.getvalue()
             # pages complete but stream lacks AUDIT-done seq continuity:
             # cross-check passes, completeness gate reds it by name
+            # (unbounded fallback: no seq counter, AUDIT-done guard)
             log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
                 [str(i), l] for i, l in enumerate([hb, canary])]
             log_agent.read_diag_pages = lambda pdir, control="none", deadline_s=60: [
                 hb, canary, "AUDIT done control=none"]
+            saved_seqf = log_agent.SEQF
+            log_agent.SEQF = f"{td}/no-seq-counter"
             out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                rc = log_agent.diag("w", "r", "none", wait_s=0)
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = log_agent.diag("w", "r", "none", wait_s=0)
+            finally:
+                log_agent.SEQF = saved_seqf
             assert rc == 1 and "reason=diag-stream-incomplete" in out.getvalue(), out.getvalue()
             # delayed pages heal on poll: tail missing, then complete PASS
             log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
@@ -9459,7 +9465,9 @@ def test_mutmut123_string_diag_interleave_exact():
         stream = [f"line {i} seq={i} run=r mono={i}" for i in range(6)]
         r = log_agent.diag_cross_check(["AUDIT done x"], stream)
         assert r["missing"] == 6 and r["missing_sample"] == stream[:3], r
-        assert r["tail_ok"] is True and r["verdict"] == "FAIL", r
+        # no AUDIT done in stream: tail is the final seq line (#184)
+        assert r["tail_ok"] is False and r["verdict"] == "FAIL", r
+        assert r["reason"] == "diag-tail-broken", r
         # diag_reason default reason exact (2068)
         assert log_agent.diag_reason(
             ["DIAG pages=1 verdict=FAIL seq=0 run=r mono=1"],
@@ -14168,6 +14176,58 @@ def test_diag_cutoff_184():
         finally:
             log_agent.SEQF = orig[3]
 
+# [utest->req~req-027~1]
+def test_diag_early_reject_184():
+    # #184 heartbeat-stale run 51694688332: the control reds early at
+    # cycle-start liveness and returns before AUDIT done is ever
+    # printed, so diag completeness/tail requiring AUDIT done can
+    # only verdict at the 720s deadline — waiting cannot heal a line
+    # that will never exist. With the seq-counter bound, completeness
+    # is seq-continuous 1..cutoff; the tail is AUDIT done when the
+    # stream carries it, otherwise the final pre-diag seq line exact
+    # in the pages.
+    import contextlib, io, tempfile
+    import log_agent
+    lines = ["SEQ RESET run=r seq=1 run=r mono=0",
+             "planted@source HEARTBEAT run=r seq=2 run=r mono=1",
+             "AUDIT start control=heartbeat-stale duration_s=90 seq=3 run=r mono=2",
+             "work seq=4 run=r mono=3",
+             "REJECT heartbeat-stale phase=cycle-start seq=5 run=r mono=4"]
+    ts = "2026-01-01T00:00:00Z "
+    orig = (log_agent.find_diag_pages, log_agent.query, log_agent.push,
+            log_agent.SEQF)
+    def run(page_lines, wait_s):
+        pushed = []
+        with tempfile.TemporaryDirectory() as d:
+            log_agent.SEQF = os.path.join(d, "seq")
+            open(log_agent.SEQF, "w").write("5")
+            with open(os.path.join(d, "a_1.log"), "w") as f:
+                f.write("\n".join(ts + l for l in page_lines) + "\n")
+            log_agent.find_diag_pages = lambda env=None: d
+            log_agent.query = lambda src, tok, run=None: [
+                [str(i), l] for i, l in enumerate(lines)]
+            log_agent.push = lambda src, line, tok: pushed.append(line)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = log_agent.diag("w", "r", "heartbeat-stale",
+                                        wait_s=wait_s, poll_print_s=0)
+            finally:
+                (log_agent.find_diag_pages, log_agent.query,
+                 log_agent.push, log_agent.SEQF) = orig
+        return rc, pushed
+    # pages carry the final REJECT line: PASS, no AUDIT done anywhere
+    rc, pushed = run(lines, wait_s=4)
+    assert rc == 0, pushed
+    assert "expected_seq=5 stream_complete=true" in pushed[0], pushed
+    assert "tail_ok=true pages_state=complete" in pushed[0], pushed
+    assert "verdict=PASS" in pushed[0], pushed
+    # final line absent from static pages: tail-broken by name
+    rc, pushed = run(lines[:4], wait_s=3)
+    assert rc == 1, pushed
+    assert "tail_ok=false" in pushed[0], pushed
+    assert "reason=diag-tail-broken" in pushed[0], pushed
+    assert "pages_state=static" in pushed[0], pushed
+
 # [utest->req~req-041~1,req~req-036~1]
 def test_mutmut188_grafana_schedule_watchkind_exact():
     # #188 remaining survivors: exact discriminators. Equivalents
@@ -14417,7 +14477,7 @@ def test_mutmut188_tee_challenge_watch_diag_exact():
         assert rc == 1, rc
         assert pushed[0] == (
             "DIAG pages=0 lines=0 stream_lines=0 expected_seq=0 "
-            "stream_complete=false missing=0 tail_ok=false "
+            "stream_complete=true missing=0 tail_ok=false "
             "pages_state=static exempted=0 verdict=FAIL reason=diag-tail-broken "
             "seq=0 run=run-188 mono=12345"), pushed
         # diag DiagHang break (2837): second read would PASS
@@ -14561,6 +14621,6 @@ if __name__ == "__main__":
     test_mutmut121_numeric_string_config_dispatch_exact(); test_mutmut121_string_numeric_grafana_exact(); test_mutmut121_tee_challenge_audit_owner_exact(); test_mutmut121_owner_watch_structural_exact(); test_mutmut121_accounting_diag_prove_control_exact(); test_mutmut121_prove_cli_output_exact()
     test_mutmut121_numeric_arithmetic_config_http_exact(); test_mutmut121_numeric_arithmetic_tee_audit_owner_exact(); test_mutmut121_numeric_arithmetic_watch_accounting_exact(); test_mutmut121_numeric_arithmetic_diag_prove_cli_exact()
     test_mutmut121_other_output_config_cli_exact(); test_mutmut121_other_output_watch_exact(); test_mutmut121_other_output_challenge_diag_exact()
-    test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184()
+    test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_early_reject_184()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     print("fixtures ok")

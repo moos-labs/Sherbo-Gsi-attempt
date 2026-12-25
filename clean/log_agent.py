@@ -1821,13 +1821,20 @@ def read_diag_pages(pdir, control="none", deadline_s=60):
 def diag_cross_check(page_lines, streamlines):
     """Final independent cross-check (#34): every streamed seq line except
     the planted@stream class must appear exact in the diag pages, and the
-    tail (AUDIT done) must be present. Missing tail = diag-tail-broken;
-    a mid-stream hole = diag-mismatch."""
+    tail must be present: AUDIT done when the stream carries it,
+    otherwise the final pre-diag seq line (an early-REJECT control
+    returns before AUDIT done exists, #184 run 51694688332).
+    Missing tail = diag-tail-broken; a mid-stream hole = diag-mismatch."""
     norm = {re.sub(r"^\S+Z ", "", l) for l in page_lines}
     want = [l for l in streamlines if not l.startswith("planted@stream")
             and not is_result(l)]  # #39 results postdate the diag pages
     missing = [l for l in want if l not in norm]  # exact line only, no substring
-    tail_ok = any("AUDIT done " in l for l in page_lines)
+    if any(l.startswith("AUDIT done ") for l in streamlines):
+        tail_ok = any("AUDIT done " in l for l in page_lines)
+    elif want:
+        tail_ok = max(want, key=lambda l: trailer_seq(l) or 0) in norm
+    else:
+        tail_ok = False
     if not tail_ok:
         reason = "diag-tail-broken"
     elif missing:
@@ -1920,10 +1927,13 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
                                      and (n := trailer_seq(l))
                                      and (bound is None or n <= bound)])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
-            # complete stream: seq continuous 1..cutoff and AUDIT done
-            # in it; cross-check exactly the seq lines up to the cutoff
-            complete = any(l.startswith("AUDIT done ")
-                           for l in streamlines) \
+            # complete stream: seq continuous 1..cutoff; with the
+            # seq-counter bound that is completeness by definition
+            # (an early-REJECT control never prints AUDIT done, #184),
+            # the AUDIT-done guard only covers the unbounded fallback
+            complete = (bound is not None
+                        or any(l.startswith("AUDIT done ")
+                               for l in streamlines)) \
                 and set(range(1, cutoff + 1)) <= seqs
             result = diag_cross_check(
                 page_lines,
