@@ -2044,7 +2044,8 @@ def test_direct_plant_fallback():
     log_agent.query = fake_query
     log_agent.push = lambda src, line, tok: pushed2.append((src, line))
     orig_urlopen = log_agent.urllib.request.urlopen
-    log_agent.urllib.request.urlopen = lambda req, timeout=30: None
+    log_agent.urllib.request.urlopen = lambda req, timeout=30: type(
+        'R', (), {'status': 204})()  # #278 dispatch receipt
     os.environ["GITHUB_TOKEN"] = "t"; os.environ["GITHUB_REPOSITORY"] = "o/r"
     try:
         buf = io.StringIO()
@@ -2225,6 +2226,7 @@ def test_response_time_and_retry():
             body = json.loads(req.data)
             state["nonces"].append(body["inputs"]["nonce"])
             state["dispatches"] += 1
+            return type("R", (), {"status": 204})()  # #278 receipt
         log_agent.query, log_agent.push = fake_query, lambda *a: None
         log_agent.urllib.request.urlopen = fake_open
         buf = io.StringIO()
@@ -2933,7 +2935,7 @@ def test_new_runner_and_owner_selector_30():
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
@@ -2949,7 +2951,7 @@ def test_new_runner_and_owner_selector_30():
               "# Regenerate: python3 clean/log_agent.py new-runner my-runner <config>\n"
               "name: runner-my-runner\non:\n  workflow_dispatch:\n"
               "    inputs:\n"
-              "concurrency:\n  group: attempt-My Attempt\n"
+              "concurrency:\n  group: attempt-My Attempt\n  cancel-in-progress: false\n"
               + pins + "jobs:\n" + "".join(
                   f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: '{pinned}'\n"
                   f"      {run_lines[i]}\n"
@@ -3709,7 +3711,7 @@ def test_network_fakes():
         sent = {}
         def fake_dispatch(req, timeout=30):
             sent["url"] = req.full_url; sent["body"] = json.loads(req.data)
-            return Resp(b"{}")
+            return Resp(b"", 204)  # #278 dispatch receipt status
         log_agent.urllib.request.urlopen = fake_dispatch
         log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
         assert sent["url"].endswith(
@@ -4934,7 +4936,7 @@ def test_mutmut99_arithmetic_exact_a():
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
-                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
+                "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
     cfg = _full_cfg(attempt="My Attempt")
     got = log_agent.generate_runner_workflow(
@@ -5171,7 +5173,7 @@ def test_mutmut99_arithmetic_exact_b():
         os.environ.pop("GITHUB_REF_NAME", None)
         seen = {}
         class Resp:
-            status = 200
+            status = 204  # #278 dispatch receipt
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self): return b"{}"
@@ -9103,8 +9105,10 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
                            "GITHUB_REPOSITORY": "o/r"})
         os.environ.pop("GITHUB_REF_NAME", None)
         seen = []
+        class _Receipt:
+            status = 204  # #278 dispatch receipt
         urllib.request.urlopen = lambda req, timeout=None: \
-            seen.append((req, timeout))
+            seen.append((req, timeout)) or _Receipt()
         log_agent.dispatch_owner({"mode": "watch", "duration_s": "840"})
         req, timeout = seen[0]
         assert timeout == 30, timeout
@@ -17396,6 +17400,150 @@ def test_tpkg_tpkg_tpl_08_complete():
         for k, v in saved.items():
             setattr(log_agent, k, v)
 
+# [utest->req~req-014~1]
+def test_tpkg_tpkg_tpl_04_complete():
+    # #274 TPKG-TPL-04/09 + TPKG-GRAF-06: the committed generated runner
+    # must equal current generator output byte-for-byte (regeneration
+    # comparison gate) - drift such as a missing grafana-effective step
+    # reds by name instead of silently shipping a stale handoff runner.
+    import json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    cfg = log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json"))
+    audit = read(".github/workflows/clean-audit.yml")
+    committed = read(".github/workflows/runner-handoff-120.yml")
+    existing = [f for f in os.listdir(
+        os.path.join(root, ".github/workflows"))
+        if f != "runner-handoff-120.yml"]
+    generated = log_agent.generate_runner_workflow(
+        "handoff-120", cfg, audit, existing)
+    assert committed == generated, (
+        "runner-handoff-120.yml drifted from generator output; "
+        "regenerate: python3 clean/log_agent.py new-runner handoff-120 "
+        "attempt.handoff-120.config.json")
+    # generated runner carries the current audit steps + lock + pinning
+    for needle in ("name: runner-handoff-120\n",
+                   "group: attempt-handoff-120-reproof\n",
+                   "cancel-in-progress: false\n",
+                   "grafana effective permission (#214)",
+                   "python3 clean/log_agent.py grafana-effective"):
+        assert needle in committed, needle
+    assert committed.count("ATTEMPT_CONFIG_JSON: '") == 3
+    assert "inputs.attempt_config" not in committed
+    assert "\n  push:" not in committed
+
+
+# [utest->req~req-014~1]
+def test_tpkg_tpkg_graf_10_complete():
+    # #275 TPKG-GRAF-10: run identity + same-attempt lock wiring exact in
+    # clean-audit and the generated runner, and the generator rejects a
+    # cancel-in-progress drift by name (queued, never cancelled) instead
+    # of inheriting a lock that cancels the running attempt.
+    import os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    audit = read(".github/workflows/clean-audit.yml")
+    runner = read(".github/workflows/runner-handoff-120.yml")
+    for wf in (audit, runner):
+        assert wf.count(
+            "RUN_ID: clean-${{ github.run_id }}-"
+            "${{ github.run_attempt }}") == 1
+        assert wf.count("RUN_ID: ${{ needs.audit.outputs.run_id }}") == 2
+        assert "run_id: ${{ steps.run-id.outputs.run_id }}" in wf
+        assert wf.count("cancel-in-progress: false") == 1
+    assert "group: attempt-handoff-120-reproof\n" in runner
+    cfg = log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json"))
+    drifted = audit.replace("cancel-in-progress: false",
+                            "cancel-in-progress: true", 1)
+    assert drifted != audit
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, drifted, [])
+        raise AssertionError("cancel drift accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT runner-audit-workflow-drift "
+                          "anchor=concurrency-cancel"), e
+    missing = audit.replace("  cancel-in-progress: false\n", "", 1)
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, missing, [])
+        raise AssertionError("cancel missing accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
+
+
+# [utest->req~req-036~1]
+def test_tpkg_tpkg_chal_03_complete():
+    # #278 TPKG-CHAL-03: owner-only identity + strongest mechanical
+    # communication substitute. workflow_dispatch cannot guarantee
+    # delivery, so every dispatch must leave a validated 204 receipt
+    # line in the streamed log, and the audit-stream acknowledgement
+    # (exact ANSWER / WATCH-REPORT) is asserted bounded with retry-stop
+    # by the existing challenge/watch gates. A non-204 dispatch rejects
+    # by name instead of being silently assumed delivered.
+    import contextlib, io, json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def read(p):
+        return open(os.path.join(root, p)).read()
+    owner_wf = read(".github/workflows/clean-owner.yml")
+    # owner-only identity: contents:read only, owner token pair only,
+    # never the shared log write/read tokens
+    assert "permissions:\n  contents: read\n" in owner_wf
+    assert "LOKI_OWNER_READ_TOKEN" in owner_wf
+    assert "LOKI_OWNER_WRITE_TOKEN" in owner_wf
+    assert "secrets.LOKI_WRITE_TOKEN" not in owner_wf
+    assert "secrets.LOKI_READ_TOKEN" not in owner_wf
+    assert "actions: write" not in owner_wf
+    # dispatch receipt: exact line on 204, named reject otherwise
+    saved_env = dict(os.environ)
+    saved_open = log_agent.urllib.request.urlopen
+    os.environ.update({"GITHUB_TOKEN": "ght",
+                       "GITHUB_REPOSITORY": "o/r",
+                       "GITHUB_REF_NAME": "main"})
+    class Resp:
+        def __init__(self, status):
+            self.status = status
+    try:
+        log_agent.urllib.request.urlopen = lambda req, timeout=30: Resp(204)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.dispatch_owner(
+                {"mode": "answer", "nonce": "aabbccdd", "run": "r1"})
+        assert out.getvalue() == (
+            "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+            "run=r1 nonce=aabbccdd status=204\n"), out.getvalue()
+        # watch dispatch carries no nonce: receipt names it none
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+        assert out.getvalue() == (
+            "AUDIT dispatch-receipt workflow=clean-owner mode=watch "
+            "run=r1 nonce=none status=204\n"), out.getvalue()
+        for status in (200, 201, 404, None):
+            log_agent.urllib.request.urlopen = (
+                lambda req, timeout=30, s=status: Resp(s))
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+                raise AssertionError(f"status {status} accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT dispatch-receipt workflow=clean-owner "
+                    f"mode=watch run=r1 status={status}"), e
+    finally:
+        log_agent.urllib.request.urlopen = saved_open
+        os.environ.clear(); os.environ.update(saved_env)
+    # receipt line is a known healthy shape for the owner watch
+    assert log_agent.anomaly_kind(
+        "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+        "run=r1 nonce=aabbccdd status=204 seq=3 run=r1 mono=1") is None
+
+
 
 if __name__ == "__main__":
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
@@ -17429,4 +17577,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_rt_04_complete()
     test_tpkg_tpkg_graf_14_complete()
     test_tpkg_tpkg_tpl_08_complete()
+    test_tpkg_tpkg_tpl_04_complete(); test_tpkg_tpkg_graf_10_complete(); test_tpkg_tpkg_chal_03_complete()
     print("fixtures ok")
