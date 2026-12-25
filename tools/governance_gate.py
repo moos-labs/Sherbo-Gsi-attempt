@@ -73,9 +73,14 @@ def _closing_keywords(text):
 
 
 def check_commits(commits):
+    if not isinstance(commits, list):
+        return ["governance-commits-malformed"]
     errors = []
-    for entry in commits or []:
-        message = (entry.get("commit") or {}).get("message") or ""
+    for entry in commits:
+        message = ((entry.get("commit") or {}).get("message")
+                   if isinstance(entry, dict) else None)
+        if not isinstance(message, str):
+            return ["governance-commits-malformed"]
         errors.extend(_closing_keywords(message))
     return errors
 
