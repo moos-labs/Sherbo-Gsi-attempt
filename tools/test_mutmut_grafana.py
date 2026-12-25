@@ -517,8 +517,219 @@ def test_mutmut219_survivors_grafana_exact():
         else:
             raise AssertionError("no reject")
 
+# [utest->req~req-062~1]
+def test_mutmut207_grafana_exact():
+    # #207 run 51786126378 grafana survivors exact
+    import contextlib, io, subprocess
+    # 5443 push http reject text; 5469 query Authorization header
+    class Resp:
+        def __init__(self, status=204, payload=None):
+            self.status = status; self._p = payload
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return json.dumps(self._p or {}).encode()
+    orig_urlopen = mg.urllib.request.urlopen
+    mg.urllib.request.urlopen = lambda req, timeout=0: Resp(500)
+    try:
+        mg.push_streams([{"stream": {}, "values": [["1", "x"]]}], "tok")
+        raise AssertionError("push 500 accepted")
+    except SystemExit as e:
+        assert str(e) == "REJECT mutmut-grafana-push http=500", e
+    seen = {}
+    def capture(req, timeout=0):
+        seen["headers"] = {k.lower(): v for k, v in req.header_items()}
+        return Resp(200, {"data": {"result": []}})
+    mg.urllib.request.urlopen = capture
+    try:
+        assert mg.query_count("42-1", 0, "all", "s", "rtok") == 0
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    import base64
+    user = mg.log_agent.GRAFANA_HOME["user_id"]
+    assert seen["headers"] == {"authorization": "Basic " + base64.b64encode(
+        f"{user}:rtok".encode()).decode()}, seen
+    # main() fakes: exact env defaults, retry counts, sleeps, texts
+    saved_env = dict(os.environ)
+    orig = {k: getattr(mg, k) for k in
+            ("push_streams", "query_count", "tail_new")}
+    orig_ensure = mg.log_agent.ensure_attempt_folder
+    orig_sleep = mg.time.sleep
+    def reset_env(**kw):
+        for k in ("RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
+                  "GITHUB_RUN_ATTEMPT", "LOKI_WRITE_TOKEN",
+                  "LOKI_READ_TOKEN", "GRAFANA_URL",
+                  "GRAFANA_FOLDER_TOKEN", "MUTMUT_GRAFANA_TMP"):
+            os.environ.pop(k, None)
+        os.environ.update(kw)
+    try:
+        # ensure: defaults run=local-1, url/token env honoured, one
+        # ensure call, marker line + tokens exact
+        calls = {"ensure": [], "push": [], "query": [], "sleep": []}
+        mg.log_agent.ensure_attempt_folder = lambda *a: (
+            calls["ensure"].append(a), "dash207")[1]
+        mg.push_streams = lambda s, t: (
+            calls["push"].append((s, t)), 1)[1]
+        mg.query_count = lambda *a: (calls["query"].append(a), 1)[1]
+        mg.time.sleep = lambda s: calls["sleep"].append(s)
+        reset_env(RUNNERS="2", GRAFANA_URL="https://example.invalid",
+                  GRAFANA_FOLDER_TOKEN="ftok",
+                  LOKI_WRITE_TOKEN="wtok", LOKI_READ_TOKEN="rtok")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "ensure"]) == 0
+        assert calls["ensure"] == [(
+            "https://example.invalid", "ftok", "mutmut-parallel",
+            mg.dashboard_sources(2),
+            mg.log_agent.GRAFANA_HOME["datasource_uid"])], calls
+        assert calls["push"][0][1] == "wtok"
+        assert calls["push"][0][0][0]["values"][0][1] == \
+            "grafana-link run=local-1", calls
+        assert calls["query"] == [("local-1", 0, "all",
+                                   "runner-0-surface", "rtok")], calls
+        assert "GRAFANA-PROVE run=local-1 lines=1" in buf.getvalue()
+        # env run/attempt honoured exact
+        calls["push"].clear(); calls["query"].clear()
+        reset_env(RUNNERS="1", GITHUB_RUN_ID="99",
+                  GITHUB_RUN_ATTEMPT="3", LOKI_WRITE_TOKEN="w",
+                  LOKI_READ_TOKEN="r")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert mg.main(["x", "ensure"]) == 0
+        assert calls["push"][0][0][0]["values"][0][1] == \
+            "grafana-link run=99-3", calls
+        assert calls["ensure"][-1][0] == \
+            mg.log_agent.GRAFANA_STACK_URL, calls
+        assert calls["ensure"][-1][1] == "", calls
+        # folder-duplicate retry: 4 attempts exact, 5th never happens
+        n = {"ensure": 0}
+        def dup(*a):
+            n["ensure"] += 1
+            raise RuntimeError("REJECT folder-duplicate count=0")
+        mg.log_agent.ensure_attempt_folder = dup
+        mg.time.sleep = lambda s: calls["sleep"].append(s)
+        calls["sleep"].clear()
+        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="w",
+                  LOKI_READ_TOKEN="r")
+        try:
+            mg.main(["x", "ensure"]); raise AssertionError("dup accepted")
+        except RuntimeError as e:
+            assert "folder-duplicate" in str(e), e
+        assert n["ensure"] == 4, n
+        assert calls["sleep"] == [15, 15, 15], calls
+        # readback never lands: 7 queries, 6 sleeps of 5, exact reject
+        mg.log_agent.ensure_attempt_folder = lambda *a: "dash207"
+        mg.query_count = lambda *a: 0
+        calls["sleep"].clear()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mg.main(["x", "ensure"])
+            raise AssertionError("readback accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-prove readback-missing", e
+        assert calls["sleep"] == [5] * 7, calls
+        # token defaults "" exact (missing-token rejects downstream)
+        mg.push_streams = orig["push_streams"]
+        mg.query_count = orig["query_count"]
+        reset_env(RUNNERS="1")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mg.main(["x", "ensure"])
+            raise AssertionError("missing write token accepted")
+        except SystemExit as e:
+            assert str(e) == "REJECT mutmut-grafana-token-missing", e
+        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="w")
+        mg.push_streams = lambda s, t: 1
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mg.main(["x", "ensure"])
+            raise AssertionError("missing read token accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-read-token-missing", e
+        # ship: default base /tmp + state filenames exact via tail_new
+        tail_calls = []
+        mg.tail_new = lambda p, s: (tail_calls.append((p, s)), ["x"])[1]
+        pushed = []
+        mg.push_streams = lambda s, t: (pushed.append((s, t)), 2)[1]
+        reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="w")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert mg.main(["x", "ship"]) == 0
+        tmp207 = "/" + "tmp"
+        assert tail_calls == [
+            (tmp207 + "/progress.md", tmp207 + "/grafana-surface.state"),
+            (tmp207 + "/s8/out", tmp207 + "/grafana-deep-8.state"),
+            (tmp207 + "/s9/out", tmp207 + "/grafana-deep-9.state")], \
+            tail_calls
+        assert pushed[0][1] == "w"
+        reset_env(GROUP="1", SHARDS="8")
+        mg.push_streams = orig["push_streams"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mg.main(["x", "ship"])
+            raise AssertionError("ship missing token accepted")
+        except SystemExit as e:
+            assert str(e) == "REJECT mutmut-grafana-token-missing", e
+        # prove: either side empty rejects exact; token default ""
+        for surface, deep in ((1, 0), (0, 1), (0, 0)):
+            mg.query_count = lambda *a, s=surface, d=deep: \
+                s if a[3].endswith("surface") else d
+            reset_env(GROUP="1", SHARDS="8", LOKI_READ_TOKEN="r")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mg.main(["x", "prove"])
+                raise AssertionError((surface, deep))
+            except SystemExit as e:
+                assert str(e) == \
+                    "REJECT mutmut-grafana-prove empty-stream", e
+        mg.query_count = orig["query_count"]
+        reset_env(GROUP="1", SHARDS="8")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mg.main(["x", "prove"])
+            raise AssertionError("prove missing token accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-read-token-missing", e
+        # unknown / missing command + SHARDS env texts exact
+        for argv, env, want in (
+                (["x"], {}, "REJECT mutmut-grafana-unknown-command"),
+                (["x", "bogus"], {},
+                 "REJECT mutmut-grafana-unknown-command"),
+                (["x", "ship"], {"GROUP": "0"},
+                 "REJECT mutmut-grafana-env-missing env=SHARDS"),
+                (["x", "ship"], {"GROUP": "0", "SHARDS": "x"},
+                 "REJECT mutmut-grafana-env-invalid env=SHARDS")):
+            reset_env(**env)
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert str(e) == want, (argv, e)
+    finally:
+        for k, v in orig.items():
+            setattr(mg, k, v)
+        mg.log_agent.ensure_attempt_folder = orig_ensure
+        mg.time.sleep = orig_sleep
+        os.environ.clear(); os.environ.update(saved_env)
+    # 5355: clean/ inserted at sys.path[0] wins over a foreign
+    # log_agent earlier on PYTHONPATH
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "log_agent.py"), "w").write(
+            "raise RuntimeError('foreign log_agent')\n")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        p = subprocess.run(
+            [sys.executable, "-c",
+             f"import sys; sys.path.insert(0, {td!r});"
+             "sys.path.append('tools');"
+             "import mutmut_grafana; print(mutmut_grafana.ATTEMPT)"],
+            capture_output=True, text=True, env=env, cwd=root)
+        assert (p.returncode, p.stdout) == (0, "mutmut-parallel\n"), \
+            (p.stdout, p.stderr)
+
+
 if __name__ == "__main__":
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact()
+    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact()

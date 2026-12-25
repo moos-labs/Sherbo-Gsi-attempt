@@ -198,8 +198,46 @@ def test_mutmut219_plan_exact():
     clean_env()
 
 
+# [utest->req~req-060~1]
+def test_mutmut207_plan_exact():
+    # #207 run 51786126378 survivors 5122/5138/5222 exact
+    import subprocess, tempfile, json
+    clean_env()
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "tpl.yml")
+        open(path, "w").write(
+            "total_shards: 2\nrunners: 1\nparallel_per_runner: 2\n"
+            "resume: true:extra\ncheckpoint_interval_s:\n")
+        cfg = parse_template(path)
+        assert cfg == {"total_shards": "2", "runners": "1",
+                       "parallel_per_runner": "2",
+                       "resume": "true:extra",
+                       "checkpoint_interval_s": ""}, cfg
+        # CLI argv[1] template honoured exact (len>1, not >2)
+        open(path, "w").write(
+            "total_shards: 2\nrunners: 1\nparallel_per_runner: 2\n"
+            "shard_subset: all\nresume: false\n"
+            "checkpoint_interval_s: 60\n")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TOTAL_SHARDS", "RUNNERS",
+                            "PARALLEL_PER_RUNNER", "SHARD_SUBSET",
+                            "RESUME", "CHECKPOINT_INTERVAL_S")}
+        p = subprocess.run(
+            [sys.executable,
+             os.path.join(root, "tools/mutmut_parallel_plan.py"), path],
+            capture_output=True, text=True, env=env, cwd=td)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert json.loads(p.stdout) == {
+            "include": [{"group": 0, "shards": "0 1"}],
+            "total_shards": 2, "runners": 1, "parallel_per_runner": 2,
+            "resume": "false", "checkpoint_interval_s": 60,
+            "shards": [0, 1]}, p.stdout
+    clean_env()
+
+
 if __name__ == "__main__":
     test_4x8_assignment(); test_1x6_and_subset()
     test_rejects_by_name(); test_template_file_parses()
-    test_planner_rejects_139(); test_mutmut219_plan_exact()
+    test_planner_rejects_139(); test_mutmut219_plan_exact(); test_mutmut207_plan_exact()
     print("mutmut-parallel-plan tests PASS")

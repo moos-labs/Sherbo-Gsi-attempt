@@ -1246,6 +1246,280 @@ def test_mutmut219_survivors_coverage_config_runner_exact():
     assert calls[0][2] is True
 
 
+# [utest->req~req-058~1]
+def test_mutmut207_validate_exact():
+    # #207 run 51786126378 validate survivors exact
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vdi207", os.path.join(ROOT, "tools/validate_dispatch_inputs.py"))
+    vdi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vdi)
+    def rejects(fn, want):
+        try:
+            fn()
+        except RuntimeError as e:
+            assert str(e) == want, (want, e)
+            return
+        raise AssertionError(f"accepted, expected {want}")
+    merge_env = {"SHARDS": "32", "EXPECTED_RUN_ID": "0"}
+    assert vdi.validate("coverage-mutmut-merge",
+                        {**merge_env, "ISSUE": "1"}) == {
+        "issue": 1, "shards": 32, "expected_run_id": 0, "code_hash": ""}
+    assert vdi.validate("coverage-mutmut-merge",
+                        {**merge_env, "ISSUE": "999999"})["issue"] == 999999
+    rejects(lambda: vdi.validate("coverage-mutmut-merge",
+                                 {**merge_env, "ISSUE": "0"}),
+            "REJECT issue-invalid issue='0' allowed=1..999999")
+    rejects(lambda: vdi.validate("coverage-mutmut-merge",
+                                 {**merge_env, "ISSUE": "1000000"}),
+            "REJECT issue-invalid issue='1000000' allowed=1..999999")
+    par = {"TOTAL_SHARDS": "32", "RUNNERS": "4",
+           "PARALLEL_PER_RUNNER": "8", "SHARD_SUBSET": "all",
+           "RESUME": "false", "CHECKPOINT_INTERVAL_S": "300",
+           "MUTMUT_TIMEOUT_S": "0"}
+    assert vdi.validate("mutmut-parallel",
+                        {**par, "ISSUE": "1"})["issue"] == 1
+    assert vdi.validate("mutmut-parallel",
+                        {**par, "ISSUE": "999999"})["issue"] == 999999
+    rejects(lambda: vdi.validate("mutmut-parallel",
+                                 {**par, "ISSUE": "1000000"}),
+            "REJECT issue-invalid issue='1000000' allowed=1..999999")
+    # missing env defaults are "" exact, never a placeholder value
+    rejects(lambda: vdi.validate("mutmut-parallel",
+                                 {**par, "ISSUE": "1", "RESUME": ""}),
+            "REJECT resume-invalid resume=''")
+    no_resume = {k: v for k, v in par.items() if k != "RESUME"}
+    rejects(lambda: vdi.validate("mutmut-parallel",
+                                 {**no_resume, "ISSUE": "1"}),
+            "REJECT resume-invalid resume=''")
+    no_subset = {k: v for k, v in par.items() if k != "SHARD_SUBSET"}
+    rejects(lambda: vdi.validate("mutmut-parallel",
+                                 {**no_subset, "ISSUE": "1"}),
+            "REJECT shard-subset-invalid shard_subset='' "
+            "effective_shards=32")
+    # CLI exact join + flush kwargs via in-process __main__ capture
+    import builtins, runpy
+    calls = []
+    orig_print, orig_argv = builtins.print, sys.argv
+    builtins.print = lambda *a, **k: calls.append((a, k))
+    env_backup = dict(os.environ)
+    try:
+        os.environ.update(ISSUE="207", SHARDS="32",
+                          EXPECTED_RUN_ID="0")
+        os.environ.pop("CODE_HASH", None)
+        sys.argv = ["validate_dispatch_inputs.py",
+                    "coverage-mutmut-merge"]
+        try:
+            runpy.run_path(os.path.join(
+                ROOT, "tools/validate_dispatch_inputs.py"),
+                run_name="__main__")
+        except SystemExit as e:
+            assert e.code == 0, e.code
+        assert calls == [(("INPUTS OK kind=coverage-mutmut-merge "
+                           "issue=207 shards=32 expected_run_id=0 "
+                           "code_hash=",), {"flush": True})], calls
+        calls.clear()
+        os.environ.pop("ISSUE", None)
+        try:
+            runpy.run_path(os.path.join(
+                ROOT, "tools/validate_dispatch_inputs.py"),
+                run_name="__main__")
+        except SystemExit as e:
+            assert e.code == 1, e.code
+        assert [(str(a[0]), k) for a, k in calls] == [
+            ("REJECT issue-invalid issue='' allowed=1..999999",
+             {"flush": True})], calls
+    finally:
+        builtins.print, sys.argv = orig_print, orig_argv
+        os.environ.clear(); os.environ.update(env_backup)
+
+
+# [utest->req~req-058~1]
+def test_mutmut207_coverage_config_merge_exact():
+    # #207 run 51786126378 coverage/config/merge survivors exact
+    import builtins, importlib.util
+    def load(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    gate = load("gate207", os.path.join(ROOT, "clean/coverage_gate.py"))
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, "tools"))
+        open(os.path.join(td, "tgt207.py"), "w").write(
+            "def f():\n    return 1\n")
+        marker = os.path.join(td, "marker.txt")
+        os.environ["GATE207_MARKER"] = marker
+        open(os.path.join(td, "test_a.py"), "w").write(
+            "import os, tgt207\n"
+            "def test_seq_lock():\n    raise AssertionError\n"
+            "def test_a():\n"
+            "    open(os.environ['GATE207_MARKER'], 'w').write(__name__)\n"
+            "    assert tgt207.f() == 1\n")
+        sentinel = lambda *a: sentinel
+        orig_trace = sys.gettrace()
+        sys.settrace(sentinel)
+        try:
+            lines, rejects = gate.run({"tgt207.py": 90.0},
+                                      ("test_a.py",), root=td)
+            assert sys.gettrace() is sentinel
+        finally:
+            sys.settrace(orig_trace)
+            os.environ.pop("GATE207_MARKER", None)
+        assert lines[-1] == "COVERAGE tests=1 targets=1", lines
+        assert open(marker).read() == "gate_test_a_py"
+    # main() flush exact
+    calls = []
+    orig_print = builtins.print
+    orig_run, orig_rv = gate.run, gate.runtime_verdict
+    gate.run = lambda *a: (["L1"], ["R1"])
+    gate.runtime_verdict = lambda ev: ("L2", "R2")
+    builtins.print = lambda *a, **k: calls.append((a, k))
+    try:
+        assert gate.main() == 1
+    finally:
+        builtins.print = orig_print
+        gate.run, gate.runtime_verdict = orig_run, orig_rv
+    assert calls == [(("L1",), {"flush": True}),
+                     (("L2",), {"flush": True}),
+                     (("R1",), {"flush": True}),
+                     (("R2",), {"flush": True})], calls
+    # __main__ guard exact both ways on a transformed copy
+    import runpy
+    for rel, marker in (("clean/coverage_gate.py", "GATE-MAIN"),
+                        ("mutmut_merge.py", "MERGE-MAIN")):
+        src = open(os.path.join(ROOT, rel)).read()
+        src = src.replace("sys.exit(main())", f"print('{marker}')")
+        src = src.replace("sys.exit(main(sys.argv))",
+                          f"print('{marker}')")
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "mod.py")
+            open(path, "w").write(src)
+            for run_name, want in (("mod207", []), ("__main__", [marker])):
+                got = []
+                builtins.print = lambda *a, **k: got.append(a[0])
+                try:
+                    runpy.run_path(path, run_name=run_name)
+                finally:
+                    builtins.print = orig_print
+                assert got == want, (rel, run_name, got)
+    # mutmut_config exact selection
+    mc = load("mc207", os.path.join(ROOT, "mutmut_config.py"))
+    os.environ.pop("MUTMUT_SHARD", None)
+    def pre(filename, data, line_index=4):
+        ctx = type("C", (), {})()
+        ctx.current_line_index = line_index
+        ctx.filename = filename
+        ctx.skip = False
+        ctx.config = type("Cfg", (), {"coverage_data": data,
+                                      "test_command": "run"})()
+        mc.pre_mutation(ctx)
+        return ctx.config.test_command
+    exact = os.path.abspath("tools/x.py")
+    assert pre("tools/x.py",
+               {exact: {5: ["tools/test_tools.py::test_exact|run"]},
+                "/else/tools/x.py": {5: [
+                    "tools/test_tools.py::test_else|run"]}}) == \
+        'run "tools/test_tools.py::test_exact"'
+    assert pre("/tmp/s3/tools/x.py",
+               {"/zzz/tools/x.py": {5: [
+                    "tools/test_tools.py::test_long|run"]},
+                "/aaa/x.py": {5: [
+                    "tools/test_tools.py::test_short|run"]}}) == \
+        'run "tools/test_tools.py::test_long"'
+    assert pre("/tmp/s3/tools/x.py",
+               {"/zzz/tools/x.py": {5: [
+                    "bad-ctx", "tools/test_tools.py::test_good|run"]}}) == \
+        'run "tools/test_tools.py::test_good"'
+    # mutmut_merge exact: uri load, table choice, others, identity,
+    # incomplete accounting, tested_against_hash is not identity
+    mm = load("mm207", os.path.join(ROOT, "mutmut_merge.py"))
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "c.cache")
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE AAA (id INTEGER, status TEXT, "
+                    "line INTEGER, tested_against_hash TEXT)")
+        con.execute("CREATE TABLE MiscData (key TEXT, value TEXT)")
+        con.execute("CREATE TABLE ZZZ (x TEXT)")
+        con.execute("CREATE TABLE BBB (status TEXT)")
+        con.executemany("INSERT INTO AAA VALUES (?, ?, ?, ?)",
+                        [(1, "untested", 10, ""),
+                         (2, "ok_killed", 11, "h")])
+        con.execute("INSERT INTO MiscData VALUES ('k', 'v')")
+        con.execute("INSERT INTO ZZZ VALUES ('z')")
+        con.commit(); con.close()
+        cwd = os.getcwd(); os.chdir(td)
+        try:
+            table, cols, rows, others = mm.load(path)
+        finally:
+            os.chdir(cwd)
+        assert table == "AAA", table
+        assert others == {"MiscData": [("k", "v")], "ZZZ": [("z",)],
+                          "BBB": []}, others
+        assert not [f for f in os.listdir(td) if f.startswith("file:")]
+        # second cache: same rows, hash filled, table renamed
+        path2 = os.path.join(td, "c2.cache")
+        con = sqlite3.connect(path2)
+        con.execute("CREATE TABLE AAA (id INTEGER, status TEXT, "
+                    "line INTEGER, tested_against_hash TEXT)")
+        con.executemany("INSERT INTO AAA VALUES (?, ?, ?, ?)",
+                        [(1, "skipped", 10, "h"),
+                         (2, "skipped", 11, "h")])
+        con.execute("CREATE TABLE MiscData (key TEXT, value TEXT)")
+        con.execute("CREATE TABLE ZZZ (x TEXT)")
+        con.execute("CREATE TABLE BBB (status TEXT)")
+        con.execute("INSERT INTO MiscData VALUES ('k', 'v')")
+        con.execute("INSERT INTO ZZZ VALUES ('z')")
+        con.commit(); con.close()
+        out = os.path.join(td, "merged.cache")
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = mm.main(["mutmut_merge.py", "--out", out, path, path2])
+        assert rc == 1, buf.getvalue()
+        assert "REJECT merge-incomplete untested=1" in buf.getvalue(), \
+            buf.getvalue()
+        acc = json.loads(buf.getvalue().splitlines()[0])
+        assert acc["total"] == 2 and acc["killed"] == 1, acc
+        # table-name-only difference rejects schema, not silent merge
+        path3 = os.path.join(td, "c3.cache")
+        con = sqlite3.connect(path3)
+        con.execute("CREATE TABLE CCC (id INTEGER, status TEXT, "
+                    "line INTEGER, tested_against_hash TEXT)")
+        con.executemany("INSERT INTO CCC VALUES (?, ?, ?, ?)",
+                        [(1, "skipped", 10, ""), (2, "skipped", 11, "h")])
+        con.execute("CREATE TABLE MiscData (key TEXT, value TEXT)")
+        con.execute("CREATE TABLE ZZZ (x TEXT)")
+        con.execute("CREATE TABLE BBB (status TEXT)")
+        con.execute("INSERT INTO MiscData VALUES ('k', 'v')")
+        con.execute("INSERT INTO ZZZ VALUES ('z')")
+        con.commit(); con.close()
+        try:
+            mm.main(["mutmut_merge.py", "--out", out, path, path3])
+            raise AssertionError("renamed table accepted")
+        except SystemExit as e:
+            assert "merge-schema-mismatch" in str(e), e
+
+
+# [utest->req~req-058~1]
+def test_mutmut207_final_checkpoint_comment_order():
+    # #207 run 51786126378 group 2: final checkpoint_all rc was
+    # ignored and a Grafana ship/prove failure exited before the
+    # terminal comment, losing shard 16's final cache + comment.
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/mutmut-parallel.yml")).read()
+    tail = wf[wf.index("wait $pids"):]
+    assert "for ckpt_try in 1 2 3; do checkpoint_all && break; " \
+        "sleep 10; done; ckpt_rc=$?" in tail, tail[:400]
+    comment = tail.index('gh issue comment "$ISSUE"')
+    ship = tail.index("mutmut_grafana.py ship", tail.index("rows=$rows"))
+    prove = tail.index("mutmut_grafana.py prove")
+    assert comment < ship < prove, (comment, ship, prove)
+    assert 'if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost ' \
+        'final"; exit 1; fi' in tail
+
+
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -1256,5 +1530,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order()
     print("tools tests PASS")

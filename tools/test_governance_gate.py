@@ -808,6 +808,88 @@ def test_terminal_records_243():
                           now])
         assert rc == 1 and \
             out.startswith("REJECT live-log-records-unreadable: "), out
+def test_mutmut207_governance_exact():
+    # #207/#219 fresh 4x8 run 51786126378 survivors: exact lists/text
+    import io, contextlib, json, subprocess
+    # 4772/4773/4775: slug + error text exact on an empty tree
+    with tempfile.TemporaryDirectory() as td:
+        for rel in gov.LIVE_LOG_FILES:
+            path = os.path.join(td, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write("")
+        errs = gov.check_docs(td)
+    assert "live-log-watch-missing:AGENTS.md:checkpoint-resume" in errs, errs
+    assert "live-log-watch-missing:PLAN.md:full-untruncated-log" in errs, errs
+    assert not any("XX" in e or "/" in e.split(":")[-1] for e in errs), errs
+    # 4839: strip backticks only, X at the edges survives
+    assert gov._field("Acceptance: `Xray`", "Acceptance") == "Xray"
+    assert gov._field("Acceptance: ``x``", "Acceptance") == "x"
+    # 4843: tbd-prefixed value is a placeholder, not evidence
+    assert gov._field("Acceptance: tbd later", "Acceptance") is None
+    assert gov._field("Acceptance: TBDx", "Acceptance") is None
+    # 4920/4965/4966/4970: live-record exact errors, twice for two
+    # bad check lines (continue, not break), placeholder field reds
+    text = ("Run: todo\nWorkflow: ci\nIssue: #207\nHead: abc1234\n"
+            "Started: 2026-12-25T10:00:00Z\n"
+            "Terminal: 2026-12-25T10:04:00Z\nConclusion: success\n"
+            "Run-Attempt: 1\nConcurrency: ran\nChecks:\n"
+            "- bogus phase=start\n- alsobad phase=terminal\n")
+    errs = gov.check_live_log_record(text)
+    assert errs.count("live-log-record-check-time-invalid") == 2, errs
+    assert "live-log-record-field:Run" in errs, errs
+    text2 = text.replace("- bogus phase=start\n- alsobad phase=terminal\n",
+                         "- 2026-12-25T10:00:00Z phase=terminal\n")
+    errs2 = gov.check_live_log_record(text2)
+    for f in gov.LIVE_CHECK_FIELDS[1:]:
+        assert f"live-log-record-check-field:{f}" in errs2, errs2
+    # 5016/5018: known-gaps section boundaries exact
+    plan = ("## Known gaps\n- #207 a\n## Known gaps\n- #219 b\n"
+            "## Next\n- #999 c\n")
+    assert gov.check_known_gaps(plan, [207]) == [], \
+        gov.check_known_gaps(plan, [207])
+    plan2 = "## Known gaps\n- #207 a\n## Next\n- #999 c\n"
+    assert gov.check_known_gaps(plan2, [207]) == []
+    assert gov.check_known_gaps(plan2, [207, 999]) == [
+        "governance-known-gaps-unlisted:#999"]
+    # 5048/5050/5058/5069/5099: CLI exact stdout, exempt argv[3:]
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "PLAN.md"), "w").write(plan2)
+        issues = os.path.join(td, "issues.json")
+        json.dump([{"number": 207}, {"number": 999}], open(issues, "w"))
+        p = subprocess.run([sys.executable,
+                            os.path.join(ROOT, "tools/governance_gate.py"),
+                            "known-gaps", issues, "999"],
+                           capture_output=True, text=True, cwd=td)
+        assert (p.returncode, p.stdout) == \
+            (0, "governance known-gaps PASS\n"), p.stdout
+        p = subprocess.run([sys.executable,
+                            os.path.join(ROOT, "tools/governance_gate.py"),
+                            "known-gaps", issues],
+                           capture_output=True, text=True, cwd=td)
+        assert (p.returncode, p.stdout) == (
+            1, "REJECT governance-known-gaps-unlisted:#999\n"), p.stdout
+        p = subprocess.run([sys.executable,
+                            os.path.join(ROOT, "tools/governance_gate.py"),
+                            "known-gaps", "/nonexistent.json"],
+                           capture_output=True, text=True, cwd=td)
+        assert p.returncode == 1 and p.stdout.startswith(
+            "REJECT governance-known-gaps-unreadable: "), p.stdout
+    # main() REJECT prefix exact for live-record + event paths
+    with tempfile.TemporaryDirectory() as td:
+        rec = os.path.join(td, "rec.md"); open(rec, "w").write("x\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["governance_gate.py", "live-record", rec])
+        assert rc == 1 and buf.getvalue().splitlines()[0] == \
+            "REJECT live-log-record-field:Run", buf.getvalue()
+        ev = os.path.join(td, "ev.json")
+        json.dump({"issue": {"labels": [], "body": ""}}, open(ev, "w"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(["governance_gate.py", "event", ev])
+        assert rc == 1 and buf.getvalue().splitlines()[0] == \
+            "REJECT governance-label-missing", buf.getvalue()
+
 
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
@@ -820,4 +902,5 @@ if __name__ == "__main__":
     test_live_log_record_221()
     test_mutmut219_governance_exact()
     test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact()
+    test_mutmut207_governance_exact()
     print("governance fixtures ok")

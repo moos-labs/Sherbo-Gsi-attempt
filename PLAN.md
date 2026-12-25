@@ -1277,7 +1277,25 @@ are never embedded in the template.
    parallel-plan/governance/tools/mutmut-grafana PASS, coverage
    gate PASS log_agent 1836/1843 = 99.62% (ratchet 99.55%),
    tests=93, eight targets then (targets=9 now, #208). Superseded attempts 51604536279 and
-   51618541026 are recorded in the survivors doc, not counted. Other-logic queue (#101, 69 named incl.
+   51618541026 are recorded in the survivors doc, not counted.
+   All-shipped fresh 4x8 rerun (#207/#219, 2026-12-25): run
+   51786126378, `resume=false`, head `41b4610d`, universe 5602
+   over all nine shipped files, terminal failure (survivors),
+   live aggregate killed 5397 + survived 180 + suspicious 23 +
+   timeout 0; shard 16's final checkpoint was lost (final
+   `checkpoint_all` rc unchecked, Grafana prove exit before the
+   terminal comment), so that run has no exact merge — both
+   root defects fixed (final checkpoint retried 3x with rc
+   honoured, terminal comment before Grafana ship/prove;
+   `mutmut_merge.py` identity excludes `tested_against_hash`).
+   The 196 non-killed cache rows are classified in
+   docs/mutmut-survivors-207.md: 128 killed by
+   `test_mutmut207_*` exact assertions (each re-applied locally,
+   red by name; green on the original), 68 proven equivalent.
+   #207/#219 close only on the next fresh 4x8 `resume=false`
+   run whose exact merge shows killed + those equivalents =
+   total, suspicious/timeout/untested/conflicts = 0.
+   Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the
    original), 3 proven equivalent and documented in the tests
