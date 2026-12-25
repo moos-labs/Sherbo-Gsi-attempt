@@ -66,7 +66,16 @@ claimed watched. Records of runs started at or after
 named none-reconstructed / not-read-reconstructed absence on a
 Reconstructed record, never a claimed watch that did not happen),
 and every check carries `browser=moos-browser` q5m evidence (or
-`browser=none-reconstructed` on a Reconstructed record). The
+`browser=none-reconstructed` on a Reconstructed record). A record may
+carry optional `Job-Started:` (earliest job started_at) naming
+the concurrency queue wait after `Started:` (run creation);
+when present and within Started..Terminal the checkpoint
+duration is measured job-start-to-terminal excluding that
+queue wait, absent or invalid
+(`live-log-record-job-started-invalid`) the full
+Started-to-Terminal span is measured, and a job span over
+1800s still rejects `Checkpoint: not-needed`
+(`live-log-record-checkpoint-required`). The
 governance workflow additionally enumerates terminal launched runs
 (workflow_dispatch experiment workflows and generated
 runner-<slug> workflows, since the record rule
