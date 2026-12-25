@@ -927,7 +927,7 @@ cross-check success, prove success, i.e. `verdict=PASS`,
 head (template self-explanation + embedded runtime tests
 #104/#105/#106, parallel-mutmut template #107, survivor kills
 #99/#100/#101, traceability #115), so that proof covered a
-superseded head. The final-head re-proof — nine controls red by
+superseded head. The final-head proof — nine controls red by
 name, then the 900 s run, on the final head after all merges —
 landed under #141 (handoff re-proof #120 landed 2026-12-24, run 51609092337;
 full 4x8 fresh mutmut rerun #121 landed 2026-12-24, run
