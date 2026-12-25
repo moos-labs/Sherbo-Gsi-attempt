@@ -194,6 +194,10 @@ def test_governance_closing_keyword_200():
         assert gov.main(["governance_gate.py", "commits", path]) == 1
         assert gov.main(["governance_gate.py", "commits",
                          os.path.join(td, "missing.json")]) == 1
+    # malformed payloads reject by name, never pass as zero commits
+    for bad in (None, {}, [{"commit": {}}], [{"nope": 1}], ["x"]):
+        assert gov.check_commits(bad) == [
+            "governance-commits-malformed"], bad
 
 
 if __name__ == "__main__":
