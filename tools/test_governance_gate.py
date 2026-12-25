@@ -2116,6 +2116,43 @@ def test_live_log_records_279_terminal_sweep():
 
 
 # [utest->req~req-051~1]
+def test_live_log_records_279_sweep2():
+    # #279 partial landing: fourteen terminal launched runs
+    # (clean-audit failures 51828057102-51828097131, clean-owner
+    # successes 51828748354-51828876591, terminal
+    # 2026-12-25T18:24:21Z-18:28:39Z) carry exact live-log
+    # records; without them governance REJECT
+    # live-log-record-missing by name past grace on every PR
+    # (read in full on PR 332 head 6beec08 at 18:59:09Z).
+    verdicts = {
+        51828057102: "Conclusion: failure",
+        51828061189: "Conclusion: failure",
+        51828075596: "Conclusion: failure",
+        51828080122: "Conclusion: failure",
+        51828097131: "Conclusion: failure",
+        51828748354: "Conclusion: success",
+        51828830125: "Conclusion: success",
+        51828840769: "Conclusion: success",
+        51828848760: "Conclusion: success",
+        51828852143: "Conclusion: success",
+        51828852183: "Conclusion: success",
+        51828860513: "Conclusion: success",
+        51828865588: "Conclusion: success",
+        51828876591: "Conclusion: success",
+    }
+    for run, verdict in verdicts.items():
+        path = os.path.join(
+            ROOT, f"docs/live-log-records/{run}.md")
+        assert os.path.exists(path), f"live-log-record-missing:{run}"
+        text = open(path).read()
+        assert gov.check_live_log_record(text) == [], \
+            (run, gov.check_live_log_record(text))
+        assert f"Run: {run}" in text.splitlines(), run
+        assert "Issue: #279" in text.splitlines(), run
+        assert verdict in text.splitlines(), (run, verdict)
+
+
+# [utest->req~req-051~1]
 def test_tdd_chronology_partial_pr_token():
     # #279: a partial PR for a package issue names its own failing
     # test carrying the issue-number token (test_..._279_...); the
@@ -2565,7 +2602,7 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_sweep2(); test_tdd_chronology_partial_pr_token()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
     print("governance fixtures ok")
