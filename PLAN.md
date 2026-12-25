@@ -1101,7 +1101,6 @@ backfilled check times (#233). Open queue:
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
-- #336 Clean-audit fixtures step 5m timeout below measured 302s workload, controls abort pre-audit
 
 ## Tests — two types, both necessary, 90% coverage
 
