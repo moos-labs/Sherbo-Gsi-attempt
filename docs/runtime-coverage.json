@@ -1,11 +1,11 @@
 {
   "challenge-last5": {
-    "head": "a3080a74",
-    "run": 51727088679
+    "head": "bda80145",
+    "run": 51790914503
   },
   "concurrency-lock": {
-    "head": "813b7b4",
-    "run": 51747828688
+    "head": "cf4403e9",
+    "run": 51820768076
   },
   "control-anomaly": {
     "head": "a3080a74",
@@ -48,35 +48,35 @@
     "run": 51727088679
   },
   "folder-readback": {
-    "head": "a3080a74",
-    "run": 51727088679
+    "head": "bda80145",
+    "run": 51790914503
   },
   "grafana-effective-permission": {
-    "head": "813b7b4",
-    "run": 51747823462
+    "head": "5e828111",
+    "run": 51784779471
   },
   "handoff-template": {
     "head": "ea769db",
     "run": 51609092337
   },
   "heartbeat-liveness": {
-    "head": "a3080a74",
-    "run": 51727088679
+    "head": "bda80145",
+    "run": 51790914503
   },
   "live-log-record": {
-    "head": "813b7b4",
-    "run": 51747823462
+    "head": "bda80145",
+    "run": 51790914503
   },
   "owner-watch": {
-    "head": "a3080a74",
-    "run": 51727088679
+    "head": "bda80145",
+    "run": 51790914503
   },
   "second-attempt-rerun": {
-    "head": "813b7b4",
-    "run": 51747823462
+    "head": "ef3e6aa2",
+    "run": 51818602469
   },
   "stream-identity": {
-    "head": "a3080a74",
-    "run": 51727088679
+    "head": "bda80145",
+    "run": 51790914503
   }
 }

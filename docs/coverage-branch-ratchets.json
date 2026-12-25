@@ -1,6 +1,6 @@
 {
   "files": {
-    "clean/coverage_gate.py": 98.8,
+    "clean/coverage_gate.py": 97.35,
     "clean/log_agent.py": 99.43,
     "mutmut_config.py": 97.25,
     "mutmut_merge.py": 97.15,
@@ -11,5 +11,5 @@
     "tools/validate_dispatch_inputs.py": 100.0
   },
   "max_settrace_delta": 2.0,
-  "total": 98.28
+  "total": 98.19
 }

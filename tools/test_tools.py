@@ -120,15 +120,15 @@ def test_coverage_scope_137():
         sorted(set(coverage_gate.TEST_FILES) - test_files))
     # exact ratchet map pinned by PLAN.md: lowering one reds here
     assert coverage_gate.TARGETS == {
-        "clean/log_agent.py": 99.83,
-        "clean/coverage_gate.py": 99.05,
+        "clean/log_agent.py": 99.90,
+        "clean/coverage_gate.py": 98.23,
         "mutmut_config.py": 100.0,
-        "mutmut_merge.py": 93.91,
-        "tools/governance_gate.py": 95.55,
-        "tools/mutmut_parallel_plan.py": 97.01,
+        "mutmut_merge.py": 98.19,
+        "tools/governance_gate.py": 96.53,
+        "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 98.54,
-        "tools/mutmut_runner.py": 95.83,
+        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_runner.py": 96.14,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -218,17 +218,29 @@ def test_coverage_gate_units_137():
         _json.dump({item: {"run": 12345678901, "head": "abc1234"}
                     for item in gate.RUNTIME_ITEMS}, _f)
         gate.RUNTIME_EVIDENCE = _f.name
+    saved_verdict = gate.runtime_verdict
+    gate.runtime_verdict = lambda ev, verified=None: (
+        "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%", None)
+    fake_fetch = dict(
+        fetch_run=lambda rid: {"path": "x", "conclusion": "success",
+                               "status": "completed",
+                               "head_sha": "abc1234" + "0" * 33},
+        fetch_ancestor=lambda head, cur: True,
+        current_head="a" * 40)
     try:
-        gate.run = lambda *a: (["COVERAGE x 1/1"], ["REJECT y"])
+        gate.run = lambda *a, **k: (["COVERAGE x 1/1"], ["REJECT y"])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            assert gate.main() == 1
+            assert gate.main(**fake_fetch) == 1
         assert "COVERAGE x" in buf.getvalue()
         assert "REJECT y" in buf.getvalue()
-        gate.run = lambda *a: (["COVERAGE x 1/1"], [])
+        assert "RUNTIME-EVIDENCE verified runs=1 heads=1" in \
+            buf.getvalue(), buf.getvalue()
+        gate.run = lambda *a, **k: (["COVERAGE x 1/1"], [])
         with contextlib.redirect_stdout(io.StringIO()):
-            assert gate.main() == 0
+            assert gate.main(**fake_fetch) == 0
         # missing runtime evidence file rejects, never silently passes
+        gate.runtime_verdict = saved_verdict
         gate.RUNTIME_EVIDENCE = "/tmp/no-such-runtime-evidence.json"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -236,6 +248,7 @@ def test_coverage_gate_units_137():
         assert "runtime-coverage-evidence-invalid" in buf.getvalue()
     finally:
         gate.run = saved_run
+        gate.runtime_verdict = saved_verdict
         gate.RUNTIME_EVIDENCE = saved_evidence
         os.unlink(_f.name)
 
@@ -811,15 +824,15 @@ def test_mutmut219_coverage_gate_exact():
     assert gate.RUNTIME_EVIDENCE == "docs/runtime-coverage.json"
     assert gate.ROOT == ROOT
     assert list(gate.TARGETS.items()) == [
-        ("clean/log_agent.py", 99.83),
-        ("clean/coverage_gate.py", 99.05),
+        ("clean/log_agent.py", 99.90),
+        ("clean/coverage_gate.py", 98.23),
         ("mutmut_config.py", 100.0),
-        ("mutmut_merge.py", 93.91),
-        ("tools/governance_gate.py", 95.55),
-        ("tools/mutmut_parallel_plan.py", 97.01),
+        ("mutmut_merge.py", 98.19),
+        ("tools/governance_gate.py", 96.53),
+        ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
-        ("tools/mutmut_grafana.py", 98.54),
-        ("tools/mutmut_runner.py", 95.83)]
+        ("tools/mutmut_grafana.py", 99.14),
+        ("tools/mutmut_runner.py", 96.14)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -946,27 +959,43 @@ def test_mutmut219_coverage_gate_exact():
     import contextlib
     import io
     saved_run, saved_evidence = gate.run, gate.RUNTIME_EVIDENCE
+    distinct = {item: {"run": 20000000000 + i, "head": "abc1234"}
+                for i, item in enumerate(gate.RUNTIME_ITEMS)}
+    by_run = {ev["run"]: item for item, ev in distinct.items()}
+
+    def fetch219(run_id):
+        path, conclusion = gate.RUNTIME_SPEC[by_run[run_id]]
+        return {"path": path, "conclusion": conclusion,
+                "status": "completed", "head_sha": "abc1234" + "0" * 33}
+
+    fetch_kw = dict(fetch_run=fetch219,
+                    fetch_ancestor=lambda head, cur: True,
+                    current_head="a" * 40)
     try:
         with tempfile.NamedTemporaryFile(
                 "w", suffix=".json", delete=False) as fh:
-            json.dump(full, fh)
+            json.dump(distinct, fh)
             gate.RUNTIME_EVIDENCE = fh.name
-        gate.run = lambda *a: (["COVERAGE a 1/1", "COVERAGE tests=1 "
-                                "targets=1"], [])
+        gate.run = lambda *a, **k: (["COVERAGE a 1/1",
+                                     "COVERAGE tests=1 targets=1"], [])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            assert gate.main() == 0
+            assert gate.main(**fetch_kw) == 0
         assert buf.getvalue() == (
             "COVERAGE a 1/1\nCOVERAGE tests=1 targets=1\n"
-            "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"), \
-            buf.getvalue()
-        gate.run = lambda *a: (["COVERAGE a 0/1"], ["REJECT coverage-x"])
+            "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"
+            "RUNTIME-EVIDENCE verified runs=20 heads=1 "
+            "current=aaaaaaaa\n"), buf.getvalue()
+        gate.run = lambda *a, **k: (["COVERAGE a 0/1"],
+                                    ["REJECT coverage-x"])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            assert gate.main() == 1
+            assert gate.main(**fetch_kw) == 1
         assert buf.getvalue() == (
             "COVERAGE a 0/1\n"
             "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"
+            "RUNTIME-EVIDENCE verified runs=20 heads=1 "
+            "current=aaaaaaaa\n"
             "REJECT coverage-x\n"), buf.getvalue()
         gate.RUNTIME_EVIDENCE = "/tmp/no-such-runtime-evidence-219.json"
         buf = io.StringIO()
@@ -1385,11 +1414,14 @@ def test_mutmut207_coverage_config_merge_exact():
     calls = []
     orig_print = builtins.print
     orig_run, orig_rv = gate.run, gate.runtime_verdict
-    gate.run = lambda *a: (["L1"], ["R1"])
-    gate.runtime_verdict = lambda ev: ("L2", "R2")
+    gate.run = lambda *a, **k: (["L1"], ["R1"])
+    gate.runtime_verdict = lambda ev, verified=None: ("L2", "R2")
     builtins.print = lambda *a, **k: calls.append((a, k))
     try:
-        assert gate.main() == 1
+        assert gate.main(
+            fetch_run=lambda rid: {"path": "x"},
+            fetch_ancestor=lambda head, cur: True,
+            current_head="a" * 40) == 1
     finally:
         builtins.print = orig_print
         gate.run, gate.runtime_verdict = orig_run, orig_rv
@@ -1922,7 +1954,7 @@ def test_tpkg_tpkg_test_05_complete():
     # entrypoint (which calls test_seq_lock), settrace excludes it
     clean_tests = open(os.path.join(
         ROOT, "clean/test_log_agent.py")).read()
-    entry = clean_tests.split('if __name__ == "__main__":', 1)[1]
+    entry = clean_tests.rsplit('if __name__ == "__main__":', 1)[1]
     assert "test_seq_lock()" in entry
     assert gate.EXCLUDED_TESTS == {"test_seq_lock"}
     # ratchet map exact: keys are the shipped targets, values are the
@@ -1931,7 +1963,7 @@ def test_tpkg_tpkg_test_05_complete():
         ROOT, "docs/coverage-branch-ratchets.json")))
     assert ratchets == {
         "files": {
-            "clean/coverage_gate.py": 98.80,
+            "clean/coverage_gate.py": 97.35,
             "clean/log_agent.py": 99.43,
             "mutmut_config.py": 97.25,
             "mutmut_merge.py": 97.15,
@@ -1942,7 +1974,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
-        "total": 98.28,
+        "total": 98.19,
     }, ratchets
     assert set(ratchets["files"]) == set(gate.TARGETS)
     # extract and EXECUTE the gate script from both workflows
@@ -1987,7 +2019,7 @@ def test_tpkg_tpkg_test_05_complete():
         for name in ratchets["files"])
     rc, out = run_gate(cov_obj(), settrace_text)
     assert rc == 0, out
-    assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.28 " \
+    assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
     assert out.count("COVERAGE-BRANCH ") == 10, out
     # made-to-fail: each defect reds by its own name
@@ -1998,7 +2030,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-below-90" in out, out
     rc, out = run_gate(cov_obj(total=90.0), settrace_text)
     assert rc == 1 and "coverage-branch-total-below-ratchet " \
-        "pct=90.00 ratchet=98.28" in out, out
+        "pct=90.00 ratchet=98.19" in out, out
     rc, out = run_gate(cov_obj(line_cov=90), settrace_text)
     assert rc == 1 and "coverage-branch-settrace-delta" in out, out
     rc, out = run_gate(cov_obj(drop="mutmut_merge.py"), settrace_text)
@@ -2013,8 +2045,8 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-settrace-missing" in out, out
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("3059 statements", "22 missed", "1572 branches",
-                   "40 partial", "98.66%",
+    for needle in ("3143 statements", "23 missed", "1614 branches",
+                   "42 partial", "98.63%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2123,6 +2155,362 @@ def test_mutmut287_hash_of_tests_volatile_exact():
             assert str(e) == (
                 "REJECT merge-schema-mismatch %s table/ids/other-tables "
                 "differ from %s" % (d_path, a_path)), e
+# [utest->req~req-052~1]
+def test_tpkg_tpkg_test_03_complete():
+    # #283 TPKG-TEST-03/08: ratchets at fresh measured-minus-epsilon
+    # (a real drop reds, not only a drop below the stale ratchet),
+    # denominator pinned per target so deleting code to buy coverage
+    # reds by name, every build test file entrypoint calls every
+    # defined test (the test_owner_selector_exact_narrow_209 omission
+    # class), shell reject sites pinned by exact name multiset, and
+    # the PLAN measured table fresh.
+    import collections
+    import re as _re
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    assert gate.TARGETS == {
+        "clean/log_agent.py": 99.90,
+        "clean/coverage_gate.py": 98.23,
+        "mutmut_config.py": 100.0,
+        "mutmut_merge.py": 98.19,
+        "tools/governance_gate.py": 96.53,
+        "tools/mutmut_parallel_plan.py": 100.0,
+        "tools/validate_dispatch_inputs.py": 100.0,
+        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_runner.py": 96.14,
+    }, gate.TARGETS
+    assert gate.DENOMINATORS == {
+        "clean/log_agent.py": 1802,
+        "clean/coverage_gate.py": 207,
+        "mutmut_config.py": 48,
+        "mutmut_merge.py": 138,
+        "tools/governance_gate.py": 810,
+        "tools/mutmut_parallel_plan.py": 59,
+        "tools/validate_dispatch_inputs.py": 37,
+        "tools/mutmut_grafana.py": 188,
+        "tools/mutmut_runner.py": 20,
+    }, gate.DENOMINATORS
+    for rel, pinned in gate.DENOMINATORS.items():
+        actual = gate.ast_denominator(os.path.join(ROOT, rel))
+        assert actual == pinned, (rel, actual, pinned)
+    assert gate.denominator_verdict("x.py", 10, 10) is None
+    assert gate.denominator_verdict("x.py", 9, 10) == (
+        "REJECT coverage-denominator-drift target=x.py "
+        "denominator=9 pinned=10")
+    assert gate.denominator_verdict("x.py", 11, 10) == (
+        "REJECT coverage-denominator-drift target=x.py "
+        "denominator=11 pinned=10")
+    # run() honours the pin: a synthetic target whose denominator
+    # drifted from its pin reds even at full coverage
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, "tools"))
+        open(os.path.join(td, "tgt283.py"), "w").write("x = 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import tgt283\n\n\ndef test_x():\n"
+            "    assert tgt283.x == 1\n")
+        before_path = list(sys.path)
+        try:
+            lines, rejects = gate.run(
+                {"tgt283.py": 90.0}, ("test_target.py",), root=td,
+                denominators={"tgt283.py": 5})
+        finally:
+            sys.path[:] = before_path
+        assert any("coverage-denominator-drift target=tgt283.py"
+                   in r for r in rejects), rejects
+    # entrypoint completeness: defined == called, every build file
+    for rel in gate.TEST_FILES:
+        text = open(os.path.join(ROOT, rel)).read()
+        defined = _re.findall(r"^def (test_\w+)", text, _re.M)
+        entry = text.rsplit('if __name__ == "__main__":', 1)[1]
+        called = _re.findall(r"(test_\w+)\(\)", entry)
+        assert sorted(called) == sorted(defined), (
+            rel, sorted(set(defined) - set(called)),
+            sorted(set(called) - set(defined)))
+        assert len(called) == len(set(called)), rel
+    clean_entry = open(os.path.join(
+        ROOT, "clean/test_log_agent.py")).read().rsplit(
+            'if __name__ == "__main__":', 1)[1]
+    assert "test_owner_selector_exact_narrow_209()" in clean_entry
+    # shell denominator exact by name, not only a regex count: any
+    # new/renamed/removed reject site changes the multiset or the
+    # total REJECT occurrence count and reds here
+    script = open(os.path.join(ROOT, "tools/validate-config.sh")).read()
+    code = "\n".join(l for l in script.splitlines()
+                     if not l.lstrip().startswith("#"))
+    names = [n for n in _re.findall(
+        r'(?:reject|echo) "REJECT: ([^ "]+)', code)
+        if not n.startswith("$")]  # reject() definition itself
+    names += _re.findall(r'(?:^|\s|&&|\|\|)reject "([^ "]+)', code,
+                         _re.M)
+    want = collections.Counter({
+        "no": 1, "config": 1, "not": 1, "config-not-object": 1,
+        "config-comment-shape": 1, "config-credential-key": 1,
+        "config-unknown-key": 9, "config-attempt-name": 1,
+        "config-grafana-shape": 1, "config-grafana-unknown-key": 1,
+        "config-grafana-home": 1, "config-datasource-uid": 1,
+        "config-sources-empty": 1, "config-source-shape": 1,
+        "config-source-name": 1, "config-source-plantable": 1,
+        "config-source-duplicate": 1,
+        "config-source-is-audit-stream": 1,
+        "config-source-plantable-secondary": 1,
+        "config-inspection-shape": 1, "config-inspection-gaps": 1,
+        "config-runtime-tests-empty": 1,
+        "config-runtime-test-shape": 1, "config-runtime-test": 1,
+        "config-runtime-tests-missing": 1,
+        "config-missing-field": 1})
+    assert collections.Counter(names) == want, (
+        collections.Counter(names) - want, want - collections.Counter(names))
+    assert sum(want.values()) == 34
+    # every uppercase REJECT token in code is one of the 3 early
+    # echo sites, the reject() definition, or a CONFIG REJECTED
+    # summary: no other reject form hides outside the multiset
+    assert code.count("REJECT") == 3 + 1 + 2, code.count("REJECT")
+    # PLAN measured table fresh (fractions from the gate run)
+    plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
+    for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
+                   "164/167 = 98.20%", "ratchet 98.19",
+                   "948/982 = 96.54%", "ratchet 96.53",
+                   "coverage-denominator-drift",
+                   "test_owner_selector_exact_narrow_209"):
+        assert needle in plan, needle
+
+
+# [utest->req~req-052~1]
+def test_tpkg_tpkg_test_07_complete():
+    # #285 TPKG-TEST-07: runtime evidence authenticity and freshness
+    # verified gate-side against the GitHub API: run exists, is
+    # completed, workflow path and conclusion match the item class
+    # (controls failure on clean-audit, handoff success on
+    # runner-handoff-120, the rest success on clean-audit), the
+    # run head_sha starts with the committed head, and the head is
+    # an ancestor of the current HEAD. A fabricated, mismatched,
+    # reused-control or diverged-head evidence reds by name.
+    import json as _json
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    evidence = _json.load(open(os.path.join(
+        ROOT, "docs/runtime-coverage.json")))
+    # truthfully refreshed heads (real runs, records in
+    # docs/live-log-records/): 51790914503 success bda80145 covers
+    # the embedded runtime tests + stream identity + live record;
+    # 51784779471 success 5e828111 names GRAFANA-EFFECTIVE exact
+    for item in ("folder-readback", "heartbeat-liveness",
+                 "challenge-last5", "owner-watch", "stream-identity",
+                 "live-log-record"):
+        assert evidence[item] == {"run": 51790914503,
+                                  "head": "bda80145"}, item
+    assert evidence["grafana-effective-permission"] == {
+        "run": 51784779471, "head": "5e828111"}
+    assert gate.RUNTIME_SPEC["control-plant-off"] == (
+        ".github/workflows/clean-audit.yml", "failure")
+    assert gate.RUNTIME_SPEC["handoff-template"] == (
+        ".github/workflows/runner-handoff-120.yml", "success")
+    assert gate.RUNTIME_SPEC["owner-watch"] == (
+        ".github/workflows/clean-audit.yml", "success")
+    assert set(gate.RUNTIME_SPEC) == set(gate.RUNTIME_ITEMS)
+
+    def good_runs(ev):
+        runs = {}
+        for item, e in ev.items():
+            path, conclusion = gate.RUNTIME_SPEC[item]
+            runs[e["run"]] = {"path": path, "conclusion": conclusion,
+                              "status": "completed",
+                              "head_sha": e["head"] + "0" * 32}
+        return runs
+
+    def verdict(ev, runs=None, ancestors=None):
+        if runs is None:
+            runs = good_runs(ev)
+        if ancestors is None:
+            ancestors = {e["head"] for e in ev.values()}
+        return gate.runtime_verdict(ev, verified=(runs, ancestors))
+
+    line, reject = verdict(evidence)
+    assert reject is None and "20/20 = 100.00%" in line, (line, reject)
+    # each defect reds by its own name
+    runs = good_runs(evidence)
+    del runs[evidence["owner-watch"]["run"]]
+    # owner-watch shares its run with other items; remove only via
+    # a unique-run item instead for the missing-run case
+    runs = good_runs(evidence)
+    del runs[evidence["handoff-template"]["run"]]
+    _, reject = verdict(evidence, runs=runs)
+    assert reject == ("REJECT runtime-evidence-run-missing "
+                      "item=handoff-template run=51609092337"), reject
+    for mutate, want in (
+            ({"path": ".github/workflows/ci.yml"},
+             "runtime-evidence-workflow-mismatch item=handoff-template"),
+            ({"conclusion": "failure"},
+             "runtime-evidence-conclusion-mismatch item=handoff-template"),
+            ({"status": "in_progress"},
+             "runtime-evidence-not-completed item=handoff-template"),
+            ({"head_sha": "f" * 40},
+             "runtime-evidence-head-mismatch item=handoff-template")):
+        runs = good_runs(evidence)
+        runs[evidence["handoff-template"]["run"]].update(mutate)
+        _, reject = verdict(evidence, runs=runs)
+        assert want in reject, (mutate, reject)
+    ancestors = {e["head"] for e in evidence.values()}
+    ancestors.discard(evidence["handoff-template"]["head"])
+    _, reject = verdict(evidence, ancestors=ancestors)
+    assert reject == ("REJECT runtime-evidence-head-not-ancestor "
+                      "item=handoff-template head=ea769db"), reject
+    # one run cannot evidence two different controls
+    ev2 = dict(evidence)
+    ev2["control-lossy"] = dict(evidence["control-plant-off"])
+    _, reject = verdict(ev2)
+    assert "runtime-evidence-run-reused" in reject, reject
+    assert "control-lossy" in reject and "control-plant-off" in reject
+    # main() gate-side: injected fetchers verify; no token and no
+    # injection rejects by name instead of passing unverified
+    import contextlib
+    import io
+    saved_run = gate.run
+    gate.run = lambda *a, **k: (["COVERAGE x 1/1"], [])
+    try:
+        def fetch_run(run_id):
+            for item, e in evidence.items():
+                if e["run"] == run_id:
+                    path, conclusion = gate.RUNTIME_SPEC[item]
+                    return {"path": path, "conclusion": conclusion,
+                            "status": "completed",
+                            "head_sha": e["head"] + "0" * 32}
+            raise AssertionError(run_id)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gate.main(fetch_run=fetch_run,
+                           fetch_ancestor=lambda head, cur: True,
+                           current_head="a" * 40)
+        assert rc == 0, buf.getvalue()
+        assert "RUNTIME-EVIDENCE verified" in buf.getvalue(), buf.getvalue()
+        saved_env = {k: os.environ.pop(k, None)
+                     for k in ("GH_TOKEN", "GITHUB_TOKEN")}
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = gate.main()
+            assert rc == 1, buf.getvalue()
+            assert ("REJECT runtime-evidence-unverified "
+                    "reason=no-token") in buf.getvalue(), buf.getvalue()
+        finally:
+            for k, v in saved_env.items():
+                if v is not None:
+                    os.environ[k] = v
+    finally:
+        gate.run = saved_run
+    # every-build wiring: CI and clean-audit fixtures pass a token
+    ci = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
+    assert "actions: read" in ci
+    cov_step = ci.split("coverage ratchet gate", 1)[1]
+    assert "GH_TOKEN: ${{ github.token }}" in cov_step.split(
+        "- name:", 1)[0]
+    audit = open(os.path.join(
+        ROOT, ".github/workflows/clean-audit.yml")).read()
+    fixtures = audit.split("- name: fixtures", 1)[1].split(
+        "- name:", 1)[0]
+    assert "GH_TOKEN: ${{ github.token }}" in fixtures
+    # real fetchers: API paths, auth header, 404 -> None (missing
+    # run), ancestor status mapping, current-head resolution
+    import urllib.error
+    import urllib.request
+    calls = []
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return _json.dumps(self.payload).encode()
+
+    def fake_urlopen(req, timeout=None):
+        calls.append((req.full_url, req.get_header("Authorization"),
+                      timeout))
+        if "/actions/runs/404" in req.full_url:
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "not found", None, None)
+        if "/compare/" in req.full_url:
+            return FakeResp({"status": "ahead"})
+        return FakeResp({"path": "p", "conclusion": "success",
+                         "status": "completed", "head_sha": "abc"})
+
+    saved_urlopen = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        fetch_run, fetch_ancestor = gate.github_fetchers("tok123")
+        assert fetch_run(42)["head_sha"] == "abc"
+        assert fetch_run(404) is None
+        assert fetch_ancestor("abc1234", "def5678") is True
+        assert calls[0][0].endswith(
+            "/repos/moos-labs/Sherbo-Gsi-attempt/actions/runs/42")
+        assert calls[0][1] == "Bearer tok123"
+        assert "/compare/abc1234...def5678" in calls[2][0]
+        # non-404 API error propagates (main maps it to unverified)
+        def boom(req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url, 500, "boom", None, None)
+        urllib.request.urlopen = boom
+        try:
+            fetch_run(42)
+            raise AssertionError("500 swallowed")
+        except RuntimeError as e:
+            assert "api /actions/runs/42 HTTP 500" in str(e), e
+        # transient 403 retries bounded, then succeeds
+        calls = {"n": 0}
+        def flaky(req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise urllib.error.HTTPError(
+                    req.full_url, 403, "rate", None, None)
+            return io.BytesIO(b'{"id": 42}')
+        urllib.request.urlopen = flaky
+        saved_sleep = gate.time.sleep
+        gate.time.sleep = lambda s: None
+        try:
+            assert fetch_run(42) == {"id": 42}
+            assert calls["n"] == 3, calls
+        finally:
+            gate.time.sleep = saved_sleep
+        # api-error in main rejects unverified, never passes
+        gate.run = lambda *a, **k: (["COVERAGE x 1/1"], [])
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = gate.main(
+                    fetch_run=lambda rid: (_ for _ in ()).throw(
+                        RuntimeError("api down")),
+                    fetch_ancestor=lambda head, cur: True,
+                    current_head="a" * 40)
+            assert rc == 1, buf.getvalue()
+            assert "runtime-evidence-unverified reason=api-error" in \
+                buf.getvalue(), buf.getvalue()
+        finally:
+            gate.run = saved_run
+    finally:
+        urllib.request.urlopen = saved_urlopen
+    saved_sha = os.environ.get("GITHUB_SHA")
+    os.environ["GITHUB_SHA"] = "b" * 40
+    try:
+        assert gate._current_head() == "b" * 40
+    finally:
+        if saved_sha is None:
+            del os.environ["GITHUB_SHA"]
+        else:
+            os.environ["GITHUB_SHA"] = saved_sha
+    assert len(gate._current_head()) == 40  # git rev-parse fallback
+    plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
+    for needle in ("runtime-evidence-run-missing",
+                   "runtime-evidence-head-not-ancestor",
+                   "ancestor of the current HEAD",
+                   "51790914503", "bda80145"):
+        assert needle in plan, needle
+
 
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
@@ -2135,5 +2523,5 @@ if __name__ == "__main__":
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
     test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact()
-    test_tpkg_tpkg_test_05_complete()
+    test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")

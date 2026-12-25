@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 283, 285, 286, 287, 330, 336)]
+                        (207, 219, 279, 286, 287, 330, 336)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2565,7 +2565,7 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
     print("governance fixtures ok")

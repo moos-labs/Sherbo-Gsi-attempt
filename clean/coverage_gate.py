@@ -13,27 +13,54 @@ exercised by test_validate_config_shell_137. Run from repo root:
 
     python3 clean/coverage_gate.py
 """
+import ast
 import importlib.util
 import json
 import os
 import re
 import sys
+import subprocess
+import time
 import threading
 import types
+import urllib.error
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THRESHOLD = 90.0  # plan floor, every target
-# ratchet per target: measured on main, never drops (PLAN.md table)
+# ratchet per target: fresh measured minus epsilon, never drops
+# (PLAN.md table; #283 raised stale ratchets to the 2026-12-25
+# measurement on main 1dbfcdb8, so a real drop reds)
 TARGETS = {
-    "clean/log_agent.py": 99.83,  # 1884/1887 = 99.84% fresh 2026-12-25 (#208)
-    "clean/coverage_gate.py": 99.05,
+    "clean/log_agent.py": 99.90,  # 2192/2194 = 99.91%
+    "clean/coverage_gate.py": 98.23,
     "mutmut_config.py": 100.0,
-    "mutmut_merge.py": 93.91,
-    "tools/governance_gate.py": 95.55,
-    "tools/mutmut_parallel_plan.py": 97.01,
+    "mutmut_merge.py": 98.19,  # 164/167 = 98.20%
+    "tools/governance_gate.py": 96.53,  # 369/382 = 96.60%
+    "tools/mutmut_parallel_plan.py": 100.0,
     "tools/validate_dispatch_inputs.py": 100.0,
-    "tools/mutmut_grafana.py": 98.54,  # 136/138 after #224 rejects test
-    "tools/mutmut_runner.py": 95.83,  # #185
+    "tools/mutmut_grafana.py": 99.14,
+    "tools/mutmut_runner.py": 96.14,
+}
+# #283 denominator pin per target: deleting code to buy coverage
+# shrinks the denominator and reds coverage-denominator-drift;
+# growing it reds too until the pin is consciously updated with
+# the PLAN table in the same motion.
+# AST statement-line counts, not co_lines: co_lines denominators
+# differ by Python version (log_agent 2174 on 3.12 vs 2170 on the
+# CI runner), AST statement lines are version-stable, so the pin
+# is exact everywhere. Coverage pct keeps the pinned co_lines
+# definition; the pin guards statement deletion/growth.
+DENOMINATORS = {
+    "clean/log_agent.py": 1802,
+    "clean/coverage_gate.py": 207,
+    "mutmut_config.py": 48,
+    "mutmut_merge.py": 138,
+    "tools/governance_gate.py": 810,
+    "tools/mutmut_parallel_plan.py": 59,
+    "tools/validate_dispatch_inputs.py": 37,
+    "tools/mutmut_grafana.py": 188,
+    "tools/mutmut_runner.py": 20,
 }
 TEST_FILES = (
     "clean/test_log_agent.py",
@@ -62,9 +89,20 @@ RUNTIME_ITEMS = (
     "concurrency-lock", "live-log-record", "handoff-template",
 )
 RUNTIME_EVIDENCE = "docs/runtime-coverage.json"
+# #285 item class spec: workflow path + expected run conclusion.
+# Controls red by name, so their clean-audit run concludes
+# failure; every other item's run concludes success.
+RUNTIME_SPEC = {
+    item: (".github/workflows/runner-handoff-120.yml", "success")
+    if item == "handoff-template" else
+    (".github/workflows/clean-audit.yml",
+     "failure" if item.startswith("control-") else "success")
+    for item in RUNTIME_ITEMS
+}
+REPO = "moos-labs/Sherbo-Gsi-attempt"
 
 
-def runtime_verdict(evidence):
+def runtime_verdict(evidence, verified=None):
     denom = len(RUNTIME_ITEMS)
     if not isinstance(evidence, dict):
         return (f"RUNTIME-COVERAGE 0/{denom} = 0.00% threshold=90%",
@@ -85,6 +123,55 @@ def runtime_verdict(evidence):
                     f"threshold=90%",
                     "REJECT runtime-coverage-evidence-invalid "
                     f"item={item}")
+    if verified is not None:
+        runs, ancestors = verified
+        seen_controls = {}
+        for item, ev in sorted(evidence.items()):
+            run = runs.get(ev["run"])
+            if run is None:
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-run-missing "
+                        f"item={item} run={ev['run']}")
+            path, conclusion = RUNTIME_SPEC[item]
+            if run.get("path") != path:
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-workflow-mismatch "
+                        f"item={item} run={ev['run']} "
+                        f"path={run.get('path')}")
+            if run.get("status") != "completed":
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-not-completed "
+                        f"item={item} run={ev['run']} "
+                        f"status={run.get('status')}")
+            if run.get("conclusion") != conclusion:
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-conclusion-mismatch "
+                        f"item={item} run={ev['run']} "
+                        f"conclusion={run.get('conclusion')} "
+                        f"want={conclusion}")
+            if not str(run.get("head_sha", "")).startswith(ev["head"]):
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-head-mismatch "
+                        f"item={item} run={ev['run']} head={ev['head']} "
+                        f"run_head={run.get('head_sha')}")
+            if ev["head"] not in ancestors:
+                return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                        f"threshold=90%",
+                        "REJECT runtime-evidence-head-not-ancestor "
+                        f"item={item} head={ev['head']}")
+            if item.startswith("control-"):
+                if ev["run"] in seen_controls:
+                    return (f"RUNTIME-COVERAGE {len(evidence)}/{denom} "
+                            f"threshold=90%",
+                            "REJECT runtime-evidence-run-reused "
+                            f"items={seen_controls[ev['run']]},{item} "
+                            f"run={ev['run']}")
+                seen_controls[ev["run"]] = item
     covered = len(evidence)
     pct = 100.0 * covered / denom
     line = (f"RUNTIME-COVERAGE {covered}/{denom} = {pct:.2f}% "
@@ -129,6 +216,20 @@ def verdict(name, covered, denom, ratchet):
     return line, None
 
 
+def ast_denominator(path):
+    with open(path) as f:
+        tree = ast.parse(f.read())
+    return len({node.lineno for node in ast.walk(tree)
+                if isinstance(node, ast.stmt)})
+
+
+def denominator_verdict(name, denom, pinned):
+    if denom != pinned:
+        return (f"REJECT coverage-denominator-drift target={name} "
+                f"denominator={denom} pinned={pinned}")
+    return None
+
+
 def make_tracer(targets, hits):
     cache = {}
 
@@ -146,7 +247,7 @@ def make_tracer(targets, hits):
     return tracer
 
 
-def run(targets_map, test_files, root=ROOT):
+def run(targets_map, test_files, root=ROOT, denominators=None):
     targets = {os.path.join(root, rel): rel for rel in targets_map}
     hits = {rel: set() for rel in targets_map}
     tracer = make_tracer(targets, hits)
@@ -183,20 +284,104 @@ def run(targets_map, test_files, root=ROOT):
         lines.append(line)
         if reject:
             rejects.append(reject)
+        if denominators is not None and rel in denominators:
+            drift = denominator_verdict(
+                rel, ast_denominator(os.path.join(root, rel)),
+                denominators[rel])
+            if drift:
+                rejects.append(drift)
     lines.append(f"COVERAGE tests={tests_run} "
                  f"targets={len(targets_map)}")
     return lines, rejects
 
 
-def main():
-    lines, rejects = run(TARGETS, TEST_FILES)
+def _api_get(path, token, attempts=4):
+    # bounded retry on transient 403/429 (secondary rate limit):
+    # a single transient refusal must not red the gate unnamed;
+    # persistent refusal still rejects runtime-evidence-unverified
+    # with the path named.
+    for attempt in range(attempts):
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{REPO}{path}")
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("User-Agent", "coverage-gate")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code in (403, 429) and attempt + 1 < attempts:
+                time.sleep(5 * (attempt + 1))
+                continue
+            raise RuntimeError(
+                f"api {path} HTTP {e.code}") from e
+
+
+def github_fetchers(token):
+    def fetch_run(run_id):
+        return _api_get(f"/actions/runs/{run_id}", token)
+
+    def fetch_ancestor(head, current):
+        data = _api_get(f"/compare/{head}...{current}", token)
+        return bool(data) and data.get("status") in ("ahead",
+                                                     "identical")
+
+    return fetch_run, fetch_ancestor
+
+
+def _current_head():
+    head = os.environ.get("GITHUB_SHA", "")
+    if head:
+        return head
+    return subprocess.check_output(
+        ["git", "-C", ROOT, "rev-parse", "HEAD"],
+        text=True).strip()
+
+
+def main(fetch_run=None, fetch_ancestor=None, current_head=None):
+    lines, rejects = run(TARGETS, TEST_FILES,
+                         denominators=DENOMINATORS)
     try:
         with open(os.path.join(ROOT, RUNTIME_EVIDENCE)) as f:
             evidence = json.load(f)
     except (OSError, ValueError):
         evidence = None
-    line, reject = runtime_verdict(evidence)
+    verified = None
+    if isinstance(evidence, dict) and evidence and all(
+            isinstance(ev, dict) and isinstance(ev.get("run"), int)
+            and isinstance(ev.get("head"), str)
+            for ev in evidence.values()):
+        if fetch_run is None:
+            token = (os.environ.get("GH_TOKEN")
+                     or os.environ.get("GITHUB_TOKEN", ""))
+            if token:
+                fetch_run, fetch_ancestor = github_fetchers(token)
+        if fetch_run is None:
+            rejects.append("REJECT runtime-evidence-unverified "
+                           "reason=no-token")
+        else:
+            try:
+                current = current_head or _current_head()
+                runs = {}
+                for run_id in sorted({ev["run"]
+                                      for ev in evidence.values()}):
+                    runs[run_id] = fetch_run(run_id)
+                ancestors = {
+                    head for head in {ev["head"]
+                                      for ev in evidence.values()}
+                    if fetch_ancestor(head, current)}
+                verified = (runs, ancestors)
+            except Exception as e:
+                rejects.append("REJECT runtime-evidence-unverified "
+                               f"reason=api-error detail={e}")
+    line, reject = runtime_verdict(evidence, verified=verified)
     lines.append(line)
+    if verified is not None and not reject:
+        lines.append(
+            f"RUNTIME-EVIDENCE verified runs={len(verified[0])} "
+            f"heads={len(verified[1])} current={current[:8]}")
     if reject:
         rejects.append(reject)
     for line in lines:

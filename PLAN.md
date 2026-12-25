@@ -1091,8 +1091,6 @@ backfilled check times (#233). Open queue:
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
-- #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
-- #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
@@ -1106,7 +1104,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 95/115 COMPLETE = 82.6%
+package: 98/115 COMPLETE = 85.2%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
@@ -1153,15 +1151,27 @@ are never embedded in the template.
    name below the 90% floor (`REJECT coverage-below-90`) and below
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
    that stays above 90% still goes red. Measured fresh 2026-12-25
-   on main `b72ea5d7` plus the #208/#218/#224 tests (ratchet =
-   measured floor, targets=9): log_agent 1884/1887 = 99.84%
-   (ratchet 99.83), coverage_gate 105/106 = 99.06% (99.05),
-   mutmut_config 41/41 = 100%, mutmut_merge 108/115 = 93.91%,
-   governance_gate 129/135 = 95.56% (95.55),
-   mutmut_parallel_plan 65/67 = 97.01%,
+   on main `1dbfcdb8` (#283: ratchets raised to measured minus
+   epsilon, targets=9): log_agent 2192/2194 = 99.91%
+   (ratchet 99.90), coverage_gate 279/284 = 98.24% on the CI runner Python (ratchet 98.23; 282/284 = 99.30% on local 3.12, co_lines covered set differs by version),
+   mutmut_config 55/55 = 100%, mutmut_merge 164/167 = 98.20%
+   (ratchet 98.19), governance_gate 948/982 = 96.54%
+   (ratchet 96.53, denominator grown by the #282/#266 governance
+   gates since the 1dbfcdb8 measurement), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 136/138 = 98.55% (98.54),
-   mutmut_runner 23/24 = 95.83%. It runs in the CI
+   mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
+   mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
+   statement-line denominator is pinned in DENOMINATORS (AST
+   statement lines, version-stable where co_lines is not: log_agent
+   co_lines 2174 on Python 3.12 vs 2170 on the CI runner):
+   deleting code to buy coverage (or growing a file without
+   updating the pin and this table in the same motion) rejects
+   coverage-denominator-drift by name. Every build test file's script entrypoint calls every
+   defined test exactly once, asserted mechanically (the
+   test_owner_selector_exact_narrow_209 omission class, #283),
+   and the shell reject-site denominator is pinned by exact
+   reject-name multiset (34 sites), not a regex count alone.
+   It runs in the CI
    coverage step and the clean-audit fixtures step, and every
    build test file runs in both fixtures steps every build, so
    the ratchets are mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
@@ -1185,8 +1195,8 @@ are never embedded in the template.
    distinct-pids assert though seq() is correct, proven
    2026-12-24; the pinned gate excludes it, the one named delta
    between the two measurements). Fresh 2026-12-25 measurement
-   on current main (rebased 2026-12-25): 3059 statements,
-   22 missed, 1572 branches, 40 partial = 98.66% branch coverage over the nine shipped
+   on current main (rebased 2026-12-25): 3143 statements,
+   23 missed, 1614 branches, 42 partial = 98.63% branch coverage over the nine shipped
    files, consistent with the settrace gate table above; the
    missed/partial lines are chiefly the live command exits named
    above. (Earlier controller-only cross-checks: #137 run
@@ -1196,7 +1206,7 @@ are never embedded in the template.
    settrace ratchet step whose output it compares against):
    per-file and total branch ratchets pinned in
    docs/coverage-branch-ratchets.json (measured minus epsilon,
-   total 98.70), each file's branch line-pct within 2.00 of its
+   total 98.68), each file's branch line-pct within 2.00 of its
    settrace pct (the test_seq_lock exclusion is the one named
    delta, printed on the total line), rejecting by name
    coverage-branch-below-90, coverage-branch-below-ratchet,
@@ -1474,5 +1484,27 @@ are never embedded in the template.
    (run id + head per item, unknown/malformed evidence rejects by
    name); the coverage gate rejects below 90% (18/20) every build,
    so runtime coverage can never silently shrink by redefinition.
+   Since #285 the evidence is verified gate-side against the
+   GitHub API every build (CI and clean-audit fixtures pass
+   GH_TOKEN; no token rejects runtime-evidence-unverified): each
+   run must exist (runtime-evidence-run-missing), be completed,
+   match the item class workflow path and conclusion in
+   RUNTIME_SPEC (controls failure on clean-audit, handoff success
+   on runner-handoff-120, the rest success on clean-audit;
+   runtime-evidence-workflow-mismatch /
+   runtime-evidence-conclusion-mismatch /
+   runtime-evidence-not-completed), its head_sha must start with
+   the committed head (runtime-evidence-head-mismatch), the head
+   must be an ancestor of the current HEAD
+   (runtime-evidence-head-not-ancestor: freshness means reachable
+   from current main, never a diverged or foreign head), and one
+   run cannot evidence two different controls
+   (runtime-evidence-run-reused). Evidence refreshed truthfully
+   2026-12-25: embedded runtime tests, stream-identity and
+   live-log-record from run 51790914503 on head bda80145
+   (success, live-log record committed), grafana-effective-
+   permission from run 51784779471 on 5e828111; controls, 900 s,
+   second-attempt, concurrency and handoff keep their verified
+   ancestor heads until their own re-proof lanes land.
 
 Neither type substitutes for the other.
