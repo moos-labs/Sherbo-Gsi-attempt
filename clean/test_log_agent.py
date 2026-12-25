@@ -7287,6 +7287,12 @@ def test_fixtures_step_timeout_bound():
         assert int(m.group(1)) == 15, (f, m.group(1))
         assert "(~25s" not in wf[f], f
         assert "inside the 5m step timeout" not in wf[f], f
+    # completion fold: Known gaps no longer lists #336 once the
+    # timeout change has merged and the issue reached completed
+    # state; the 15 m bound above stays pinned permanently
+    plan = open("PLAN.md").read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #336 " not in gaps, gaps
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]

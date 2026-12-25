@@ -949,7 +949,12 @@ through per-line tee pushes, measured 302 s with every suite PASS
 before the 5 m bound killed plant-off run 51828057102 pre-trace;
 15 m is >2x headroom, pinned by `test_fixtures_step_timeout_bound`
 and the exact sequence pins including the generator drift anchor in
-`clean/log_agent.py`.
+`clean/log_agent.py`. Issue #336 reached completed state after
+PR #338 merged as main `8989d66f` with fixtures and governance
+green on its head, so the Known-gaps line for #336 is removed in
+the fold motion that follows the manual transition, while the
+15 m bound, its named test and every exact sequence pin stay in
+place permanently as the regression gate for this defect class.
 
 Dispatch inputs are hardened (#42, completed #135): `control` and
 owner `mode` are typed choice inputs (control options exactly the
