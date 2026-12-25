@@ -41,21 +41,29 @@ jobs:
           set +e
           set -uo pipefail
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" || exit 1
-          python3 -u -m coverage run --branch --include="clean/log_agent.py" clean/test_log_agent.py 2>&1 | tee /tmp/fixtures.out
-          rc=$?
+          # #218: every shipped python file, every build test file
+          # (append per script entrypoint, incl. test_seq_lock).
+          rm -f .coverage
+          rc=0
+          for f in clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py; do
+            echo "== coverage branch: $f"
+            python3 -u -m coverage run --branch --append --include="clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py" "$f" 2>&1 | tee -a /tmp/fixtures.out
+            frc=$?
+            if [ $frc -ne 0 ]; then rc=$frc; fi
+          done
           tail -5 /tmp/fixtures.out
           python3 -m coverage report -m > /tmp/cov.txt 2>&1 || true
           cat /tmp/cov.txt
           python3 -m coverage json -o /tmp/cov.json || true
           {
-            echo "### coverage.py --branch cross-check (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
+            echo "### coverage.py --branch cross-check, every shipped python file (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
             echo "fixtures exit=$rc"
             echo '```'
             cat /tmp/cov.txt
             echo '```'
             echo "Own settrace gate for comparison:"
             echo '```'
-            python3 clean/coverage_gate.py 2>&1 | tail -3
+            python3 clean/coverage_gate.py 2>&1
             echo '```'
           } > /tmp/comment.md
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
