@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 330, 344, 346)]
+                        (207, 219, 279, 286, 287, 330, 346)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2119,6 +2119,72 @@ def test_live_log_records_279_terminal_sweep():
         assert verdict in text.splitlines(), (run, verdict)
 
 
+# restored after PR #347 removed it while the 21 records
+# remain on main: the executable gate over those records
+# stays, naming each run and verdict exactly
+# [utest->req~req-051~1]
+def test_live_log_records_279_r2_owner_sweep():
+    # #279 partial landing: the nine r2 control runs on a0ae212
+    # and the twelve clean-owner runs on 9cec597 carry exact
+    # live-log records; without them the terminal-records
+    # governance step reds main past the 30-minute grace
+    # (21 missing named on #279, main 0f27408).
+    verdicts = {
+        51828057102: "CONTROL-CHECK FAIL control=plant-off "
+                     "extra=countdown-inexact,"
+                     "runtime-test-announcement,uncovered-lines",
+        51828061189: "CONTROL-CHECK PASS control=heartbeat-stale "
+                     "extra=none",
+        51828066005: "CONTROL-CHECK PASS control=lossy extra=none",
+        51828070933: "CONTROL-CHECK FAIL control=buffered "
+                     "extra=audit-failed,canary-absent,"
+                     "countdown-inexact,diag-pages-lag,"
+                     "runtime-test-announcement,uncovered-lines",
+        51828075596: "CONTROL-CHECK PASS control=diag-tail-broken "
+                     "extra=none",
+        51828080122: "CONTROL-CHECK PASS control=diag-hang "
+                     "extra=none",
+        51828085615: "CONTROL-CHECK PASS "
+                     "control=plant-source-direct extra=none",
+        51828091131: "CONTROL-CHECK PASS "
+                     "control=plant-source-lost extra=none",
+        51828097131: "CONTROL-CHECK PASS control=anomaly "
+                     "extra=none",
+        51828736594: "Conclusion: success",
+        51828748354: "Conclusion: success",
+        51828790258: "Conclusion: success",
+        51828816980: "Conclusion: success",
+        51828830125: "Conclusion: success",
+        51828840769: "Conclusion: success",
+        51828848760: "Conclusion: success",
+        51828852143: "Conclusion: success",
+        51828852183: "Conclusion: success",
+        51828860513: "Conclusion: success",
+        51828865588: "Conclusion: success",
+        51828876591: "Conclusion: success",
+    }
+    for run, verdict in verdicts.items():
+        path = os.path.join(
+            ROOT, f"docs/live-log-records/{run}.md")
+        assert os.path.exists(path), f"live-log-record-missing:{run}"
+        text = open(path).read()
+        assert gov.check_live_log_record(text) == [], \
+            (run, gov.check_live_log_record(text))
+        assert f"Run: {run}" in text.splitlines(), run
+        assert "Issue: #279" in text.splitlines(), run
+        if verdict.startswith("Conclusion:"):
+            assert verdict in text.splitlines(), (run, verdict)
+        else:
+            # control runs terminate failure overall; a record
+            # claiming success contradicts its CONTROL-CHECK
+            assert "Conclusion: failure" in text.splitlines(), \
+                (run, verdict)
+            terminal = [line for line in text.splitlines()
+                        if " phase=terminal " in line]
+            assert len(terminal) == 1, (run, terminal)
+            assert verdict in terminal[0], (run, verdict)
+
+
 # [utest->req~req-051~1]
 def test_live_log_records_279_r3():
     # #279 r3 partial landing: the terminal launched runs not yet
@@ -2150,8 +2216,16 @@ def test_live_log_records_279_r3():
         else:
             terminal = [ln for ln in text.splitlines()
                         if "phase=terminal" in ln]
-            assert terminal and verdict in terminal[-1] \
-                and "extra=none" in terminal[-1], (run, verdict)
+            assert terminal and verdict in terminal[-1], (run, verdict)
+            assert "extra=none" in terminal[-1], (run, terminal[-1])
+    proof = open(os.path.join(
+        ROOT, "docs/live-log-records/51838335258.md")).read()
+    terminal = [ln for ln in proof.splitlines()
+                if "phase=terminal" in ln][-1]
+    for field in ("identical=true", "interleaved=true", "uncovered=0",
+                  "total=856", "compared=526", "seq_max=527",
+                  "watch_anomalies=0", "diag=pass"):
+        assert field in terminal, field
 
 
 # [utest->req~req-051~1]
@@ -2760,7 +2834,7 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r3(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r2_owner_sweep(); test_live_log_records_279_r3(); test_tdd_chronology_partial_pr_token(); test_mutmut207_merge_live_log_record_51808700259()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
     print("governance fixtures ok")
