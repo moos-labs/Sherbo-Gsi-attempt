@@ -7225,7 +7225,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
     # TPKG-CTRL-08 (#281): exact timeout-minutes sequence (job then
     # steps, in file order) for every workflow, plus the named bounds:
     # diag 15, audit 40 under 65 job, owner/watch 27 under 30 job,
-    # PR-Agent 14 under 15 job, mutmut shard step 320 under 350 job,
+    # PR-Agent attempts 7+11+7 under 27 job (#326), mutmut shard step 320 under 350 job,
     # prove/control-check 8 under 10 job. A presence-only check would
     # pass any value; this pins every value.
     import re
@@ -7241,7 +7241,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
-        ".github/workflows/pr-agent.yml": [15, 14],
+        ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
@@ -7256,8 +7256,8 @@ def test_tpkg_tpkg_ctrl_08_complete():
     assert audit[0] == 65 and audit[9] == 40 and audit[10] == 15
     assert audit[9] < audit[0]  # 1200s cap + retries under job bound
     assert seq[".github/workflows/clean-owner.yml"][-1] == 27 < 30
-    assert seq[".github/workflows/pr-agent.yml"] == [15, 14]
-    assert 14 < 15
+    assert seq[".github/workflows/pr-agent.yml"] == [27, 7, 11, 7, 1]
+    assert 7 + 11 + 7 < 27  # #326 attempt+backoff+attempt under job
     mut = seq[".github/workflows/mutmut-parallel.yml"]
     assert mut[5] == 350 and mut[-1] == 320 < 350
     assert seq[".github/workflows/coverage-mutmut.yml"][-1] == 18 < 20
@@ -7792,7 +7792,9 @@ def test_tpkg_tpkg_trace_01_complete():
         "test_mutmut_all_shipped_219": {"req-056"},
         "test_coverage_mutmut_retired_138": {"req-057"},
         "test_mutmut_holes_139": {"req-057"},
-        "test_mutmut207_merge_live_log_record_51808700259": {"req-057"},
+        "test_mutmut207_final_checkpoint_comment_order": {"req-057"},
+        "test_mutmut207_merge_live_log_record_51808700259":
+            {"req-057"},
         "test_mutmut219_survivors_misc_exact": {"req-059"},
         "test_mutmut219_survivors_tools_exact": {"req-059"},
         "test_mutmut219_survivors_coverage_config_runner_exact":

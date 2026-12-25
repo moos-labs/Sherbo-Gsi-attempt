@@ -1351,9 +1351,9 @@ def test_tpkg_tpkg_gov_01_complete():
         "open_issues": [{"number": 266, "labels": [{"name": "audit"}]}],
         "reviewer_acts": [
             {"author": "coderabbitai[bot]", "at": "2026-12-25T15:00:00Z",
-             "pr": 290},
+             "pr": 290, "kind": "review"},
             {"author": "cubic-dev-ai[bot]", "at": "2026-12-24T15:00:00Z",
-             "pr": 264}],
+             "pr": 264, "kind": "review"}],
         "merged_prs": [{"number": 290, "author": "moos-sherbo",
                         "merged_by": "moos-sherbo",
                         "merged_at": "2026-12-25T15:20:23Z"}],
@@ -2214,31 +2214,88 @@ def test_tpkg_live_282_complete():
 
 
 # [utest->req~req-051~1]
-def test_mutmut207_merge_live_log_record_51808700259():
-    # #207: merge run 51808700259 terminal failure must carry its
-    # exact live-log record on main; without it the terminal-records
-    # governance step reds every PR past the grace window.
-    path = os.path.join(
-        ROOT, "docs/live-log-records/51808700259.md")
-    assert os.path.exists(path), \
-        "live-log-record-missing:51808700259"
-    text = open(path).read()
-    assert gov.check_live_log_record(text) == [], \
-        gov.check_live_log_record(text)
-    for line in ("# Live-log record run 51808700259",
-                 "Run: 51808700259",
-                 "Workflow: coverage-mutmut-merge",
-                 "Issue: #207",
-                 "Head: a7f8ed4",
-                 "Started: 2026-12-25T15:40:49Z",
-                 "Terminal: 2026-12-25T15:41:36Z",
-                 "Conclusion: failure",
-                 "Run-Attempt: 1",
-                 "Concurrency: ran"):
-        assert line in text.splitlines(), line
-    assert "REJECT merge-schema-mismatch" in text
-    assert "hash_of_tests" in text
-
+def test_pr_agent_reviewer_acting_live():
+    # #326: PR-Agent died unnamed on GitHub installation rate-limit
+    # 403 (full job log, run 51822096144) while quota/skip/summary
+    # bot notices counted as reviewer acts, so cubic alone could
+    # false-green REQ-002. Workflow: serialized, one bounded retry
+    # after a rate-limit-aware backoff, final failure named. Gate:
+    # only real reviews count; cubic alone (+ PR-Agent) reds.
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/pr-agent.yml")).read()
+    for needle in ("concurrency:", "group: pr-agent",
+                   "cancel-in-progress: false", "queue: max",
+                   "pr-agent-retry", "pr-agent-failed",
+                   "api.github.com/rate_limit", "min(600",
+                   "github_action_config.auto_review: true"):
+        assert needle in wf, needle
+    assert wf.count("the-pr-agent/pr-agent@") == 2, wf
+    assert wf.count("continue-on-error: true") == 2, wf
+    # order + conditions, not mere presence: attempt1, backoff only
+    # on its failure, attempt2 only then, named fail only on its
+    # failure and exiting nonzero (cubic P1 on PR #327)
+    order = [wf.index(s) for s in (
+        "id: attempt1", "pr-agent-retry backoff", "id: attempt2",
+        "pr-agent-failed named reject")]
+    assert order == sorted(order), order
+    assert wf.count("if: steps.attempt1.outcome == 'failure'") == 2
+    assert "if: steps.attempt2.outcome == 'failure'" in wf
+    assert "exit 1" in wf.split("pr-agent-failed named reject")[1]
+    kind = gov.reviewer_act_kind
+    assert kind("sourcery-ai[bot]",
+                "Sorry, Sourcery didn't review this pull request. "
+                "You've used all 10,000 free lines", False) == "notice"
+    assert kind("coderabbitai[bot]",
+                "<!-- auto-generated comment: summarize by "
+                "coderabbit.ai -->", False) == "notice"
+    assert kind("coderabbitai[bot]",
+                "This repository does not receive automatic "
+                "reviews", False) == "notice"
+    assert kind("cubic-dev-ai[bot]", "3 issues found", True) == "review"
+    assert kind("coderabbitai[bot]", "findings", True) == "review"
+    assert kind("sourcery-ai[bot]", "## Summary by Sourcery",
+                False) == "review"
+    assert kind("sourcery-ai[bot]",
+                "## Summary by Sourcery\nSorry, Sourcery didn't "
+                "review this pull request", False) == "notice"
+    assert kind("github-actions[bot]", "## PR Reviewer Guide",
+                False) == "review"
+    assert kind("deepsource-io[bot]", "analysis complete",
+                False) == "notice"
+    now = "2026-12-25T17:40:00Z"
+    def bundle(acts):
+        return {"fetched_at": now,
+                "open_issues": [{"number": 326,
+                                 "labels": [{"name": "bug"}]}],
+                "reviewer_acts": acts,
+                "merged_prs": [{"number": 322,
+                                "author": "moos-sherbo",
+                                "merged_by": "moos-sherbo"}],
+                "closed_issues": [{
+                    "number": 282, "state_reason": "completed",
+                    "closing_comment": {
+                        "author": "moos-sherbo",
+                        "body": "Acceptance verified PR #311"}}]}
+    at = "2026-12-25T17:30:00Z"
+    cubic_only = bundle([
+        {"author": "cubic-dev-ai[bot]", "at": at, "kind": "review"},
+        {"author": "coderabbitai[bot]", "at": at, "kind": "notice"},
+        {"author": "sourcery-ai[bot]", "at": at, "kind": "notice"},
+        {"author": "github-actions[bot]", "at": at, "kind": "review"}])
+    assert gov.check_live_governance(cubic_only, now) == [
+        "governance-live-reviewers-not-acting"]
+    two_real = bundle([
+        {"author": "cubic-dev-ai[bot]", "at": at, "kind": "review"},
+        {"author": "coderabbitai[bot]", "at": at, "kind": "review"}])
+    assert gov.check_live_governance(two_real, now) == []
+    gwf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "reviewer_act_kind" in gwf and '"kind"' in gwf
+    # classification is wired for reviews AND comments, never a
+    # hardcoded kind="review" label (cubic P1 on PR #327)
+    assert gwf.count("gov.reviewer_act_kind(") == 2, gwf
+    assert '"kind": "review"' not in gwf and "'kind': 'review'" not in gwf
+    assert 'a.get("kind") == "review"' in gwf  # early-exit counts reviews only
 
 
 # [utest->req~req-051~1]
@@ -2419,4 +2476,5 @@ if __name__ == "__main__":
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
     test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token()
+    test_pr_agent_reviewer_acting_live()
     print("governance fixtures ok")

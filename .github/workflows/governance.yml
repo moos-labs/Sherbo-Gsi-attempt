@@ -118,9 +118,11 @@ jobs:
                               tzinfo=datetime.timezone.utc)
                   except (TypeError, ValueError):
                       continue
-                  if 0 <= (datetime.datetime.now(
-                          datetime.timezone.utc)
+                  if a.get("kind") == "review" and 0 <= (
+                          datetime.datetime.now(
+                              datetime.timezone.utc)
                           - at).total_seconds() <= 30 * 86400:
+                      # #326: notices never satisfy the early exit
                       fresh.add(a["author"])
               if len(fresh - {"github-actions[bot]"}) >= 2:
                   break
@@ -128,16 +130,20 @@ jobs:
                   if rev["user"]["login"] in BOTS:
                       acts.append({"author": rev["user"]["login"],
                                    "at": rev["submitted_at"],
-                                   "pr": pr["number"]})
+                                   "pr": pr["number"],
+                                   "kind": gov.reviewer_act_kind(
+                                       rev["user"]["login"],
+                                       rev.get("body"), True)})
               for com in get(f"/issues/{pr['number']}/comments"):
-                  if com["user"]["login"] in BOTS and not (
-                          com["user"]["login"] ==
-                          "github-actions[bot]" and
-                          "PR Reviewer Guide" not in
-                          (com.get("body") or "")):
+                  if com["user"]["login"] in BOTS:
+                      # #326: quota/skip/summary notices carry
+                      # kind=notice and never count as acting
                       acts.append({"author": com["user"]["login"],
                                    "at": com["created_at"],
-                                   "pr": pr["number"]})
+                                   "pr": pr["number"],
+                                   "kind": gov.reviewer_act_kind(
+                                       com["user"]["login"],
+                                       com.get("body"), False)})
           merged = []
           for pr in [x for x in pulls if x.get("merged_at")][:5]:
               detail = get(f"/pulls/{pr['number']}")
