@@ -435,6 +435,22 @@ def _fresh(bundle, now, max_age_s, error):
     return []
 
 
+def reviewer_act_kind(author, body, is_review):
+    """#326: a real review vs a bot notice. Quota apologies,
+    automatic-review refusals and summary-only comments are
+    notices -- counting them let cubic alone false-green REQ-002
+    while CodeRabbit/Sourcery/DeepSource skipped. Review objects
+    count; comments count only on a known review marker."""
+    text = (body or "").lower()
+    if is_review:
+        return "review"
+    if author == "github-actions[bot]" and "pr reviewer guide" in text:
+        return "review"
+    if author == "sourcery-ai[bot]" and "summary by sourcery" in text:
+        return "review"
+    return "notice"
+
+
 def check_live_governance(bundle, now=None):
     """#266 live: open issues labelled, >=2 free reviewers acted in
     30 days, recent merges by Moos (never Ins), closes completed."""
@@ -447,7 +463,8 @@ def check_live_governance(bundle, now=None):
                 f"governance-live-issue-unlabelled:#{issue.get('number')}")
     fetched = _parse_ts(bundle.get("fetched_at") or "")
     acting = {act.get("author") for act in bundle.get("reviewer_acts")
-              or [] if act.get("author") in REVIEWER_BOTS
+              or [] if act.get("kind") == "review"
+              and act.get("author") in REVIEWER_BOTS
               and fetched is not None
               and _parse_ts(act.get("at") or "") is not None
               and 0 <= (fetched - _parse_ts(act["at"])).total_seconds()

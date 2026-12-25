@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325, 326)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1351,9 +1351,9 @@ def test_tpkg_tpkg_gov_01_complete():
         "open_issues": [{"number": 266, "labels": [{"name": "audit"}]}],
         "reviewer_acts": [
             {"author": "coderabbitai[bot]", "at": "2026-12-25T15:00:00Z",
-             "pr": 290},
+             "pr": 290, "kind": "review"},
             {"author": "cubic-dev-ai[bot]", "at": "2026-12-24T15:00:00Z",
-             "pr": 264}],
+             "pr": 264, "kind": "review"}],
         "merged_prs": [{"number": 290, "author": "moos-sherbo",
                         "merged_by": "moos-sherbo",
                         "merged_at": "2026-12-25T15:20:23Z"}],
@@ -1973,6 +1973,73 @@ def test_mutmut207_merge_live_log_record_51808700259():
 
 
 
+# [utest->req~req-002~1]
+def test_pr_agent_reviewer_acting_live():
+    # #326: PR-Agent died unnamed on GitHub installation rate-limit
+    # 403 (full job log, run 51822096144) while quota/skip/summary
+    # bot notices counted as reviewer acts, so cubic alone could
+    # false-green REQ-002. Workflow: serialized, one bounded retry
+    # after a rate-limit-aware backoff, final failure named. Gate:
+    # only real reviews count; cubic alone (+ PR-Agent) reds.
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/pr-agent.yml")).read()
+    for needle in ("concurrency:", "group: pr-agent",
+                   "cancel-in-progress: false", "queue: max",
+                   "pr-agent-retry", "pr-agent-failed",
+                   "api.github.com/rate_limit", "min(600",
+                   "github_action_config.auto_review: true"):
+        assert needle in wf, needle
+    assert wf.count("the-pr-agent/pr-agent@") == 2, wf
+    assert wf.count("continue-on-error: true") == 2, wf
+    kind = gov.reviewer_act_kind
+    assert kind("sourcery-ai[bot]",
+                "Sorry, Sourcery didn't review this pull request. "
+                "You've used all 10,000 free lines", False) == "notice"
+    assert kind("coderabbitai[bot]",
+                "<!-- auto-generated comment: summarize by "
+                "coderabbit.ai -->", False) == "notice"
+    assert kind("coderabbitai[bot]",
+                "This repository does not receive automatic "
+                "reviews", False) == "notice"
+    assert kind("cubic-dev-ai[bot]", "3 issues found", True) == "review"
+    assert kind("coderabbitai[bot]", "findings", True) == "review"
+    assert kind("sourcery-ai[bot]", "## Summary by Sourcery",
+                False) == "review"
+    assert kind("github-actions[bot]", "## PR Reviewer Guide",
+                False) == "review"
+    assert kind("deepsource-io[bot]", "analysis complete",
+                False) == "notice"
+    now = "2026-12-25T17:40:00Z"
+    def bundle(acts):
+        return {"fetched_at": now,
+                "open_issues": [{"number": 326,
+                                 "labels": [{"name": "bug"}]}],
+                "reviewer_acts": acts,
+                "merged_prs": [{"number": 322,
+                                "author": "moos-sherbo",
+                                "merged_by": "moos-sherbo"}],
+                "closed_issues": [{
+                    "number": 282, "state_reason": "completed",
+                    "closing_comment": {
+                        "author": "moos-sherbo",
+                        "body": "Acceptance verified PR #311"}}]}
+    at = "2026-12-25T17:30:00Z"
+    cubic_only = bundle([
+        {"author": "cubic-dev-ai[bot]", "at": at, "kind": "review"},
+        {"author": "coderabbitai[bot]", "at": at, "kind": "notice"},
+        {"author": "sourcery-ai[bot]", "at": at, "kind": "notice"},
+        {"author": "github-actions[bot]", "at": at, "kind": "review"}])
+    assert gov.check_live_governance(cubic_only, now) == [
+        "governance-live-reviewers-not-acting"]
+    two_real = bundle([
+        {"author": "cubic-dev-ai[bot]", "at": at, "kind": "review"},
+        {"author": "coderabbitai[bot]", "at": at, "kind": "review"}])
+    assert gov.check_live_governance(two_real, now) == []
+    gwf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "reviewer_act_kind" in gwf and '"kind"' in gwf
+
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -1991,4 +2058,5 @@ if __name__ == "__main__":
     test_tpkg_live_282_complete()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_agents_known_gaps_pointer_266()
+    test_pr_agent_reviewer_acting_live()
     print("governance fixtures ok")

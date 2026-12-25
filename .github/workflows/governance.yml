@@ -43,7 +43,9 @@ jobs:
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import datetime, json, os, urllib.request
+          import datetime, json, os, sys, urllib.request
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
           REPO = "${{ github.repository }}"
           BOTS = {"coderabbitai[bot]", "cubic-dev-ai[bot]",
                   "sourcery-ai[bot]", "deepsource-io[bot]",
@@ -112,16 +114,20 @@ jobs:
                   if rev["user"]["login"] in BOTS:
                       acts.append({"author": rev["user"]["login"],
                                    "at": rev["submitted_at"],
-                                   "pr": pr["number"]})
+                                   "pr": pr["number"],
+                                   "kind": gov.reviewer_act_kind(
+                                       rev["user"]["login"],
+                                       rev.get("body"), True)})
               for com in get(f"/issues/{pr['number']}/comments"):
-                  if com["user"]["login"] in BOTS and not (
-                          com["user"]["login"] ==
-                          "github-actions[bot]" and
-                          "PR Reviewer Guide" not in
-                          (com.get("body") or "")):
+                  if com["user"]["login"] in BOTS:
+                      # #326: quota/skip/summary notices carry
+                      # kind=notice and never count as acting
                       acts.append({"author": com["user"]["login"],
                                    "at": com["created_at"],
-                                   "pr": pr["number"]})
+                                   "pr": pr["number"],
+                                   "kind": gov.reviewer_act_kind(
+                                       com["user"]["login"],
+                                       com.get("body"), False)})
           merged = []
           for pr in [x for x in pulls if x.get("merged_at")][:5]:
               detail = get(f"/pulls/{pr['number']}")

@@ -61,7 +61,7 @@ PLAN.md single source; updates in place, no amendments, never shortened; fixed g
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers.
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Reviewer acts count only real reviews (#326): quota apologies, automatic-review refusals and summary-only bot comments are notices (`reviewer_act_kind`), so cubic alone reds `governance-live-reviewers-not-acting` instead of false-greening on skipped reviewers. PR-Agent itself is serialized (`concurrency: pr-agent`, `queue: max`) with one bounded retry after a GitHub rate-limit-aware backoff (cap 600 s) and a named `pr-agent-failed` reject: the 2026-12-25 unnamed failures were the shared installation API quota (403 reading PR commits, full job log run 51822096144), not the Cohere model/key, and recovered when the quota reset (success runs 51822558165, 51822672601, 51822787937).
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
@@ -920,12 +920,12 @@ runner-handoff-120, traceability) carries its own `timeout-minutes`
 (checkout/validate/reset 2, folder/fixtures 5, diag 15,
 prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
 duration cap, under the 65 m job (setup + 40 m audit + 15 m diag) — owner/watch 27 above the 1500 s
-watch cap under the 30 m job, PR-Agent 14 under a 15 m job, mutmut
+watch cap under the 30 m job, PR-Agent attempts 7 + backoff 11 + retry 7 under a 27 m job (#326), mutmut
 steps bounded under their 350 m jobs); a fixture asserts no step in
 any workflow is unbounded and pins the exact timeout-minutes sequence
 (job then steps, file order) of every workflow plus the named bounds
-(diag 15, audit 40 under 65, owner/watch 27 under 30, PR-Agent 14
-under 15, mutmut shard step 320 under 350) (#281), and every workflow declares explicit
+(diag 15, audit 40 under 65, owner/watch 27 under 30, PR-Agent
+7+11+7 under 27, mutmut shard step 320 under 350) (#281), and every workflow declares explicit
 top-level `permissions` (clean-owner included).
 
 Dispatch inputs are hardened (#42, completed #135): `control` and
@@ -1083,6 +1083,7 @@ backfilled check times (#233). Open queue:
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 - #325 Folder list lag bound 30s too short under parallel distinct attempts
+- #326 PR-Agent fails unnamed on GitHub installation rate-limit, only cubic acting among free reviewers
 
 ## Tests — two types, both necessary, 90% coverage
 

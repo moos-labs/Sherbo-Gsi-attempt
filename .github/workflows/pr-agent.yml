@@ -1,7 +1,18 @@
 name: PR-Agent
+# #326: full job log (run 51822096144) named the unnamed failure:
+# GitHub API rate limit exceeded for installation (403 reading PR
+# commits), not the Cohere model/key -- a burst of parallel PRs
+# drained the shared installation quota. Serialize PR-Agent runs
+# (queue: max, none dropped), retry once after a backoff bounded
+# by the live rate-limit reset, and fail by name if both attempts
+# fail, so the check surface never shows an unnamed failure again.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
+concurrency:
+  group: pr-agent
+  cancel-in-progress: false
+  queue: max
 permissions:
   contents: read
   pull-requests: write
@@ -9,10 +20,13 @@ permissions:
 jobs:
   pr-agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 27
     steps:
-      - uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
-        timeout-minutes: 14
+      - name: pr-agent attempt 1 (#326)
+        id: attempt1
+        continue-on-error: true
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
@@ -22,3 +36,56 @@ jobs:
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
           github_action_config.auto_improve: false
+      - name: pr-agent-retry backoff (#326)
+        if: steps.attempt1.outcome == 'failure'
+        timeout-minutes: 11
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          wait, reason = 30, "upstream-or-model"
+          try:
+              req = urllib.request.Request(
+                  "https://api.github.com/rate_limit",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              core = json.load(urllib.request.urlopen(
+                  req, timeout=30))["resources"]["core"]
+              print(f"pr-agent-retry rate core remaining="
+                    f"{core['remaining']} reset={core['reset']}")
+              if core["remaining"] == 0:
+                  reason = "github-api-rate-limit"
+                  wait = min(600, max(30, core["reset"]
+                                      - int(time.time()) + 5))
+          except Exception as exc:  # probe failure is named, bounded
+              print(f"pr-agent-retry rate probe failed: {exc!r}")
+          print(f"::warning title=pr-agent-retry::pr-agent-retry:"
+                f"attempt-1-failed reason={reason} wait={wait}s "
+                "bounded-retry=1")
+          time.sleep(wait)
+          PY
+      - name: pr-agent attempt 2 (#326)
+        if: steps.attempt1.outcome == 'failure'
+        id: attempt2
+        continue-on-error: true
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        timeout-minutes: 7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          config.model: cohere/command-a-03-2025
+          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          github_action_config.auto_review: true
+          github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
+          github_action_config.auto_describe: false
+          github_action_config.auto_improve: false
+      - name: pr-agent-failed named reject (#326)
+        if: steps.attempt2.outcome == 'failure'
+        timeout-minutes: 1
+        run: |
+          echo "::error title=pr-agent-failed::pr-agent-failed:" \
+            "both attempts failed (github-api-rate-limit or " \
+            "cohere upstream; see attempt logs)"
+          exit 1
