@@ -1107,7 +1107,7 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
-- #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
+- #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed; r3 evidence 2026-12-25: 9/9 controls CONTROL-CHECK PASS extra=none on 8989d66fecaf (plant-off 51835458897, heartbeat-stale 51835466851, lossy 51835474615, buffered 51835482254, diag-tail-broken 51835490426, diag-hang 51835498407, plant-source-direct 51835506680, plant-source-lost 51835516608, anomaly 51835526214; attempts Sherbo-Gsi-279r3-<control>), then 900s control=none run 51838335258 attempt Sherbo-Gsi-279r3-none success on 94a146bb0545 (delta 8989d66..94a146b verified docs/test/records only: PLAN.md, clean/test_log_agent.py, tools/test_governance_gate.py, live-log records; no shipped file, shipped identical between proof heads) PROOF PASS identical=true interleaved=true uncovered=0 total=sum=856 compared=526 challenges 3/3 canary=3 seq_max=527 heartbeats=136 hb_max_gap_s=11.317 diag=pass watch_anomalies=0; main then moved shipped files (113dbfb coverage_gate/governance, c3f5371 mutmut_merge) during/after the sequence, so r3 is not the final-head proof and final-head controls + 900s re-run remains owed after the queue settles, sequenced with #207 (DONE-02)
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #346 Governance reviewer scan top-5 window churns acting evidence out, red-masks later steps
