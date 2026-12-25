@@ -1918,11 +1918,16 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
                 break
             # advance from both sides: a pre-diag line visible in the
             # pages but not yet in Loki still raises the cutoff, so
-            # stream completeness cannot PASS on a lagging prefix
-            cutoff = max([cutoff] + [n for l in streamlines + page_lines
-                                     if not is_heartbeat(l)
-                                     and (n := trailer_seq(l))
-                                     and (bound is None or n <= bound)])
+            # stream completeness cannot PASS on a lagging prefix.
+            # Page lines carry the job-log timestamp: strip it before
+            # the heartbeat check or the diag-step tee heartbeat
+            # (held to EOF under buffered, #141 run 51708693668)
+            # enters the cutoff and the stream is never complete
+            cutoff = max([cutoff] + [n for l in streamlines + [
+                re.sub(r"^\S+Z ", "", p) for p in page_lines]
+                if not is_heartbeat(l)
+                and (n := trailer_seq(l))
+                and (bound is None or n <= bound)])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
             # complete stream: seq continuous 1..cutoff and the audit
             # tail accounted — AUDIT done in it, or the seq-counter
