@@ -4,7 +4,8 @@ per runner/shard/source. Surface = progress/util/checkpoint lines;
 deep = each shard's raw mutmut output tail, shipped incrementally.
 Folder/dashboard ensured via clean/log_agent.ensure_attempt_folder.
 Query proof via Loki API with exact label selector."""
-import base64, json, os, sys, time, urllib.parse, urllib.request
+import base64, hashlib, json, os, sys, time, urllib.error
+import urllib.parse, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "clean"))
 import log_agent
@@ -35,12 +36,17 @@ def streams_for(run, group, shards, surface, deep):
     for shard in shards:
         lines = deep.get(shard) or deep.get(str(shard)) or []
         if lines:
-            out.append(stream(f"runner-{group}-deep", shard, lines[-200:]))
+            # #286: no per-cycle cap; push_streams chunks requests,
+            # capping here dropped lines the tail state had passed
+            out.append(stream(f"runner-{group}-deep", shard, lines))
     return out
 
-def tail_new(path, state_path):
-    """Only bytes since last ship; CR progress lines split; a shrunk
-    file (new run) restarts from 0."""
+def tail_peek(path, state_path):
+    """New lines since last committed ship WITHOUT advancing state
+    (#286: state commits only after the push succeeds, so a failed
+    ship re-sends instead of losing lines). CR progress lines split;
+    a shrunk file (new run) restarts from 0. Returns (lines, offset);
+    offset None means nothing to commit (missing file)."""
     try:
         state = json.load(open(state_path))
     except Exception:
@@ -49,20 +55,73 @@ def tail_new(path, state_path):
     try:
         size = os.path.getsize(path)
     except OSError:
-        return []
+        return [], None
     if size < off:
         off = 0
     with open(path, "rb") as fh:
         fh.seek(off)
         data = fh.read()
-    state[path] = off + len(data)
-    json.dump(state, open(state_path, "w"))
     text = data.decode("utf-8", "replace").replace("\r", "\n")
-    return [l for l in text.split("\n") if l.strip()][-200:]
+    return [l for l in text.split("\n") if l.strip()], off + len(data)
+
+def tail_commit(state_path, path, offset):
+    if offset is None:
+        return
+    try:
+        state = json.load(open(state_path))
+    except Exception:
+        state = {}
+    state[path] = offset
+    json.dump(state, open(state_path, "w"))
+
+def tail_new(path, state_path):
+    lines, offset = tail_peek(path, state_path)
+    tail_commit(state_path, path, offset)
+    return lines
+
+def surface_peek(path, state_path):
+    """progress.md is rewritten whole each cycle, so a byte offset
+    loses/mangles lines (#286); ship the whole file when its hash
+    changed since the last committed ship. Returns (lines, hash)."""
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        return [], None
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        state = json.load(open(state_path))
+    except Exception:
+        state = {}
+    if state.get(path) == digest:
+        return [], digest
+    text = data.decode("utf-8", "replace").replace("\r", "\n")
+    return [l for l in text.split("\n") if l.strip()], digest
+
+def surface_commit(state_path, path, digest):
+    if digest is None:
+        return
+    try:
+        state = json.load(open(state_path))
+    except Exception:
+        state = {}
+    state[path] = digest
+    json.dump(state, open(state_path, "w"))
 
 def _auth(token):
     user = log_agent.GRAFANA_HOME["user_id"]
     return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
+
+def _open(req, what):
+    """#286: network/HTTP failures reject by name, never traceback
+    (real urllib raises HTTPError for non-2xx, it does not return
+    a response object with that status)."""
+    try:
+        return urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"REJECT mutmut-grafana-{what} http={e.code}")
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(
+            f"REJECT mutmut-grafana-network detail={type(e).__name__}")
 
 def push_streams(streams, token):
     if not streams:
@@ -71,7 +130,10 @@ def push_streams(streams, token):
         raise SystemExit("REJECT mutmut-grafana-token-missing")
     for s in streams:
         for _, line in s["values"]:
-            log_agent.guard(line, token)
+            try:
+                log_agent.guard(line, token)
+            except RuntimeError as e:
+                raise SystemExit(str(e))
     # Loki rejects oversized pushes (HTTP 400 killed group 0 of run
     # 51754837992 at 1421 lines): chunk to <=100 values per request
     # and cap each line, so ship size is bounded by construction
@@ -87,7 +149,7 @@ def push_streams(streams, token):
             log_agent.GRAFANA_HOME["push_url"], data=body, method="POST",
             headers={"Authorization": _auth(token),
                      "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with _open(req, "push") as r:
             if r.status not in (200, 204):
                 raise SystemExit(
                     f"REJECT mutmut-grafana-push http={r.status}")
@@ -103,8 +165,12 @@ def query_count(run, group, shard, source, token, minutes=30):
     req = urllib.request.Request(
         log_agent.GRAFANA_HOME["query_url"] + "?" + q,
         headers={"Authorization": _auth(token)})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = json.load(r)
+    with _open(req, "query") as r:
+        try:
+            data = json.load(r)
+        except ValueError:
+            raise SystemExit(
+                "REJECT mutmut-grafana-query-invalid-response")
     return sum(len(s.get("values", []))
                for s in data.get("data", {}).get("result", []))
 
@@ -143,19 +209,29 @@ def main(argv):
                 break
             except RuntimeError as e:
                 if "folder-duplicate" not in str(e) or attempt_no == 3:
-                    raise
+                    # #286: named reject, never a traceback
+                    raise SystemExit(str(e) if str(e).startswith(
+                        "REJECT") else
+                        f"REJECT mutmut-grafana-ensure {e}")
                 time.sleep(15)
         print(f"GRAFANA-LINK folder={ATTEMPT} dashboard={out} "
               f"runners={runners} sources={2*runners}")
-        # marker + API read-back proof before any shard launches
-        push_streams(streams_for(run, 0, [], [f"grafana-link run={run}"], {}),
-                     os.environ.get("LOKI_WRITE_TOKEN", ""))
+        # marker + API read-back proof for EVERY runner surface
+        # before any shard launches (#286: runner-0 only left the
+        # other runners' streams unproven)
+        markers = []
+        for g in range(runners):
+            markers += streams_for(run, g, [],
+                                   [f"grafana-link run={run}"], {})
+        push_streams(markers, os.environ.get("LOKI_WRITE_TOKEN", ""))
         for _ in range(7):
-            n = query_count(run, 0, "all", "runner-0-surface",
-                            os.environ.get("LOKI_READ_TOKEN", ""))
-            if n:
-                print(f"GRAFANA-PROVE run={run} lines={n} "
-                      f"selector={selector(run,0,'all','runner-0-surface')}")
+            counts = [query_count(run, g, "all", f"runner-{g}-surface",
+                                  os.environ.get("LOKI_READ_TOKEN", ""))
+                      for g in range(runners)]
+            if all(counts):
+                for g, n in enumerate(counts):
+                    print(f"GRAFANA-PROVE run={run} lines={n} "
+                          f"selector={selector(run,g,'all',f'runner-{g}-surface')}")
                 return 0
             time.sleep(5)
         raise SystemExit("REJECT mutmut-grafana-prove readback-missing")
@@ -165,14 +241,22 @@ def main(argv):
         # #239: base env-overridable so fixtures ship from an isolated
         # temp dir and never truncate live /tmp/s<shard>/out outputs
         base = os.environ.get("MUTMUT_GRAFANA_TMP", "/tmp")
-        surface = tail_new(os.path.join(base, "progress.md"),
-                           os.path.join(base, "grafana-surface.state"))
-        deep = {s: tail_new(os.path.join(base, f"s{s}", "out"),
-                            os.path.join(base,
-                                         f"grafana-deep-{s}.state"))
-                for s in shards}
+        surface_path = os.path.join(base, "progress.md")
+        surface_state = os.path.join(base, "grafana-surface.state")
+        surface, digest = surface_peek(surface_path, surface_state)
+        peeks = {s: tail_peek(os.path.join(base, f"s{s}", "out"),
+                              os.path.join(base,
+                                           f"grafana-deep-{s}.state"))
+                 for s in shards}
+        deep = {s: lines for s, (lines, _off) in peeks.items()}
         n = push_streams(streams_for(run, group, shards, surface, deep),
                          os.environ.get("LOKI_WRITE_TOKEN", ""))
+        # #286: commit tail/surface state only after push succeeds;
+        # a failed ship re-sends (duplicates over silent loss)
+        surface_commit(surface_state, surface_path, digest)
+        for s, (_lines, offset) in peeks.items():
+            tail_commit(os.path.join(base, f"grafana-deep-{s}.state"),
+                        os.path.join(base, f"s{s}", "out"), offset)
         print(f"GRAFANA-SHIP group={group} lines={n}")
         return 0
     if cmd == "prove":
@@ -180,12 +264,21 @@ def main(argv):
         shards = _env_shards()
         total = query_count(run, group, "all", f"runner-{group}-surface",
                             os.environ.get("LOKI_READ_TOKEN", ""))
-        deep = sum(query_count(run, group, s, f"runner-{group}-deep",
-                               os.environ.get("LOKI_READ_TOKEN", ""))
-                   for s in shards)
-        print(f"GRAFANA-PROVE group={group} surface={total} deep={deep}")
-        if not total or not deep:
+        # #286: per-shard deep proof; an aggregate sum masked a
+        # shard whose deep stream never landed
+        per_shard = {s: query_count(run, group, s,
+                                    f"runner-{group}-deep",
+                                    os.environ.get("LOKI_READ_TOKEN", ""))
+                     for s in shards}
+        deep = sum(per_shard.values())
+        print(f"GRAFANA-PROVE group={group} surface={total} deep={deep} "
+              f"shards={','.join(f'{s}:{per_shard[s]}' for s in shards)}")
+        if not total:
             raise SystemExit("REJECT mutmut-grafana-prove empty-stream")
+        for s in shards:
+            if not per_shard[s]:
+                raise SystemExit("REJECT mutmut-grafana-prove "
+                                 f"empty-stream shard={s}")
         return 0
     raise SystemExit("REJECT mutmut-grafana-unknown-command")
 
