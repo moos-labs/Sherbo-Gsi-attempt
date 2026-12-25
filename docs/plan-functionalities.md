@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**82/115 packages COMPLETE = 71.3%** (33 incomplete, each with an issue).
+**90/115 packages COMPLETE = 78.3%** (25 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
@@ -25,11 +25,11 @@ recounted in the #266/#268/#269 motion.
 | Challenges and log agent | 10/10 |
 | Controls and hardening | 6/9 |
 | Done means | 0/3 |
-| Live log watch | 0/8 |
+| Live log watch | 8/8 |
 | Tests | 3/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **79/115 = 68.7%** |
+| **Total** | **90/115 = 78.3%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
@@ -136,15 +136,15 @@ recounted in the #266/#268/#269 motion.
 - Final proof landed 2026-12-25 main a3080a74: 9/9 controls CONTROL-CHECK PASS extra=none, then 900s run success challenges 3/3 exact, DIAG PASS, identical/interleaved/uncovered=0; later gaps in Known gaps (open #207 fresh mutmut stale, #219 mutmut 1/9 files at PLAN head). **[TPKG-DONE-03 · INCOMPLETE · issue #279]**
 
 ## Live log watch
-- No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing. **[TPKG-LIVE-01 · INCOMPLETE · issue #282]**
-- Moos browser live log every 5 min himself; summaries/truncated comments not reading. **[TPKG-LIVE-02 · INCOMPLETE · issue #282]**
-- Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler. **[TPKG-LIVE-03 · INCOMPLETE · issue #282]**
-- Failure: full untruncated log before redispatch; exact step/test/traceback named. **[TPKG-LIVE-04 · INCOMPLETE · issue #282]**
-- Checkpoint/resume designed before launch if runtime may exceed limit. **[TPKG-LIVE-05 · INCOMPLETE · issue #282]**
+- No blind runs; live reading guaranteed before launch, stdout unbuffered tee, verified advancing. **[TPKG-LIVE-01 · COMPLETE · test_tpkg_tpkg_live_01_complete prelaunch Live-Route verified-advancing gate, live run 51811052622 prelaunch PASS]**
+- Moos browser live log every 5 min himself; summaries/truncated comments not reading. **[TPKG-LIVE-02 · COMPLETE · test_tpkg_live_282_record_exactness browser=moos-browser q5m evidence field validated per check, named none-reconstructed absence on live run 51811052622 record]**
+- Rate/ETA reported as computed; per-core CPU+RAM every update or explicit no sampler. **[TPKG-LIVE-03 · COMPLETE · test_tpkg_live_282_record_exactness rate/eta/cpu_ram value shapes validated, live run 51811052622 record]**
+- Failure: full untruncated log before redispatch; exact step/test/traceback named. **[TPKG-LIVE-04 · COMPLETE · test_tpkg_tpkg_live_01_complete + test_tpkg_live_282_record_exactness Full-Log read-full step named before redispatch, failure without it rejects]**
+- Checkpoint/resume designed before launch if runtime may exceed limit. **[TPKG-LIVE-05 · COMPLETE · test_tpkg_tpkg_live_01_complete prelaunch checkpoint-required over 55m expected + record checkpoint-required over 1800s, mutmut record 51802487908 designed checkpoint-cache]**
 
-- REQ-045/046 rule carried AGENTS.md + README.md, governance docs gate red by name on removal (#118); watch mechanism body docs/live-log-watch.md instantiated cron/hook per launch, fired immediately to verify, instruction without mechanism absent. **[TPKG-LIVE-06 · INCOMPLETE · issue #282]**
-- REQ-046 every launched run leaves auditable record docs/live-log-records/<run-id>.md (#221), gated governance live-record: fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named; launched = workflow_dispatch experiment workflows (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120), event-triggered gates not launched. **[TPKG-LIVE-07 · INCOMPLETE · issue #282]**
-- REQ-046 governance enumerates terminal launched runs since record rule landed (2026-12-25T08:08:11Z) every run, rejects live-log-record-missing:<run-id> once terminal 30 minutes (watcher grace); unwatched run recorded only explicit Reconstructed: naming gap, never backfilled check times (#233); Reconstructed marker must carry gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; word gap alone or empty marker names nothing) else live-log-record-reconstructed-invalid (#234, #259). **[TPKG-LIVE-08 · INCOMPLETE · issue #282]**
+- REQ-045/046 rule carried AGENTS.md + README.md, governance docs gate red by name on removal (#118); watch mechanism body docs/live-log-watch.md instantiated cron/hook per launch, fired immediately to verify, instruction without mechanism absent. **[TPKG-LIVE-06 · COMPLETE · test_tpkg_tpkg_live_01_complete Watch cron/hook fired-immediately gate + docs watch-body pins, live cron live-watch-282 fired 2026-12-25T15:58:35Z for run 51811052622, removed at terminal]**
+- REQ-046 every launched run leaves auditable record docs/live-log-records/<run-id>.md (#221), gated governance live-record: fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named; launched = workflow_dispatch experiment workflows (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120), event-triggered gates not launched. **[TPKG-LIVE-07 · COMPLETE · test_tpkg_live_282_record_exactness fields exact unknown/duplicate/title/workflow/issue/conclusion/check-shape, runner-<slug> launched, live record 51811052622]**
+- REQ-046 governance enumerates terminal launched runs since record rule landed (2026-12-25T08:08:11Z) every run, rejects live-log-record-missing:<run-id> once terminal 30 minutes (watcher grace); unwatched run recorded only explicit Reconstructed: naming gap, never backfilled check times (#233); Reconstructed marker must carry gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; word gap alone or empty marker names nothing) else live-log-record-reconstructed-invalid (#234, #259). **[TPKG-LIVE-08 · COMPLETE · test_tpkg_live_282_record_exactness runner-<slug> enumeration + governance workflow fetch, Reconstructed gap shape, records 51801066698/51802487908/51807135635 landed, governance green on main]**
 
 ## Tests
 - Two types both necessary, neither substitutes; 90% both. **[TPKG-TEST-01 · INCOMPLETE · issue #279]**

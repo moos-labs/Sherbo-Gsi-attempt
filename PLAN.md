@@ -1039,7 +1039,12 @@ redispatch), records carry the exact Live-Route/Watch/Full-Log/
 Checkpoint fields and browser q5m evidence, generated
 runner-<slug> runs are enumerated as launched, and
 tools/governance_gate.py docs goes red by name if the
-rule or mechanism text is removed (#118, #282). Issue + TDD governance
+rule or mechanism text is removed (#118, #282). TPKG-LIVE-01..08
+completed 2026-12-25: prelaunch gate and record exactness landed
+(PR #295), live grafana-effective run 51811052622 dispatched after
+prelaunch PASS with cron watch live-watch-282 fired immediately and
+removed at terminal, record committed with browser absence named;
+evidence pointers in docs/plan-functionalities.md. Issue + TDD governance
 (#119): templates (.github/ISSUE_TEMPLATE/work-item.md,
 .github/pull_request_template.md) require a real label, failing
 test by name + red evidence before code, acceptance and live
@@ -1071,7 +1076,6 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #265 Final checkpoint retry records sleep exit code, lost final cache never rejects checkpoint-lost
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
-- #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
 - #284 TPKG-TEST-05 TPKG-TEST-10 coverage.py branch cross-check has no gate
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
@@ -1091,7 +1095,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 82/115 COMPLETE = 71.3%
+package: 90/115 COMPLETE = 78.3%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 

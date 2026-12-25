@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1050,6 +1050,10 @@ def test_tpkg_tpkg_live_01_complete():
                        os.path.join(td, "missing.md")])
         assert rc == 1 and \
             out.startswith("REJECT prelaunch-unreadable: "), out
+    # completion state folds into the issue-named test so the
+    # chronology gate sees base-red (packages INCOMPLETE on base)
+    # and head-green in the completion motion itself
+    test_tpkg_live_282_complete()
     # #282 audit 8070409799: run 51802487908 was watched live via
     # Grafana API (PR #304 checks, issue #207 comment 8070287406);
     # its record must not claim no watch / no live route / full log
@@ -1917,6 +1921,58 @@ def test_mutmut207_merge_live_log_record_51808700259():
     assert "REJECT merge-schema-mismatch" in text
     assert "hash_of_tests" in text
 
+# [utest->req~req-051~1]
+def test_tpkg_live_282_complete():
+    # #282 completion: every TPKG-LIVE package COMPLETE with
+    # evidence, Known gaps no longer lists #282, and the live
+    # post-epoch record is committed and exact.
+    import re
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    for n in range(1, 9):
+        assert re.search(
+            rf"\[TPKG-LIVE-0{n} · COMPLETE · [^\]]*"
+            rf"test_tpkg_(?:tpkg_)?live[^\]]*\]", funcs), n
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #282 " not in gaps, gaps
+    record = open(os.path.join(
+        ROOT, "docs/live-log-records/51811052622.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    assert "Live-Route: github-api verified-advancing" in record
+    assert "Watch: cron:live-watch-282 fired" in record
+
+
+# [utest->req~req-051~1]
+def test_mutmut207_merge_live_log_record_51808700259():
+    # #207: merge run 51808700259 terminal failure must carry its
+    # exact live-log record on main; without it the terminal-records
+    # governance step reds every PR past the grace window.
+    path = os.path.join(
+        ROOT, "docs/live-log-records/51808700259.md")
+    assert os.path.exists(path), \
+        "live-log-record-missing:51808700259"
+    text = open(path).read()
+    assert gov.check_live_log_record(text) == [], \
+        gov.check_live_log_record(text)
+    for line in ("# Live-log record run 51808700259",
+                 "Run: 51808700259",
+                 "Workflow: coverage-mutmut-merge",
+                 "Issue: #207",
+                 "Head: a7f8ed4",
+                 "Started: 2026-12-25T15:40:49Z",
+                 "Terminal: 2026-12-25T15:41:36Z",
+                 "Conclusion: failure",
+                 "Run-Attempt: 1",
+                 "Concurrency: ran"):
+        assert line in text.splitlines(), line
+    assert "REJECT merge-schema-mismatch" in text
+    assert "hash_of_tests" in text
+
+
+
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -1932,6 +1988,7 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
     test_tpkg_live_282_record_exactness()
+    test_tpkg_live_282_complete()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_agents_known_gaps_pointer_266()
     print("governance fixtures ok")
