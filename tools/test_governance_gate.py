@@ -260,6 +260,23 @@ Checks:
              "live-log-record-check-order")):
         errors = gov.check_live_log_record(bad)
         assert any(want in e for e in errors), (want, errors)
+    for bad, want in (
+            (good.replace("phase=terminal", "phase=prove"),
+             "live-log-record-terminal-check-missing"),
+            (good.replace("rate=10/min", "rate="),
+             "live-log-record-check-field:rate"),
+            (good.replace('lines_read="AUDIT start"', 'lines_read=""'),
+             "live-log-record-check-field:lines_read")):
+        errors = gov.check_live_log_record(bad)
+        assert any(want in e for e in errors), (want, errors)
+    # every committed per-run record passes the gate
+    import glob as _glob
+    records = sorted(_glob.glob(os.path.join(
+        ROOT, "docs/live-log-records/*.md")))
+    assert records, "no committed live-log records"
+    for record in records:
+        assert gov.check_live_log_record(
+            open(record).read()) == [], record
     with tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "123.md")
         open(path, "w").write(good)

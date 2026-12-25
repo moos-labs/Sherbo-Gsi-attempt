@@ -357,9 +357,10 @@ def effective_grafana_probe(tokens, attempt, sources, http=None,
         foreign += "-foreign"
     http = http or _loki_probe_http(attempt)
     checks = 0
-    for policy, source in (("clean-log-write", allowed),
-                           ("clean-log-write", foreign),
-                           ("clean-owner-write", AUDIT_SRC)):
+    pushes = [("clean-log-write", n) for n in names]
+    pushes += [("clean-log-write", foreign),
+               ("clean-owner-write", AUDIT_SRC)]
+    for policy, source in pushes:
         status, _ = http("push", source, tokens[policy], nonce)
         checks += 1
         if status not in (200, 204):
@@ -380,9 +381,10 @@ def effective_grafana_probe(tokens, attempt, sources, http=None,
             raise RuntimeError(
                 "REJECT grafana-effective-read-allowed "
                 f"policy={policy} http={status}")
-    want = (("clean-log-read", allowed), ("clean-log-read", foreign),
-            ("clean-owner-read", allowed),
-            ("clean-owner-read", AUDIT_SRC))
+    want = tuple([("clean-log-read", n) for n in names]
+                 + [("clean-log-read", foreign)]
+                 + [("clean-owner-read", n) for n in names]
+                 + [("clean-owner-read", AUDIT_SRC)])
     missing = [(p, s, 0) for p, s in want]
     for attempt_no in range(attempts):
         still = []

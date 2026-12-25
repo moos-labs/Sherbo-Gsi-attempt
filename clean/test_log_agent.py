@@ -7251,7 +7251,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 209, 219]
+    open_issues = [207, 209, 214, 219, 220, 221, 222]
     assert listed == open_issues, (listed, open_issues)
     if not open_issues:
         # Empty Known gaps is allowed only with the final-proof manifest
@@ -15128,6 +15128,28 @@ def test_grafana_effective_permission_214():
     assert buf.getvalue() == (
         "GRAFANA-EFFECTIVE effective=exact checks=12 "
         "foreign_source=grafana-audit-probe\n"), buf.getvalue()
+    # multi-source: every configured source is probed, not only [0]
+    multi = [{"name": "github-runner", "plantable": True},
+             {"name": "second-source", "plantable": False}]
+    mstate = {"allowed": "second-source"}
+    # fake owner filter admits one allowed name; use generic fake
+    mlines = set()
+    def mfake(op, source, token, nonce):
+        assert nonce == "0123456789abcdef", nonce
+        if op == "push":
+            if token in ("w", "ow"):
+                mlines.add(source); return 204, False
+            return 403, False
+        if token in ("w", "ow"):
+            return 403, False
+        if token == "or" and source == "grafana-audit-probe":
+            return 200, False
+        return 200, source in mlines
+    out = log_agent.effective_grafana_probe(
+        tokens, "Sherbo-Gsi-attempt", multi, http=mfake,
+        nonce="0123456789abcdef", attempts=1, sleep_s=0)
+    assert "second-source" in mlines, mlines
+    assert out["checks"] == 15, out
     # env mapping is exact: every policy has one named repo secret
     assert log_agent.EFFECTIVE_TOKEN_ENV == {
         "clean-log-write": "LOKI_WRITE_TOKEN",

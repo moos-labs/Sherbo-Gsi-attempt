@@ -302,9 +302,13 @@ def check_live_log_record(text):
             errors.append("live-log-record-check-time-invalid")
             continue
         for field in LIVE_CHECK_FIELDS:
-            if not re.search(rf"\b{field}=", m.group(2)):
+            if not re.search(rf'\b{field}=(?:"[^"]+"|[^\s"]+)',
+                             m.group(2)):
                 errors.append(f"live-log-record-check-field:{field}")
         checks.append(when)
+    phases = re.findall(r"(?m)^- \S+ phase=(\S+)", text or "")
+    if not phases or not phases[-1].startswith("terminal"):
+        errors.append("live-log-record-terminal-check-missing")
     if not checks:
         errors.append("live-log-record-checks-missing")
     elif started is not None and terminal is not None:
