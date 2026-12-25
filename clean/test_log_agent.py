@@ -15567,6 +15567,494 @@ def test_template_missing_fields_reject_216():
         if field == "sources":
             assert "config-sources-empty" not in r.stdout, r.stdout
 
+# [utest->req~req-017~1]
+def test_mutmut219_survivors_config_effective_exact():
+    # req-017 req-005
+    import copy, json
+    import log_agent as la
+    def err(cfg):
+        try:
+            la._validate_config(cfg)
+        except RuntimeError as e:
+            return str(e)
+        raise AssertionError("no reject")
+    base = _full_cfg()
+    assert la._validate_config(copy.deepcopy(base))["attempt"] == \
+        "Sherbo-Gsi-attempt"
+    c = copy.deepcopy(base); del c["sources"]
+    assert err(c) == "REJECT config-missing-field fields=sources"
+    c = copy.deepcopy(base); del c["inspection"]["challenge_gap_min_s"]
+    del c["sources"][0]["plantable"]
+    assert err(c) == ("REJECT config-missing-field "
+                      "fields=inspection.challenge_gap_min_s,"
+                      "sources.0.plantable")
+    c = copy.deepcopy(base)
+    del c["inspection"]["challenge_gap_max_s"]
+    del c["sources"][0]["plantable"]
+    assert err(c) == ("REJECT config-missing-field "
+                      "fields=inspection.challenge_gap_max_s,"
+                      "sources.0.plantable")
+    # effective tokens / probe exact
+    assert la.effective_tokens_from_env({}) == {
+        "clean-log-write": "", "clean-log-read": "",
+        "clean-owner-read": "", "clean-owner-write": ""}
+    assert la.effective_tokens_from_env(
+        {"LOKI_WRITE_TOKEN": "w"})["clean-log-write"] == "w"
+    toks = {"clean-log-write": "w", "clean-log-read": "r",
+            "clean-owner-read": "or", "clean-owner-write": "ow"}
+    def perr(**kw):
+        try:
+            la.effective_grafana_probe(**kw)
+        except RuntimeError as e:
+            return str(e)
+        raise AssertionError("no reject")
+    assert perr(tokens=dict(toks, **{"x-policy": "1", "a-policy": "2"}),
+                attempt="A", sources=["s1"]) == \
+        "REJECT grafana-effective-token-unknown policies=a-policy,x-policy"
+    t2 = dict(toks); del t2["clean-log-read"]
+    assert perr(tokens=t2, attempt="A", sources=["s1"]) == \
+        ("REJECT grafana-effective-token-missing "
+         "policy=clean-log-read env=LOKI_READ_TOKEN")
+    assert perr(tokens=toks, attempt="A", sources=["s1"],
+                nonce="ZZ") == \
+        "REJECT grafana-effective-nonce-invalid nonce='ZZ'"
+    for bad in ([], [""], [123], [{"name": ""}], None):
+        assert perr(tokens=toks, attempt="A", sources=bad) == \
+            "REJECT grafana-effective-sources-empty", bad
+    calls = []
+    def http(op, source, token, nonce):
+        calls.append((op, source, token, nonce))
+        if op == "push":
+            return (204, False) if token in ("w", "ow") else (401, False)
+        if token in ("w", "ow"):
+            return 403, False
+        if token == "or" and source == "grafana-audit-probe":
+            return 200, False
+        return 200, True
+    out = la.effective_grafana_probe(toks, "A", ["s1", "s2"], http=http,
+                                     nonce="aabbccdd", sleep_s=0)
+    assert out == {"effective": "exact", "checks": 15,
+                   "nonce": "aabbccdd",
+                   "foreign_source": "grafana-audit-probe"}, out
+    assert calls == [
+        ("push", "s1", "w", "aabbccdd"), ("push", "s2", "w", "aabbccdd"),
+        ("push", "grafana-audit-probe", "w", "aabbccdd"),
+        ("push", la.AUDIT_SRC, "ow", "aabbccdd"),
+        ("push", "s1", "r", "aabbccdd"), ("push", "s1", "or", "aabbccdd"),
+        ("query", "s1", "w", "aabbccdd"), ("query", "s1", "ow", "aabbccdd"),
+        ("query", "s1", "r", "aabbccdd"), ("query", "s2", "r", "aabbccdd"),
+        ("query", "grafana-audit-probe", "r", "aabbccdd"),
+        ("query", "s1", "or", "aabbccdd"), ("query", "s2", "or", "aabbccdd"),
+        ("query", la.AUDIT_SRC, "or", "aabbccdd"),
+        ("query", "grafana-audit-probe", "or", "aabbccdd")], calls
+    # write-denied / write-allowed(401 boundary) / read-allowed exact
+    def mk(push_w=204, push_r=401, query_w=403, query_r=(200, True),
+           query_or_foreign=(200, False)):
+        def h(op, source, token, nonce):
+            if op == "push":
+                return (push_w if token in ("w", "ow") else push_r), False
+            if token in ("w", "ow"):
+                return query_w, False
+            if token == "or" and source == "grafana-audit-probe":
+                return query_or_foreign
+            return query_r
+        return h
+    assert perr(tokens=toks, attempt="A", sources=["s1"], http=mk(500),
+                nonce="aabbccdd") == \
+        ("REJECT grafana-effective-write-denied "
+         "policy=clean-log-write source=s1 http=500")
+    assert perr(tokens=toks, attempt="A", sources=["s1"], http=mk(push_r=402),
+                nonce="aabbccdd") == \
+        ("REJECT grafana-effective-write-allowed "
+         "policy=clean-log-read http=402")
+    assert perr(tokens=toks, attempt="A", sources=["s1"], http=mk(query_w=402),
+                nonce="aabbccdd") == \
+        ("REJECT grafana-effective-read-allowed "
+         "policy=clean-log-write http=402")
+    assert perr(tokens=toks, attempt="A", sources=["s1"],
+                http=mk(query_r=(200, False)), nonce="aabbccdd",
+                attempts=2, sleep_s=0) == \
+        ("REJECT grafana-effective-read-denied "
+         "policy=clean-log-read source=s1 http=200")
+    assert perr(tokens=toks, attempt="A", sources=["s1"],
+                http=mk(query_or_foreign=(500, False)),
+                nonce="aabbccdd", sleep_s=0) == \
+        ("REJECT grafana-effective-read-denied "
+         "policy=clean-owner-read source=grafana-audit-probe http=500")
+    assert perr(tokens=toks, attempt="A", sources=["s1"],
+                http=mk(query_or_foreign=(200, True)),
+                nonce="aabbccdd", sleep_s=0) == \
+        "REJECT grafana-effective-lbac-widened source=grafana-audit-probe"
+    # retry loop: found on 2nd attempt, sleep exactly attempts-1 times
+    sleeps, tries = [], {"n": 0}
+    real_sleep = la.time.sleep
+    la.time.sleep = lambda s: sleeps.append(s)
+    try:
+        def flaky(op, source, token, nonce):
+            if op == "query" and token == "r" and source == "s1":
+                tries["n"] += 1
+                return 200, tries["n"] > 1
+            return mk()(op, source, token, nonce)
+        out = la.effective_grafana_probe(toks, "A", ["s1"], http=flaky,
+                                         nonce="aabbccdd", attempts=3,
+                                         sleep_s=7)
+    finally:
+        la.time.sleep = real_sleep
+    assert sleeps == [7] and out["checks"] == 13, (sleeps, out)
+    # default nonce: 16 hex from os.urandom(16)
+    seen = {}
+    real_urandom = la.os.urandom
+    la.os.urandom = lambda n: seen.setdefault("n", n) and b"\x01" * n
+    try:
+        out = la.effective_grafana_probe(toks, "A", ["s1"], http=mk(),
+                                         sleep_s=0)
+    finally:
+        la.os.urandom = real_urandom
+    import hashlib
+    assert seen["n"] == 16
+    assert out["nonce"] == hashlib.sha256(b"\x01" * 16).hexdigest()[:16]
+    # _loki_probe_http exact request shape
+    reqs = []
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"{}"
+    def fake_urlopen(req, timeout=None):
+        reqs.append((req.full_url, req.data, timeout,
+                     req.headers.get("Authorization")))
+        return Resp()
+    real_urlopen, real_ns = la.urllib.request.urlopen, la.time.time_ns
+    la.urllib.request.urlopen = fake_urlopen
+    la.time.time_ns = lambda: 1700000000000000000
+    try:
+        call = la._loki_probe_http("Att")
+        assert call("push", "src1", "tok", "aabbccdd") == (204, False)
+        body = json.loads(reqs[0][1])
+        assert body == {"streams": [{"stream": {
+            "job": "clean-log-agent", "attempt": "Att", "source": "src1"},
+            "values": [["1700000000000000000",
+                        "GRAFANA-EFFECTIVE-PROBE nonce=aabbccdd "
+                        "source=src1"]]}]}, body
+        assert reqs[0][0] == la.PUSH and reqs[0][2] == 30
+        # query: found parsing + exact URL
+        class QResp(Resp):
+            status = 200
+            def read(self):
+                return json.dumps({"data": {"result": [
+                    {"values": [["1", "x aabbccdd y"]]}]}}).encode()
+        la.urllib.request.urlopen = lambda req, timeout=None: (
+            reqs.append((req.full_url, req.data, timeout, None)), QResp())[1]
+        assert call("query", "src1", "tok", "aabbccdd") == (200, True)
+        import urllib.parse
+        q = la.stream_selector("src1", "Att") + ' |= "aabbccdd"'
+        assert reqs[1][0] == (f"{la.QUERY}?query=" + urllib.parse.quote(q)
+            + "&start=1699996400000000000&end=1700000000000000000"
+            + "&limit=10&direction=backward"), reqs[1][0]
+        assert reqs[1][2] == 30
+        def boom(req, timeout=None):
+            raise la.urllib.error.HTTPError(req.full_url, 403, "no", {}, None)
+        la.urllib.request.urlopen = boom
+        assert call("push", "src1", "tok", "aabbccdd") == (403, False)
+        assert call("query", "src1", "tok", "aabbccdd") == (403, False)
+    finally:
+        la.urllib.request.urlopen = real_urlopen
+        la.time.time_ns = real_ns
+
+# [utest->req~req-031~1]
+def test_mutmut219_survivors_accounting_retry_exact():
+    # req-028 req-031 req-005
+    import log_agent as la
+    job = ["2026-01-01T00:00:00.0000000Z pre1", "pre2",
+           "##[group]Run actions/checkout@v4", "act out1", "act out2",
+           "##[endgroup]", "##[group]Run echo hi",
+           "shell: /usr/bin/bash -e {0}", "env:", "  FOO: bar",
+           "  BAR: baz", "\x1b[36;1mecho hi\x1b[0m"] + \
+          [f"plain{i}" for i in range(16)] + [
+           "compared1", "compared1", "compared2",
+           "planted@stream HEARTBEAT x", "work seq=3 run=r1 mono=123",
+           "LOG TEE lines=1 pushed=1 control=none",
+           "LOG TEE lines=2 pushed=2 control=none",
+           "##[group]Other", "##[group]Other2", "##[endgroup]",
+           "##[error]Process completed with exit code 1.",
+           "##[error]Process completed with exit code 2.",
+           "Post job cleanup.", "post1", "Cleaning up orphan processes",
+           "post2"]
+    stream = ["compared1", "compared1", "compared2",
+              "planted@stream HEARTBEAT y"]
+    acc = la.accounting(job, stream)
+    want = {"compared": 3, "pre_job": 2, "post_job": 4, "measurement": 2,
+            "step_echo": 21, "group_headers": 4, "annotations": 2,
+            "action_output": 3, "uncovered": 3}
+    assert {k: acc[k] for k in want} == want, acc
+    assert acc["recount"] == want and acc["recount_exact"] is True
+    assert (acc["sum"], acc["total"], acc["compared_intersection"],
+            acc["remainder"], acc["independent_remainder"],
+            acc["extra_stream"], acc["result_stream"]) == \
+        (44, 44, 3, 0, 0, 1, 0), acc
+    assert acc["uncovered_sample"] == [
+        "plain15", "planted@stream HEARTBEAT x",
+        "work seq=3 run=r1 mono=123"]
+    assert acc["extra_sample"] == ["planted@stream HEARTBEAT y"]
+    assert acc["ordered_identical"] is True
+    assert acc["excepted"] == {k: want[k] for k in (
+        "pre_job", "post_job", "measurement", "step_echo",
+        "group_headers", "annotations", "action_output")}
+    # retry bounds exact: cloud/grafana GET 5 tries, push 3, dispatch 2
+    calls, sleeps = [], []
+    real_urlopen, real_sleep = la.urllib.request.urlopen, la.time.sleep
+    def boom(req, timeout=None):
+        calls.append(1)
+        raise la.urllib.error.URLError("down")
+    la.urllib.request.urlopen = boom
+    la.time.sleep = lambda s: sleeps.append(s)
+    try:
+        for fn in (lambda: la._cloud_http(
+                       "GET", "https://grafana.com/api/v1/accesspolicies",
+                       "tok"),
+                   lambda: la._grafana_http("https://x.example", "tok")(
+                       "GET", "/api/folders")):
+            calls.clear(); sleeps.clear()
+            try:
+                fn()
+            except la.urllib.error.URLError:
+                pass
+            else:
+                raise AssertionError("no raise")
+            assert len(calls) == 5, calls
+            assert sleeps == [0.5, 1.0, 1.5, 2.0], sleeps
+        calls.clear(); sleeps.clear()
+        try:
+            la.push("src", "hello", "tok")
+        except RuntimeError as e:
+            assert str(e).startswith("push failed"), e
+        assert len(calls) == 3 and sleeps == [2, 2], (calls, sleeps)
+    finally:
+        la.urllib.request.urlopen = real_urlopen
+        la.time.sleep = real_sleep
+    # fetch_job_log 404 retry bound: 6 tries, 5 sleeps of 10
+    calls.clear(); sleeps.clear()
+    class Opener:
+        def open(self, req, timeout=None):
+            calls.append(1)
+            raise la.urllib.error.HTTPError(
+                req.full_url, 404, "no", {}, None)
+    real_build = la.urllib.request.build_opener
+    la.urllib.request.build_opener = lambda *a: Opener()
+    la.time.sleep = lambda s: sleeps.append(s)
+    try:
+        try:
+            la.fetch_job_log("o/r", "tok", 42)
+        except la.urllib.error.HTTPError as e:
+            assert e.code == 404
+        assert len(calls) == 6 and sleeps == [10] * 5, (calls, sleeps)
+    finally:
+        la.urllib.request.build_opener = real_build
+        la.time.sleep = real_sleep
+    # runner drift anchors exact
+    import pathlib
+    wf = pathlib.Path(".github/workflows/clean-audit.yml").read_text()
+    cfg = _full_cfg()
+    def rerr(text):
+        try:
+            la.generate_runner_workflow("slug1", cfg, text, [])
+        except RuntimeError as e:
+            return str(e)
+        raise AssertionError("no reject")
+    assert rerr(wf.replace("permissions:\n  actions: write\n"
+                           "  contents: read\n",
+                           "permissions:\n  actions: write\n"
+                           "  contents: write\n")) == \
+        "REJECT runner-audit-workflow-drift anchor=permissions"
+    assert rerr(wf.replace("timeout-minutes: 65", "timeout-minutes: 66",
+                           1)) == \
+        "REJECT runner-audit-workflow-drift anchor=timeouts"
+    out = la.generate_runner_workflow("slug1", cfg, wf, [])
+    assert out.count("name: runner-slug1\n") == 1
+    assert "\n  push:" not in out and "inputs.attempt_config" not in out
+    assert out.count("group: attempt-Sherbo-Gsi-attempt\n") == 1
+
+# [utest->req~req-027~1]
+def test_mutmut219_survivors_diag_cli_exact():
+    # req-027 req-053
+    import contextlib, io, subprocess
+    import log_agent as la
+    # diag_reason exact
+    assert la.diag_reason([], "none") == "diag-absent"
+    assert la.diag_reason(["DIAG verdict=PASS exempted=3"], "none") is None
+    assert la.diag_reason(["DIAG verdict=PASS"], "none") == \
+        "diag-exemption-unnamed"
+    assert la.diag_reason(["DIAG verdict=FAIL reason=diag-hang"],
+                          "none") == "diag-hang"
+    assert la.diag_reason(["DIAG verdict=FAIL"], "none") == "diag-mismatch"
+    # diag poll + verdict exact with fake clock/pages/query/push
+    pushed, buf = [], io.StringIO()
+    clock = {"t": 1000.0}
+    stream = [(0, "AUDIT done x seq=1 run=r mono=1")]
+    orig = (la.find_diag_pages, la.query, la.push, la.seq_high_water,
+            la.read_diag_pages, la.time.monotonic, la.time.sleep, la.RUN)
+    la.find_diag_pages = lambda: "/pages"
+    la.query = lambda src, tok, run=None: list(stream)
+    la.push = lambda src, line, tok: pushed.append((src, line))
+    la.seq_high_water = lambda: 1
+    la.read_diag_pages = lambda p, c, deadline_s=60: []
+    la.time.monotonic = lambda: clock["t"]
+    def fake_sleep(s):
+        clock["t"] += s
+    la.time.sleep = fake_sleep
+    la.RUN = "r1"
+    import glob as glob_mod
+    orig_glob = la.glob.glob
+    la.glob.glob = lambda pat: ["/pages/a.log", "/pages/b.log"]
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = la.diag("w", "r", "none", wait_s=4, poll_print_s=2)
+    finally:
+        (la.find_diag_pages, la.query, la.push, la.seq_high_water,
+         la.read_diag_pages, la.time.monotonic, la.time.sleep,
+         la.RUN) = orig
+        la.glob.glob = orig_glob
+    assert rc == 1, rc
+    lines = buf.getvalue().splitlines()
+    assert lines[0] == ("DIAG-POLL elapsed_s=2 expected_seq=1 "
+                        "pages_lines=0 missing=1 tail_ok=false "
+                        "pages_state=static"), lines
+    assert lines[1].startswith(
+        "DIAG pages=2 lines=0 stream_lines=1 expected_seq=1 "
+        "stream_complete=true missing=1 tail_ok=false "
+        "pages_state=static exempted=0 verdict=FAIL "
+        "reason=diag-tail-broken seq=0 run=r1 mono="), lines
+    assert lines[2].startswith(
+        "DIAG-DETAIL missing_sample=['AUDIT done x seq=1 run=r mono=1'] "
+        "seq=0 run=r1 mono="), lines
+    assert [s for s, _ in pushed] == [la.AUDIT_SRC, la.AUDIT_SRC]
+    assert pushed[0][1] == lines[1] and pushed[1][1] == lines[2]
+    # _cli_owner_watch exact outputs
+    for cmd, argv, want in (
+            ("owner", ["x", "owner"],
+             "REJECT owner-args-required usage=owner <nonce> <run> "
+             "<challenge_ts>\n"),
+            ("watch", ["x", "watch"],
+             "REJECT watch-args-required usage=watch <run> <duration_s>\n"),
+            ("owner", ["x", "owner", "n", "r", "zz"],
+             "REJECT owner-ts-invalid\n"),
+            ("watch", ["x", "watch", "r", "zz"],
+             "REJECT watch-duration-invalid\n")):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert la._cli_owner_watch(cmd, argv, {}) == 1
+        assert buf.getvalue() == want, (cmd, buf.getvalue())
+    # CLI subprocess exact (mutated file on disk is what runs)
+    def cli(*args, env=None):
+        import os
+        e = dict(os.environ); e.update(env or {})
+        p = subprocess.run([sys.executable, "clean/log_agent.py", *args],
+                           capture_output=True, text=True, env=e)
+        return p.returncode, p.stdout
+    assert cli("validate") == (
+        1, "REJECT validate-kind-required usage=validate <audit|owner>\n")
+    assert cli("bogus") == (
+        1, "REJECT unknown-command cmd='bogus' allowed=validate,"
+        "new-runner,owner-selector,grafana-audit,grafana-effective,"
+        "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
+        "prove,runtime-tests\n")
+    rc, out = cli("grafana-effective")
+    assert rc == 1 and out == (
+        "REJECT grafana-effective-token-missing "
+        "policy=clean-log-write env=LOKI_WRITE_TOKEN\n"), out
+    rc, out = cli("owner-selector", "attempt.config.json", "--bogus",
+                  "extra")
+    assert rc == 1 and out == (
+        "REJECT owner-selector-usage "
+        "usage=owner-selector <config> [--exact]\n"), out
+    rc, out = cli("folder", env={"GRAFANA_URL": "",
+                                  "GRAFANA_FOLDER_TOKEN": ""})
+    assert rc == 1 and out.startswith("REJECT "), out
+
+# [utest->req~req-035~1]
+def test_mutmut219_survivors_misc_exact():
+    # req-017 req-035 req-036
+    import contextlib, io
+    import log_agent as la
+    def verr(v):
+        try:
+            la.validate_dispatch("owner", v)
+        except RuntimeError as e:
+            return str(e)
+        raise AssertionError("no reject")
+    base = {"mode": "answer", "run": "r1", "nonce": "aabbccdd",
+            "challenge_ts": "1700000000000000000", "duration_s": "600"}
+    assert la.validate_dispatch("owner", dict(base)) == 600
+    for bad in (None, "", "zz"):
+        assert verr(dict(base, nonce=bad)) == \
+            f"REJECT nonce-invalid nonce={bad!r}"
+        assert verr(dict(base, challenge_ts=bad)) == \
+            f"REJECT challenge-ts-invalid challenge_ts={bad!r}"
+    assert la.dash_uid_for("Att") == "att"
+    assert la.watch_kinds_reason("none", "reject-line:2,unknown-line:3") == \
+        "watch-anomaly"
+    assert la.watch_kinds_reason("none", "none") is None
+    assert la.watch_kinds_reason("none", "unknown-line:5") is None
+    assert la.watch_kinds_reason("lossy", "reject-line:2") is None
+    out = la.scan_anomalies(
+        [(0, "planted@source HEARTBEAT x seq=1 run=r mono=0"),
+         (0, "work seq=2 run=r mono=20000")], "src1")
+    assert out == [{"kind": "heartbeat-gap", "source": "src1",
+                    "detail": "max_gap_s=0.0 tail_gap_s=20.0 bound_s=15"}], out
+    # challenge_schedule exact boundaries
+    class Rng:
+        def randint(self, lo, hi):
+            return lo
+    assert la.challenge_schedule(90, Rng()) == [1]
+    assert la.challenge_schedule(180, Rng()) == [1, 61]
+    assert la.challenge_schedule(600, Rng()) == [1, 61, 121]
+    # dispatch_watch: exactly 2 attempts, exact prints
+    calls, buf = [], io.StringIO()
+    orig = la.dispatch_owner
+    def fail(inputs):
+        calls.append(inputs)
+        raise RuntimeError("boom")
+    la.dispatch_owner = fail
+    try:
+        with contextlib.redirect_stdout(buf):
+            assert la.dispatch_watch(90) is False
+    finally:
+        la.dispatch_owner = orig
+    assert len(calls) == 2
+    assert calls[0]["duration_s"] == "330" and calls[0]["mode"] == "watch"
+    assert buf.getvalue() == (
+        "AUDIT WARNING reason=watch-dispatch-failed error=RuntimeError "
+        "retrying watch dispatch now\n"
+        "REJECT watch-dispatch-failed error=RuntimeError\n"), buf.getvalue()
+    # owner_watch exact: AUDIT start/done, anomaly cap, report
+    pushed, buf = [], io.StringIO()
+    vals = [(100, "AUDIT start control=none seq=1 run=r mono=1"),
+            (101, "REJECT something seq=2 run=r mono=2"),
+            (102, "AUDIT done x seq=3 run=r mono=3")]
+    orig = (la.query, la.owner_push, la.RUN)
+    la.query = lambda src, tok, run=None: list(vals)
+    la.owner_push = lambda src, line, tok: pushed.append((src, line))
+    try:
+        with contextlib.redirect_stdout(buf):
+            out = la.owner_watch("w", "r", "r1", 5, poll_s=0)
+    finally:
+        la.query, la.owner_push, la.RUN = orig
+    assert out == {"lines_read": 3, "anomalies": 2,
+                   "kinds": "heartbeat-gap:1,reject-line:1",
+                   "suppressed": 0}, out
+    assert buf.getvalue().splitlines()[-1] == (
+        "WATCH-REPORT lines_read=3 anomalies=2 "
+        "kinds=heartbeat-gap:1,reject-line:1 "
+        "suppressed=0 run=r1"), buf.getvalue()
+    assert pushed[-1][1].startswith(
+        "WATCH-REPORT lines_read=3 anomalies=2 "
+        "kinds=heartbeat-gap:1,reject-line:1 "
+        "suppressed=0 sources=1 seq=0 run=r1 mono=")
+    # interleave ratio zero-span guard via undecidable shape exact
+    out = la.interleave([(0, "work seq=1 run=r mono=100")])
+    assert out == {"interleaved": "undecidable", "reason": "too-few",
+                   "n": 1, "mono_span_ms": 0, "max_work_run_ms": None}
+
 
 
 if __name__ == "__main__":
@@ -15594,5 +16082,6 @@ if __name__ == "__main__":
     test_mutmut121_numeric_arithmetic_config_http_exact(); test_mutmut121_numeric_arithmetic_tee_audit_owner_exact(); test_mutmut121_numeric_arithmetic_watch_accounting_exact(); test_mutmut121_numeric_arithmetic_diag_prove_cli_exact()
     test_mutmut121_other_output_config_cli_exact(); test_mutmut121_other_output_watch_exact(); test_mutmut121_other_output_challenge_diag_exact()
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_tail_early_reject_184()
+    test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     print("fixtures ok")

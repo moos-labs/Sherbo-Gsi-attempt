@@ -479,8 +479,46 @@ def test_mutmut219_grafana_exact():
             else:
                 os.environ[k] = v
 
+# [utest->req~req-062~1]
+def test_mutmut219_survivors_grafana_exact():
+    # req-062
+    import subprocess
+    def cli(args, env):
+        e = dict(os.environ); e.update(env)
+        for k in list(e):
+            if env.get(k) is None:
+                e.pop(k, None)
+        p = subprocess.run([sys.executable, "tools/mutmut_grafana.py",
+                            *args], capture_output=True, text=True, env=e)
+        return p.returncode, p.stdout, p.stderr
+    rc, out, err = cli([], {})
+    assert rc == 1 and "REJECT mutmut-grafana-unknown-command" in err, err
+    rc, out, err = cli(["ship"], {"GROUP": None, "SHARDS": "0"})
+    assert "REJECT mutmut-grafana-env-missing env=GROUP" in err, err
+    rc, out, err = cli(["ship"], {"GROUP": "0", "SHARDS": None})
+    assert "REJECT mutmut-grafana-env-missing env=SHARDS" in err, err
+    rc, out, err = cli(["ship"], {"GROUP": "0", "SHARDS": "x"})
+    assert "REJECT mutmut-grafana-env-invalid env=SHARDS" in err, err
+    # tail_new invalid utf8 replaced, CR split
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, "out"); st = os.path.join(td, "st")
+        open(f, "wb").write(b"a\xffb\rc\n")
+        assert mg.tail_new(f, st) == ["a\ufffdb", "c"]
+    # push/query token missing exact
+    for fn, want in ((lambda: mg.push_streams(
+                          [{"stream": {}, "values": [["1", "x"]]}], ""),
+                      "REJECT mutmut-grafana-token-missing"),
+                     (lambda: mg.query_count("r", 0, "all", "s", ""),
+                      "REJECT mutmut-grafana-read-token-missing")):
+        try:
+            fn()
+        except SystemExit as e:
+            assert str(e) == want, e
+        else:
+            raise AssertionError("no reject")
+
 if __name__ == "__main__":
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact()
+    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact()

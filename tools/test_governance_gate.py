@@ -648,6 +648,56 @@ def test_known_gaps_live_234():
                "runner-handoff-120", "traceability"):
         assert wf in plan_text.split("every step in every workflow", 1)[1][:400], wf
 
+# [utest->req~req-051~1]
+def test_mutmut219_survivors_governance_exact():
+    # req-051
+    import subprocess
+    # live-record boundary exact: check at started, terminal+300 pass;
+    # terminal+301 order reject; unsorted reject
+    base = ("# Live-log record run 123\nRun: 123\nWorkflow: ci\n"
+            "Issue: #219\nHead: abc1234\n"
+            "Started: 2026-12-25T10:00:00Z\n"
+            "Terminal: 2026-12-25T10:04:00Z\nConclusion: success\n"
+            "Run-Attempt: 1\nConcurrency: ran\nChecks:\n")
+    chk = ("- {t} phase={p} lines_read=x rate=1/min eta=1m "
+           "cpu_ram=\"no sampler reporting\"\n")
+    ok = base + chk.format(t="2026-12-25T10:00:00Z", p="start") + \
+        chk.format(t="2026-12-25T10:09:00Z", p="terminal")
+    # gap 540s >300 so gap reject, but not order
+    errs = gov.check_live_log_record(ok)
+    assert "live-log-record-check-order" not in errs, errs
+    bad = base + chk.format(t="2026-12-25T10:00:00Z", p="start") + \
+        chk.format(t="2026-12-25T10:09:01Z", p="terminal")
+    assert "live-log-record-check-order" in \
+        gov.check_live_log_record(bad)
+    for field, val, want in (
+            ("Run", "x", "live-log-record-run-invalid"),
+            ("Run-Attempt", "x", "live-log-record-run-attempt-invalid"),
+            ("Head", "zz!", "live-log-record-head-invalid"),
+            ("Started", "x", "live-log-record-started-invalid"),
+            ("Terminal", "x", "live-log-record-terminal-invalid")):
+        import re
+        text = re.sub(rf"(?m)^{field}: .*$", f"{field}: {val}", ok)
+        assert want in gov.check_live_log_record(text), (field, text)
+    # CLI exact outputs
+    def cli(*args):
+        p = subprocess.run([sys.executable, "tools/governance_gate.py",
+                            *args], capture_output=True, text=True)
+        return p.returncode, p.stdout
+    assert cli("docs") == (0, "governance docs PASS\n")
+    assert cli("live-record",
+               "docs/live-log-records/51754837992.md") == \
+        (0, "live-record PASS\n")
+    rc, out = cli("commits", "/nonexistent.json")
+    assert rc == 1 and out.startswith(
+        "REJECT governance-commits-unreadable: "), out
+    rc, out = cli("event", "/nonexistent.json")
+    assert rc == 1 and out.startswith(
+        "REJECT governance-event-unreadable: "), out
+    assert gov.check_docs() == []
+    assert gov._field("Acceptance: `tbd`", "Acceptance") is None
+    assert gov._field("Acceptance: real", "Acceptance") == "real"
+
 
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
@@ -659,5 +709,5 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234()
+    test_known_gaps_live_234(); test_mutmut219_survivors_governance_exact()
     print("governance fixtures ok")
