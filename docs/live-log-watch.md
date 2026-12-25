@@ -30,6 +30,21 @@ the rule in AGENTS.md/README.md/PLAN.md is removed.
 > belief. End the watch only at a verified terminal state, with the
 > run id and log evidence recorded on its issue.
 
+## Pre-launch gate (#282)
+
+Before any dispatch, the launch passes the deterministic gate
+`python3 tools/governance_gate.py prelaunch <prelaunch.md>` on a
+file naming `Workflow:`, `Issue:`, `Live-Route:` (route guaranteed
+before launch and verified advancing, with its UTC time), `Watch:`
+(cron/hook instantiation fired immediately to verify, with its UTC
+time), `Checkpoint:` (designed mechanism, or not-needed only when
+the expected runtime cannot exceed the limit), `Expected-Minutes:`
+and `Full-Log:` (not-applicable, or the previous failed run's full
+untruncated log read with the exact step named, before any
+redispatch). A blind launch, an uninstantiated watch, a long run
+without checkpoint/resume, or a redispatch without the full-log
+read rejects by name before the run exists.
+
 ## Per-run record (#221)
 
 Every launched run leaves one auditable record in the repo at
@@ -40,12 +55,21 @@ then `Checks:` lines `- <UTC ISO> phase=... lines_read="..." rate=...
 eta=... cpu_ram="..."` — first check within 5 minutes of launch,
 no gap over 5 minutes, terminal check at the terminal state.
 `cpu_ram` carries per-core CPU + RAM utilization or states
-explicitly that no sampler is reporting. The deterministic gate
+explicitly that no sampler is reporting; `rate`/`eta` values are
+validated shapes, never free text. The deterministic gate
 `python3 tools/governance_gate.py live-record docs/live-log-records/<run-id>.md`
-rejects a missing field, a >5m gap or a missing terminal state by
-name; a run without its record is not claimed watched. The
+rejects a missing, unknown or duplicate field, a >5m gap or a
+missing terminal state by name; a run without its record is not
+claimed watched. Records of runs started at or after
+2026-12-25T16:00:00Z additionally carry `Live-Route:`, `Watch:`,
+`Full-Log:` and `Checkpoint:` exactly as gated pre-launch (or the
+named none-reconstructed / not-read-reconstructed absence on a
+Reconstructed record, never a claimed watch that did not happen),
+and every check carries `browser=moos-browser` q5m evidence (or
+`browser=none-reconstructed` on a Reconstructed record). The
 governance workflow additionally enumerates terminal launched runs
-(workflow_dispatch experiment workflows, since the record rule
+(workflow_dispatch experiment workflows and generated
+runner-<slug> workflows, since the record rule
 landed 2026-12-25T08:08:11Z) against this directory on every run
 and rejects live-log-record-missing:<run-id> by name after a
 30-minute terminal grace (#243); a Reconstructed: record must

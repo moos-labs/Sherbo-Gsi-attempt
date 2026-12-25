@@ -317,7 +317,7 @@ No blind runs; live reading guaranteed before launch, stdout unbuffered tee, ver
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120); event-triggered gate workflows are not launched runs. The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; the word gap alone, or an empty marker, names nothing) or it rejects live-log-record-reconstructed-invalid (#234, #259).
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120) or a generated runner-<slug> workflow (#282); event-triggered gate workflows are not launched runs. Before dispatch a launch passes tools/governance_gate.py prelaunch: Live-Route guaranteed and verified advancing, Watch cron/hook instantiated and fired immediately, Checkpoint/resume designed when expected runtime may exceed the limit, Full-Log read of a failed previous run before redispatch, each rejecting by name (#282). Records of runs started at or after 2026-12-25T16:00:00Z carry Live-Route/Watch/Full-Log/Checkpoint fields and browser=moos-browser q5m evidence per check (named none-reconstructed absence only on a Reconstructed record); record fields are exact (unknown/duplicate/title/workflow/issue/conclusion shapes reject) and rate/eta/cpu_ram values are validated (#282). The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; the word gap alone, or an empty marker, names nothing) or it rejects live-log-record-reconstructed-invalid (#234, #259).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
@@ -1016,8 +1016,14 @@ keywords. This rule is carried in AGENTS.md and README.md, the watch
 mechanism body is docs/live-log-watch.md (instantiated as a
 cron/hook watch every 5 minutes per launch, fired immediately once
 to verify — an instruction without a mechanism is treated as
-absent), and tools/governance_gate.py docs goes red by name if the
-rule or mechanism text is removed (#118). Issue + TDD governance
+absent), tools/governance_gate.py prelaunch gates every launch
+before dispatch (live route verified advancing, watch fired
+immediately, checkpoint/resume for long runs, full log before
+redispatch), records carry the exact Live-Route/Watch/Full-Log/
+Checkpoint fields and browser q5m evidence, generated
+runner-<slug> runs are enumerated as launched, and
+tools/governance_gate.py docs goes red by name if the
+rule or mechanism text is removed (#118, #282). Issue + TDD governance
 (#119): templates (.github/ISSUE_TEMPLATE/work-item.md,
 .github/pull_request_template.md) require a real label, failing
 test by name + red evidence before code, acceptance and live
