@@ -20,7 +20,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -o pipefail
-          python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; test_log_agent.test_traceability_gate(); print('traceability static gate PASS 43/62 = 69.4% build-covered')"
+          python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; print('traceability static gate PASS ' + test_log_agent.test_traceability_gate())"
       - name: OpenFastTrace gate, gaps named (#115)
         timeout-minutes: 3
         run: |
