@@ -539,7 +539,9 @@ plus one special stream named `log agent audit`.
   just-created folder (#120 run 51605371987: create succeeded,
   immediate re-list `count=0` rejected `folder-duplicate`); a second
   same-title folder rejects at once and a list that never shows the
-  created folder rejects `folder-duplicate count=0` at the deadline;
+  created folder rejects `folder-duplicate count=0` at the deadline
+  (default bound wait_s=30/poll_s=2 pinned exact, both shipped call
+  sites override-free, by `test_tpkg_tpkg_graf_14_complete`, #276);
   a folder the folder SA creates itself reads back `canAdmin=true`
   (creator-admin, #120), so the folder step resets its own folder
   permission to Edit exact (SA userId from its `service-account:<id>`
@@ -1064,7 +1066,6 @@ backfilled check times (#233). Open queue:
 - #273 TPKG-TPL-08 runtime-test announcement exactly-one unproven for all five
 - #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
 - #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
-- #276 TPKG-GRAF-14 folder list-lag default bound unasserted
 - #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
@@ -1084,8 +1085,8 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 60/115 COMPLETE = 52.2%
-(build-time 81/115 = 70.4%, runtime/live 83/115 = 72.2%).
+package: 61/115 COMPLETE = 53.0%
+(build-time 82/115 = 71.3%, runtime/live 84/115 = 73.0%).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field

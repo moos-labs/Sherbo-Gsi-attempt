@@ -11,16 +11,16 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
-**60/115 packages COMPLETE = 52.2%** (55 incomplete, each with an issue).
-Build-time complete 81/115 = 70.4%; runtime/live complete 83/115 =
-72.2% (a package counts in a type only when no gap of that type was
-found; 11 packages lack both types, so the type counts overlap).
+**61/115 packages COMPLETE = 53.0%** (54 incomplete, each with an issue).
+Build-time complete 82/115 = 71.3%; runtime/live complete 84/115 =
+73.0% (a package counts in a type only when no gap of that type was
+found; 10 packages lack both types, so the type counts overlap).
 
 | Section | Complete |
 |---|---|
 | Governance | 3/12 |
 | Template file | 3/9 |
-| Per-attempt Grafana | 14/19 |
+| Per-attempt Grafana | 15/19 |
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
 | Challenges and log agent | 9/10 |
@@ -30,7 +30,7 @@ found; 11 packages lack both types, so the type counts overlap).
 | Tests | 2/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **60/115 = 52.2%** |
+| **Total** | **61/115 = 53.0%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · INCOMPLETE · issue #266]**
@@ -74,7 +74,7 @@ found; 11 packages lack both types, so the type counts overlap).
 - REQ-016 generator pins attempt concurrency lock + run_attempt identity; permissions/timeouts pinned exact (#213): generator rejects runner-audit-workflow-drift anchor=permissions|timeouts if clean-audit permission block or timeout sequence widened/narrowed/added/removed, never inherits drift. **[TPKG-GRAF-11 · COMPLETE · test_runner_generator_permission_timeout_drift_213]**
 - REQ-017 only primary source may be plantable, plantable secondary rejects config-source-plantable-secondary (#128); validator parity (#126): clean + shell identical verdicts on shared corpus fixture, same reject names, shell pins match PLAN (labels attempt job source, reply window 180s); unfittable gap/duration combo rejects pre-launch config-inspection-gaps-cannot-fit (#132, buffered exempt); shell reject-site denominator 34 + CONFIG OK path. **[TPKG-GRAF-12 · COMPLETE · fidelity corpus + shell parity, test_validate_config_shell_137 sites=34]**
 - REQ-018 owner-selector retiring a source narrows only via explicit --exact operator mode: plain extra names set exact with same verification/read-back, foreign-shaped regex/wildcard selector rejects untouched, default mode never narrows silently. **[TPKG-GRAF-13 · COMPLETE · test_owner_selector_exact_narrow_209, live narrow-back]**
-- Folder create list lag (#120): after create, folder list polled bounded 30s until created folder lists exact; second same-title folder rejects at once; never-listed rejects folder-duplicate count=0 at deadline. **[TPKG-GRAF-14 · INCOMPLETE · issue #276]**
+- Folder create list lag (#120): after create, folder list polled bounded 30s until created folder lists exact; second same-title folder rejects at once; never-listed rejects folder-duplicate count=0 at deadline. **[TPKG-GRAF-14 · COMPLETE · test_tpkg_tpkg_graf_14_complete, live folder create 51609092337]**
 - Creator-admin reset (#120): folder SA-created folder reads canAdmin=true, step resets own folder permission to Edit exact (SA userId from service-account:<id> uid, Editor=Edit, Viewer=View), reads back canAdmin=false; failed reset/unreadable SA uid rejects by name; reused folder already canAdmin=false never touched. **[TPKG-GRAF-15 · COMPLETE · test_folder_creator_admin_120, live folder permissions exact]**
 - REQ-011/015 folder step asserts live logs retention (retention_period metric, 14-day floor, exact value reported), folder permissions exact (hasAcl=false, canEdit=true, canAdmin=false), dashboard permissions exact, dashboard saved version-checked (overwrite=false vs read-back version, concurrent edit rejects not clobbered) (#134). **[TPKG-GRAF-16 · COMPLETE · test_grafana_audit_134, test_folder_per_attempt retention/permissions/version]**
 - Grafana audit (#134): bootstrap grafana-audit reads every access policy (clean-log-write, clean-log-read, clean-owner-read, clean-owner-write) exact by id/scopes/status/realm/selector, folder SA identity, datasource, retention, folder/dashboard permissions, alert-rule state exactly none (alerting is owner watch, not Grafana alert rule; grafanacloud-logs datasource Grafana-managed, verified never provisioned); bootstrap+folder tokens env-only, never runner secrets. **[TPKG-GRAF-17 · INCOMPLETE · issue #270]**
