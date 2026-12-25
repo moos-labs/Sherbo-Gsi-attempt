@@ -6,11 +6,20 @@ mutmut_config.py) and records every other mutant as skipped in its own
 
 - every cache must carry the same tables and, per mutant id, identical
   non-status columns (REJECT merge-schema-mismatch otherwise) -- ids are
-  only trusted after that identity is verified, never assumed;
+  only trusted after that identity is verified, never assumed. The
+  MiscData keys in VOLATILE_MISC_KEYS are per-runner progress, not
+  identity: baseline_time_elapsed is each runner's own timing and
+  hash_of_tests differs per runner even when run/head/code_hash and
+  the SourceFile/Line tables match (merge run 51808700259, #287);
+  every other MiscData row is identity and must match exactly;
 - a mutant with two different non-skipped statuses across shards is
   REJECT merge-conflict;
-- a mutant untested (or statusless) in any shard is incomplete: its
-  owner had not reached it, whatever the other shards recorded;
+- a mutant with a real status in any shard merges as that status:
+  a lagging shard's untested/statusless row is progress, not a
+  verdict (shard 18's periodic cache in run 51802487908 carried
+  583 untested rows, 567 with a real owner status elsewhere);
+  untested only when no shard recorded a real status and at least
+  one shard had not reached it: incomplete, exact count;
 - a mutant skipped in every shard was reached and skipped by its owner
   too (uncovered line under --use-coverage): counted skipped_all;
 - otherwise the single non-skipped status is the merged status.
@@ -28,6 +37,7 @@ import sys
 from collections import Counter
 
 SKIPPED = "skipped"
+VOLATILE_MISC_KEYS = {"baseline_time_elapsed", "hash_of_tests"}
 
 
 def meta_reject(meta, code_hash, shard, expected_run_id):
@@ -114,7 +124,8 @@ def load(path):
             continue
         rows_o = con.execute("SELECT * FROM %s" % q(t)).fetchall()
         if t == "MiscData":
-            rows_o = [r for r in rows_o if r[0] != "baseline_time_elapsed"]
+            rows_o = [r for r in rows_o
+                          if r[0] not in VOLATILE_MISC_KEYS]
         others[t] = sorted(rows_o, key=repr)
     con.close()
     return table, cols, rows, others
@@ -152,10 +163,11 @@ def main(argv):
             if rec["status"] not in UNTESTED and rec["status"] != SKIPPED))
     for mid in sorted(base_rows):
         statuses = [rows[mid]["status"] for _, _, rows, _ in loaded]
-        if any(s in UNTESTED for s in statuses):
+        real = {s for s in statuses
+                if s != SKIPPED and s not in UNTESTED}
+        if not real and any(s in UNTESTED for s in statuses):
             merged[mid] = "untested"
             continue
-        real = {s for s in statuses if s != SKIPPED}
         if len(real) > 1:
             conflicts.append({"id": mid, "statuses": sorted(real)})
             merged[mid] = "conflict"

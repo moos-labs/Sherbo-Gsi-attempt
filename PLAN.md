@@ -1271,10 +1271,17 @@ are never embedded in the template.
    missing fields never default to expected;
    missing/meta-mismatch/corrupt shard rejects by name) and merges
    with exact accounting (mutmut_merge.py: identical non-status rows
-   per mutant id or REJECT merge-schema-mismatch, two real statuses
-   REJECT merge-conflict, untested in any shard is incomplete,
-   skipped in every shard is the uncovered-line class and an honest
-   red, REJECT merge-skipped-all), posting the
+   per mutant id or REJECT merge-schema-mismatch, MiscData
+   baseline_time_elapsed and hash_of_tests are volatile per-runner
+   progress excluded from identity while every other MiscData row
+   must match exact (merge run 51808700259, #287), two real statuses
+   REJECT merge-conflict, a real status in any shard wins over a
+   lagging shard's untested row and untested with no real status
+   anywhere is incomplete exact (shard 18 periodic cache, run
+   51802487908: 583 untested rows, 567 with a real owner status
+   elsewhere, exact untested=16), skipped in every shard is the
+   uncovered-line class and an honest red, REJECT
+   merge-skipped-all), posting the
    merged accounting and survivors; honest red on incomplete,
    skipped-all or
    survivors. Mutation result (#71, terminal): 16-shard run
