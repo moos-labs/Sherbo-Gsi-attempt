@@ -17,6 +17,9 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
+import urllib.request
 
 DOC_FILES = (
     "AGENTS.md",
@@ -186,6 +189,156 @@ def _closing_keywords(text):
              for m in _CLOSING_URL_RE.finditer(text or "")]
     return [f"governance-closing-keyword:#{n}"
             for _, n in sorted(hits)]
+
+
+# #316: every live GitHub API fetch in the governance workflow goes
+# through api_get -- bounded retry on 403/429 (and transient 5xx /
+# network) honouring Retry-After and x-ratelimit-reset, a per-process
+# call budget + cache bounding event fan-out cost, and a named
+# REJECT after the bound instead of an unnamed urllib traceback
+# (run 51813398443 died that way on the first call under fan-out:
+# 264 governance runs in ~72 minutes, each ~45 API calls against
+# the shared per-repo GITHUB_TOKEN budget). Explicit User-Agent:
+# GitHub requires one; the urllib default was not the cause (the
+# identical blobs succeeded minutes earlier), but it is named now.
+LIVE_API_MAX_ATTEMPTS = 5
+LIVE_API_MAX_WAIT_S = 120
+LIVE_API_CALL_BUDGET = 60
+LIVE_API_USER_AGENT = "moos-governance-gate"
+
+
+class LiveApiError(Exception):
+    """Named live-API reject; str is detail, .name is the reject."""
+
+    def __init__(self, name, detail=""):
+        super().__init__(detail)
+        self.name = name
+
+
+def _header_map(headers):
+    if headers is None:
+        return {}
+    items = headers.items() if hasattr(headers, "items") else []
+    return {str(k).lower(): str(v) for k, v in items}
+
+
+def _retry_wait_s(code, headers, attempt, now_epoch):
+    """Wait before the next attempt: Retry-After first, then the
+    rate-limit reset, else deterministic backoff. A headerless
+    403/429 (secondary limit can arrive that way) waits 60 s, per
+    GitHub guidance, which the total-wait cap then bounds."""
+    # floor: a reset already past or Retry-After 0 must not burn
+    # every attempt in a zero-wait burst inside one second
+    floor = min(5 * 2 ** (attempt - 1), 40)
+    retry_after = headers.get("retry-after", "")
+    if retry_after.isdigit():
+        return max(int(retry_after), floor)
+    reset = headers.get("x-ratelimit-reset", "")
+    if headers.get("x-ratelimit-remaining") == "0" \
+            and reset.isdigit():
+        return max(int(reset) - int(now_epoch), floor)
+    if code in (403, 429):
+        return 60
+    return min(5 * 2 ** (attempt - 1), 40)
+
+
+def api_get(url, token, opener=None, sleep=time.sleep, now=time.time,
+            cache=None, budget=None):
+    """GET JSON with bounded named retry. budget is a one-item list
+    counting real (uncached) calls, shared by make_api_get."""
+    if cache is not None and url in cache:
+        return cache[url]
+    open_url = opener or urllib.request.urlopen
+    waited = 0
+    for attempt in range(1, LIVE_API_MAX_ATTEMPTS + 1):
+        # budget counts real HTTP attempts, retries included, so
+        # the fan-out bound cannot be multiplied by retrying
+        if budget is not None:
+            if budget[0] <= 0:
+                raise LiveApiError(
+                    "governance-live-api-call-budget", f"url={url}")
+            budget[0] -= 1
+        req = urllib.request.Request(url, headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": LIVE_API_USER_AGENT,
+            "X-GitHub-Api-Version": "2022-11-28"})
+        try:
+            with open_url(req, timeout=30) as resp:
+                payload = json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            headers = _header_map(exc.headers)
+            body = exc.read().decode("utf-8", "replace")[:200] \
+                if exc.fp is not None else ""
+            rate = exc.code == 429 or \
+                headers.get("x-ratelimit-remaining") == "0" or \
+                "retry-after" in headers or \
+                "rate limit" in body.lower()
+            kind = "rate-limited" if rate else \
+                "forbidden" if exc.code == 403 else "http"
+            name = f"governance-live-api-{exc.code}:{kind}"
+            detail = (f"url={url} attempt={attempt} "
+                      f"remaining={headers.get('x-ratelimit-remaining')} "
+                      f"reset={headers.get('x-ratelimit-reset')} "
+                      f"retry-after={headers.get('retry-after')} "
+                      f"body={body!r}")
+            if exc.code not in (403, 429, 500, 502, 503, 504) \
+                    or attempt == LIVE_API_MAX_ATTEMPTS:
+                raise LiveApiError(name, detail) from None
+            wait = _retry_wait_s(exc.code, headers, attempt, now())
+            if waited + wait > LIVE_API_MAX_WAIT_S:
+                raise LiveApiError(name, detail) from None
+            print(f"live-api retry attempt={attempt} "
+                  f"status={exc.code} wait={wait}s url={url}",
+                  flush=True)
+            sleep(wait)
+            waited += wait
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            name = "governance-live-api-network"
+            if attempt == LIVE_API_MAX_ATTEMPTS:
+                raise LiveApiError(
+                    name, f"url={url} attempt={attempt} {exc}"
+                ) from None
+            wait = _retry_wait_s(0, {}, attempt, now())
+            if waited + wait > LIVE_API_MAX_WAIT_S:
+                raise LiveApiError(
+                    name, f"url={url} attempt={attempt} {exc}"
+                ) from None
+            print(f"live-api retry attempt={attempt} "
+                  f"status=network wait={wait}s url={url}",
+                  flush=True)
+            sleep(wait)
+            waited += wait
+        else:
+            if cache is not None:
+                cache[url] = payload
+            return payload
+
+
+def make_api_get(repo, token, opener=None, sleep=time.sleep,
+                 now=time.time, budget=LIVE_API_CALL_BUDGET):
+    """Repo-bound get(path) sharing one cache + call budget across
+    every fetch in the process, so fan-out cost is bounded."""
+    cache, left = {}, [budget]
+
+    def get(path):
+        return api_get(
+            f"https://api.github.com/repos/{repo}{path}", token,
+            opener=opener, sleep=sleep, now=now, cache=cache,
+            budget=left)
+
+    return get
+
+
+def named_api_excepthook(exc_type, exc, tb):
+    if isinstance(exc, LiveApiError):
+        print(f"REJECT {exc.name} {exc}", flush=True)
+        return
+    sys.__excepthook__(exc_type, exc, tb)
+
+
+def install_named_api_reject():
+    sys.excepthook = named_api_excepthook
 
 
 def check_commits(commits):
