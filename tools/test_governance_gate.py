@@ -560,7 +560,7 @@ def test_mutmut219_governance_exact():
         return rc, buf.getvalue()
     usage = ("REJECT governance-usage: docs [root] | event "
              "[event.json] | commits [commits.json] | live-record "
-             "[record.md]\n")
+             "[record.md] | known-gaps [issues.json] [exempt...]\n")
     assert run(["governance_gate.py"]) == (1, usage)
     assert run(["governance_gate.py", "docs", ROOT]) == (
         0, "governance docs PASS\n")
@@ -570,6 +570,83 @@ def test_mutmut219_governance_exact():
     assert run(["governance_gate.py", "live-record"]) == (
         1, "REJECT live-log-record-unreadable: list index out of "
            "range\n")
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_live_234():
+    # #234: pinned Known gaps vs live open set, both directions red
+    # by name; an in-flight closing PR issue ref is the only exempt.
+    plan = ("## Known gaps\n\n- #207 a\n- #209 b\n\n## Tests\n")
+    assert gov.check_known_gaps(plan, [207, 209]) == []
+    assert gov.check_known_gaps(plan, [207, 209, 233]) == [
+        "governance-known-gaps-unlisted:#233"]
+    assert gov.check_known_gaps(plan, [207]) == [
+        "governance-known-gaps-stale:#209"]
+    assert gov.check_known_gaps(plan, [209, 233], exempt=(207,)) == [
+        "governance-known-gaps-unlisted:#233"]
+    assert gov.check_known_gaps(plan, [207, 209], exempt=(209,)) == []
+    assert gov.check_known_gaps("no gaps section", []) == [
+        "governance-known-gaps-section-missing"]
+    # reconstructed live-log record (#233): gap named, not fabricated
+    record = ("# Live-log record run 51752729476\n"
+              "Run: 51752729476\nWorkflow: grafana-effective\n"
+              "Issue: #214\nHead: 006af68\n"
+              "Started: 2026-12-25T08:08:25Z\n"
+              "Terminal: 2026-12-25T08:08:54Z\n"
+              "Conclusion: success\nRun-Attempt: 1\n"
+              "Concurrency: ran\n"
+              "Reconstructed: no live watch happened; reconstructed "
+              "2026-12-25 from GitHub API + Grafana Loki, gap named\n"
+              "Checks:\n"
+              "- 2026-12-25T09:05:00Z phase=terminal "
+              "lines_read=\"GRAFANA-EFFECTIVE effective=exact "
+              "checks=12\" rate=done eta=0m "
+              "cpu_ram=\"no sampler reporting\"\n")
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    # without the reconstruction note the same record still rejects
+    bare = record.replace("Reconstructed:", "Note:")
+    assert "live-log-record-check-gap" in \
+        gov.check_live_log_record(bare)
+
+    # main known-gaps exact: pass, mismatch, unreadable
+    import contextlib, io, json as _json
+    def run_kg(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        issues = os.path.join(td, "issues.json")
+        with open(issues, "w") as f:
+            _json.dump([{"number": n} for n in
+                        (207, 209, 219, 233, 234)]
+                       + [{"number": 235, "pull_request": {}}], f)
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            assert run_kg(["governance_gate.py", "known-gaps",
+                           issues]) == \
+                (0, "governance known-gaps PASS\n")
+            with open(issues, "w") as f:
+                _json.dump([{"number": 207}, {"number": 999}], f)
+            rc, out = run_kg(["governance_gate.py", "known-gaps",
+                              issues, "209", "219", "233", "234"])
+            assert rc == 1 and \
+                "governance-known-gaps-unlisted:#999" in out, out
+            rc, out = run_kg(["governance_gate.py", "known-gaps",
+                              os.path.join(td, "missing.json")])
+            assert rc == 1 and \
+                "governance-known-gaps-unreadable" in out, out
+        finally:
+            os.chdir(cwd)
+    # PLAN timeout list names every workflow
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    for wf in ("clean-audit", "clean-owner", "coverage-mutmut",
+               "coverage-mutmut-merge", "mutmut-parallel", "ci",
+               "pr-agent", "governance", "grafana-effective",
+               "runner-handoff-120", "traceability"):
+        assert wf in plan_text.split("every step in every workflow", 1)[1][:400], wf
 
 
 if __name__ == "__main__":
@@ -582,4 +659,5 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
+    test_known_gaps_live_234()
     print("governance fixtures ok")

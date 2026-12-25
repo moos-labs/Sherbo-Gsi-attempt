@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  issues: read
 jobs:
   traceability:
     uses: ./.github/workflows/traceability.yml
@@ -28,6 +29,41 @@ jobs:
           set -o pipefail
           python3 -u tools/test_governance_gate.py 2>&1 | tee /tmp/governance-fixtures.log
           python3 -u tools/governance_gate.py docs . 2>&1 | tee /tmp/governance-docs.log
+      - name: Known gaps vs live open issues (#234)
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          issues, page = [], 1
+          while True:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/${{ github.repository }}"
+                  f"/issues?state=open&per_page=100&page={page}",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  batch = json.load(resp)
+              issues.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+          json.dump(issues, open("/tmp/open-issues.json", "w"))
+          exempt = []
+          try:
+              event = json.load(open(os.environ["EVENT_PATH"]))
+          except (OSError, ValueError):
+              event = {}
+          body = (event.get("pull_request") or {}).get("body") or ""
+          exempt = re.findall(r"(?m)^Issue: #(\d+)", body)
+          open("/tmp/known-gaps-exempt.txt", "w").write(" ".join(exempt))
+          print(f"open fetched: {len(issues)} exempt: {exempt}")
+          PY
+          python3 -u tools/governance_gate.py known-gaps /tmp/open-issues.json $(cat /tmp/known-gaps-exempt.txt) 2>&1 | tee /tmp/governance-known-gaps.log
       - name: issue/PR label + TDD evidence gate (#119)
         if: github.event_name == 'issues' || github.event_name == 'pull_request'
         timeout-minutes: 2
