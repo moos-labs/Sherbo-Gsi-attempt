@@ -162,8 +162,14 @@ def main(argv):
     if cmd == "ship":
         group = _env_int("GROUP")
         shards = _env_shards()
-        surface = tail_new("/tmp/progress.md", "/tmp/grafana-surface.state")
-        deep = {s: tail_new(f"/tmp/s{s}/out", f"/tmp/grafana-deep-{s}.state")
+        # #239: base env-overridable so fixtures ship from an isolated
+        # temp dir and never truncate live /tmp/s<shard>/out outputs
+        base = os.environ.get("MUTMUT_GRAFANA_TMP", "/tmp")
+        surface = tail_new(os.path.join(base, "progress.md"),
+                           os.path.join(base, "grafana-surface.state"))
+        deep = {s: tail_new(os.path.join(base, f"s{s}", "out"),
+                            os.path.join(base,
+                                         f"grafana-deep-{s}.state"))
                 for s in shards}
         n = push_streams(streams_for(run, group, shards, surface, deep),
                          os.environ.get("LOKI_WRITE_TOKEN", ""))
