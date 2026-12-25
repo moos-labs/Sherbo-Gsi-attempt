@@ -7017,7 +7017,7 @@ def test_docs_live_state_140():
     for doc in (plan, agents, readme):
         flat = " ".join(doc.split())
         assert "not final-proved" not in flat, "stale final proof state"
-        assert "final-head re-proof" not in flat or "landed" in flat
+        assert "final-head re-proof" not in flat, "stale final proof state"
     assert "#141" in plan and "Final proof landed" in plan, "final proof state"
     assert "#120" in plan and "#121" in plan, "final proof queue"
     # survivor queue after #99/#100/#101 kills: re-triage #122/#123/#124
