@@ -2415,6 +2415,31 @@ def prove(rtoken, control, wtoken=""):
             return 1
     return 0 if ok else 1
 
+def _cli_owner_watch(cmd, argv, env):
+    """#217: owner/watch args validated by name before tokens or work;
+    missing/invalid args and missing tokens reject with exit 1, never
+    a traceback. Returns the process exit code."""
+    need = 5 if cmd == "owner" else 4
+    if len(argv) < need:
+        print(f"REJECT {cmd}-args-required usage=" + (
+            "owner <nonce> <run> <challenge_ts>" if cmd == "owner"
+            else "watch <run> <duration_s>"), flush=True)
+        return 1
+    try:
+        int(argv[4] if cmd == "owner" else argv[3])
+    except ValueError:
+        print("REJECT owner-ts-invalid" if cmd == "owner" else
+              "REJECT watch-duration-invalid", flush=True)
+        return 1
+    try:
+        ow, orr = owner_tokens(env)
+    except RuntimeError as e:
+        print(e, flush=True); return 1
+    if cmd == "owner":
+        return owner(ow, orr, argv[2], argv[3], argv[4])
+    owner_watch(ow, orr, argv[2], int(argv[3]))
+    return 0
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
@@ -2523,26 +2548,8 @@ if __name__ == "__main__":
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
         sys.exit(0)
-    if cmd in ("owner", "watch"):  # #217: args validated by name first
-        need = 5 if cmd == "owner" else 4
-        if len(sys.argv) < need:
-            print(f"REJECT {cmd}-args-required usage=" + (
-                "owner <nonce> <run> <challenge_ts>" if cmd == "owner"
-                else "watch <run> <duration_s>"), flush=True)
-            sys.exit(1)
-        try:
-            int(sys.argv[4] if cmd == "owner" else sys.argv[3])
-        except ValueError:
-            print("REJECT owner-ts-invalid" if cmd == "owner" else
-                  "REJECT watch-duration-invalid", flush=True)
-            sys.exit(1)
-        try:
-            ow, orr = owner_tokens(os.environ)
-        except RuntimeError as e:
-            print(e, flush=True); sys.exit(1)
-        if cmd == "owner":
-            sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
-        owner_watch(ow, orr, sys.argv[2], int(sys.argv[3])); sys.exit(0)
+    if cmd in ("owner", "watch"):  # #217: named rejects, no traceback
+        sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":

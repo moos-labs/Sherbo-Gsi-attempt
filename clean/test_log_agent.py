@@ -14897,6 +14897,53 @@ def test_accounting_independent_remainder_212():
                              "group_headers": 1, "annotations": 0,
                              "action_output": 0, "uncovered": 1}, c2
     assert c["recount_exact"] is True, c  # recount agrees; remainder exposes
+    # prove gates on it: a header line in both log and stream reds
+    # accounting-sum by name (compared != intersection, remainder 0)
+    import contextlib, io, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in
+             ("gh_get", "fetch_job_log", "_emit_results", "query", "push",
+              "SOURCES", "SRC", "RUN", "time")}
+    saved_env = dict(os.environ)
+    os.environ.update({"GITHUB_TOKEN": "ght", "GITHUB_REPOSITORY": "o/r",
+                       "GITHUB_RUN_ID": "42"})
+    try:
+        lines, monos = _prove_lines("run212", "abc212")
+        lines = lines + ["##[endgroup]"]
+        monos = monos + [23000]
+        log = "\n".join(f"2026-01-01T00:00:{i:02d}Z {l}"
+                        for i, l in enumerate(lines))
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC = "github-runner"; log_agent.RUN = "run212"
+        log_agent.time = types.SimpleNamespace(
+            time=lambda: 100.0, monotonic=lambda: 123.456,
+            time_ns=lambda: 10**18, sleep=lambda s: None)
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 1, "conclusion": "success"}]}
+        log_agent.fetch_job_log = lambda repo, tok, jid: log
+        log_agent.push = lambda s, line, tok: None
+        emitted = []
+        log_agent._emit_results = lambda ls, w, r, c: \
+            emitted.append(list(ls)) or True
+        src_vals = [[str(m * 10**6), l] for m, l in zip(monos, lines)]
+        audit_vals = [[str(i), l] for i, l in enumerate([
+            "ANSWER nonce=abc212 lines=[] seq=0 run=run212 mono=1",
+            "WATCH-REPORT lines_read=20 anomalies=0 kinds=none "
+            "seq=0 run=run212 mono=2",
+            "DIAG pages=1 exempted=0 verdict=PASS seq=0 run=run212 mono=3"])]
+        log_agent.query = lambda source, token, run=None, **kw: \
+            src_vals if source == "github-runner" else audit_vals
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = log_agent.prove("rtok", "none", "wtok")
+        proof = emitted[-1][0]
+        assert rc == 1 and "accounting-sum" in proof, proof
+        assert "independent_remainder=-1" in proof, proof
+        assert "recount_exact=true" in proof, proof
+        assert "extra_planted_exact=false" in proof, proof
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
 
 # [utest->req~req-053~1]
 def test_cli_missing_args_named_reject_217():
@@ -14949,6 +14996,24 @@ def test_cli_missing_args_named_reject_217():
     finally:
         sys.argv = saved_argv
         os.environ.clear(); os.environ.update(saved_env)
+    # dispatch success paths reach owner/owner_watch with exact args
+    import log_agent
+    saved = {k: getattr(log_agent, k)
+             for k in ("owner_tokens", "owner", "owner_watch")}
+    calls = []
+    log_agent.owner_tokens = lambda env: ("ow", "orr")
+    log_agent.owner = lambda *a: calls.append(("owner", a)) or 7
+    log_agent.owner_watch = lambda *a: calls.append(("watch", a))
+    try:
+        assert log_agent._cli_owner_watch(
+            "owner", ["x", "owner", "nonce", "r1", "1000"], {}) == 7
+        assert log_agent._cli_owner_watch(
+            "watch", ["x", "watch", "r1", "10"], {}) == 0
+        assert calls == [("owner", ("ow", "orr", "nonce", "r1", "1000")),
+                         ("watch", ("ow", "orr", "r1", 10))], calls
+    finally:
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
 
 
 if __name__ == "__main__":
