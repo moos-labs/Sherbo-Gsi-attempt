@@ -1,6 +1,6 @@
 # Sherbo-Gsi-attempt
 
-Clean GSI attempt log-agent system (the one template file is `attempt.config.json`, copied and filled per runner): live comprehensive logs in Grafana,
+Public repo `moos-labs/Sherbo-Gsi-attempt`. Clean GSI attempt log-agent system (the one template file is `attempt.config.json`, copied and filled per runner): live comprehensive logs in Grafana,
 LLM-free control. **The plan is [`PLAN.md`](PLAN.md)** — the single
 plan source. [`AGENTS.md`](AGENTS.md) is the short operating summary.
 
@@ -182,4 +182,8 @@ test_mutmut121_* exact assertions, equivalents proven in test
 comments); handoff re-proof #120 landed
 2026-12-24, run 51609092337; fresh 4x8 mutmut #121 landed
 2026-12-24, run 51629316403, merge 51639525067, total 3708 =
-killed 3217 + survived 487 + suspicious 4 + timeout 0).
+killed 3217 + survived 487 + suspicious 4 + timeout 0;
+terminal fresh 4x8 #188 run 51681323692, merge 51685169428,
+total 3723 = killed 3675 + survived 48 proven equivalents +
+suspicious 0, docs/mutmut-survivors-188.md; coverage gate
+targets=9, log_agent 1884/1887 = 99.84%, #208).

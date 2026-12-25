@@ -75,7 +75,10 @@ def test_governance_event_gate_119():
 
     good_issue = {"issue": {
         "labels": [{"name": "bug"}],
-        "body": "Acceptance (TDD, test-first):\n- failing test by name\n"}}
+        "body": ("Failing test: test_governance_event_gate_119\n"
+                 "Red evidence: acceptance-only issue passed the gate\n"
+                 "Acceptance: issue gate red by name without TDD fields\n"
+                 "Live evidence: governance run green\n")}}
     assert gov.check_event(good_issue) == [], gov.check_event(good_issue)
     bad_issue = {"issue": {"labels": [], "body": "something broke"}}
     errors = gov.check_event(bad_issue)
@@ -119,6 +122,9 @@ def test_governance_main_137():
         return rc, buf.getvalue()
     rc, out = run(["governance_gate.py"])
     assert rc == 1 and "governance-usage" in out, out
+    # #217: commits without its file arg rejects by name, no traceback
+    rc, out = run(["governance_gate.py", "commits"])
+    assert rc == 1 and "governance-commits-usage" in out, out
     rc, out = run(["governance_gate.py", "docs", ROOT])
     assert rc == 0 and "governance docs PASS" in out, out
     with tempfile.TemporaryDirectory() as td:
@@ -269,8 +275,97 @@ Checks:
     assert "live-record" in body, body
 
 
+# [utest->req~req-051~1]
+def test_issue_test_first_fields_215():
+    # #215: the issue itself, not only its PR, carries test-first fields;
+    # acceptance prose alone (the old gate) must go red by name.
+    body = ("Failing test: test_issue_test_first_fields_215\n"
+            "Red evidence: acceptance-only issue passed\n"
+            "Acceptance: each missing field red by name\n"
+            "Live evidence: governance event run green\n")
+    good = {"issue": {"labels": [{"name": "governance"}], "body": body}}
+    assert gov.check_event(good) == [], gov.check_event(good)
+    for field, error in (
+            ("Failing test", "governance-failing-test-missing"),
+            ("Red evidence", "governance-red-evidence-missing"),
+            ("Acceptance", "governance-acceptance-missing"),
+            ("Live evidence", "governance-live-evidence-missing")):
+        bad = {"issue": {"labels": [{"name": "governance"}],
+                         "body": "\n".join(
+                             line for line in body.splitlines()
+                             if not line.startswith(field + ":"))}}
+        assert error in gov.check_event(bad), (field, gov.check_event(bad))
+    # placeholders and a non-test failing-test value are not evidence
+    for poison in ("Failing test: TODO", "Failing test: some check",
+                   "Red evidence: <fill in>", "Live evidence: n/a"):
+        field = poison.split(":")[0]
+        bad_body = "\n".join(
+            poison if line.startswith(field + ":") else line
+            for line in body.splitlines())
+        bad = {"issue": {"labels": [{"name": "governance"}],
+                         "body": bad_body}}
+        assert gov.check_event(bad), poison
+
+
+# [utest->req~req-051~1]
+def test_governance_token_mechanical_223():
+    # #223: REQ-001..005 governance/token statements are mechanically
+    # checked, not inspection-only prose: plan source, Moos-alone,
+    # issue governance, public repo, token registry vs code, and the
+    # bootstrap token never appearing in a workflow (runner secret).
+    assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    def mutated(rel, fn):
+        with tempfile.TemporaryDirectory() as td:
+            for name in gov.DOC_FILES:
+                path = os.path.join(td, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                text = open(os.path.join(ROOT, name)).read()
+                if name == rel:
+                    text = fn(text)
+                open(path, "w").write(text)
+            return gov.check_docs(td)
+    cases = [
+        ("PLAN.md", lambda t: t.replace("req~req-001~1", "req-001"),
+         "governance-req-missing:req-001"),
+        ("AGENTS.md", lambda t: t.replace("Ins has no role",
+                                          "Ins may review"),
+         "governance-req-missing:ins-no-role"),
+        ("AGENTS.md", lambda t: t.replace("PLAN.md", "notes.md"),
+         "governance-req-missing:plan-source"),
+        ("README.md", lambda t: t.replace("moos-labs/Sherbo-Gsi-attempt",
+                                           "someone/else"),
+         "governance-req-missing:public-repo"),
+        ("docs/grafana-tokens.md",
+         lambda t: t.replace("83d4d805-3856-401b-a8ae-ea9e8a0dc858", "x"),
+         "governance-token-registry-missing:clean-log-read"),
+        ("docs/grafana-tokens.md",
+         lambda t: t.replace("never a runner secret", "a runner secret"),
+         "governance-token-registry-missing:bootstrap-not-runner-secret"),
+        ("clean/log_agent.py",
+         lambda t: t.replace("83d4d805-3856-401b-a8ae-ea9e8a0dc858", "x"),
+         "governance-token-registry-missing:clean-log-read"),
+        ("docs/grafana-tokens.md",
+         lambda t: t.replace(
+             "1c182715-3980-44e4-88f8-c2005e941557", "SWAP").replace(
+             "83d4d805-3856-401b-a8ae-ea9e8a0dc858",
+             "1c182715-3980-44e4-88f8-c2005e941557").replace(
+             "SWAP", "83d4d805-3856-401b-a8ae-ea9e8a0dc858"),
+         "governance-token-registry-missing:clean-log-write"),
+        ("docs/grafana-tokens.md",
+         lambda t: t + "\n| `clean-extra` | `00000000-0000-0000-0000-000000000000` | `logs:read` | stack `1971745` | `LOKI_EXTRA_TOKEN` |\n",
+         "governance-token-registry-unexpected:clean-extra"),
+        (".github/workflows/governance.yml",
+         lambda t: t + "\n# GRAFANA_CLOUD_TOKEN\n",
+         "governance-bootstrap-in-workflow:governance.yml"),
+    ]
+    for rel, fn, want in cases:
+        errors = mutated(rel, fn)
+        assert want in errors, (rel, want, errors)
+
 
 if __name__ == "__main__":
+    test_issue_test_first_fields_215()
+    test_governance_token_mechanical_223()
     test_governance_closing_keyword_200()
     test_live_log_watch_docs_118()
     test_governance_event_gate_119()

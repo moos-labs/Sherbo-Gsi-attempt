@@ -56,33 +56,33 @@ headline percentage is build-covered / all functionalities. Baseline
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
 Verification: inspection
-PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion.
+PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. Mechanically pinned (#223): `tools/governance_gate.py docs` rejects by name if this REQ id, the single-plan-source statement, or AGENTS.md pointing here is removed.
 
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings.
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md.
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content.
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes.
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
 Verification: inspection
-Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path.
+Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. Mechanically pinned (#223): the governance docs gate rejects by name if the repo slug leaves README.md.
 
 ### REQ-005 Tokens
 `req~req-005~1`
 Verification: inspection
-Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214: write tokens push and cannot read, read tokens read and cannot push, owner-read LBAC filters a foreign source whose line provably exists; name-only scope proof never passes), registry in docs/grafana-tokens.md, retention/permissions asserted live.
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214: write tokens push and cannot read, read tokens read and cannot push, owner-read LBAC filters a foreign source whose line provably exists; name-only scope proof never passes), registry in docs/grafana-tokens.md, retention/permissions asserted live. Mechanically pinned (#223): the governance docs gate cross-checks every registry policy (name, id, scope, repo secret) against the controller policy table and rejects by name if the bootstrap token name appears in any workflow file.
 
 ### REQ-006 attempt.config.json is THE template
 `req~req-006~1`
 Verification: test
 Needs: utest
-attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. Fidelity (#125): every field takes effect end-to-end or rejects by name — Grafana home is pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, `config-grafana-home`; only datasource_uid varies, verified live), the validated grafana fields drive Loki push/query/uid (disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects `config-grafana-env-mismatch`), unknown/credential-shaped nested keys reject, there is no run_id field (workflow RUN_ID; a run_id key rejects unknown), and the normalized config (grafana included) is exactly what new-runner pins and owner dispatch carries, idempotent on revalidation.
+attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. Fidelity (#125): every field takes effect end-to-end or rejects by name — Grafana home is pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, `config-grafana-home`; only datasource_uid varies, verified live), the validated grafana fields drive Loki push/query/uid (disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects `config-grafana-env-mismatch`), unknown/credential-shaped nested keys reject, there is no run_id field (workflow RUN_ID; a run_id key rejects unknown), and the normalized config (grafana included) is exactly what new-runner pins and owner dispatch carries, idempotent on revalidation. No template field is default-filled (#216): an absent top field, grafana/inspection sub-field, or source `plantable` (incl. the string-source shorthand) rejects `config-missing-field` naming every absent field, in both validators; the template run-id explanation names `clean-<github.run_id>-<github.run_attempt>`.
 
 ### REQ-007 Nothing else called template
 `req~req-007~1`
@@ -141,13 +141,13 @@ Datasource uid verified Loki on pinned stack; token identity scoped folder SA; w
 `req~req-016~1`
 Verification: test
 Needs: utest
-New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name, attempt concurrency lock pinned to the runner's attempt (#131), run identity with `run_attempt` inherited; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors (incl. run-id anchors) by name.
+New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name, attempt concurrency lock pinned to the runner's attempt (#131), run identity with `run_attempt` inherited; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors (incl. run-id anchors) by name. Permissions and timeouts are pinned exact (#213): the generator rejects `runner-audit-workflow-drift anchor=permissions|timeouts` if clean-audit's permission block or timeout sequence is widened, narrowed, added to or removed from, instead of inheriting the drift into a generated runner.
 
 ### REQ-017 Config validation in clean code + validate-config.sh
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges).
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges). Absent template fields reject `config-missing-field` by field name in both validators (#216), never default-filled; the shell reject-site denominator is 34 plus the CONFIG OK path.
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent, diag-pages-lag by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, bounded by the seq counter at diag start (the pre-diag high-water) so diag-era seq lines issued while polling never raise expected_seq past it; diag-step heartbeats and DIAG-POLL progress lines (printed every 30s so silent controls still move the job log and the pages tail can flush) stay the exempted class; pages still advancing at the deadline verdict diag-pages-lag (pages_state=lagging), a static absent tail diag-tail-broken (pages_state=static), no pages diag-absent (pages_state=absent), PASS pages_state=complete. An early-reject audit never prints AUDIT done (heartbeat-stale 51694688332: missing=0, tail_ok=false for the full 720s); when the seq-counter bound is reached (cutoff == bound, stream continuous) and pages carry every pre-diag seq line, the tail is present by construction and diag PASSes — a genuinely missing tail line stays diag-tail-broken. Cutoff advance from the pages strips the job-log timestamp before the heartbeat check: the diag-step tee heartbeat reaching the pages while `buffered` holds its push to step EOF must not enter the cutoff, or the stream is never complete (`diag-stream-incomplete`, #141 buffered run 51708693668).
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent, diag-pages-lag by name; every streamed seq exact except planted@stream/result@stream, as a multiset (each streamed copy needs its own page copy; losing one duplicate copy is diag-mismatch, #211); tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, bounded by the seq counter at diag start (the pre-diag high-water) so diag-era seq lines issued while polling never raise expected_seq past it; diag-step heartbeats and DIAG-POLL progress lines (printed every 30s so silent controls still move the job log and the pages tail can flush) stay the exempted class; pages still advancing at the deadline verdict diag-pages-lag (pages_state=lagging), a static absent tail diag-tail-broken (pages_state=static), no pages diag-absent (pages_state=absent), PASS pages_state=complete. An early-reject audit never prints AUDIT done (heartbeat-stale 51694688332: missing=0, tail_ok=false for the full 720s); when the seq-counter bound is reached (cutoff == bound, stream continuous) and pages carry every pre-diag seq line, the tail is present by construction and diag PASSes — a genuinely missing tail line stays diag-tail-broken. Cutoff advance from the pages strips the job-log timestamp before the heartbeat check: the diag-step tee heartbeat reaching the pages while `buffered` holds its push to step EOF must not enter the cutoff, or the stream is never complete (`diag-stream-incomplete`, #141 buffered run 51708693668).
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -219,7 +219,7 @@ Named classes for lines not both sides, own count/reason; 100% realtime preamble
 `req~req-029~1`
 Verification: test
 Needs: utest
-Exact-line stream vs job log identical=true uncovered=0; extras only counted classes.
+Exact-line stream vs job log identical=true uncovered=0; extras only counted classes, checked by identity: the remaining stream multiset must equal the planted@stream multiset exactly, never the extra count alone (#210).
 
 ### REQ-030 Interleaving true/false/undecidable, only true passes
 `req~req-030~1`
@@ -231,7 +231,7 @@ Interleaving true/false/undecidable, only true passes; undecidable fails by name
 `req~req-031~1`
 Verification: test
 Needs: utest
-Accounting closes total=compared+named classes+uncovered remainder 0.
+Accounting closes total=compared+named classes+uncovered remainder 0; the remainder is not the proof: an independent second classifier recounts every class (recount_exact) and the independent remainder (total - multiset intersection - recounted excepted - recounted uncovered) must be 0 in prove (#212).
 
 ### REQ-032 Countdown first 1s then random 60-600s
 `req~req-032~1`
@@ -355,7 +355,7 @@ Pinned coverage definition: every shipped python file whole-file co_lines denomi
 `req~req-053~1`
 Verification: test
 Needs: utest
-Unknown/missing CLI reject by name.
+Unknown/missing CLI reject by name: every shipped CLI subcommand without its required positional args or required env rejects by name with exit 1, never a traceback (#217: log_agent validate/new-runner/owner/watch/folder/prove/control-check, mutmut_grafana ensure/ship/prove env, mutmut_parallel_plan template path, mutmut_merge usage/cache, governance_gate commits file).
 
 ### REQ-054 coverage.py --branch cross-check independent.
 `req~req-054~1`
@@ -657,7 +657,9 @@ How the mix works (measured, not assumed):
   hung pages read is `diag-hang` by name), checks every streamed seq
   line except the `planted@stream` and `result@stream` (#39, `seq=0`,
   postdates the audit job) classes appears exact in the pages
-  and the tail (`AUDIT done`) is present — a cut tail is
+  as a multiset (#211: each streamed copy consumes its own page
+  copy, so a lost duplicate copy is `diag-mismatch`, never a
+  set-membership pass) and the tail (`AUDIT done`) is present — a cut tail is
   `diag-tail-broken`, a mid-stream hole `diag-mismatch`, no pages
   `diag-absent` — and pushes the `DIAG` verdict to the audit stream;
   the proof job fails by that name unless the verdict is PASS. The
@@ -720,7 +722,15 @@ Proof, computed from the artefacts, never asserted:
 - Whole-log accounting closes: total = compared + sum of named
   classes + uncovered, remainder 0. The `result@stream` class
   (#39, prove/control-check results) is counted by name and is
-  never extra/uncovered.
+  never extra/uncovered. Extra stream lines are checked by
+  identity, not count (#210): the remaining stream multiset must
+  equal the `planted@stream` multiset exactly
+  (`extra_planted_exact`, `extra_sample` stated), so a foreign
+  extra line and a consumed planted line cannot cancel. The
+  remainder alone is tautological (#212): a second independent
+  classifier recounts every class (`recount_exact`) and prove
+  gates on the independent remainder (total - multiset
+  intersection - recounted excepted - recounted uncovered = 0).
 
 ## Challenges and the log agent
 
@@ -861,9 +871,14 @@ the pinned 3 s tolerance, run 51702736361). Not a consequence:
 announcements anchored at line start, so a `DIAG-DETAIL`
 `missing_sample` quoting RUNTIME-TEST lines (diag-tail-broken run
 51702728374) is not a phantom second announcement.
-Accounting is not tautological: `compared` is recomputed by
-independent multiset intersection (`compared_intersection`) with the
-remainder stated, and a streamed-format (trailer-shaped) line missing
+Accounting is not tautological (#212): `compared` is recomputed by
+independent multiset intersection (`compared_intersection`), every
+class is recounted by a second independent classifier
+(`recount_exact`, parity precedent #126), the independent remainder
+(total - intersection - recounted excepted - recounted uncovered)
+is gated in prove alongside the stated remainder, and extra stream
+lines are identity-checked as a multiset against `planted@stream`
+(#210), and a streamed-format (trailer-shaped) line missing
 from the stream is uncovered wherever it sits — the step-echo
 allowance never masks a dropped line. Runner script echo is the
 ANSI bold-cyan wrapped shape and is step_echo however long the
@@ -953,7 +968,7 @@ anomaly 51725340166 — then 900 s `control=none` run 51727088679 on
 the same head, completed success: challenges 3/3 exact, DIAG
 verdict=PASS missing=0 tail_ok=true, PROOF identical=true
 (exact-line-ordered), interleaved=true, uncovered=0, total=sum=652.
-#141 and #184 closed on this evidence; Known gaps is empty.
+#141 and #184 closed on this evidence; later gaps are listed in Known gaps below.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
@@ -985,12 +1000,20 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-None. Final proof landed 2026-12-25 on main `a3080a74` (nine
+Final proof landed 2026-12-25 on main `a3080a74` (nine
 controls red by name, then 900 s run 51727088679 success, exact/
-interleaved/uncovered=0; see Done means). Every unimplemented or
-unproven plan item would be listed here as an issue with a real
-label; a PR that closes one removes its line here and updates the
-pinned list in `test_docs_live_state_140` in the same motion.
+interleaved/uncovered=0; see Done means). Gaps found after that
+proof are listed here as issues with a real label; a PR that
+closes one removes its line here and updates the pinned list in
+`test_docs_live_state_140` in the same motion. Open queue:
+
+- #207 Fresh mutmut proof stale after controller changes
+- #209 Two-source live proof missing
+- #214 Grafana token scope checked by name not effective permission
+- #219 Mutmut covers 1 of 9 shipped files
+- #220 Second-attempt rerun and concurrency lock unexercised live
+- #221 Live-log 5m reading record not in repo per run
+- #222 Runtime 90% coverage denominator undefined
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1017,15 +1040,17 @@ are never embedded in the template.
    target — `clean/log_agent.py`, `clean/coverage_gate.py`,
    `mutmut_config.py`, `mutmut_merge.py`,
    `tools/governance_gate.py`, `tools/mutmut_parallel_plan.py`,
-   `tools/validate_dispatch_inputs.py` — whole-file; denominator =
+   `tools/validate_dispatch_inputs.py`, `tools/mutmut_grafana.py`,
+   `tools/mutmut_runner.py` (targets=9, #208) — whole-file; denominator =
    distinct lines in its code-object line tables (`co_lines`);
    numerator = `settrace` + `threading.settrace` line events while
    running every `test_*` in every build-time test file
    (`clean/test_log_agent.py`, `tools/test_mutmut_parallel_plan.py`,
-   `tools/test_governance_gate.py`, `tools/test_tools.py`) in file
+   `tools/test_governance_gate.py`, `tools/test_tools.py`,
+   `tools/test_mutmut_grafana.py`) in file
    order except `test_seq_lock` (multiprocessing), imports included.
    The one shipped shell file, `tools/validate-config.sh`, carries
-   its own named denominator: its 33 reject sites plus the CONFIG
+   its own named denominator: its 34 reject sites plus the CONFIG
    OK path, each exercised by name in
    `test_validate_config_shell_137` (a new site without a case reds
    the pinned count). No line is excluded from any denominator and
@@ -1034,14 +1059,16 @@ are never embedded in the template.
    `clean/coverage_gate.py` measures exactly this and rejects by
    name below the 90% floor (`REJECT coverage-below-90`) and below
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
-   that stays above 90% still goes red. Measured on main after
-   #137 (ratchet = measured floor), log_agent re-measured after
-   #131–#133: 1808/1816 local, 1807/1815 CI = 99.56%
-   (ratchet 99.55), coverage_gate 103/104 = 99.04% (99.03),
+   that stays above 90% still goes red. Measured fresh 2026-12-25
+   on main `b72ea5d7` plus the #208/#218/#224 tests (ratchet =
+   measured floor, targets=9): log_agent 1884/1887 = 99.84%
+   (ratchet 99.83), coverage_gate 105/106 = 99.06% (99.05),
    mutmut_config 41/41 = 100%, mutmut_merge 108/115 = 93.91%,
-   governance_gate 104/110 = 94.55% (94.54),
+   governance_gate 129/135 = 95.56% (95.55),
    mutmut_parallel_plan 65/67 = 97.01%,
-   validate_dispatch_inputs 59/59 = 100%. It runs in the CI
+   validate_dispatch_inputs 59/59 = 100%,
+   mutmut_grafana 136/138 = 98.55% (98.54),
+   mutmut_runner 23/24 = 95.83%. It runs in the CI
    coverage step and the clean-audit fixtures step, and every
    build test file runs in both fixtures steps every build, so
    the ratchets are mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
@@ -1053,20 +1080,24 @@ are never embedded in the template.
    reset-seq success paths) and one heartbeat-error race line, all
    exercised by the runtime tests instead. An unknown or missing CLI
    command rejects by name (`REJECT unknown-command`), never a silent
-   exit 0 (#49). Independent cross-check (#71, Muhammad's order):
-   coverage.py --branch over the same file, fixtures via the script
-   entrypoint (which includes test_seq_lock — four explicit
-   processes released by a Barrier, each claiming 10 seqs, because
-   Pool.map can hand all claims to one worker under parallel load
-   and fail the distinct-pids assert though seq() is correct,
-   proven 2026-12-24; the pinned gate excludes
-   it, the one named delta between the two measurements) remeasured
-   #137 (run 51590437607, head 96f4c1d) measures 1397 statements,
-   8 missed, 676 branches, 16 partial = 99% branch coverage,
-   consistent with the settrace gate's 1694/1702 = 99.53% line
-   figure on the same code; the missed/partial lines are the live
-   command exits named above. (Earlier cross-check: run
-   51481187008, head 81b23d08, 1172/546/18 = 98%.) The dispatch-only workflow
+   exit 0 (#49); every subcommand of every shipped CLI without its
+   required args or required env likewise rejects by name with
+   exit 1, never a traceback (#217). Independent cross-check (#71, Muhammad's order):
+   coverage.py --branch over every shipped python file (#218: all
+   nine targets, not the controller alone), fixtures via every
+   build test file's script entrypoint with --append (which
+   includes test_seq_lock — four explicit processes released by a
+   Barrier, each claiming 10 seqs, because Pool.map can hand all
+   claims to one worker under parallel load and fail the
+   distinct-pids assert though seq() is correct, proven
+   2026-12-24; the pinned gate excludes it, the one named delta
+   between the two measurements). Fresh 2026-12-25 measurement:
+   2102 statements, 18 missed, 1008 branches, 31 partial = 98%
+   branch coverage over the nine shipped files, consistent with
+   the settrace gate table above; the missed/partial lines are
+   chiefly the live command exits named above. (Earlier
+   controller-only cross-checks: #137 run 51590437607 and run
+   51481187008, superseded by the all-shipped scope.) The dispatch-only workflow
    (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
    only and posts the report to the issue; its duplicate mutmut job
    retired (#138: the root .coverage copied into shard dirs matched
@@ -1201,13 +1232,22 @@ are never embedded in the template.
    name a neighbouring token (e.g. retry range(n)->range(n+1)
    filed condition/boundary); disposition is by the actual
    regenerated mutation, recorded in
-   docs/mutmut-survivors-121.md follow-up. Guard
+   docs/mutmut-survivors-121.md follow-up. Terminal fresh 4x8
+   rerun after the survivor kills (#188, #208 fold): run
+   51681323692 on main `ba0a833d`, exact merge 51685169428:
+   total 3723 = killed 3675 + survived 48 + suspicious 0 +
+   timeout 0, untested 0, conflicts 0; the 48 survived are
+   exactly the proven equivalents named in
+   docs/mutmut-survivors-188.md, zero unexplained survivors.
+   That accounting supersedes the #121 figures above as the
+   current mutmut result; #121 remains the historical record of
+   the queue it opened. Guard
    (#160) live-proven in that run: RAM 6-23% across groups,
    shard11 hang cleared by the 300 s group-kill cap, all groups
    all-visited. Tests rerun on that head: clean fixtures ok,
    parallel-plan/governance/tools/mutmut-grafana PASS, coverage
    gate PASS log_agent 1836/1843 = 99.62% (ratchet 99.55%),
-   tests=93, targets=8. Superseded attempts 51604536279 and
+   tests=93, eight targets then (targets=9 now, #208). Superseded attempts 51604536279 and
    51618541026 are recorded in the survivors doc, not counted. Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the

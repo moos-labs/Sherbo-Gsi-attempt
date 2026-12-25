@@ -35,9 +35,13 @@ UNTESTED = {"untested", "", None}
 
 
 def load(path):
-    con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
-    tables = [r[0] for r in con.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    try:  # #217: missing/unreadable cache rejects by name
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        tables = [r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    except sqlite3.Error as e:
+        raise SystemExit("REJECT merge-cache-unreadable path=%s detail=%s"
+                         % (path, e))
     mutant_table = None
     for t in tables:
         cols = [r[1] for r in con.execute("PRAGMA table_info(%s)" % q(t))]
@@ -64,8 +68,9 @@ def load(path):
 
 
 def main(argv):
-    if len(argv) < 4 or argv[1] != "--out":
-        raise SystemExit("usage: mutmut_merge.py --out MERGED CACHE...")
+    if len(argv) < 4 or argv[1] != "--out":  # #217: named usage reject
+        raise SystemExit(
+            "REJECT merge-usage usage=mutmut_merge.py --out MERGED CACHE...")
     out, paths = argv[2], argv[3:]
     loaded = [load(p) for p in paths]
     table, cols, base_rows, base_others = loaded[0]

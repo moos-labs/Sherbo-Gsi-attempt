@@ -92,9 +92,14 @@ clean-audit run). Legacy p1–p5 deleted
 - Proof is computed from the artefacts, never asserted: exact-line
   comparison against the GitHub job log (`identical=true`,
   `uncovered=0`), interleaving `true`/`false`/`undecidable`, and
-  whole-log accounting closing with remainder 0. Runner diag pages
-  are a delayed final cross-check only — not streamed, not a realtime
-  claim.
+  whole-log accounting closing with remainder 0, extra stream lines
+  identity-checked as a multiset against `planted@stream` (#210),
+  every class independently recounted (`recount_exact` +
+  independent remainder, #212), diag pages cross-checked as a
+  multiset (#211), and every shipped CLI subcommand without its
+  required args/env rejecting by name, never a traceback (#217).
+  Runner diag pages are a delayed final cross-check only — not
+  streamed, not a realtime claim.
 
 ## Live log watch — every 5 minutes (#118)
 
@@ -165,9 +170,13 @@ before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 Final proof landed 2026-12-25 on main `a3080a74`: nine controls red
 by name, then 900 s run 51727088679 success (exact/interleaved/
-uncovered=0). PLAN.md Known gaps is empty (#166-#171 survivor
+uncovered=0). PLAN.md Known gaps lists the open queue (#166-#171 survivor
 classes all closed 2026-12-24; handoff
 re-proof #120 landed 2026-12-24, run 51609092337; fresh 4x8
 mutmut #121 landed 2026-12-24, run 51629316403, merge
 51639525067, total 3708 = killed 3217 + survived 487 +
-suspicious 4; survivors docs/mutmut-survivors-121.md).
+suspicious 4; survivors docs/mutmut-survivors-121.md; terminal
+fresh 4x8 #188 run 51681323692, merge 51685169428, total 3723 =
+killed 3675 + survived 48 proven equivalents + suspicious 0,
+docs/mutmut-survivors-188.md; coverage gate targets=9,
+log_agent 1884/1887 = 99.84%, #208).
