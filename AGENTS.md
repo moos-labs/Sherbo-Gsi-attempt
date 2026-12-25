@@ -161,9 +161,10 @@ the random tests, with exact-line, interleaving and accounting proof
 green on that same run and the controls red by name on the same head
 before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
-current main is not final-proved. The authorised queue is PLAN.md
-Known gaps (#141/#184; #166-#171 survivor classes all closed 2026-12-24);
-final proof #141 runs after all other merges (handoff
+final-head proof landed 2026-12-25 on `a3080a74` (nine controls
+red by name + 900 s run 51727088679, PLAN.md Done means). The
+authorised queue is PLAN.md Known gaps (empty; #166-#171 survivor
+classes all closed 2026-12-24); (handoff
 re-proof #120 landed 2026-12-24, run 51609092337; fresh 4x8
 mutmut #121 landed 2026-12-24, run 51629316403, merge
 51639525067, total 3708 = killed 3217 + survived 487 +

@@ -937,6 +937,21 @@ class in docs/mutmut-survivors-121.md, follow-ups #166-#171;
 #166/#167/#168 closed 2026-12-24, see Tests below).
 Until #141 lands, no green claim covers current main.
 
+Final-head proof 2026-12-25 on main `a3080a74`: the nine controls
+red by name on that head (prove failure + control-check success
+each; diag step green for plant-off, heartbeat-stale, buffered,
+anomaly) — plant-off 51717010171, heartbeat-stale 51715097712,
+lossy 51718357920, buffered 51720763422, diag-tail-broken
+51721838251, diag-hang 51722697904, plant-source-direct
+51723505536, plant-source-lost 51725335799, anomaly
+51725340166 — then 900 s `control=none` run 51727088679 on the
+same head: audit success, diag cross-check success, prove
+success. #184 live acceptance met on the final head (plant-off +
+heartbeat-stale control-check PASS with diag green, same runs).
+This docs fold lands after the proof head; the proof covers
+`a3080a74` exactly, and any later code change re-opens the
+final-head re-proof obligation.
+
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
 Anything Moos launches, GitHub or not, is watched live: no blind
@@ -980,8 +995,7 @@ in `test_docs_live_state_140` in the same motion — docs and issues
 must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
-- #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #184 Diag-pages cross-check lags final REJECT line (root causes: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query, then cutoff advancing unbounded into diag-era seqs, plant-off run 51686742594; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs bounded by the seq counter at diag start, DIAG-POLL progress every 30s, diag-pages-lag vs diag-tail-broken distinguished, early-reject tail present by construction when bound reached + missing=0 (heartbeat-stale 51694688332); live plant-off + heartbeat-stale control proof with diag green on the final head still owed).
+- (none — queue empty; final-head proof on `a3080a74` recorded under Done means above.)
 
 ## Tests — two types, both necessary, 90% coverage
 
