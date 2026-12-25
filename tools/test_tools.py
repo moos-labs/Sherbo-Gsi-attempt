@@ -165,8 +165,15 @@ def test_coverage_gate_units_137():
                     "    assert target.f(1) == 1\n\n\n"
                     "def test_seq_lock():\n"
                     "    raise AssertionError('excluded')\n")
+        before_path = list(sys.path)
+        before_trace = sys.gettrace()
         lines, rejects = gate.run({"target.py": 90.0},
                                   ("test_target.py",), root=td)
+        assert sys.gettrace() is before_trace
+        assert sys.path[:3] == [os.path.join(td, ""),
+                                os.path.join(td, "tools"),
+                                os.path.join(td, "clean")], sys.path[:3]
+        sys.path[:] = before_path
         assert any("target.py" in l for l in lines), lines
         assert rejects and "coverage-below-90" in rejects[0], rejects
     # tracer unit: target hit, non-target and non-line ignored, cached
@@ -259,15 +266,19 @@ def test_mutmut_config_pre_mutation_137():
                     "", "no-context"]}}
         mc.pre_mutation(ctx)
         assert ctx.skip is False
-        assert '-k "test_alpha or test_beta"' in \
-            ctx.config.test_command, ctx.config.test_command
+        assert ctx.config.test_command == (
+            'pytest "clean/test_log_agent.py::test_alpha" '
+            '"clean/test_log_agent.py::test_beta"'), \
+            ctx.config.test_command
         # shard-copy path falls back to the clean/log_agent.py entry
         ctx = Ctx(3, filename="/tmp/s3/clean/log_agent.py")
         ctx.config.coverage_data = {
             "/elsewhere/clean/log_agent.py": {
                 4: ["clean/test_log_agent.py::test_gamma|run"]}}
         mc.pre_mutation(ctx)
-        assert "test_gamma" in ctx.config.test_command
+        assert ctx.config.test_command == (
+            'pytest "clean/test_log_agent.py::test_gamma"'), \
+            ctx.config.test_command
         # invalid shard env rejects through pre_mutation too
         os.environ["MUTMUT_SHARD"] = "bogus"
         try:
@@ -345,7 +356,11 @@ def test_mutmut_parallel_guard_160():
         '( cd "/tmp/s$shard" && exec setsid env '
         'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
         "bash -c 'ulimit -v 3145728; mutmut run "
-        "--paths-to-mutate clean/log_agent.py --tests-dir clean "
+        "--paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,"
+        "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
+        "tools/mutmut_parallel_plan.py,"
+        "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
+        "tools/mutmut_runner.py --tests-dir clean,tools "
         '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
@@ -412,7 +427,7 @@ def test_mutmut_runner_exit_map_185():
     mr.subprocess.Popen = FakeP
     mr.os.killpg = lambda pid, sig: calls.append(("killpg", pid, sig))
     try:
-        assert mr.main(["-k", "x"]) == 1
+        assert mr.main(["tools/test_tools.py::test_x"]) == 1
     finally:
         mr.subprocess.Popen, mr.os.killpg = saved_popen, saved_killpg
     assert [c[0] for c in calls] == ["popen", "killpg", "killpg"], calls
@@ -430,14 +445,13 @@ def test_mutmut_runner_exit_map_185():
     for rc, want in ((2, 1), (4, 1), (5, 1), (0, 0)):
         seen = []
         mr.subprocess.Popen = make_normal_p(rc, seen)
-        arg = f"node-{rc}-distinct"
+        arg = f"tools/test_tools.py::test_node_{rc}"
         try:
-            assert mr.main(["-k", arg]) == want, (rc, want)
+            assert mr.main([arg]) == want, (rc, want)
         finally:
             mr.subprocess.Popen = saved_popen
         assert seen[0][0][0] == [mr.sys.executable, "-m", "pytest", "-x",
-            "-q", "-p", "no:cacheprovider", "clean/test_log_agent.py",
-            "-k", arg], seen
+            "-q", "-p", "no:cacheprovider", arg], seen
         assert seen[0][1] == {"start_new_session": True}, seen
         assert seen[1] == ("wait", 300), seen
     wf = open(os.path.join(
@@ -519,6 +533,586 @@ def test_cli_missing_args_named_reject_217():
         except SystemExit as e:
             assert "REJECT mutmut-parallel-plan template-missing" in str(e), e
 
+# [utest->req~req-058~1]
+def test_mutmut_all_shipped_219():
+    # #219: mutmut mutated clean/log_agent.py only (1 of 9 shipped
+    # files). The parallel workflow must mutate every shipped python
+    # file (coverage_gate.TARGETS, derived not hard-coded), baseline
+    # coverage contexts must cover all of them from every build test
+    # file, covering-test selection must name exact nodeids in the
+    # right test file (a -k name on the clean file alone selects no
+    # tools test: pytest exit 5 mapped to 1 would manufacture kills),
+    # the runner default (rerun-all) must run every build test file,
+    # and the checkpoint code hash must cover every mutated + test
+    # file in both workflows identically.
+    import importlib.util
+    import re
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    shipped = list(gate.TARGETS)
+    test_files = list(gate.TEST_FILES)
+    assert len(shipped) == 9, shipped
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/mutmut-parallel.yml")).read()
+    merge_wf = open(os.path.join(
+        ROOT, ".github/workflows/coverage-mutmut-merge.yml")).read()
+    launch = [line for line in wf.splitlines() if "mutmut run " in line]
+    assert len(launch) == 1, launch
+    m = re.search(r"--paths-to-mutate (\S+)", launch[0])
+    assert m and m.group(1).split(",") == shipped, launch
+    assert "--tests-dir clean,tools" in launch[0], launch
+    cov = ("--cov=clean --cov=tools --cov=mutmut_config "
+           "--cov=mutmut_merge --cov-context=test "
+           + " ".join(test_files))
+    # both baselines are executable pytest lines, not comments/text
+    baseline_lines = [line for line in wf.splitlines()
+                      if cov in line
+                      and not line.lstrip().startswith("#")]
+    assert len(baseline_lines) == 2, baseline_lines
+    assert all("python3 -u -m pytest" in line
+               for line in baseline_lines), baseline_lines
+    hash_cat = "cat " + " ".join(shipped + test_files) + " | sha256sum"
+    assert hash_cat in wf, "mutmut-parallel code hash scope"
+    assert hash_cat in merge_wf, "merge code hash scope"
+    # covering-test selection: exact nodeids, deduped, order kept,
+    # foreign/invalid contexts ignored, per-file shard-copy fallback
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config", os.path.join(ROOT, "mutmut_config.py"))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+
+    class Cfg:
+        coverage_data = None
+        test_command = "python3 /tmp/mutmut_runner.py"
+
+    class Ctx:
+        def __init__(self, line, filename):
+            self.current_line_index = line
+            self.filename = filename
+            self.skip = False
+            self.config = Cfg()
+
+    saved = os.environ.pop("MUTMUT_SHARD", None)
+    try:
+        ctx = Ctx(3, "tools/governance_gate.py")
+        ctx.config.coverage_data = {
+            os.path.abspath("tools/governance_gate.py"): {
+                4: ["tools/test_governance_gate.py::test_alpha|run",
+                    "clean/test_log_agent.py::test_beta|run",
+                    "tools/test_governance_gate.py::test_alpha|run",
+                    "", "no-context",
+                    "tools/test_governance_gate.py::not_a_test|run",
+                    "evil/test_x.py::test_gamma|run"]}}
+        mc.pre_mutation(ctx)
+        assert ctx.config.test_command == (
+            'python3 /tmp/mutmut_runner.py '
+            '"tools/test_governance_gate.py::test_alpha" '
+            '"clean/test_log_agent.py::test_beta"'), \
+            ctx.config.test_command
+        ctx = Ctx(3, "/tmp/s3/tools/mutmut_grafana.py")
+        ctx.config.coverage_data = {
+            "/elsewhere/tools/mutmut_grafana.py": {
+                4: ["tools/test_mutmut_grafana.py::test_delta|run"]}}
+        mc.pre_mutation(ctx)
+        assert ctx.config.test_command.endswith(
+            '"tools/test_mutmut_grafana.py::test_delta"'), \
+            ctx.config.test_command
+    finally:
+        if saved is not None:
+            os.environ["MUTMUT_SHARD"] = saved
+    # runner: default targets are every build test file exact;
+    # argv nodeids replace the default (never added to it)
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner", os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    assert list(mr.TEST_FILES) == test_files, mr.TEST_FILES
+    seen = []
+
+    class FakeP:
+        pid = 4244
+        def __init__(self, *a, **k):
+            seen.append(a[0])
+        def wait(self, timeout=None):
+            return 0
+
+    saved_popen = mr.subprocess.Popen
+    mr.subprocess.Popen = FakeP
+    try:
+        assert mr.main([]) == 0
+        assert mr.main(["tools/test_tools.py::test_alpha"]) == 0
+    finally:
+        mr.subprocess.Popen = saved_popen
+    base = [mr.sys.executable, "-m", "pytest", "-x", "-q",
+            "-p", "no:cacheprovider"]
+    assert seen == [base + test_files,
+                    base + ["tools/test_tools.py::test_alpha"]], seen
+
+
+# [utest->req~req-058~1]
+def test_mutmut219_dispatch_config_exact():
+    # #219 exact: dispatch validator boundaries/messages and
+    # mutmut_config shard ownership, pinned value by value.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "vdi219", os.path.join(ROOT, "tools/validate_dispatch_inputs.py"))
+    vdi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vdi)
+    def rejects(fn, want):
+        try:
+            fn()
+        except RuntimeError as e:
+            assert str(e) == want, (want, e)
+            return
+        raise AssertionError(f"accepted, expected {want}")
+    assert vdi.validate("coverage-mutmut", {"ISSUE": "1"}) == {"issue": 1}
+    assert vdi.validate("coverage-mutmut",
+                        {"ISSUE": "999999"}) == {"issue": 999999}
+    for bad in ("0", "1000000", "-1", "x", "", "1.5", " 1"):
+        rejects(lambda b=bad: vdi.validate("coverage-mutmut",
+                                           {"ISSUE": b}),
+                f"REJECT issue-invalid issue={bad!r} allowed=1..999999")
+    rejects(lambda: vdi.validate("coverage-mutmut", {}),
+            "REJECT issue-invalid issue='' allowed=1..999999")
+    merge_env = {"ISSUE": "207", "SHARDS": "32",
+                 "EXPECTED_RUN_ID": "51754837992", "CODE_HASH": "a" * 64}
+    assert vdi.validate("coverage-mutmut-merge", merge_env) == {
+        "issue": 207, "shards": 32, "expected_run_id": 51754837992,
+        "code_hash": "a" * 64}
+    assert vdi.validate("coverage-mutmut-merge",
+                        {**merge_env, "CODE_HASH": "",
+                         "SHARDS": "1", "EXPECTED_RUN_ID": "0"}) == {
+        "issue": 207, "shards": 1, "expected_run_id": 0, "code_hash": ""}
+    assert vdi.validate("coverage-mutmut-merge",
+                        {**merge_env, "SHARDS": "128",
+                         "EXPECTED_RUN_ID": str(10 ** 12)})["shards"] == 128
+    for env, want in (
+            ({**merge_env, "CODE_HASH": "a" * 63},
+             f"REJECT code-hash-invalid {'a' * 63!r}"),
+            ({**merge_env, "CODE_HASH": "A" * 64},
+             f"REJECT code-hash-invalid {'A' * 64!r}"),
+            ({**merge_env, "SHARDS": "0"},
+             "REJECT shards-invalid shards='0' allowed=1..128"),
+            ({**merge_env, "SHARDS": "129"},
+             "REJECT shards-invalid shards='129' allowed=1..128"),
+            ({**merge_env, "EXPECTED_RUN_ID": str(10 ** 12 + 1)},
+             "REJECT expected-run-id-invalid "
+             f"expected_run_id='{10 ** 12 + 1}' allowed=0..1000000000000")):
+        rejects(lambda e=env: vdi.validate("coverage-mutmut-merge", e),
+                want)
+    par = {"ISSUE": "219", "TOTAL_SHARDS": "32", "RUNNERS": "4",
+           "PARALLEL_PER_RUNNER": "8", "SHARD_SUBSET": "all",
+           "RESUME": "false", "CHECKPOINT_INTERVAL_S": "300",
+           "MUTMUT_TIMEOUT_S": "0"}
+    assert vdi.validate("mutmut-parallel", par) == {
+        "issue": 219, "total_shards": 32, "runners": 4,
+        "parallel_per_runner": 8, "shard_subset": "all",
+        "resume": False, "checkpoint_interval_s": 300,
+        "mutmut_timeout_s": 0}
+    assert vdi.validate("mutmut-parallel",
+                        {**par, "RESUME": "true",
+                         "SHARD_SUBSET": "0,31",
+                         "MUTMUT_TIMEOUT_S": "18000"})["resume"] is True
+    # effective shards from template defaults when overrides are 0
+    assert vdi.validate("mutmut-parallel",
+                        {**par, "TOTAL_SHARDS": "0", "RUNNERS": "0",
+                         "PARALLEL_PER_RUNNER": "0",
+                         "SHARD_SUBSET": "31"})["total_shards"] == 0
+    for env, want in (
+            ({**par, "TOTAL_SHARDS": "129"},
+             "REJECT total-shards-invalid total_shards='129' "
+             "allowed=0..128"),
+            ({**par, "RUNNERS": "17"},
+             "REJECT runners-invalid runners='17' allowed=0..16"),
+            ({**par, "PARALLEL_PER_RUNNER": "17"},
+             "REJECT parallel-per-runner-invalid "
+             "parallel_per_runner='17' allowed=0..16"),
+            ({**par, "CHECKPOINT_INTERVAL_S": "3601"},
+             "REJECT checkpoint-interval-invalid "
+             "checkpoint_interval_s='3601' allowed=0..3600"),
+            ({**par, "MUTMUT_TIMEOUT_S": "18001"},
+             "REJECT mutmut-timeout-invalid mutmut_timeout_s='18001' "
+             "allowed=0..18000"),
+            ({**par, "RESUME": "maybe"},
+             "REJECT resume-invalid resume='maybe'"),
+            ({**par, "RESUME": "True"},
+             "REJECT resume-invalid resume='True'"),
+            ({**par, "SHARD_SUBSET": "32"},
+             "REJECT shard-subset-invalid shard_subset='32' "
+             "effective_shards=32"),
+            ({**par, "SHARD_SUBSET": "1,1"},
+             "REJECT shard-subset-invalid shard_subset='1,1' "
+             "effective_shards=32"),
+            ({**par, "SHARD_SUBSET": "a"},
+             "REJECT shard-subset-invalid shard_subset='a' "
+             "effective_shards=32"),
+            ({**par, "SHARD_SUBSET": ""},
+             "REJECT shard-subset-invalid shard_subset='' "
+             "effective_shards=32"),
+            ({**par, "TOTAL_SHARDS": "0", "RUNNERS": "0",
+              "PARALLEL_PER_RUNNER": "0", "SHARD_SUBSET": "32"},
+             "REJECT shard-subset-invalid shard_subset='32' "
+             "effective_shards=32")):
+        rejects(lambda e=env: vdi.validate("mutmut-parallel", e), want)
+    rejects(lambda: vdi.validate("bogus", {}),
+            "REJECT unknown-kind kind='bogus'")
+    rejects(lambda: vdi.validate("", {}),
+            "REJECT unknown-kind kind=''")
+    # mutmut_config shard ownership exact
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config219", os.path.join(ROOT, "mutmut_config.py"))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+    assert mc.TEST_FILES == (
+        "clean/test_log_agent.py",
+        "tools/test_mutmut_parallel_plan.py",
+        "tools/test_governance_gate.py",
+        "tools/test_tools.py",
+        "tools/test_mutmut_grafana.py")
+    for line in range(64):
+        assert mc.shard_owns(line, "") is True
+        assert mc.shard_owns(line, None) is True
+        assert mc.shard_owns(line, "0/1") is True
+        assert mc.shard_owns(line, f"{line % 32}/32") is True
+        assert mc.shard_owns(line, f"{(line + 1) % 32}/32") is False
+    for bad in ("bogus", "1", "1/2/3", "32/32", "-1/32", "1/0",
+                "01/32", "1/032", " 1/32", "1/32 ", "1.0/32"):
+        try:
+            mc.shard_owns(0, bad)
+            raise AssertionError(f"accepted shard env {bad!r}")
+        except ValueError as e:
+            assert str(e) == ("REJECT mutmut-shard-invalid "
+                              f"MUTMUT_SHARD={bad!r}"), e
+
+
+# [utest->req~req-052~1]
+def test_mutmut219_coverage_gate_exact():
+    # #219 exact: verdict/runtime boundaries and strings, pinned
+    # constants, denominator/run/main behaviour value by value.
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    assert gate.THRESHOLD == 90.0
+    assert gate.EXCLUDED_TESTS == {"test_seq_lock"}
+    assert gate.RUNTIME_EVIDENCE == "docs/runtime-coverage.json"
+    assert gate.ROOT == ROOT
+    assert list(gate.TARGETS.items()) == [
+        ("clean/log_agent.py", 99.83),
+        ("clean/coverage_gate.py", 99.05),
+        ("mutmut_config.py", 100.0),
+        ("mutmut_merge.py", 93.91),
+        ("tools/governance_gate.py", 95.55),
+        ("tools/mutmut_parallel_plan.py", 97.01),
+        ("tools/validate_dispatch_inputs.py", 100.0),
+        ("tools/mutmut_grafana.py", 98.54),
+        ("tools/mutmut_runner.py", 95.83)]
+    assert gate.TEST_FILES == (
+        "clean/test_log_agent.py",
+        "tools/test_mutmut_parallel_plan.py",
+        "tools/test_governance_gate.py",
+        "tools/test_tools.py",
+        "tools/test_mutmut_grafana.py")
+    assert gate.RUNTIME_ITEMS == (
+        "folder-readback", "heartbeat-liveness", "challenge-last5",
+        "stream-identity", "owner-watch",
+        "control-plant-off", "control-heartbeat-stale", "control-lossy",
+        "control-buffered", "control-diag-tail-broken",
+        "control-diag-hang", "control-plant-source-direct",
+        "control-plant-source-lost", "control-anomaly",
+        "exact-interleaving-accounting-900s",
+        "grafana-effective-permission", "second-attempt-rerun",
+        "concurrency-lock", "live-log-record", "handoff-template")
+    # verdict exact at/below/above threshold and ratchet
+    assert gate.verdict("x.py", 90, 100, 90.0) == (
+        "COVERAGE x.py 90/100 = 90.00% threshold=90% ratchet=90%", None)
+    assert gate.verdict("x.py", 89, 100, 90.0) == (
+        "COVERAGE x.py 89/100 = 89.00% threshold=90% ratchet=90%",
+        "REJECT coverage-below-90 target=x.py covered=89 "
+        "denominator=100 pct=89.00")
+    assert gate.verdict("x.py", 95, 100, 95.0) == (
+        "COVERAGE x.py 95/100 = 95.00% threshold=90% ratchet=95%", None)
+    assert gate.verdict("x.py", 949, 1000, 95.0) == (
+        "COVERAGE x.py 949/1000 = 94.90% threshold=90% ratchet=95%",
+        "REJECT coverage-ratchet-drop target=x.py covered=949 "
+        "denominator=1000 pct=94.90 ratchet=95")
+    assert gate.verdict("x.py", 0, 0, 90.0) == (
+        "COVERAGE x.py 0/0 = 0.00% threshold=90% ratchet=90%",
+        "REJECT coverage-below-90 target=x.py covered=0 "
+        "denominator=0 pct=0.00")
+    assert gate.verdict("x.py", 1, 3, 33.33)[0] == \
+        "COVERAGE x.py 1/3 = 33.33% threshold=90% ratchet=33.33%"
+    # runtime verdict exact
+    full = {item: {"run": 12345678901, "head": "abc1234"}
+            for item in gate.RUNTIME_ITEMS}
+    assert gate.runtime_verdict(full) == (
+        "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%", None)
+    eighteen = dict(list(full.items())[:18])
+    assert gate.runtime_verdict(eighteen) == (
+        "RUNTIME-COVERAGE 18/20 = 90.00% threshold=90%", None)
+    seventeen = dict(list(full.items())[:17])
+    line, reject = gate.runtime_verdict(seventeen)
+    assert line == "RUNTIME-COVERAGE 17/20 = 85.00% threshold=90%"
+    assert reject == ("REJECT runtime-coverage-below-90 covered=17 "
+                      "denominator=20 pct=85.00 "
+                      "missing=concurrency-lock,live-log-record,"
+                      "handoff-template"), reject
+    for bad in (None, [], "x", 42):
+        assert gate.runtime_verdict(bad) == (
+            "RUNTIME-COVERAGE 0/20 = 0.00% threshold=90%",
+            "REJECT runtime-coverage-evidence-invalid "
+            "shape=not-object"), bad
+    assert gate.runtime_verdict({**full, "zeta": {}, "alpha": {}}) == (
+        "RUNTIME-COVERAGE 22/20 threshold=90%",
+        "REJECT runtime-coverage-unknown-item items=alpha,zeta")
+    for ev in ({"run": 1}, {"run": 1, "head": "abc1234", "x": 2},
+               {"run": True, "head": "abc1234"},
+               {"run": 0, "head": "abc1234"},
+               {"run": -1, "head": "abc1234"},
+               {"run": "1", "head": "abc1234"},
+               {"run": 1, "head": "abc123"},
+               {"run": 1, "head": "a" * 41},
+               {"run": 1, "head": "ABC1234"},
+               {"run": 1, "head": 1234567}, "nope", None):
+        bad = {**full, "owner-watch": ev}
+        assert gate.runtime_verdict(bad) == (
+            "RUNTIME-COVERAGE 20/20 threshold=90%",
+            "REJECT runtime-coverage-evidence-invalid "
+            "item=owner-watch"), ev
+    assert gate.runtime_verdict(
+        {**full, "owner-watch": {"run": 1, "head": "a" * 40}})[1] is None
+    # denominator exact on a synthetic file (nested code objects)
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "synth.py")
+        open(path, "w").write(
+            "x = 1\n"
+            "def f(a):\n"
+            "    if a:\n"
+            "        return 1\n"
+            "    return 2\n"
+            "y = [i for i in range(3)]\n")
+        assert gate.denominator(path) == {1, 2, 3, 4, 5, 6}, \
+            gate.denominator(path)
+        # run() exact lines/rejects, excluded test never runs
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, "tools"))
+        open(os.path.join(td, "target.py"), "w").write(
+            "def f(x):\n    if x:\n        return 1\n    return 2\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n\n\ndef test_f():\n"
+            "    assert target.f(1) == 1\n\n\n"
+            "def test_seq_lock():\n"
+            "    raise AssertionError('excluded')\n")
+        before_path = list(sys.path)
+        before_trace = sys.gettrace()
+        lines, rejects = gate.run({"target.py": 90.0},
+                                  ("test_target.py",), root=td)
+        assert sys.gettrace() is before_trace
+        assert sys.path[:3] == [os.path.join(td, ""),
+                                os.path.join(td, "tools"),
+                                os.path.join(td, "clean")], sys.path[:3]
+        sys.path[:] = before_path
+        assert lines[-1] == "COVERAGE tests=1 targets=1", lines
+        assert len(lines) == 2 and lines[0].startswith(
+            "COVERAGE target.py "), lines
+        assert rejects and all(
+            r.startswith("REJECT coverage-") for r in rejects), rejects
+    # main() exact output and exit, both verdicts
+    import contextlib
+    import io
+    saved_run, saved_evidence = gate.run, gate.RUNTIME_EVIDENCE
+    try:
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as fh:
+            json.dump(full, fh)
+            gate.RUNTIME_EVIDENCE = fh.name
+        gate.run = lambda *a: (["COVERAGE a 1/1", "COVERAGE tests=1 "
+                                "targets=1"], [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert gate.main() == 0
+        assert buf.getvalue() == (
+            "COVERAGE a 1/1\nCOVERAGE tests=1 targets=1\n"
+            "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"), \
+            buf.getvalue()
+        gate.run = lambda *a: (["COVERAGE a 0/1"], ["REJECT coverage-x"])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert gate.main() == 1
+        assert buf.getvalue() == (
+            "COVERAGE a 0/1\n"
+            "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"
+            "REJECT coverage-x\n"), buf.getvalue()
+        gate.RUNTIME_EVIDENCE = "/tmp/no-such-runtime-evidence-219.json"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert gate.main() == 1
+        assert "runtime-coverage-evidence-invalid" in buf.getvalue()
+    finally:
+        gate.run, gate.RUNTIME_EVIDENCE = saved_run, saved_evidence
+
+
+# [utest->req~req-058~1]
+def test_mutmut219_merge_exact():
+    # #219 exact: every status class, reject line and merged-cache
+    # write pinned; schema identity variants reject by name.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_merge219", os.path.join(ROOT, "mutmut_merge.py"))
+    merge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(merge)
+    assert merge.SKIPPED == "skipped"
+    assert merge.UNTESTED == {"untested", "", None}
+    assert merge.q('a"b') == '"a""b"'
+    assert merge.q("plain") == '"plain"'
+    rows = [(1, "ok_killed", 10), (2, "bad_survived", 11),
+            (3, "bad_timeout", 12), (4, "ok_suspicious", 13),
+            (5, "skipped", 14), (6, "killed", 15)]
+    other = [(i, "skipped", 9 + i) for i in range(1, 7)]
+    r, a = _merge([rows, other])
+    assert r.returncode == 0, r.stdout
+    assert a == {"shards": 2, "total": 6, "per_shard_owned": [5, 0],
+                 "killed": 2, "survived": 1, "timeout": 1,
+                 "suspicious": 1, "skipped_all": 1, "untested": 0,
+                 "conflicts": [], "other_statuses": {},
+                 "complete": True}, a
+    # empty-string status is untested, exact reject line
+    r, a = _merge([[(1, "", 10)], [(1, "ok_killed", 10)]])
+    assert r.returncode == 1
+    assert r.stdout.splitlines()[1] == "REJECT merge-incomplete untested=1"
+    assert a["untested"] == 1 and a["per_shard_owned"] == [0, 1], a
+    # conflict exact second line + accounting
+    r, a = _merge([[(1, "ok_killed", 10), (2, "bad_timeout", 11)],
+                   [(1, "bad_survived", 10), (2, "ok_suspicious", 11)]])
+    assert r.returncode == 1
+    assert r.stdout.splitlines()[1] == "REJECT merge-conflict 2 mutants"
+    assert a["conflicts"] == [
+        {"id": 1, "statuses": ["bad_survived", "ok_killed"]},
+        {"id": 2, "statuses": ["bad_timeout", "ok_suspicious"]}], a
+    assert a["complete"] is False and a["total"] == 2, a
+    # unknown status exact accounting + reject
+    r, a = _merge([[(1, "weird", 10), (2, "also_weird", 11)],
+                   [(1, "skipped", 10), (2, "skipped", 11)]])
+    assert r.returncode == 1
+    assert r.stdout.splitlines()[1] == \
+        "REJECT merge-unknown-status {'also_weird': 1, 'weird': 1}"
+    assert a["other_statuses"] == {"also_weird": 1, "weird": 1}, a
+    assert a["complete"] is False, a
+    # schema identity: different id set, different other-table rows,
+    # and a cache with no status table all reject exact by name
+    r, _ = _merge([[(1, "ok_killed", 10)], [(2, "skipped", 10)]])
+    assert "merge-schema-mismatch" in r.stdout, r.stdout
+    with tempfile.TemporaryDirectory() as td:
+        a_path = os.path.join(td, "a.cache")
+        b_path = os.path.join(td, "b.cache")
+        _cache(a_path, [(1, "ok_killed", 10)])
+        _cache(b_path, [(1, "skipped", 10)])
+        con = sqlite3.connect(b_path)
+        con.execute("UPDATE MiscData SET value='2' "
+                    "WHERE key='baseline_time_elapsed'")
+        con.execute("INSERT INTO MiscData VALUES ('version', '4')")
+        con.commit(); con.close()
+        # baseline_time_elapsed is volatile-excluded, version is not
+        table, cols, rows_a, others_a = merge.load(a_path)
+        assert table == "Mutant" and cols == ["id", "status", "line"]
+        assert rows_a == {1: {"id": 1, "status": "ok_killed",
+                              "line": 10}}, rows_a
+        assert others_a == {"MiscData": []}, others_a
+        out = os.path.join(td, "merged.cache")
+        try:
+            merge.main(["mutmut_merge.py", "--out", out, a_path, b_path])
+            raise AssertionError("other-table mismatch accepted")
+        except SystemExit as e:
+            assert "merge-schema-mismatch" in str(e), e
+        empty = os.path.join(td, "empty.cache")
+        con = sqlite3.connect(empty)
+        con.execute("CREATE TABLE MiscData (key TEXT, value TEXT)")
+        con.commit(); con.close()
+        try:
+            merge.load(empty)
+            raise AssertionError("statusless cache accepted")
+        except SystemExit as e:
+            assert str(e) == ("REJECT merge-schema-mismatch no status "
+                              f"table in {empty}"), e
+        # merged cache carries the owner status, not skipped
+        os.unlink(b_path)
+        _cache(b_path, [(1, "skipped", 10)])
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert merge.main(["mutmut_merge.py", "--out", out,
+                               a_path, b_path]) == 0
+        con = sqlite3.connect(out)
+        assert con.execute(
+            "SELECT status FROM Mutant WHERE id=1").fetchone() == \
+            ("ok_killed",)
+        con.close()
+        # usage rejects exact
+        for argv in (["mutmut_merge.py"], ["mutmut_merge.py", "--out"],
+                     ["mutmut_merge.py", "--out", out],
+                     ["mutmut_merge.py", "x", out, a_path]):
+            try:
+                merge.main(argv)
+                raise AssertionError(argv)
+            except SystemExit as e:
+                assert str(e) == ("REJECT merge-usage "
+                                  "usage=mutmut_merge.py --out "
+                                  "MERGED CACHE..."), e
+
+    # full reject messages exact, unreadable cache, conflict row kept
+    with tempfile.TemporaryDirectory() as td:
+        a_path = os.path.join(td, "a.cache")
+        b_path = os.path.join(td, "b.cache")
+        out = os.path.join(td, "merged.cache")
+        _cache(a_path, [(1, "ok_killed", 10)])
+        _cache(b_path, [(1, "skipped", 99)])
+        try:
+            merge.main(["mutmut_merge.py", "--out", out, a_path, b_path])
+            raise AssertionError("non-status mismatch accepted")
+        except SystemExit as e:
+            assert str(e) == (
+                f"REJECT merge-schema-mismatch {b_path} mutant 1 "
+                "non-status columns differ"), e
+        os.unlink(b_path)
+        _cache(b_path, [(2, "skipped", 10)])
+        try:
+            merge.main(["mutmut_merge.py", "--out", out, a_path, b_path])
+            raise AssertionError("id mismatch accepted")
+        except SystemExit as e:
+            assert str(e) == (
+                f"REJECT merge-schema-mismatch {b_path} "
+                f"table/ids/other-tables differ from {a_path}"), e
+        try:
+            merge.load(os.path.join(td, "missing.cache"))
+            raise AssertionError("missing cache accepted")
+        except SystemExit as e:
+            assert str(e).startswith(
+                "REJECT merge-cache-unreadable path="
+                + os.path.join(td, "missing.cache") + " detail="), e
+        # conflict: merged row keeps first cache status, exact JSON line
+        os.unlink(b_path)
+        _cache(b_path, [(1, "bad_survived", 10)])
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert merge.main(["mutmut_merge.py", "--out", out,
+                               a_path, b_path]) == 1
+        lines = buf.getvalue().splitlines()
+        assert lines[0] == json.dumps(
+            {"shards": 2, "total": 1, "per_shard_owned": [1, 1],
+             "killed": 0, "survived": 0, "timeout": 0, "suspicious": 0,
+             "skipped_all": 0, "untested": 0,
+             "conflicts": [{"id": 1, "statuses": ["bad_survived",
+                                                  "ok_killed"]}],
+             "other_statuses": {}, "complete": False},
+            sort_keys=True), lines
+        assert lines[1] == "REJECT merge-conflict 1 mutants", lines
+        con = sqlite3.connect(out)
+        assert con.execute(
+            "SELECT status FROM Mutant WHERE id=1").fetchone() == \
+            ("ok_killed",)
+        con.close()
+
 
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
@@ -530,4 +1124,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact()
     print("tools tests PASS")

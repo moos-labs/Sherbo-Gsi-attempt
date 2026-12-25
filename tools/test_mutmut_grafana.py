@@ -239,5 +239,244 @@ def test_mutmut_grafana_rejects_224():
             else:
                 os.environ[k] = v
 
+
+# [utest->req~req-062~1]
+def test_mutmut219_grafana_exact():
+    # #219 exact: stream timestamps/order, push/query request shape,
+    # env parsing, tail cap and main prints pinned value by value.
+    import base64, contextlib, io, urllib.parse
+    assert mg.ATTEMPT == "mutmut-parallel"
+    assert mg.dashboard_sources(3) == [
+        {"name": f"runner-{i}-{kind}", "plantable": False}
+        for i in range(3) for kind in ("surface", "deep")]
+    orig_ns = mg.time.time_ns
+    mg.time.time_ns = lambda: 1_000_000_000
+    try:
+        streams = mg.streams_for("42-1", 1, [8], ["s1", "s2"],
+                                 {8: ["d1"]})
+    finally:
+        mg.time.time_ns = orig_ns
+    assert streams == [
+        {"stream": {"job": "mutmut-parallel",
+                    "attempt": "mutmut-parallel", "run": "42-1",
+                    "group": "1", "shard": "all",
+                    "source": "runner-1-surface"},
+         "values": [["1000000000", "s1"], ["1000000001", "s2"]]},
+        {"stream": {"job": "mutmut-parallel",
+                    "attempt": "mutmut-parallel", "run": "42-1",
+                    "group": "1", "shard": "8",
+                    "source": "runner-1-deep"},
+         "values": [["1000000000", "d1"]]}], streams
+    # push request exact shape
+    seen = {}
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return b""
+    orig_urlopen = mg.urllib.request.urlopen
+    def capture(req, timeout=0):
+        seen["url"] = req.full_url
+        seen["method"] = req.get_method()
+        seen["timeout"] = timeout
+        seen["headers"] = {k.lower(): v for k, v in req.header_items()}
+        seen.setdefault("bodies", []).append(json.loads(req.data))
+        return Resp()
+    mg.urllib.request.urlopen = capture
+    try:
+        assert mg.push_streams(streams, "tok") == 3
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    user = mg.log_agent.GRAFANA_HOME["user_id"]
+    assert seen["url"] == ("https://logs-prod-039.grafana.net"
+                           "/loki/api/v1/push"), seen
+    assert seen["method"] == "POST" and seen["timeout"] == 30, seen
+    assert seen["headers"]["authorization"] == "Basic " + \
+        base64.b64encode(f"{user}:tok".encode()).decode(), seen
+    assert seen["headers"]["content-type"] == "application/json", seen
+    assert seen["bodies"] == [{"streams": [streams[0]]},
+                              {"streams": [streams[1]]}], seen
+
+    # push chunking: Loki 400 on the 1421-line ship (run 51754837992
+    # group 0) must not recur; <=100 values/request, lines capped
+    chunk_reqs = []
+    mg.urllib.request.urlopen = lambda req, timeout=0: (
+        chunk_reqs.append(json.loads(req.data)), Resp())[1]
+    try:
+        big = [{"stream": {"job": "mutmut-parallel"},
+                "values": [[str(i), "x" * 5000] for i in range(250)]}]
+        assert mg.push_streams(big, "tok") == 250
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    assert [len(r["streams"][0]["values"]) for r in chunk_reqs] == \
+        [100, 100, 50], chunk_reqs
+    assert all(len(v[1]) == 4000 for r in chunk_reqs
+               for v in r["streams"][0]["values"])
+    # query request exact params and count across result series
+    payload = {"data": {"result": [{"values": [["1", "a"], ["2", "b"]]},
+                                   {"values": [["3", "c"]]}]}}
+    class QResp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return json.dumps(payload).encode()
+    orig_time = mg.time.time_ns
+    mg.time.time_ns = lambda: 1_700_000_000_000_000_000
+    mg.urllib.request.urlopen = lambda req, timeout=0: (
+        seen.update(url=req.full_url, timeout=timeout), QResp())[1]
+    try:
+        assert mg.query_count("42-1", 1, 8, "runner-1-deep",
+                              "rtok") == 3
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        mg.time.time_ns = orig_time
+    parts = urllib.parse.urlparse(seen["url"])
+    params = urllib.parse.parse_qs(parts.query)
+    assert parts.scheme == "https" and \
+        parts.netloc == "logs-prod-039.grafana.net", seen
+    assert parts.path == "/loki/api/v1/query_range", seen
+    assert params["query"] == [mg.selector("42-1", 1, 8,
+                                           "runner-1-deep")], params
+    assert params["start"] == [str(1_700_000_000_000_000_000
+                                   - 30 * 60 * 10 ** 9)]
+    assert params["end"] == ["1700000000000000000"]
+    assert params["limit"] == ["5"] and seen["timeout"] == 30, seen
+    assert params["direction"] == ["backward"], params
+    # env parsing exact
+    saved = {k: os.environ.get(k) for k in ("X219", "SHARDS")}
+    try:
+        os.environ["X219"] = "7"
+        assert mg._env_int("X219") == 7
+        os.environ["X219"] = "-3"
+        assert mg._env_int("X219") == -3
+        for bad, want in ((None, "REJECT mutmut-grafana-env-missing "
+                                 "env=X219"),
+                          ("", "REJECT mutmut-grafana-env-missing "
+                               "env=X219"),
+                          ("1.5", "REJECT mutmut-grafana-env-invalid "
+                                  "env=X219")):
+            if bad is None:
+                os.environ.pop("X219", None)
+            else:
+                os.environ["X219"] = bad
+            try:
+                mg._env_int("X219"); raise AssertionError(bad)
+            except SystemExit as e:
+                assert str(e) == want, (bad, e)
+        os.environ["SHARDS"] = "0 8 31"
+        assert mg._env_shards() == [0, 8, 31]
+        os.environ["SHARDS"] = "5"
+        assert mg._env_shards() == [5]
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    # tail cap exact: 250 new lines ship the last 200 only
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, "out"); st = os.path.join(td, "state")
+        open(f, "w").write(chr(10).join(f"line{i}" for i in range(250))
+                           + chr(10))
+        assert mg.tail_new(f, st) == [f"line{i}"
+                                      for i in range(50, 250)]
+        assert mg.tail_new(f, st) == []
+        # corrupt state restarts from zero
+        open(st, "w").write("not json")
+        assert mg.tail_new(f, st) == [f"line{i}"
+                                      for i in range(50, 250)]
+
+    # main ensure/ship/prove prints exact, faked HTTP + folder
+    saved_env = {k: os.environ.get(k) for k in (
+        "RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT", "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
+        "GRAFANA_FOLDER_TOKEN")}
+    orig_ensure = mg.log_agent.ensure_attempt_folder
+    orig_sleep = mg.time.sleep
+    # stateful fake: query readback returns only lines actually
+    # pushed under that exact selector; requests captured + asserted
+    shipped = {}
+    requests_seen = []
+    class MResp:
+        def __init__(self, payload=None):
+            self.status = 204
+            self._payload = payload
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self):
+            return json.dumps(self._payload or {}).encode()
+    def fake_loki(req, timeout=0):
+        requests_seen.append((req.get_method(), req.full_url))
+        if req.get_method() == "POST":
+            for stream in json.loads(req.data)["streams"]:
+                labels = stream["stream"]
+                key = mg.selector(labels["run"], labels["group"],
+                                  labels["shard"], labels["source"])
+                shipped.setdefault(key, []).extend(
+                    v[1] for v in stream["values"])
+            return MResp()
+        params = urllib.parse.parse_qs(
+            urllib.parse.urlparse(req.full_url).query)
+        lines = shipped.get(params["query"][0], [])
+        # prove counts surface/deep shipped by ship; ensure marker
+        # was pushed by ensure itself under runner-0-surface
+        return MResp({"data": {"result": [
+            {"values": [[str(i), line] for i, line in
+                        enumerate(lines)]}]}})
+    try:
+        mg.urllib.request.urlopen = fake_loki
+        mg.log_agent.ensure_attempt_folder = lambda *a: "mutmut-parallel"
+        mg.time.sleep = lambda s: None
+        os.environ.update(RUNNERS="2", GROUP="1", SHARDS="8",
+                          GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="1",
+                          LOKI_WRITE_TOKEN="wt", LOKI_READ_TOKEN="rt",
+                          GRAFANA_FOLDER_TOKEN="ft")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "ensure"]) == 0
+        assert buf.getvalue() == (
+            "GRAFANA-LINK folder=mutmut-parallel "
+            "dashboard=mutmut-parallel runners=2 sources=4\n"
+            "GRAFANA-PROVE run=42-1 lines=1 selector="
+            + mg.selector("42-1", 0, "all", "runner-0-surface")
+            + "\n"), buf.getvalue()
+        os.makedirs("/tmp/s8", exist_ok=True)
+        open("/tmp/progress.md", "w").write("surface-219\n")
+        open("/tmp/s8/out", "w").write("deep-219\n")
+        for state in ("/tmp/grafana-surface.state",
+                      "/tmp/grafana-deep-8.state"):
+            try: os.remove(state)
+            except OSError: pass
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "ship"]) == 0
+        assert buf.getvalue() == "GRAFANA-SHIP group=1 lines=2\n", \
+            buf.getvalue()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "prove"]) == 0
+        assert buf.getvalue() == \
+            "GRAFANA-PROVE group=1 surface=1 deep=1\n", buf.getvalue()
+        assert shipped[mg.selector("42-1", 1, "all",
+                                   "runner-1-surface")] == \
+            ["surface-219"], shipped
+        assert shipped[mg.selector("42-1", 1, "8",
+                                   "runner-1-deep")] == \
+            ["deep-219"], shipped
+        assert [m for m, _u in requests_seen] == \
+            ["POST", "GET", "POST", "POST", "GET", "GET"], requests_seen
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        mg.log_agent.ensure_attempt_folder = orig_ensure
+        mg.time.sleep = orig_sleep
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
 if __name__ == "__main__":
-    test_mutmut_grafana(); test_cli_missing_env_named_reject_217(); test_mutmut_grafana_rejects_224()
+    test_mutmut_grafana()
+    test_cli_missing_env_named_reject_217()
+    test_mutmut_grafana_rejects_224()
+    test_mutmut219_grafana_exact()

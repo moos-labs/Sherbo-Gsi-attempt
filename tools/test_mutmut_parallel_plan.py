@@ -75,8 +75,131 @@ def test_planner_rejects_139():
             assert "REJECT mutmut-parallel-plan" in str(e), e
     clean_env()
 
+# [utest->req~req-060~1]
+def test_mutmut219_plan_exact():
+    # #219 exact assertions: every boundary, message and default
+    # pinned so a mutated constant/operator/string cannot survive.
+    import tempfile
+    import mutmut_parallel_plan as planner
+    assert planner.KNOWN_KEYS == (
+        "total_shards", "runners", "parallel_per_runner",
+        "shard_subset", "resume", "checkpoint_interval_s")
+    def rejects(fn, want):
+        try:
+            fn()
+        except SystemExit as e:
+            assert str(e) == want, (want, e)
+            return
+        raise AssertionError(f"accepted, expected {want}")
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "tpl.yml")
+        open(path, "w").write(
+            "# comment line\n"
+            "\n"
+            "no colon here\n"
+            " total_shards : 32 # trailing\n"
+            "runners:4\n"
+            "parallel_per_runner: 8\n"
+            "shard_subset: 0,1\n"
+            "resume: true\n"
+            "checkpoint_interval_s: 300\n")
+        assert parse_template(path) == {
+            "total_shards": "32", "runners": "4",
+            "parallel_per_runner": "8", "shard_subset": "0,1",
+            "resume": "true", "checkpoint_interval_s": "300"}
+        open(path, "w").write("bogus: 1\n")
+        rejects(lambda: parse_template(path),
+                "REJECT mutmut-parallel-plan unknown-key bogus")
+        open(path, "w").write("runners: 1\nrunners: 2\n")
+        rejects(lambda: parse_template(path),
+                "REJECT mutmut-parallel-plan duplicate-key runners")
+        rejects(lambda: parse_template(path + ".missing"),
+                "REJECT mutmut-parallel-plan template-missing "
+                f"path={path}.missing")
+    clean_env()
+    assert plan(CFG) == {
+        "include": [{"group": 0, "shards": "0 1 2 3 4 5 6 7"},
+                    {"group": 1, "shards": "8 9 10 11 12 13 14 15"},
+                    {"group": 2, "shards": "16 17 18 19 20 21 22 23"},
+                    {"group": 3, "shards": "24 25 26 27 28 29 30 31"}],
+        "total_shards": 32, "runners": 4, "parallel_per_runner": 8,
+        "resume": "false", "checkpoint_interval_s": 300,
+        "shards": list(range(32))}
+    # missing checkpoint defaults 300 exact; missing subset/resume too
+    bare = {"total_shards": "2", "runners": "1",
+            "parallel_per_runner": "2"}
+    assert plan(bare) == {
+        "include": [{"group": 0, "shards": "0 1"}],
+        "total_shards": 2, "runners": 1, "parallel_per_runner": 2,
+        "resume": "false", "checkpoint_interval_s": 300,
+        "shards": [0, 1]}
+    # env overrides exact; numeric 0 means template, subset 0 is shard 0
+    os.environ.update(TOTAL_SHARDS="0", RUNNERS="0",
+                      PARALLEL_PER_RUNNER="0", CHECKPOINT_INTERVAL_S="0",
+                      SHARD_SUBSET="0", RESUME="TRUE")
+    p = plan(CFG)
+    assert (p["total_shards"], p["runners"], p["parallel_per_runner"],
+            p["checkpoint_interval_s"], p["shards"], p["resume"],
+            p["include"]) == (32, 4, 8, 300, [0], "true",
+                              [{"group": 0, "shards": "0"}]), p
+    clean_env()
+    os.environ.update(TOTAL_SHARDS="6", RUNNERS="3",
+                      PARALLEL_PER_RUNNER="2", CHECKPOINT_INTERVAL_S="60",
+                      SHARD_SUBSET="5,2", RESUME="False")
+    assert plan(CFG) == {
+        "include": [{"group": 0, "shards": "5 2"}],
+        "total_shards": 6, "runners": 3, "parallel_per_runner": 2,
+        "resume": "false", "checkpoint_interval_s": 60,
+        "shards": [5, 2]}
+    clean_env()
+    # subset empty parts filtered, order kept
+    assert plan({**CFG, "shard_subset": "1,,3"})["shards"] == [1, 3]
+    # boundaries: each field 1 and hi pass, 0 and hi+1 reject exact
+    for field, hi in (("total_shards", 128), ("runners", 16),
+                      ("parallel_per_runner", 16),
+                      ("checkpoint_interval_s", 3600)):
+        for value in ("0", "-1", str(hi + 1)):
+            cfg = {**CFG, field: value, "shard_subset": "0"}
+            if field == "total_shards" and value == "0":
+                cfg["shard_subset"] = "0"
+            rejects(lambda c=cfg: plan(c),
+                    f"REJECT mutmut-parallel-plan {field}-out-of-range "
+                    f"{field}={int(value)} allowed=1..{hi}")
+    assert plan({**CFG, "total_shards": "128", "runners": "16",
+                 "parallel_per_runner": "16",
+                 "checkpoint_interval_s": "3600"})["total_shards"] == 128
+    assert plan({**CFG, "total_shards": "1", "runners": "1",
+                 "parallel_per_runner": "1",
+                 "checkpoint_interval_s": "1"})["shards"] == [0]
+    rejects(lambda: plan({**CFG, "total_shards": "x"}),
+            "REJECT mutmut-parallel-plan non-integer-field")
+    rejects(lambda: plan({**CFG, "checkpoint_interval_s": "x"}),
+            "REJECT mutmut-parallel-plan non-integer-field")
+    rejects(lambda: plan({**CFG, "resume": "maybe"}),
+            "REJECT mutmut-parallel-plan resume-not-bool")
+    rejects(lambda: plan({**CFG, "resume": "0"}),
+            "REJECT mutmut-parallel-plan resume-not-bool")
+    for subset in ("32", "-1", "1,1", ",", ""):
+        cfg = {**CFG, "shard_subset": subset}
+        if subset == "":
+            continue  # empty means all, pinned below
+        rejects(lambda c=cfg: plan(c),
+                "REJECT mutmut-parallel-plan subset-out-of-range")
+    assert plan({**CFG, "shard_subset": ""})["shards"] == list(range(32))
+    rejects(lambda: plan({**CFG, "shard_subset": "a"}),
+            "REJECT mutmut-parallel-plan subset-non-integer")
+    rejects(lambda: plan({**CFG, "runners": "1",
+                           "parallel_per_runner": "1"}),
+            "REJECT mutmut-parallel-plan capacity-exceeded")
+    # capacity exactly equal passes; one over rejects
+    assert plan({**CFG, "total_shards": "4", "runners": "2",
+                 "parallel_per_runner": "2"})["include"] == [
+        {"group": 0, "shards": "0 1"}, {"group": 1, "shards": "2 3"}]
+    clean_env()
+
+
 if __name__ == "__main__":
     test_4x8_assignment(); test_1x6_and_subset()
     test_rejects_by_name(); test_template_file_parses()
-    test_planner_rejects_139()
+    test_planner_rejects_139(); test_mutmut219_plan_exact()
     print("mutmut-parallel-plan tests PASS")

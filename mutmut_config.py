@@ -1,12 +1,29 @@
-"""mutmut test selection (#71): only run tests whose coverage context
-covers the mutated line. Contexts come from pytest-cov --cov-context=test,
-form 'clean/test_log_agent.py::test_name|run'. Without this hook
---use-coverage only skips uncovered lines and every mutant would run the
-full suite. --rerun-all re-checks survivors against the full suite, so a
-selection miss cannot manufacture a survivor."""
+"""mutmut test selection (#71, all shipped files #219): only run tests
+whose coverage context covers the mutated line. Contexts come from
+pytest-cov --cov-context=test, form
+'clean/test_log_agent.py::test_name|run' or
+'tools/test_tools.py::test_name|run'; selection appends exact nodeids
+(file::name) to the runner command, because a bare -k name against
+the clean file alone selects no tools test (pytest exit 5, mapped to
+1 by the runner, would manufacture kills for tools mutants).
+Without this hook --use-coverage only skips uncovered lines and
+every mutant would run the full suite. --rerun-all re-checks
+survivors against the full suite (every build test file, the runner
+default), so a selection miss cannot manufacture a survivor."""
 import os
 import os.path
 import re
+
+# Every build test file (clean/coverage_gate.py TEST_FILES; the
+# #219 fixture derives the list from there, so drift reds by name).
+TEST_FILES = (
+    "clean/test_log_agent.py",
+    "tools/test_mutmut_parallel_plan.py",
+    "tools/test_governance_gate.py",
+    "tools/test_tools.py",
+    "tools/test_mutmut_grafana.py",
+)
+
 
 def pre_mutation(context):
     if not shard_owns(context.current_line_index, os.environ.get("MUTMUT_SHARD", "")):
@@ -17,18 +34,33 @@ def pre_mutation(context):
     fname = os.path.abspath(context.filename)
     data = context.config.coverage_data
     if fname not in data:  # shard copies live under /tmp/s<shard>/
-        fname = next((k for k in data if k.endswith("clean/log_agent.py")), fname)
+        # longest path suffix shared with a coverage key wins, so
+        # /tmp/s3/tools/x.py matches /elsewhere/tools/x.py (#219)
+        parts = [part for part in
+                 context.filename.replace(os.sep, "/").split("/") if part]
+        for i in range(len(parts)):
+            suffix = "/" + "/".join(parts[i:])
+            match = next((k for k in sorted(data)
+                          if k.replace(os.sep, "/").endswith(suffix)),
+                         None)
+            if match is not None:
+                fname = match
+                break
     contexts_for_line = data.get(fname, {}).get(
         context.current_line_index + 1, [])  # contexts_by_lineno is 1-based; mutation line_number is 0-based (#185)
-    names = []
+    nodeids = []
     for ctx in contexts_for_line:
         if not ctx or "::" not in ctx:
             continue
-        name = ctx.rsplit("::", 1)[-1].split("|", 1)[0]
-        if re.fullmatch(r"test_\w+", name) and name not in names:
-            names.append(name)
-    if names:
-        context.config.test_command += ' -k "' + " or ".join(names) + '"'
+        test_file, _, rest = ctx.partition("::")
+        name = rest.split("|", 1)[0]
+        if test_file in TEST_FILES and re.fullmatch(r"test_\w+", name):
+            nodeid = test_file + "::" + name
+            if nodeid not in nodeids:
+                nodeids.append(nodeid)
+    if nodeids:
+        context.config.test_command += "".join(
+            ' "' + nodeid + '"' for nodeid in nodeids)
 
 
 def shard_owns(line_index, shard_env):

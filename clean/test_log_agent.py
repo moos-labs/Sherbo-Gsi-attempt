@@ -6762,7 +6762,8 @@ def test_coverage_mutmut_retired_138():
     assert "starting-fresh" in mp
     assert "checkpoint ignored" not in mp
     # per-shard baseline in the shard dir (measured paths match there)
-    assert 'cd "/tmp/s$shard"' in mp and "--cov=log_agent" in mp
+    assert 'cd "/tmp/s$shard"' in mp and "--cov=clean" in mp \
+        and "--cov=tools" in mp  # #219 all shipped, not controller only
     assert "REJECT mutmut-parallel-empty-shard" in mp
     # validator: cross-check dispatch takes only the issue; the
     # parallel timeout is range-validated by name
@@ -7359,7 +7360,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 209, 219]
+    open_issues = [207, 209, 219, 233, 234]
     assert listed == open_issues, (listed, open_issues)
     if not open_issues:
         # Empty Known gaps is allowed only with the final-proof manifest

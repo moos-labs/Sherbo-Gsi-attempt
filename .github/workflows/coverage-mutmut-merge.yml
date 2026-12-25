@@ -70,7 +70,7 @@ jobs:
           set -uo pipefail
           CODE_HASH="$CODE_HASH_INPUT"
           if [ -z "$CODE_HASH" ]; then
-            CODE_HASH=$(cat clean/log_agent.py clean/test_log_agent.py mutmut_config.py | sha256sum | cut -d' ' -f1)
+            CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py | sha256sum | cut -d' ' -f1)
           fi
           echo "expected code_hash=$CODE_HASH shards=$SHARDS"
           missing=""

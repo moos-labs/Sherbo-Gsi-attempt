@@ -380,6 +380,198 @@ def test_governance_token_mechanical_223():
         assert want in errors, (rel, want, errors)
 
 
+# [utest->req~req-051~1]
+def test_mutmut219_governance_exact():
+    # #219 exact: constants, keyword/negation table, exact error
+    # lists and CLI output pinned value by value.
+    assert gov.DOC_FILES == (
+        "AGENTS.md", "README.md", "PLAN.md", "docs/live-log-watch.md",
+        "docs/grafana-tokens.md", "clean/log_agent.py",
+        ".github/ISSUE_TEMPLATE/work-item.md",
+        ".github/pull_request_template.md",
+        ".github/workflows/governance.yml")
+    assert gov.LIVE_LOG_PHRASES == (
+        "no blind runs", "browser", "every 5 minutes", "per-core",
+        "full untruncated log", "before any redispatch", "rate",
+        "eta", "checkpoint/resume")
+    assert gov.LIVE_LOG_FILES == (
+        "AGENTS.md", "README.md", "PLAN.md", "docs/live-log-watch.md")
+    assert gov.TEMPLATE_FIELDS == (
+        "Failing test:", "Red evidence:", "Acceptance:",
+        "Live evidence:")
+    assert gov.TEMPLATE_FILES == (
+        ".github/ISSUE_TEMPLATE/work-item.md",
+        ".github/pull_request_template.md")
+    assert gov.WORKFLOW_NEEDLES == (
+        "issues:", "pull_request:", "tools/governance_gate.py docs",
+        "tools/governance_gate.py event",
+        "tools/test_governance_gate.py", "timeout-minutes:")
+    assert gov.REQ_PINS == (
+        ("PLAN.md", "req~req-001~1", "governance-req-missing:req-001"),
+        ("PLAN.md", "req~req-002~1", "governance-req-missing:req-002"),
+        ("PLAN.md", "req~req-003~1", "governance-req-missing:req-003"),
+        ("PLAN.md", "req~req-004~1", "governance-req-missing:req-004"),
+        ("PLAN.md", "req~req-005~1", "governance-req-missing:req-005"),
+        ("PLAN.md", "single plan source",
+         "governance-req-missing:single-plan-source"),
+        ("AGENTS.md", "PLAN.md", "governance-req-missing:plan-source"),
+        ("AGENTS.md", "Ins has no role",
+         "governance-req-missing:ins-no-role"),
+        ("README.md", "moos-labs/Sherbo-Gsi-attempt",
+         "governance-req-missing:public-repo"),
+        ("docs/grafana-tokens.md", "never a runner secret",
+         "governance-token-registry-missing:"
+         "bootstrap-not-runner-secret"),
+        ("docs/grafana-tokens.md", "mint, rotate and",
+         "governance-token-registry-missing:"
+         "bootstrap-mint-rotate-revoke"))
+    assert gov.PLACEHOLDERS == (
+        "", "todo", "tbd", "n/a", "none", "-", "<fill in>")
+    assert [name for name, *_ in gov.TOKEN_POLICIES] == [
+        "clean-log-write", "clean-log-read", "clean-owner-read",
+        "clean-owner-write"]
+    assert gov._norm("A  B\nC/ D\tE") == "a b c/d e"
+    # closing keywords exact, negations and fix(#N) stay green
+    for text, want in (
+            ("Fixes #141", ["governance-closing-keyword:#141"]),
+            ("close #1 and resolves #2",
+             ["governance-closing-keyword:#1",
+              "governance-closing-keyword:#2"]),
+            ("does not close #141", []),
+            ("won't fix #141", []),
+            ("never closes #141", []),
+            ("fix(#141): exactness", []),
+            ("fixed the thing. #141 mentioned later", []),
+            ("prefix #141 fixed", []),
+            ("", []), (None, [])):
+        assert gov._closing_keywords(text) == want, text
+    assert gov.check_commits([]) == []
+    assert gov.check_commits(
+        [{"commit": {"message": "ok"}},
+         {"commit": {"message": "Closes #9"}}]) == \
+        ["governance-closing-keyword:#9"]
+    # check_docs on an empty tree: exact complete error list
+    with tempfile.TemporaryDirectory() as td:
+        errors = gov.check_docs(td)
+    assert errors == (
+        [f"live-log-watch-missing:{rel}:file"
+         for rel in gov.LIVE_LOG_FILES]
+        + [f"governance-template-missing:{rel}:file"
+           for rel in gov.TEMPLATE_FILES]
+        + ["governance-workflow-missing:file"]
+        + ["governance-req-missing:req-001",
+           "governance-req-missing:req-002",
+           "governance-req-missing:req-003",
+           "governance-req-missing:req-004",
+           "governance-req-missing:req-005",
+           "governance-req-missing:single-plan-source",
+           "governance-req-missing:plan-source",
+           "governance-req-missing:ins-no-role",
+           "governance-req-missing:public-repo",
+           "governance-token-registry-missing:"
+           "bootstrap-not-runner-secret",
+           "governance-token-registry-missing:"
+           "bootstrap-mint-rotate-revoke"]
+        + ["governance-token-registry-missing:clean-log-write",
+           "governance-token-registry-missing:clean-log-read",
+           "governance-token-registry-missing:clean-owner-read",
+           "governance-token-registry-missing:clean-owner-write"]), \
+        errors
+    # field extraction and placeholders exact
+    body = "Failing test: test_x\nRed evidence:  red  \n"
+    assert gov._field(body, "Failing test") == "test_x"
+    assert gov._field(body, "Red evidence") == "red"
+    assert gov._field(body, "Acceptance") is None
+    assert gov._field("", "Acceptance") is None
+    assert gov._field(None, "Acceptance") is None
+    assert gov._field("Acceptance: `x`\n", "Acceptance") == "x"
+    assert gov._field("Acceptance: todo later\n", "Acceptance") is None
+    assert gov._field("Acceptance: <fill>\n", "Acceptance") is None
+    for placeholder in ("TODO", "tbd", "N/A", "none", "-", "<fill in>",
+                        "Todo"):
+        assert gov._tdd_errors(
+            f"Failing test: test_x\nRed evidence: {placeholder}\n"
+            "Acceptance: x\nLive evidence: run 1\n") == \
+            ["governance-red-evidence-missing"], placeholder
+    assert gov._tdd_errors(
+        "Failing test: not_a_test\nRed evidence: r\n"
+        "Acceptance: a\nLive evidence: l\n") == \
+        ["governance-failing-test-missing"]
+    assert gov._tdd_errors("") == [
+        "governance-failing-test-missing",
+        "governance-red-evidence-missing",
+        "governance-acceptance-missing",
+        "governance-live-evidence-missing"]
+    # real labels exact
+    assert gov._real_labels({"labels": [{"name": "bug"},
+                             {"name": "Review effort 3/5"}]}) == ["bug"]
+    assert gov._real_labels(
+        {"labels": [{"name": "review effort 1/5"}]}) == []
+    assert gov._real_labels({"labels": []}) == []
+    assert gov._real_labels({}) == []
+    assert gov._real_labels({"labels": [{"name": ""}, {}]}) == []
+    # check_event exact error lists
+    assert gov.check_event({"issue": {"labels": [], "body": ""}}) == [
+        "governance-label-missing",
+        "governance-failing-test-missing",
+        "governance-red-evidence-missing",
+        "governance-acceptance-missing",
+        "governance-live-evidence-missing"]
+    assert gov.check_event({"pull_request": {
+        "title": "x", "labels": [{"name": "bug"}],
+        "body": "Failing test: test_x\nRed evidence: r\n"
+                "Acceptance: a\nLive evidence: l\n"}}) == \
+        ["governance-issue-ref-missing"]
+    # live-log record gap boundary: 300s passes, 301s rejects exact
+    record = ("# Live-log record run 123\nRun: 123\n"
+              "Workflow: clean-audit\nIssue: #220\nHead: abc1234\n"
+              "Started: 2026-12-25T08:00:00Z\n"
+              "Terminal: 2026-12-25T08:10:00Z\n"
+              "Conclusion: success\nRun-Attempt: 1\n"
+              "Concurrency: ran\nChecks:\n"
+              "- 2026-12-25T08:05:00Z phase=audit "
+              "lines_read=\"x\" rate=1/min eta=5m cpu_ram=\"none\"\n"
+              "- 2026-12-25T08:10:00Z phase=terminal "
+              "lines_read=\"y\" rate=done eta=0m cpu_ram=\"none\"\n")
+    assert gov.check_live_log_record(record) == []
+    assert gov.check_live_log_record(
+        record.replace("08:05:00", "08:05:01")) == [
+        "live-log-record-check-gap"], \
+        gov.check_live_log_record(record.replace("08:05:00", "08:05:01"))
+    assert gov.check_live_log_record("") == [
+        "live-log-record-field:Run",
+        "live-log-record-field:Workflow",
+        "live-log-record-field:Issue",
+        "live-log-record-field:Head",
+        "live-log-record-field:Started",
+        "live-log-record-field:Terminal",
+        "live-log-record-field:Conclusion",
+        "live-log-record-field:Run-Attempt",
+        "live-log-record-field:Concurrency",
+        "live-log-record-terminal-check-missing",
+        "live-log-record-checks-missing"]
+    # main exact output
+    import contextlib
+    import io
+    def run(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    usage = ("REJECT governance-usage: docs [root] | event "
+             "[event.json] | commits [commits.json] | live-record "
+             "[record.md]\n")
+    assert run(["governance_gate.py"]) == (1, usage)
+    assert run(["governance_gate.py", "docs", ROOT]) == (
+        0, "governance docs PASS\n")
+    assert run(["governance_gate.py", "commits"]) == (
+        1, "REJECT governance-commits-usage: commits "
+           "<commits.json>\n")
+    assert run(["governance_gate.py", "live-record"]) == (
+        1, "REJECT live-log-record-unreadable: list index out of "
+           "range\n")
+
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -389,4 +581,5 @@ if __name__ == "__main__":
     test_governance_templates_and_ci_119()
     test_governance_main_137()
     test_live_log_record_221()
+    test_mutmut219_governance_exact()
     print("governance fixtures ok")
