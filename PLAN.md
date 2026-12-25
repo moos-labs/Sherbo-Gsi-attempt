@@ -1111,6 +1111,7 @@ backfilled check times (#233). Open queue:
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
+- #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 
 ## Tests — two types, both necessary, 90% coverage
 
