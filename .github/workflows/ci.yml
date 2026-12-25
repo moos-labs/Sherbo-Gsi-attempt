@@ -7,6 +7,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 jobs:
   traceability:
     uses: ./.github/workflows/traceability.yml
@@ -30,6 +31,8 @@ jobs:
           python3 tools/test_tools.py 2>&1 | tee /tmp/tools.out
       - name: coverage ratchet gate
         timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           python3 clean/coverage_gate.py 2>&1 | tee /tmp/coverage.out

@@ -8485,7 +8485,7 @@ def test_plan_current_numbers_208():
     plan = open(os.path.join(root, "PLAN.md")).read()
     flat = " ".join(plan.split())
     for needle in (
-            "1884/1887 = 99.84%",
+            "2192/2194 = 99.91%",
             "targets=9",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
@@ -8521,7 +8521,7 @@ def test_coverage_branch_all_shipped_218():
     assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "3059 statements", "1572 branches"):
+                   "3143 statements", "1614 branches"):
         assert needle in plan, needle
 
 
@@ -8541,7 +8541,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 283, 285, 286, 287, 330, 336]
+    open_issues = [207, 219, 279, 286, 287, 330, 336]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -18675,6 +18675,7 @@ if __name__ == "__main__":
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_tail_early_reject_184()
     test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact(); test_mutmut219_survivors2_exact(); test_countdown_clock_starts_after_setup_209()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
+    test_owner_selector_exact_narrow_209()
     test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact(); test_mutmut207b_log_exact()
     test_tpkg_tpkg_rt_04_complete()
     test_tpkg_tpkg_graf_14_complete(); test_gh_get_bounded_named_retry_279(); test_diag_early_reject_heartbeat_bound_279()
