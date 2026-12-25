@@ -1740,6 +1740,20 @@ def test_folder_create_list_lag_120():
         assert state["lists_after_create"] == 1, state
 
 # [utest->req~req-011~1]
+def test_folder_list_lag_bound_279():
+    # #279 live failure 2026-12-25: 9 parallel distinct-attempt
+    # controls, 6 new folders rejected folder-duplicate count=0 --
+    # Grafana folder-list lag after create exceeded the 30s poll
+    # bound under parallel creation (runs 51814063619, 51814068743,
+    # 51814073831, 51814079663, 51814084898, 51814109354). The
+    # default bound must cover measured parallel lag, inside the
+    # 5-minute folder step timeout.
+    import inspect, log_agent
+    wait_s = inspect.signature(
+        log_agent.ensure_attempt_folder).parameters["wait_s"].default
+    assert wait_s >= 180, wait_s
+
+# [utest->req~req-011~1]
 def test_folder_creator_admin_120():
     # #120: a folder the folder SA creates itself reads back
     # canAdmin=true (creator-admin; the Sherbo folder was created by a
@@ -17162,15 +17176,16 @@ def test_tpkg_tpkg_rt_04_complete():
 # [utest->req~req-011~1]
 def test_tpkg_tpkg_graf_14_complete():
     # #276 TPKG-GRAF-14: folder create list-lag bound is the DEFAULT
-    # wait_s=30/poll_s=2 (not only overridden bounds): signature defaults
+    # wait_s=180/poll_s=2 (not only overridden bounds; 180s since #279
+    # parallel-creation lag exceeded 30s): signature defaults
     # exact, both shipped call sites pass no override, and with a fake
     # clock the default poll heals a lagging list, rejects a second
     # same-title folder at once, and rejects never-listed
-    # folder-duplicate count=0 exactly at the 30s deadline.
+    # folder-duplicate count=0 exactly at the 180s deadline.
     import ast, inspect, types
     import log_agent
     sig = inspect.signature(log_agent.ensure_attempt_folder)
-    assert sig.parameters["wait_s"].default == 30, sig
+    assert sig.parameters["wait_s"].default == 180, sig
     assert sig.parameters["poll_s"].default == 2, sig
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for rel in ("clean/log_agent.py", "tools/mutmut_grafana.py"):
@@ -17188,7 +17203,7 @@ def test_tpkg_tpkg_graf_14_complete():
     # PLAN states the same bound the defaults carry
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     assert ("after a folder create the folder list is polled bounded "
-            "(30 s) until the created folder lists exact" in plan), "lag bound in PLAN"
+            "(180 s) until the created folder lists exact" in plan), "lag bound in PLAN"
     def make_http(lag_lists, listed=None):
         state = {"folders": [], "dash": None, "lists_after_create": 0}
         folder = {"uid": "f1", "title": "lag-276",
@@ -17253,8 +17268,8 @@ def test_tpkg_tpkg_graf_14_complete():
     assert out["created"] is True and out["folder_uid"] == "f1", out
     assert state["lists_after_create"] == 3, state
     assert clock["sleeps"] == [2, 2], clock
-    # never listed: polls every 2s to the 30s deadline (lists at
-    # t=0,2,...,30 = 16 lists, 15 sleeps), then rejects count=0
+    # never listed: polls every 2s to the 180s deadline (lists at
+    # t=0,2,...,180 = 91 lists, 90 sleeps), then rejects count=0
     fake, state = make_http(lag_lists=10**9)
     try:
         run_default(fake)
@@ -17262,7 +17277,7 @@ def test_tpkg_tpkg_graf_14_complete():
     except RuntimeError as e:
         assert str(e) == ("REJECT folder-duplicate title=lag-276 "
                           "count=0"), e
-    assert state["lists_after_create"] == 16, state
+    assert state["lists_after_create"] == 91, state
     # second same-title folder (or wrong uid) rejects at once under
     # the defaults: first post-create list, no sleep, no deadline wait
     for listed, count in (
@@ -17403,7 +17418,7 @@ if __name__ == "__main__":
     test_template_missing_fields_reject_216()
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_list_lag_bound_279(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
