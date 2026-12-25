@@ -7231,12 +7231,12 @@ def test_tpkg_tpkg_ctrl_08_complete():
     import re
     wf = _tpkg_workflows()
     expected = {
-        ".github/workflows/ci.yml": [20, 2, 10, 5],
+        ".github/workflows/ci.yml": [20, 2, 10, 5, 12],
         ".github/workflows/clean-audit.yml":
             [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
         ".github/workflows/coverage-mutmut-merge.yml": [30, 2, 2, 25],
-        ".github/workflows/coverage-mutmut.yml": [20, 2, 2, 18],
+        ".github/workflows/coverage-mutmut.yml": [25, 2, 2, 20],
         ".github/workflows/governance.yml": [15, 2, 2, 6, 4, 2, 4, 10, 4],
         ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
         ".github/workflows/mutmut-parallel.yml":
@@ -7260,12 +7260,12 @@ def test_tpkg_tpkg_ctrl_08_complete():
     assert 7 + 11 + 7 < 27  # #326 attempt+backoff+attempt under job
     mut = seq[".github/workflows/mutmut-parallel.yml"]
     assert mut[5] == 350 and mut[-1] == 320 < 350
-    assert seq[".github/workflows/coverage-mutmut.yml"][-1] == 18 < 20
+    assert seq[".github/workflows/coverage-mutmut.yml"][-1] == 20 < 25
     assert seq[".github/workflows/coverage-mutmut-merge.yml"][-1] \
         == 25 < 30
     assert seq[".github/workflows/traceability.yml"] == [5, 2, 2, 3]
     assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 6, 4, 2, 4, 10, 4]  # #266/#268/#269 live+chronology, #316 retry waits
-    assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5]
+    assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5, 12]
     assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
 
 
@@ -8518,10 +8518,10 @@ def test_coverage_branch_all_shipped_218():
         m.group(1)
     for rel in coverage_gate.TEST_FILES:
         assert rel in wf, rel
-    assert "coverage report -m" in wf
+    assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "2102 statements", "1008 branches"):
+                   "3059 statements", "1572 branches"):
         assert needle in plan, needle
 
 
@@ -8541,7 +8541,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 283, 284, 285, 286, 287, 330, 336]
+    open_issues = [207, 219, 279, 283, 285, 286, 287, 330, 336]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue

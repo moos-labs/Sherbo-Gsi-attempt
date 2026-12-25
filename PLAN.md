@@ -1092,7 +1092,6 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
-- #284 TPKG-TEST-05 TPKG-TEST-10 coverage.py branch cross-check has no gate
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
@@ -1107,7 +1106,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 93/115 COMPLETE = 80.9%
+package: 95/115 COMPLETE = 82.6%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
@@ -1185,15 +1184,29 @@ are never embedded in the template.
    claims to one worker under parallel load and fail the
    distinct-pids assert though seq() is correct, proven
    2026-12-24; the pinned gate excludes it, the one named delta
-   between the two measurements). Fresh 2026-12-25 measurement:
-   2102 statements, 18 missed, 1008 branches, 31 partial = 98%
-   branch coverage over the nine shipped files, consistent with
-   the settrace gate table above; the missed/partial lines are
-   chiefly the live command exits named above. (Earlier
-   controller-only cross-checks: #137 run 51590437607 and run
-   51481187008, superseded by the all-shipped scope.) The dispatch-only workflow
-   (.github/workflows/coverage-mutmut.yml) re-runs this cross-check
-   only and posts the report to the issue; its duplicate mutmut job
+   between the two measurements). Fresh 2026-12-25 measurement
+   on current main (rebased 2026-12-25): 3059 statements,
+   22 missed, 1572 branches, 40 partial = 98.66% branch coverage over the nine shipped
+   files, consistent with the settrace gate table above; the
+   missed/partial lines are chiefly the live command exits named
+   above. (Earlier controller-only cross-checks: #137 run
+   51590437607 and run 51481187008, superseded by the all-shipped
+   scope.) Since #284 the branch gate runs in CI on every pull
+   request and push to main (required fixtures job, after the
+   settrace ratchet step whose output it compares against):
+   per-file and total branch ratchets pinned in
+   docs/coverage-branch-ratchets.json (measured minus epsilon,
+   total 98.70), each file's branch line-pct within 2.00 of its
+   settrace pct (the test_seq_lock exclusion is the one named
+   delta, printed on the total line), rejecting by name
+   coverage-branch-below-90, coverage-branch-below-ratchet,
+   coverage-branch-total-below-ratchet,
+   coverage-branch-settrace-delta, coverage-branch-file-missing,
+   coverage-branch-unknown-file and
+   coverage-branch-input-invalid; report/json failures exit
+   nonzero, never swallowed. The dispatch-only workflow
+   (.github/workflows/coverage-mutmut.yml) re-runs the identical
+   gate script and posts the report to the issue; its duplicate mutmut job
    retired (#138: the root .coverage copied into shard dirs matched
    no measured path there, so --use-coverage skipped every mutant,
    and resume failures were silent) — the sole mutmut runner is

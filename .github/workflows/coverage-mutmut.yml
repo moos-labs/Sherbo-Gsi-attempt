@@ -5,6 +5,9 @@ name: coverage-mutmut
 # every mutant (empty cache); resume failures were silent. Retired:
 # .github/workflows/mutmut-parallel.yml is the sole mutmut runner
 # (per-shard baseline, named resume rejects, honoured timeout proof).
+# #284: the cross-check is a real gate every build in ci.yml; this
+# dispatch workflow re-runs the identical gate and posts the report.
+# Report/json/gate failures exit nonzero, never swallowed.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +24,7 @@ jobs:
   coverage-branch:
     needs: traceability
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       ATTEMPT_CONFIG_JSON: ""
     steps:
@@ -32,39 +35,87 @@ jobs:
         env:
           ISSUE: ${{ inputs.issue }}
         run: python3 tools/validate_dispatch_inputs.py coverage-mutmut
-      - name: coverage.py --branch cross-check
-        timeout-minutes: 18
+      - name: coverage.py --branch cross-check gate (#284)
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue }}
         run: |
-          set +e
           set -uo pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
           # #218: every shipped python file, every build test file
           # (append per script entrypoint, incl. test_seq_lock).
-          rm -f .coverage
+          rm -f /tmp/cov-branch.data
           rc=0
           for f in clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py; do
             echo "== coverage branch: $f"
-            python3 -u -m coverage run --branch --append --include="clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py" "$f" 2>&1 | tee -a /tmp/fixtures.out
+            python3 -u -m coverage run --branch --append --data-file=/tmp/cov-branch.data --include="clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py" "$f" 2>&1 | tee -a /tmp/cov-branch.out
             frc=$?
             if [ $frc -ne 0 ]; then rc=$frc; fi
           done
-          tail -5 /tmp/fixtures.out
-          python3 -m coverage report -m > /tmp/cov.txt 2>&1 || true
-          cat /tmp/cov.txt
-          python3 -m coverage json -o /tmp/cov.json || true
+          python3 clean/coverage_gate.py > /tmp/coverage.out 2>&1; src=$?
+          cat /tmp/coverage.out
+          python3 -m coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt
+          python3 -m coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json
+          python3 - /tmp/cov.json /tmp/coverage.out docs/coverage-branch-ratchets.json <<'PY' | tee /tmp/cov-branch-gate.out
+          import json, re, sys
+          try:
+              cov = json.load(open(sys.argv[1]))
+              settrace = open(sys.argv[2]).read()
+              ratchets = json.load(open(sys.argv[3]))
+              files = cov["files"]
+              total = cov["totals"]["percent_covered"]
+          except Exception as e:
+              print(f"REJECT coverage-branch-input-invalid {e}")
+              sys.exit(1)
+          st = dict(re.findall(r"^COVERAGE (\S+) \d+/\d+ = ([\d.]+)%", settrace, re.M))
+          rejects = []
+          for name in sorted(ratchets["files"]):
+              if name not in files:
+                  rejects.append(f"REJECT coverage-branch-file-missing target={name}")
+                  continue
+              if name not in st:
+                  rejects.append(f"REJECT coverage-branch-settrace-missing target={name}")
+                  continue
+              s = files[name]["summary"]
+              pct = s["percent_covered"]
+              line_pct = 100.0 * s["covered_lines"] / s["num_statements"] if s["num_statements"] else 0.0
+              sp = float(st[name])
+              delta = abs(line_pct - sp)
+              print(f"COVERAGE-BRANCH {name} pct={pct:.2f} ratchet={ratchets['files'][name]:.2f} line_pct={line_pct:.2f} settrace={sp:.2f} delta={delta:.2f}")
+              if pct < 90.0:
+                  rejects.append(f"REJECT coverage-branch-below-90 target={name} pct={pct:.2f}")
+              elif pct < ratchets["files"][name]:
+                  rejects.append(f"REJECT coverage-branch-below-ratchet target={name} pct={pct:.2f} ratchet={ratchets['files'][name]:.2f}")
+              if delta > ratchets["max_settrace_delta"]:
+                  rejects.append(f"REJECT coverage-branch-settrace-delta target={name} delta={delta:.2f} max={ratchets['max_settrace_delta']:.2f}")
+          for name in sorted(set(files) - set(ratchets["files"])):
+              rejects.append(f"REJECT coverage-branch-unknown-file target={name}")
+          print(f"COVERAGE-BRANCH total pct={total:.2f} ratchet={ratchets['total']:.2f} exclusion=test_seq_lock-settrace-only")
+          if total < ratchets["total"]:
+              rejects.append(f"REJECT coverage-branch-total-below-ratchet pct={total:.2f} ratchet={ratchets['total']:.2f}")
+          for r in rejects:
+              print(r)
+          sys.exit(1 if rejects else 0)
+          PY
+          grc=${PIPESTATUS[0]}
           {
-            echo "### coverage.py --branch cross-check, every shipped python file (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
-            echo "fixtures exit=$rc"
+            echo "### coverage.py --branch cross-check gate, every shipped python file (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
+            echo "fixtures exit=$rc settrace exit=$src branch-gate exit=$grc"
             echo '```'
             cat /tmp/cov.txt
             echo '```'
-            echo "Own settrace gate for comparison:"
+            echo "Branch gate vs settrace comparison:"
             echo '```'
-            python3 clean/coverage_gate.py 2>&1
+            cat /tmp/cov-branch-gate.out
+            echo '```'
+            echo "Own settrace gate:"
+            echo '```'
+            cat /tmp/coverage.out
             echo '```'
           } > /tmp/comment.md
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
-          if [ $rc -ne 0 ]; then exit $rc; fi; exit $crc
+          if [ $rc -ne 0 ]; then exit $rc; fi
+          if [ $src -ne 0 ]; then exit $src; fi
+          if [ $grc -ne 0 ]; then exit $grc; fi
+          exit $crc
