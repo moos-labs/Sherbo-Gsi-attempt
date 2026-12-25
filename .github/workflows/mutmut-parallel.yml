@@ -211,17 +211,17 @@ jobs:
             echo $nap
           }
           checkpoint_shard() {
-            shard=$1
-            if [ ! -s "/tmp/s$shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0; fi
-            python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
-            if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0;
-            elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
+            ckpt_shard=$1
+            if [ ! -s "/tmp/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0; fi
+            python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
+            if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0;
+            elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$ckpt_shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
             rm -rf /tmp/ckpt && mkdir -p /tmp/ckpt
-            python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
-            printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
-            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$shard" ) 2>>/tmp/ckpt.err
+            python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$ckpt_shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
+            printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$ckpt_shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
+            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>/tmp/ckpt.err
           }
-          checkpoint_all() { fails=0; : > /tmp/checkpoint.skips; for shard in $SHARDS; do checkpoint_shard $shard || fails=$((fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $fails -eq 0 ]; }
+          checkpoint_all() { checkpoint_fails=0; : > /tmp/checkpoint.skips; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || checkpoint_fails=$((checkpoint_fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $checkpoint_fails -eq 0 ]; }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)
