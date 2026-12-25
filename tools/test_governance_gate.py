@@ -1049,6 +1049,36 @@ def test_tpkg_tpkg_live_01_complete():
                        os.path.join(td, "missing.md")])
         assert rc == 1 and \
             out.startswith("REJECT prelaunch-unreadable: "), out
+    # #282 audit 8070409799: run 51802487908 was watched live via
+    # Grafana API (PR #304 checks, issue #207 comment 8070287406);
+    # its record must not claim no watch / no live route / full log
+    # unread, and must name only the 309s over-300s gap interval.
+    record = open(os.path.join(
+        ROOT, "docs/live-log-records/51802487908.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    for needle in (
+            "Live-Route: grafana-api verified-advancing "
+            "2026-12-25T14:51:26Z",
+            "Full-Log: read-full 2026-12-25T15:47:45Z "
+            "step=mutmut-parallel-shards",
+            "watched live every 5 minutes via Grafana API",
+            "gap interval 2026-12-25T14:51:26Z-"
+            "2026-12-25T14:56:35Z (309s",
+            "5743 = 5609 killed + 104 survived + 14 suspicious "
+            "+ 0 timeout + 16 untested",
+            "group2 runner shutdown signal exit 143 at "
+            "15:31:00Z",
+            "- 2026-12-25T15:06:18Z phase=shards",
+            'cpu_ram="cpu0=100% cpu1=100% cpu2=100% cpu3=100% '
+            'ram=15%"'):
+        assert needle in record, needle
+    for absent in (
+            "Live-Route: none-reconstructed",
+            "Full-Log: not-read-reconstructed",
+            "gap interval 2026-12-25T14:50:53Z-"
+            "2026-12-25T15:39:39Z"):
+        assert absent not in record, absent
 
 
 # [utest->req~req-051~1]
