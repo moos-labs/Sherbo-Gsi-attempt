@@ -168,7 +168,7 @@ before it. Historical proofs (2026-12-23 run 51257752843, PR #22;
 2026-12-24 queue proof on `67c6f09d`) cover superseded heads only:
 Final proof landed 2026-12-25 on main `a3080a74`: nine controls red
 by name, then 900 s run 51727088679 success (exact/interleaved/
-uncovered=0). PLAN.md Known gaps is empty (#166-#171 survivor
+uncovered=0). PLAN.md Known gaps lists the open queue (#166-#171 survivor
 classes all closed 2026-12-24; handoff
 re-proof #120 landed 2026-12-24, run 51609092337; fresh 4x8
 mutmut #121 landed 2026-12-24, run 51629316403, merge

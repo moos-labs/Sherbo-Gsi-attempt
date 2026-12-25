@@ -1,6 +1,6 @@
 # Sherbo-Gsi-attempt
 
-Clean GSI attempt log-agent system (the one template file is `attempt.config.json`, copied and filled per runner): live comprehensive logs in Grafana,
+Public repo `moos-labs/Sherbo-Gsi-attempt`. Clean GSI attempt log-agent system (the one template file is `attempt.config.json`, copied and filled per runner): live comprehensive logs in Grafana,
 LLM-free control. **The plan is [`PLAN.md`](PLAN.md)** — the single
 plan source. [`AGENTS.md`](AGENTS.md) is the short operating summary.
 
