@@ -2053,6 +2053,17 @@ def test_tpkg_tpkg_test_05_complete():
                    "coverage-branch-below-ratchet",
                    "coverage-branch-settrace-delta"):
         assert needle in plan, needle
+    # #344: PLAN branch-ratchet total tied mechanically to the
+    # pinned json total, so the plan figure cannot drift again
+    m = _re.search(r"coverage-branch-ratchets\.json \(measured "
+                  r"minus epsilon, total ([0-9.]+)\)", plan)
+    assert m, plan[plan.index("coverage-branch-ratchets.json"):]
+    assert float(m.group(1)) == ratchets["total"], \
+        (m.group(1), ratchets["total"])
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    fm = _re.search(r"ratchets total ([0-9.]+)", funcs)
+    assert fm and float(fm.group(1)) == ratchets["total"], fm
 
 
 
