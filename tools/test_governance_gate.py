@@ -1927,9 +1927,33 @@ def test_live_log_records_279_controls():
     # exact live-log records; without them the terminal-records
     # governance step reds main and every PR past the grace window
     # (live-log-record-missing:51814068743 on main ef3e6aa).
-    for run in (51814063619, 51814068743, 51814073831, 51814079663,
-                51814084898, 51814090303, 51814095334, 51814102662,
-                51814109354):
+    verdicts = {
+        51814063619: "control=plant-off jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814068743: "control=heartbeat-stale jobs "
+                     "traceability=success audit=failure "
+                     "prove=failure control-check=failure",
+        51814073831: "control=lossy jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814079663: "control=buffered jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814084898: "control=diag-tail-broken jobs "
+                     "traceability=success audit=failure "
+                     "prove=failure control-check=failure",
+        51814090303: "CONTROL-CHECK PASS control=diag-hang "
+                     "extra=none",
+        51814095334: "CONTROL-CHECK PASS "
+                     "control=plant-source-direct extra=none",
+        51814102662: "CONTROL-CHECK PASS "
+                     "control=plant-source-lost extra=none",
+        51814109354: "control=anomaly jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+    }
+    for run, verdict in verdicts.items():
         path = os.path.join(
             ROOT, f"docs/live-log-records/{run}.md")
         assert os.path.exists(path), f"live-log-record-missing:{run}"
@@ -1938,6 +1962,7 @@ def test_live_log_records_279_controls():
             (run, gov.check_live_log_record(text))
         assert f"Run: {run}" in text.splitlines(), run
         assert "Issue: #279" in text.splitlines(), run
+        assert verdict in text, (run, verdict)
 
 
 # [utest->req~req-051~1]
@@ -1955,7 +1980,9 @@ def test_tdd_chronology_partial_pr_token():
                "RED AssertionError live-log-record-missing:51814068743\n"
                "Acceptance: nine records land\n"
                "Live evidence: governance run 51817876829 PASS\n")
-    issue_body = ("Failing test: test_tpkg_tpkg_ctrl_01_complete "
+    issue_body = ("Packages: TPKG-CTRL-01, TPKG-DONE-01\n"
+                  "partial coverage does not close this issue\n"
+                  "Failing test: test_tpkg_tpkg_ctrl_01_complete "
                   "written first, red by name before code\n")
     bundle = {
         "issue": {"number": 279,
@@ -1998,6 +2025,13 @@ def test_tdd_chronology_partial_pr_token():
         "test_live_log_records_279_controls", "test_other_279_x")
     assert "governance-tdd-test-name-mismatch" in \
         gov.check_tdd_chronology(bad2), gov.check_tdd_chronology(bad2)
+    # token test on a non-package issue: still mismatch (the
+    # exception is for partial package landings only)
+    bad3 = copy.deepcopy(bundle)
+    bad3["issue"]["body"] = (
+        "Failing test: test_tpkg_tpkg_ctrl_01_complete\n")
+    assert "governance-tdd-test-name-mismatch" in \
+        gov.check_tdd_chronology(bad3), gov.check_tdd_chronology(bad3)
     # workflow extraction picks the PR-named issue-token test for a
     # partial PR and the issue-named test otherwise, never silently
     wf = open(os.path.join(

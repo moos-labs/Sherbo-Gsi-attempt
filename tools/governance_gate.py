@@ -508,8 +508,11 @@ def check_tdd_chronology(bundle):
     # it deadlocks every partial landing (#279, PR #318/#319).
     # Every other check (defined, in diff, red base, green head,
     # real evidence) still applies unchanged.
-    issue_token = bool(issue.get("number")) and bool(re.search(
-        rf"_{issue.get('number')}(_|$)", failing))
+    package_issue = bool(re.search(
+        r"(?im)^Packages?:.*TPKG-", issue.get("body") or ""))
+    issue_token = package_issue and bool(issue.get("number")) \
+        and bool(re.search(
+            rf"_{issue.get('number')}(_|$)", failing))
     if not re.fullmatch(r"test_\w+", failing) or \
             failing not in (pr.get("body") or "") or \
             (failing not in (issue.get("body") or "")
