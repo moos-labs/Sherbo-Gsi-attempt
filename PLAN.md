@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, diag-step heartbeats stay exempted.
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent, diag-pages-lag by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, bounded by the seq counter at diag start (the pre-diag high-water) so diag-era seq lines issued while polling never raise expected_seq past it; diag-step heartbeats and DIAG-POLL progress lines (printed every 30s so silent controls still move the job log and the pages tail can flush) stay the exempted class; pages still advancing at the deadline verdict diag-pages-lag (pages_state=lagging), a static absent tail diag-tail-broken (pages_state=static), no pages diag-absent (pages_state=absent), PASS pages_state=complete.
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -669,7 +669,20 @@ How the mix works (measured, not assumed):
   polling to pre-diag non-heartbeat seqs that only appear in later
   queries (a cutoff frozen at a lagging first query exempted the
   final REJECT forever); diag-step tee heartbeats never advance it
-  and stay the exempted class.
+  and stay the exempted class. Second #184 defect (plant-off run
+  51686742594, expected_seq beyond the pre-diag stream): the advance
+  had no pre-diag bound, so diag-era seq lines appearing while
+  polling raised the cutoff into lines the pages could never carry
+  in time. The advance is now bounded by the seq counter read at
+  diag start (the pre-diag high-water; a stale/missing counter falls
+  back to the unbounded advance, never a guessed bound), diag prints
+  DIAG-POLL progress every 30 s through the tee (exempted class) so
+  silent controls (plant-off, heartbeat-stale) still move the job
+  log and the pages tail can flush, and the verdict distinguishes
+  pages lag from absent tail: pages still advancing at the deadline
+  are `diag-pages-lag`/`pages_state=lagging`, a static absent tail
+  `diag-tail-broken`/`pages_state=static`, no pages
+  `diag-absent`/`pages_state=absent`, PASS `pages_state=complete`.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
   sides sits in a named class with its own count and reason.
@@ -949,7 +962,7 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
+- #184 Diag-pages cross-check lags final REJECT line (root causes: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query, then cutoff advancing unbounded into diag-era seqs, plant-off run 51686742594; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs bounded by the seq counter at diag start, DIAG-POLL progress every 30s, diag-pages-lag vs diag-tail-broken distinguished; live plant-off + heartbeat-stale control proof on the final head still owed).
 
 ## Tests — two types, both necessary, 90% coverage
 

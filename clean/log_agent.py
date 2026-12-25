@@ -753,6 +753,17 @@ def seq():
         open(SEQF, "w").write(str(n))
         return n
 
+def seq_high_water():
+    """Highest seq issued so far, from the counter file (#184): at diag
+    start this is the pre-diag high-water (plus at most the diag tee's
+    initial heartbeat). Missing/corrupt state is None, never a guess."""
+    try:
+        with open(SEQF + ".lock", "a+") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            with open(SEQF) as fh: return int(fh.read())
+    except (OSError, ValueError):
+        return None
+
 def _req(url, token, data=None):
     return urllib.request.Request(url, data=data, headers={
         "Content-Type": "application/json",
@@ -1840,7 +1851,7 @@ def diag_reason(audit_stream, control):
             else "diag-exemption-unnamed"
     return f.get("reason", "diag-mismatch")
 
-def diag(wtoken, rtoken, control, wait_s=720):
+def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
     """Audit-job final step: cross-check diag pages against the stream.
     Pages and Loki are both delayed, so poll bounded until the queried
     stream covers every seq issued before this step and the pages carry
@@ -1858,7 +1869,17 @@ def diag(wtoken, rtoken, control, wait_s=720):
     non-heartbeat seqs that only appear in later queries — a cutoff
     frozen at a lagging first query exempted the final REJECT line
     forever. Diag-step tee heartbeats never advance it (chasing them
-    would never converge); they stay the exempted class."""
+    would never converge); they stay the exempted class. The advance
+    is bounded by the seq counter at diag start (the pre-diag
+    high-water): diag-era seq lines issued while polling — this
+    step's DIAG-POLL progress lines included — must not raise
+    expected_seq past it (plant-off run 51686742594 verdicted
+    expected_seq beyond the pre-diag stream, missing lines the pages
+    could never carry in time). DIAG-POLL prints every poll_print_s
+    so a silent control (plant-off/heartbeat-stale) still moves the
+    job log and the pages tail can flush. Pages still advancing at
+    the deadline verdict diag-pages-lag; a static absent tail stays
+    diag-tail-broken — lag and absent are different verdicts."""
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
     # non-heartbeat high-water: a diag-step tee heartbeat already in
@@ -1867,14 +1888,20 @@ def diag(wtoken, rtoken, control, wait_s=720):
     cutoff = max((n for l in streamlines if not is_heartbeat(l)
                   and (n := trailer_seq(l))), default=0) or \
         max((n for l in streamlines if (n := trailer_seq(l))), default=0)
+    bound = seq_high_water()
+    if bound is not None and bound < cutoff:
+        bound = None  # stale counter, not this run's high-water
     if pdir is None:
         result = {"verdict": "FAIL", "reason": "diag-absent", "lines": 0,
                   "stream_lines": len(streamlines), "missing": len(streamlines),
-                  "missing_sample": [], "tail_ok": False}
+                  "missing_sample": [], "tail_ok": False,
+                  "pages_state": "absent"}
         pages = 0
     else:
         pages = len(glob.glob(os.path.join(pdir, "*.log")))
-        deadline = time.monotonic() + wait_s
+        started = time.monotonic()
+        deadline = started + wait_s
+        first_lines = None; grew = False; last_print = 0.0
         while True:
             try:
                 page_lines = read_diag_pages(pdir, control,
@@ -1882,14 +1909,16 @@ def diag(wtoken, rtoken, control, wait_s=720):
             except DiagHang:
                 result = {"verdict": "FAIL", "reason": "diag-hang", "lines": 0,
                           "stream_lines": len(streamlines), "missing": 0,
-                          "missing_sample": [], "tail_ok": False}
+                          "missing_sample": [], "tail_ok": False,
+                          "pages_state": "hang"}
                 break
             # advance from both sides: a pre-diag line visible in the
             # pages but not yet in Loki still raises the cutoff, so
             # stream completeness cannot PASS on a lagging prefix
             cutoff = max([cutoff] + [n for l in streamlines + page_lines
                                      if not is_heartbeat(l)
-                                     and (n := trailer_seq(l))])
+                                     and (n := trailer_seq(l))
+                                     and (bound is None or n <= bound)])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
             # complete stream: seq continuous 1..cutoff and AUDIT done
             # in it; cross-check exactly the seq lines up to the cutoff
@@ -1904,13 +1933,32 @@ def diag(wtoken, rtoken, control, wait_s=720):
             result["stream_complete"] = complete
             if not complete and result["reason"] is None:
                 result["verdict"], result["reason"] = "FAIL", "diag-stream-incomplete"
+            if first_lines is None:
+                first_lines = result["lines"]
+            elif result["lines"] > first_lines:
+                grew = True
+            if result["verdict"] == "PASS":
+                result["pages_state"] = "complete"
+            elif result["reason"] == "diag-tail-broken" and grew:
+                result["reason"] = "diag-pages-lag"
+                result["pages_state"] = "lagging"
+            else:
+                result["pages_state"] = "lagging" if grew else "static"
             # delayed pages/stream: lag may heal, so only a PASS (or a
             # control, or the deadline) ends the poll; controls stay
             # red by their own name
             if control in ("diag-tail-broken", "diag-hang") \
                     or result["verdict"] == "PASS" \
-                    or time.monotonic() >= deadline:
+                    or (now := time.monotonic()) >= deadline:
                 break
+            elapsed = now - started
+            if elapsed - last_print >= poll_print_s:
+                last_print = elapsed
+                print(f"DIAG-POLL elapsed_s={int(elapsed)} "
+                      f"expected_seq={cutoff} pages_lines={result['lines']} "
+                      f"missing={result['missing']} "
+                      f"tail_ok={str(result['tail_ok']).lower()} "
+                      f"pages_state={result['pages_state']}", flush=True)
             time.sleep(2)
             streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
     if result["verdict"] == "PASS":
@@ -1922,6 +1970,7 @@ def diag(wtoken, rtoken, control, wait_s=720):
             f"expected_seq={result.get('expected_seq', cutoff)} "
             f"stream_complete={str(result.get('stream_complete', False)).lower()} "
             f"missing={result['missing']} tail_ok={str(result['tail_ok']).lower()} "
+            f"pages_state={result.get('pages_state', 'static')} "
             f"exempted={exempted} verdict={result['verdict']}"
             + (f" reason={result['reason']}" if result["reason"] else "")
             + f" seq=0 run={RUN} mono={int(time.monotonic()*1000)}")
