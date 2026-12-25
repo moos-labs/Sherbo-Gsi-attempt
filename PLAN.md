@@ -1029,6 +1029,7 @@ backfilled check times (#233). Open queue:
 - #249 Live-log record missing for terminal mutmut-parallel run 51772392786
 - #251 Live-log record missing for terminal clean-audit run 51780001277; prove accounting failed
 - #253 Live-log records missing for terminal clean-audit runs 51781181348 and 51782403395; prove countdown-inexact
+- #255 Live-log record missing for terminal clean-audit run 51784779471
 
 ## Tests — two types, both necessary, 90% coverage
 
