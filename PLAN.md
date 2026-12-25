@@ -1093,7 +1093,6 @@ backfilled check times (#233). Open queue:
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
-- #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 - #325 Folder list lag bound 30s too short under parallel distinct attempts
