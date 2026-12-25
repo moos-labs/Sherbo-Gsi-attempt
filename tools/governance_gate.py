@@ -203,7 +203,19 @@ def _closing_keywords(text):
 # identical blobs succeeded minutes earlier), but it is named now.
 LIVE_API_MAX_ATTEMPTS = 5
 LIVE_API_MAX_WAIT_S = 120
-LIVE_API_CALL_BUDGET = 60
+# worst live step: ~16 settings/issues/pulls/merged/closed calls
+# + reviewer scan 3 attempts x (15 PRs x 2 + 1 pulls re-fetch);
+# early exit at two acting keeps the normal cost far below this
+LIVE_API_CALL_BUDGET = 120
+# #316 follow-up: reviewer-acting evidence scan window + retry.
+# Top-5-by-updated churned real reviews out (runs 51835359924 /
+# 51836687739: sourcery acting on the 6th PR, deepsource on the
+# 9th, gate red reviewers-not-acting); 15 PRs with early exit,
+# then bounded backoff re-scans for reviewer lag, named reject
+# governance-live-reviewers-not-acting after the bound.
+REVIEWER_SCAN_PR_LIMIT = 15
+REVIEWER_SCAN_ATTEMPTS = 3
+REVIEWER_SCAN_BACKOFF_S = (5, 15)
 LIVE_API_USER_AGENT = "moos-governance-gate"
 
 
@@ -606,6 +618,69 @@ def reviewer_act_kind(author, body, is_review):
     if author == "sourcery-ai[bot]" and "summary by sourcery" in text:
         return "review"
     return "notice"
+
+
+def _acting_reviewers(acts, moment):
+    return {a["author"] for a in acts
+            if a.get("kind") == "review"
+            and a.get("author") in REVIEWER_BOTS
+            and a["author"] != "github-actions[bot]"
+            and _parse_ts(a.get("at") or "") is not None
+            and 0 <= (moment - _parse_ts(a["at"])).total_seconds()
+            <= 30 * 86400}
+
+
+def fetch_reviewer_acts(get, pulls, sleep=time.sleep, now=None):
+    """Reviewer acts from the most-recently-updated PRs, bounded:
+    scan at most REVIEWER_SCAN_PR_LIMIT PRs, stop as soon as two
+    distinct non-actions reviewers acted within 30 days; if the
+    window still shows fewer, re-scan after bounded backoff
+    (reviewer lag is transient live state), cache-busted so the
+    per-process cache cannot replay the stale window. After the
+    bound the acts return as-is and check_live_governance rejects
+    by name governance-live-reviewers-not-acting."""
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
+    acts = []
+    for attempt in range(1, REVIEWER_SCAN_ATTEMPTS + 1):
+        if attempt > 1:
+            wait = REVIEWER_SCAN_BACKOFF_S[attempt - 2]
+            print(f"reviewer-scan retry attempt={attempt} "
+                  f"wait={wait}s acting="
+                  f"{sorted(_acting_reviewers(acts, moment))}",
+                  flush=True)
+            sleep(wait)
+            pulls = get("/pulls?state=all&per_page=30"
+                        "&sort=updated&direction=desc"
+                        f"&gov_attempt={attempt}")
+        suffix = f"?gov_attempt={attempt}" if attempt > 1 else ""
+        acts = []
+        for pr in pulls[:REVIEWER_SCAN_PR_LIMIT]:
+            if len(_acting_reviewers(acts, moment)) >= 2:
+                break
+            for rev in get(f"/pulls/{pr['number']}/reviews{suffix}"):
+                if rev["user"]["login"] in REVIEWER_BOTS:
+                    acts.append({
+                        "author": rev["user"]["login"],
+                        "at": rev["submitted_at"],
+                        "pr": pr["number"],
+                        "kind": reviewer_act_kind(
+                            rev["user"]["login"],
+                            rev.get("body"), True)})
+            for com in get(f"/issues/{pr['number']}/comments"
+                           f"{suffix}"):
+                if com["user"]["login"] in REVIEWER_BOTS:
+                    # #326: quota/skip/summary notices carry
+                    # kind=notice and never count as acting
+                    acts.append({
+                        "author": com["user"]["login"],
+                        "at": com["created_at"],
+                        "pr": pr["number"],
+                        "kind": reviewer_act_kind(
+                            com["user"]["login"],
+                            com.get("body"), False)})
+        if len(_acting_reviewers(acts, moment)) >= 2:
+            break
+    return acts
 
 
 def check_live_governance(bundle, now=None):

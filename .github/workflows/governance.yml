@@ -48,9 +48,6 @@ jobs:
           import governance_gate as gov
           gov.install_named_api_reject()
           REPO = "${{ github.repository }}"
-          BOTS = {"coderabbitai[bot]", "cubic-dev-ai[bot]",
-                  "sourcery-ai[bot]", "deepsource-io[bot]",
-                  "github-actions[bot]"}
           # #316: bounded named retry + cache + call budget on
           # every live fetch; never an unnamed 403 traceback
           get = gov.make_api_get(REPO, os.environ["GH_TOKEN"])
@@ -104,46 +101,9 @@ jobs:
                          if "pull_request" not in i]
           pulls = get("/pulls?state=all&per_page=30&sort=updated"
                       "&direction=desc")
-          acts = []
-          for pr in pulls[:5]:
-              # #316 fan-out bound: the gate needs two distinct
-              # non-actions reviewers acting within 30 days; stop
-              # fetching once two current ones are proven instead
-              # of scanning all five PRs (stale acts prove nothing)
-              fresh = set()
-              for a in acts:
-                  try:
-                      at = datetime.datetime.strptime(
-                          a["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
-                              tzinfo=datetime.timezone.utc)
-                  except (TypeError, ValueError):
-                      continue
-                  if a.get("kind") == "review" and 0 <= (
-                          datetime.datetime.now(
-                              datetime.timezone.utc)
-                          - at).total_seconds() <= 30 * 86400:
-                      # #326: notices never satisfy the early exit
-                      fresh.add(a["author"])
-              if len(fresh - {"github-actions[bot]"}) >= 2:
-                  break
-              for rev in get(f"/pulls/{pr['number']}/reviews"):
-                  if rev["user"]["login"] in BOTS:
-                      acts.append({"author": rev["user"]["login"],
-                                   "at": rev["submitted_at"],
-                                   "pr": pr["number"],
-                                   "kind": gov.reviewer_act_kind(
-                                       rev["user"]["login"],
-                                       rev.get("body"), True)})
-              for com in get(f"/issues/{pr['number']}/comments"):
-                  if com["user"]["login"] in BOTS:
-                      # #326: quota/skip/summary notices carry
-                      # kind=notice and never count as acting
-                      acts.append({"author": com["user"]["login"],
-                                   "at": com["created_at"],
-                                   "pr": pr["number"],
-                                   "kind": gov.reviewer_act_kind(
-                                       com["user"]["login"],
-                                       com.get("body"), False)})
+          # #316: bounded widened scan + backoff re-scan;
+          # top-5 window churned acting evidence out
+          acts = gov.fetch_reviewer_acts(get, pulls)
           merged = []
           for pr in [x for x in pulls if x.get("merged_at")][:5]:
               detail = get(f"/pulls/{pr['number']}")
