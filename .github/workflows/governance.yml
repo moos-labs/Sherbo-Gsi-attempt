@@ -204,6 +204,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -o pipefail
+          # #354: named TDD tests may need pinned coverage
+          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
           python3 - <<'PY'
           import json, os, sys
           sys.path.insert(0, "tools")
@@ -233,6 +235,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -o pipefail
+          # #354: named TDD tests may need pinned coverage
+          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
           python3 - <<'PY'
           import json, os, re, shutil, subprocess, sys
           sys.path.insert(0, "tools")

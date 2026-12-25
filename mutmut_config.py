@@ -84,3 +84,38 @@ def shard_owns(line_index, shard_env):
         raise ValueError(
             f"REJECT mutmut-shard-invalid MUTMUT_SHARD={env!r}") from None
     return line_index % n == i
+
+
+def prune_stale_coverage_paths(path=".coverage"):
+    """#354: baseline tests copy shipped modules into temp dirs;
+    --cov=<module> measures those copies, the temp dirs are
+    deleted, and mutmut check_coverage_data_filepaths rejects
+    any .coverage filepath that no longer exists (run
+    51855107476, every group). Prune non-existent filepaths
+    after the baseline, before mutmut launch; live paths and
+    their contexts stay. Returns the sorted pruned paths."""
+    # CoverageData.purge_files deletes line data but keeps the
+    # file row, and mutmut iterates measured_files(), so the
+    # stale path would still reject; delete the file rows (and
+    # their line/arc/tracer rows) from the coverage sqlite db,
+    # leaving live paths, contexts and meta untouched.
+    import sqlite3
+    from coverage import CoverageData
+    data = CoverageData(basename=path)
+    data.read()
+    stale = sorted(f for f in data.measured_files()
+                   if not os.path.exists(f))
+    if stale:
+        con = sqlite3.connect(path)
+        try:
+            for table in ("line_bits", "arc", "tracer"):
+                con.executemany(
+                    f"DELETE FROM {table} WHERE file_id IN "
+                    "(SELECT id FROM file WHERE path=?)",
+                    [(f,) for f in stale])
+            con.executemany("DELETE FROM file WHERE path=?",
+                            [(f,) for f in stale])
+            con.commit()
+        finally:
+            con.close()
+    return stale

@@ -227,15 +227,46 @@ jobs:
           # every mutant (empty cache, runs 51518603695/51519239330)
           # sequential per shard: parallel baselines contend and flake
           # (run 51520229033 shard0 1 failed under 2-parallel baseline)
-          for shard in $SHARDS; do : > "/tmp/s$shard/out"; done
+          for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS baseline queued $(date -u +%FT%TZ)" > "/tmp/s$shard/out"; done
           # #286: live comment (with util + restored-vs-fresh) exists
           # before baselines launch, or reject before any shard work
           progress_body || { echo "REJECT mutmut-util-unavailable"; exit 1; }
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
-          for shard in $SHARDS; do ( cd "/tmp/s$shard" && set -o pipefail && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee baseline.out; echo $? > baseline.rc ); echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; exit 1; }; done
-          progress_body || { echo "REJECT mutmut-util-unavailable"; exit 1; }
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
+          # #354: ship/PATCH immediately and every 60s during the
+          # sequential baselines; before this the first ship waited
+          # for all 8 baselines (15-19m designed blind window, run
+          # 51855107476). Baseline output tees into the shipped
+          # per-shard out, so deep streams carry live baseline lines.
+          ship_patch() {
+            progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
+            python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; return 1; }
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; return 1; }
+          }
+          ship_patch || exit 1
+          for shard in $SHARDS; do
+            echo "shard $shard baseline starting $(date -u +%FT%TZ)"
+            echo "shard $shard/$TOTAL_SHARDS baseline starting $(date -u +%FT%TZ)" >> "/tmp/s$shard/out"
+            SHARD_DIR="/tmp/s$shard" setsid bash -c 'cd "$SHARD_DIR" && set -o pipefail && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee baseline.out >> out; echo $? > baseline.rc' &
+            bpid=$!
+            next_ship=$(( $(date +%s) + 60 ))
+            while kill -0 $bpid 2>/dev/null; do
+              sleep 5
+              if [ "$(date +%s)" -ge $next_ship ]; then
+                next_ship=$(( $(date +%s) + 60 ))
+                ship_patch || { kill -TERM -$bpid 2>/dev/null; kill -TERM $bpid 2>/dev/null; exit 1; }
+              fi
+            done
+            wait $bpid 2>/dev/null || true
+            echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; exit 1; }
+            # #354: temp-dir copies of shipped modules measured by
+            # the baseline are deleted with their temp dirs; prune
+            # non-existent .coverage filepaths or mutmut rejects
+            # every shard (check_coverage_data_filepaths)
+            pruned=$(cd "/tmp/s$shard" && python3 -c "import mutmut_config; print(len(mutmut_config.prune_stale_coverage_paths()))") || { echo "REJECT mutmut-coverage-prune shard=$shard"; exit 1; }
+            echo "shard $shard coverage-pruned stale=$pruned"
+            ship_patch || exit 1
+          done
           # #160 runner wrapper: pytest in its own session, whole
           # process group killed on timeout -- `timeout` alone
           # killed pytest but a grandchild held the stdout pipe
