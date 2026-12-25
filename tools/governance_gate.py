@@ -309,8 +309,16 @@ def check_live_log_record(text):
     phases = re.findall(r"(?m)^- \S+ phase=(\S+)", text or "")
     if not phases or not phases[-1].startswith("terminal"):
         errors.append("live-log-record-terminal-check-missing")
+    reconstructed = bool(re.search(
+        r"(?m)^Reconstructed:[ \t]*\S", text or ""))
     if not checks:
         errors.append("live-log-record-checks-missing")
+    elif reconstructed:
+        # #233: a run nobody watched live may be recorded only as an
+        # explicit reconstruction naming the gap; check times stay
+        # truthful (actual read time), never backfilled
+        if checks != sorted(checks):
+            errors.append("live-log-record-check-order")
     elif started is not None and terminal is not None:
         points = [started] + sorted(checks) + [terminal]
         if checks != sorted(checks) or checks[0] < started \
@@ -322,12 +330,50 @@ def check_live_log_record(text):
     return errors
 
 
+def check_known_gaps(plan_text, open_issues, exempt=()):
+    """#234: PLAN Known gaps must list exactly the live open-issue
+    set; an issue whose closing PR is in flight is the only exempt
+    (manual close follows merge). Both directions reject by name."""
+    if "## Known gaps" not in (plan_text or ""):
+        return ["governance-known-gaps-section-missing"]
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    expected = sorted(set(open_issues) - set(exempt))
+    errors = [f"governance-known-gaps-unlisted:#{n}"
+              for n in expected if n not in listed]
+    errors += [f"governance-known-gaps-stale:#{n}"
+               for n in listed if n not in expected
+               and n not in set(exempt)]
+    return errors
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in (
-            "docs", "event", "commits", "live-record"):
+            "docs", "event", "commits", "live-record", "known-gaps"):
         print("REJECT governance-usage: docs [root] | event [event.json]"
-              " | commits [commits.json] | live-record [record.md]")
+              " | commits [commits.json] | live-record [record.md]"
+              " | known-gaps [issues.json] [exempt...]")
         return 1
+    if argv[1] == "known-gaps":
+        try:
+            with open(argv[2]) as fh:
+                issues = json.load(fh)
+            with open("PLAN.md") as fh:
+                plan_text = fh.read()
+            exempt = [int(x) for x in argv[3:]]
+        except (IndexError, OSError, ValueError) as exc:
+            print(f"REJECT governance-known-gaps-unreadable: {exc}")
+            return 1
+        open_issues = [i["number"] for i in issues
+                       if isinstance(i, dict)
+                       and "pull_request" not in i]
+        errors = check_known_gaps(plan_text, open_issues, exempt)
+        for error in errors:
+            print(f"REJECT {error}")
+        if errors:
+            return 1
+        print("governance known-gaps PASS")
+        return 0
     if argv[1] == "live-record":
         try:
             with open(argv[2]) as fh:

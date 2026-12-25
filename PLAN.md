@@ -894,7 +894,8 @@ script (the fixtures script outgrew the plain-echo cap at
 Step and job timeouts are bounded and named in the workflow.
 Implemented (#38, completed #135): every step in every workflow
 (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge,
-mutmut-parallel, ci, pr-agent) carries its own `timeout-minutes`
+mutmut-parallel, ci, pr-agent, governance, grafana-effective,
+runner-handoff-120, traceability) carries its own `timeout-minutes`
 (checkout/validate/reset 2, folder/fixtures 5, diag 15,
 prove/control-check 8, audit 40 — above the 900 s goal and the 1200 s
 duration cap, under the 65 m job (setup + 40 m audit + 15 m diag) — owner/watch 27 above the 1500 s
@@ -1011,7 +1012,13 @@ controls red by name, then 900 s run 51727088679 success, exact/
 interleaved/uncovered=0; see Done means). Gaps found after that
 proof are listed here as issues with a real label; a PR that
 closes one removes its line here and updates the pinned list in
-`test_docs_live_state_140` in the same motion. Open queue:
+`test_docs_live_state_140` in the same motion; the governance
+workflow also compares this list against the live open-issue set
+every run (#234, in-flight closing PR issue ref exempt), so an
+unlisted open gap or a listed closed gap rejects by name. A run
+nobody watched live is recorded only as an explicit
+`Reconstructed:` live-log record naming the gap, never with
+backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #209 Two-source live proof missing
