@@ -163,6 +163,55 @@ surrounding code, not just its class.
   the total query with the same env rejects missing-token
   first, and with the env set both defaults are unused.
 
+## Second batch — run 51802487908
+
+Fresh 4x8 `resume=false` on main `0daa4340`: universe 5743,
+terminal failure 2026-12-25T15:39:39Z, exact accounting from
+the 32 checkpoint caches with the merge-identity remedy of
+PR #322 (`hash_of_tests` volatile, real status wins over a
+lagging shard's untested rows): killed 5609 + survived 104 +
+suspicious 14 + timeout 0 + untested 16, skipped_all 0,
+conflicts 0 (merge run 51808700259 had rejected
+`merge-schema-mismatch` on `hash_of_tests`; group 2 runner
+shutdown exit 143 left the 16 untested, which must re-run on
+the closing proof, never triaged away). The 118 non-killed
+(104 survived + 14 suspicious) partition exact:
+
+118 = 43 killed + 75 equivalent.
+
+Killed by `test_mutmut207b_*` exact tests (35): log_agent
+1256, 1257, 2518, 2519, 2529, 2546, 3220; governance_gate
+4919, 4920, 4925, 4926, 4927, 4928, 4929, 4930, 4933, 4934,
+4939, 4941, 5066, 5070, 5085, 5086, 5097, 5098, 5099, 5102,
+5104, 5154, 5157, 5158, 5160, 5171, 5178, 5234. Each
+re-applied locally, red by name; green on the original.
+Suspicious rows killed by the first-batch exact tests (8):
+2512, 2526, 2536, 2537, 3299, 3367, 3368, 4470 — detected
+only after a hang in the run; they must read killed, not
+suspicious, on the closing run.
+
+Equivalent (75): the 42 first-batch equivalents still present
+at the same ids (327, 334, 550, 626, 630, 634, 639, 737, 890,
+914, 1175, 1292, 1625, 1626, 1830, 1838, 1968, 2328, 2396,
+2444, 2445, 2446, 2470, 2708, 2710, 2712, 2714, 2715, 2716,
+2719, 3129, 3215, 3319, 3656, 3883, 4045, 4464, 4500, 4505,
+4540, 4563 — proofs above), 4661 (first-batch 4660 shifted:
+split `_` maxsplit, element `[1]` unchanged), 4923 and 4924
+(`ah < 24` widened: start at hour 24+ can never be before an
+end bounded by `bh < 24`, `bm < 60`, so the conjunction is
+unchanged), plus 2578, 2579, 2580, 2600, 2739 (`False` ->
+`None` init, truthiness identical, reset before read), 3602
+(`audit-result-not-streamed` contains `result-not-streamed`,
+first clause already false), and the governance `or ""` ->
+`or "XXXX"` / split-maxsplit class (4746, 4794, 4798, 4814,
+4835, 4848, 4879, 4895, 4962, 5006, 5022, 5033, 5088, 5092,
+5110, 5114, 5120, 5124, 5127, 5254, 5279, 5370, 5631, 5645,
+5713 — `XXXX` satisfies none of the regexes/lookups, `[0]`
+unchanged). 42 + 1 + 2 + 5 + 1 + 24 = 75.
+
+Batch-2 tests: `test_mutmut207b_log_exact`,
+`test_mutmut207b_governance_exact`.
+
 Fresh rerun accounting after this batch is folded into PLAN.md
 Tests when it lands; #207/#219 close only on a fresh 4x8
 `resume=false` run whose exact merge shows killed + the

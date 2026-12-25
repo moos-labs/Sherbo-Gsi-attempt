@@ -1372,6 +1372,16 @@ are never embedded in the template.
    docs/mutmut-survivors-207.md: 128 killed by
    `test_mutmut207_*` exact assertions (each re-applied locally,
    red by name; green on the original), 68 proven equivalent.
+   Second fresh 4x8 rerun 51802487908 on main `0daa4340`:
+   universe 5743 = killed 5609 + survived 104 + suspicious 14
+   + timeout 0 + untested 16 exact from the checkpoint caches
+   (merge 51808700259 schema-mismatch on per-runner
+   `hash_of_tests` remedied in PR #322 with real-status
+   precedence over lagging untested rows; group 2 runner
+   shutdown exit 143 left the 16 untested to re-run). Its 118
+   non-killed rows partition exact: 43 killed (35 by
+   `test_mutmut207b_*`, 8 suspicious by first-batch tests),
+   75 proven equivalent (docs/mutmut-survivors-207.md).
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.

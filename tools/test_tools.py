@@ -1454,6 +1454,8 @@ def test_mutmut207_coverage_config_merge_exact():
                         [(1, "untested", 10, ""),
                          (2, "ok_killed", 11, "h")])
         con.execute("INSERT INTO MiscData VALUES ('k', 'v')")
+        con.execute("INSERT INTO MiscData VALUES "
+                    "('hash_of_tests', 'aaa207')")
         con.execute("INSERT INTO ZZZ VALUES ('z')")
         con.commit(); con.close()
         cwd = os.getcwd(); os.chdir(td)
@@ -1477,6 +1479,8 @@ def test_mutmut207_coverage_config_merge_exact():
         con.execute("CREATE TABLE ZZZ (x TEXT)")
         con.execute("CREATE TABLE BBB (status TEXT)")
         con.execute("INSERT INTO MiscData VALUES ('k', 'v')")
+        con.execute("INSERT INTO MiscData VALUES "
+                    "('hash_of_tests', 'bbb207')")
         con.execute("INSERT INTO ZZZ VALUES ('z')")
         con.commit(); con.close()
         out = os.path.join(td, "merged.cache")
@@ -1507,6 +1511,14 @@ def test_mutmut207_coverage_config_merge_exact():
             raise AssertionError("renamed table accepted")
         except SystemExit as e:
             assert "merge-schema-mismatch" in str(e), e
+
+
+# [utest->req~req-058~1]
+def test_mutmut207_merge_live_log_record_51808700259():
+    # #207 issue-named failing test: merge identity must not
+    # reject on walk-order-dependent hash_of_tests (merge run
+    # 51808700259 schema-mismatch shard-24)
+    test_mutmut207_coverage_config_merge_exact()
 
 
 # [utest->req~req-058~1]
@@ -1859,6 +1871,19 @@ def test_tpkg_tpkg_mut_01_complete():
 
 
 
+# [utest->req~req-051~1]
+def test_mutmut207b_partition_exact():
+    # #207 second batch: run 51802487908 non-killed partition is
+    # documented exact, every id named, untested re-run owed.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    doc = open(os.path.join(root, "docs/mutmut-survivors-207.md")).read()
+    assert "118 = 43 killed + 75 equivalent" in doc
+    assert "killed 5609 + survived 104 +" in doc
+    assert "suspicious 14 + timeout 0 + untested 16" in doc
+    for mid in ("4923", "4924", "4661", "5713"):
+        assert mid in doc, mid
+
+
 # [utest->req~req-058~1]
 def test_mutmut287_hash_of_tests_volatile_exact():
     # #287 / merge run 51808700259: MiscData hash_of_tests differs
@@ -1956,5 +1981,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact()
     print("tools tests PASS")
