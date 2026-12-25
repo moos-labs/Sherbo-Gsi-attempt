@@ -120,14 +120,14 @@ def test_coverage_scope_137():
         sorted(set(coverage_gate.TEST_FILES) - test_files))
     # exact ratchet map pinned by PLAN.md: lowering one reds here
     assert coverage_gate.TARGETS == {
-        "clean/log_agent.py": 99.55,
-        "clean/coverage_gate.py": 99.03,
+        "clean/log_agent.py": 99.83,
+        "clean/coverage_gate.py": 99.05,
         "mutmut_config.py": 100.0,
         "mutmut_merge.py": 93.91,
-        "tools/governance_gate.py": 94.54,
+        "tools/governance_gate.py": 95.55,
         "tools/mutmut_parallel_plan.py": 97.01,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 90.57,
+        "tools/mutmut_grafana.py": 98.54,
         "tools/mutmut_runner.py": 95.83,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",

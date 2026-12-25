@@ -6971,6 +6971,177 @@ def test_validate_config_shell_137():
         assert rc == want_rc and needle in out, (needle, rc, out)
 
 
+# [utest->req~req-019~1]
+def test_first_source_github_runner_224():
+    # #224 deepen REQ-019: the first/only source now is the GitHub
+    # runner itself, pinned identically in the template file, the
+    # handoff config, the validated config and the primary constant.
+    # A second source, a renamed primary or plantable=false reds here.
+    import json
+    import log_agent
+    want = [{"name": "github-runner", "plantable": True}]
+    for cfg_path in ("attempt.config.json",
+                     "attempt.handoff-120.config.json"):
+        raw = json.load(open(cfg_path))
+        stripped = [{k: v for k, v in s.items()
+                     if not k.startswith("_comment")}
+                    for s in raw["sources"]]
+        assert stripped == want, (cfg_path, stripped)
+        assert log_agent.load_config(cfg_path)["sources"] == want, cfg_path
+    assert log_agent.SOURCES == want, log_agent.SOURCES
+    assert log_agent.SRC == "github-runner", log_agent.SRC
+    assert log_agent.AUDIT_SRC not in [s["name"] for s in want]
+
+
+# [utest->req~req-022~1]
+def test_liveness_boundaries_224():
+    # #224 deepen REQ-022: exact 15 s boundary (age/gap/tail), result
+    # lines never count as liveness, every source gated by name, and
+    # the heartbeat-stale control itself is not exempt from the gate.
+    import contextlib, io
+    import log_agent
+
+    def vals(hb_monos, last_mono, last="work"):
+        out = [["1", f"planted@source HEARTBEAT run=r seq={i} run=r mono={m}"]
+               for i, m in enumerate(hb_monos, 1)]
+        out.append(["2", f"{last} seq=99 run=r mono={last_mono}"])
+        return out
+
+    exact = log_agent.heartbeat_stats(vals([0, 15000], 30000))
+    assert exact == {"heartbeats": 2, "max_gap_s": 15.0,
+                     "tail_gap_s": 15.0, "stale": False}, exact
+    over_gap = log_agent.heartbeat_stats(vals([0, 15001], 15001))
+    assert over_gap["stale"] is True and over_gap["max_gap_s"] == 15.001
+    over_tail = log_agent.heartbeat_stats(vals([0, 10000], 25001))
+    assert over_tail["stale"] is True and over_tail["tail_gap_s"] == 15.001
+    # a result@stream line far later is not a heartbeat and not tail
+    res = log_agent.heartbeat_stats(
+        vals([0, 10000], 999000, last="result@stream PROOF"))
+    assert res["stale"] is False and res["tail_gap_s"] == 0.0, res
+    # custom bound is honoured exactly, not hard-coded to 15
+    assert log_agent.heartbeat_stats(vals([0, 60000], 60000),
+                                     bound_s=60)["stale"] is False
+    assert log_agent.heartbeat_stats(vals([0, 60001], 60001),
+                                     bound_s=60)["stale"] is True
+    now_ns = 10**18
+    orig_query, orig_sources = log_agent.query, log_agent.SOURCES
+    try:
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "gsi-logcat", "plantable": False}]
+
+        def fake_query(src, tok, run=None):
+            age_s = 15 if src == "github-runner" else 15.1
+            return [[str(now_ns - int(age_s * 10**9)),
+                     "planted@source HEARTBEAT run=r seq=1 run=r mono=0"]]
+
+        log_agent.query = fake_query
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = log_agent.check_liveness("rtok", "none", 15, "end",
+                                          now_ns=now_ns)
+        assert ok is False, buf.getvalue()
+        assert ("REJECT heartbeat-stale source=gsi-logcat phase=end "
+                "age_s=15.1 bound_s=15 control=none") in buf.getvalue(), \
+            buf.getvalue()
+        # exact-bound age passes; heartbeat-stale control is gated too
+        log_agent.query = lambda src, tok, run=None: [[
+            str(now_ns - 15 * 10**9),
+            "planted@source HEARTBEAT run=r seq=1 run=r mono=0"]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert log_agent.check_liveness(
+                "rtok", "heartbeat-stale", 15, "verdict",
+                now_ns=now_ns) is True
+        # no heartbeat at all: age=None, named, never a pass
+        log_agent.query = lambda src, tok, run=None: []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert log_agent.check_liveness(
+                "rtok", "none", 60, "cycle-start", now_ns=now_ns) is False
+        assert "age_s=None bound_s=60" in buf.getvalue(), buf.getvalue()
+    finally:
+        log_agent.query, log_agent.SOURCES = orig_query, orig_sources
+
+
+# [utest->req~req-061~1]
+def test_traceability_depth_224():
+    # #224 deepen REQ-061: no testable requirement rests on a single
+    # test link for the four formerly single-link REQs, and the OFT
+    # gate's file list is exactly the build test file set.
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "clean"))
+    import coverage_gate
+    counts = {}
+    for rel in coverage_gate.TEST_FILES:
+        text = open(os.path.join(root, rel)).read()
+        for tag in re.findall(r"# \[utest->([^\]]+)\]", text):
+            for req in tag.split(","):
+                counts[req] = counts.get(req, 0) + 1
+    for req in ("req~req-019~1", "req~req-022~1",
+                "req~req-061~1", "req~req-062~1"):
+        assert counts.get(req, 0) >= 2, (req, counts.get(req, 0))
+    gate = open(os.path.join(
+        root, ".github/workflows/traceability.yml")).read()
+    oft_line = [l for l in gate.splitlines() if "oft trace" in l]
+    assert len(oft_line) == 1, oft_line
+    assert "-v failures" in oft_line[0] and "-v summary" not in gate
+    for rel in coverage_gate.TEST_FILES:
+        assert rel in oft_line[0], rel
+    assert "PLAN.md" in oft_line[0]
+    assert "openfasttrace/releases/download/4.12.1/" in gate
+    assert ("8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257"
+            "229124b6f9") in gate
+
+
+# [utest->req~req-052~1]
+def test_plan_current_numbers_208():
+    # #208: PLAN folds the current measured numbers in place: the
+    # 9-file settrace gate table and the terminal #188 mutmut
+    # accounting, not the stale 7-file / #121-era figures as current.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    flat = " ".join(plan.split())
+    for needle in (
+            "1884/1887 = 99.84%",
+            "targets=9",
+            "tools/mutmut_grafana.py",
+            "tools/mutmut_runner.py",
+            "total 3723 = killed 3675 + survived 48",
+            "suspicious 0",
+            "51681323692",
+            "51685169428",
+            "docs/mutmut-survivors-188.md"):
+        assert needle in flat, needle
+    for stale in ("1808/1816", "1807/1815", "targets=8",
+                  "1694/1702"):
+        assert stale not in flat, stale
+
+
+# [utest->req~req-052~1]
+def test_coverage_branch_all_shipped_218():
+    # #218: coverage.py --branch cross-check measures every shipped
+    # python file over every build test file, not the controller
+    # alone over one test file; PLAN folds the fresh result.
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "clean"))
+    import coverage_gate
+    wf = open(os.path.join(
+        root, ".github/workflows/coverage-mutmut.yml")).read()
+    assert "coverage run --branch --append" in wf, wf
+    m = re.search(r'--include="([^"]+)"', wf)
+    assert m, wf
+    assert set(m.group(1).split(",")) == set(coverage_gate.TARGETS), \
+        m.group(1)
+    for rel in coverage_gate.TEST_FILES:
+        assert rel in wf, rel
+    assert "coverage report -m" in wf
+    plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
+    for needle in ("coverage.py --branch over every shipped python file",
+                   "2102 statements", "1008 branches"):
+        assert needle in plan, needle
+
+
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
@@ -14665,6 +14836,7 @@ if __name__ == "__main__":
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
     test_template_fidelity_125_126_127()
     test_validate_config_shell_137()
+    test_first_source_github_runner_224(); test_liveness_boundaries_224(); test_traceability_depth_224(); test_plan_current_numbers_208(); test_coverage_branch_all_shipped_218()
     test_docs_live_state_140(); test_run_identity_countdown_watch_131_132_133()
     test_mutmut122_numeric_config_dispatch_exact(); test_mutmut122_numeric_http_folder_push_exact(); test_mutmut122_numeric_tee_schedule_challenge_exact(); test_mutmut122_numeric_audit_owner_exact(); test_mutmut122_numeric_accounting_interleave_exact(); test_mutmut122_numeric_gh_diag_prove_cli_exact()
     test_mutmut123_string_config_dispatch_exact(); test_mutmut123_string_owner_http_exact(); test_mutmut123_string_folder_tee_exact(); test_mutmut123_string_audit_owner_watch_exact(); test_mutmut123_string_diag_interleave_exact(); test_mutmut123_string_prove_control_cli_exact()
