@@ -116,14 +116,15 @@ jobs:
           set -o pipefail
           python3 clean/log_agent.py grafana-effective 2>&1 | python3 clean/log_agent.py tee
       - name: fixtures
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
           set -o pipefail
           # fixtures assert default config; tee keeps dispatch config
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
-          # #49 coverage gate: re-runs the fixtures under settrace (~25s,
-          # inside the 5m step timeout); below 90% rejects by name
+          # #49 coverage gate: re-runs the fixtures under settrace
+          # (measured 157s, #336; inside the 15m step timeout);
+          # below 90% rejects by name
           ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py 2>&1 | python3 clean/log_agent.py tee
           # #115 requirements traceability gate every build:
           # OpenFastTrace (mature, since 2015) pinned + sha256-verified;

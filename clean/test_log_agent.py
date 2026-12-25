@@ -3048,7 +3048,7 @@ def test_new_runner_and_owner_selector_30():
                    for i in range(3))
     pins = ("permissions:\n  actions: write\n  contents: read\n"
             + "".join(f"    timeout-minutes: {v}\n" for v in
-                      (65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
+                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
     audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
@@ -5049,7 +5049,7 @@ def test_mutmut99_arithmetic_exact_a():
                    for i in range(3))
     pins = ("permissions:\n  actions: write\n  contents: read\n"
             + "".join(f"    timeout-minutes: {v}\n" for v in
-                      (65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
+                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
     audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
@@ -7233,7 +7233,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
     expected = {
         ".github/workflows/ci.yml": [20, 2, 10, 5],
         ".github/workflows/clean-audit.yml":
-            [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
         ".github/workflows/coverage-mutmut-merge.yml": [30, 2, 2, 25],
         ".github/workflows/coverage-mutmut.yml": [20, 2, 2, 18],
@@ -7243,7 +7243,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -7267,6 +7267,26 @@ def test_tpkg_tpkg_ctrl_08_complete():
     assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 6, 4, 2, 4, 10, 4]  # #266/#268/#269 live+chronology, #316 retry waits
     assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5]
     assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
+
+
+# [utest->req~req-040~1]
+def test_fixtures_step_timeout_bound():
+    # #336: the fixtures step runs every suite plus coverage plus
+    # OpenFastTrace through per-line tee pushes; measured 302 s with
+    # every suite PASS before the old 5 m bound killed it pre-OFT
+    # (run 51828057102). Bound is 15 m (>2x headroom) in both audit
+    # workflows, and the stale ~25 s coverage comment is gone.
+    import re
+    wf = _tpkg_workflows()
+    for f in (".github/workflows/clean-audit.yml",
+              ".github/workflows/runner-handoff-120.yml"):
+        m = re.search(r"- name: fixtures\n        timeout-minutes: (\d+)",
+                      wf[f])
+        assert m, f
+        assert int(m.group(1)) >= 15, (f, m.group(1))
+        assert int(m.group(1)) == 15, (f, m.group(1))
+        assert "(~25s" not in wf[f], f
+        assert "inside the 5m step timeout" not in wf[f], f
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -18658,7 +18678,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
-    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound()
     test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
