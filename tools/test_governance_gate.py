@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 316, 320, 321, 325, 326, 330)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 320, 321, 325, 326, 330)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2086,6 +2086,36 @@ def test_live_log_records_279_controls():
 
 
 # [utest->req~req-051~1]
+def test_live_log_records_279_terminal_sweep():
+    # #279 partial landing: the eight terminal launched runs swept
+    # 2026-12-25T17:43Z carry exact live-log records; without them
+    # the terminal-records governance step reds main and every PR
+    # past each 30-minute grace (51816731224 grace expired
+    # 17:44:29Z, clean-owner 51823278320 grace to about 18:10Z).
+    verdicts = {
+        51816731224: "Conclusion: failure",
+        51820768076: "Conclusion: success",
+        51820983362: "Conclusion: success",
+        51821001121: "Conclusion: success",
+        51822086713: "Conclusion: success",
+        51822100206: "Conclusion: success",
+        51823278320: "Conclusion: success",
+        51823296571: "Conclusion: success",
+        51818602469: "Conclusion: success",
+    }
+    for run, verdict in verdicts.items():
+        path = os.path.join(
+            ROOT, f"docs/live-log-records/{run}.md")
+        assert os.path.exists(path), f"live-log-record-missing:{run}"
+        text = open(path).read()
+        assert gov.check_live_log_record(text) == [], \
+            (run, gov.check_live_log_record(text))
+        assert f"Run: {run}" in text.splitlines(), run
+        assert "Issue: #279" in text.splitlines(), run
+        assert verdict in text.splitlines(), (run, verdict)
+
+
+# [utest->req~req-051~1]
 def test_tdd_chronology_partial_pr_token():
     # #279: a partial PR for a package issue names its own failing
     # test carrying the issue-number token (test_..._279_...); the
@@ -2361,6 +2391,11 @@ def test_governance_live_api_403_named_retry():
     assert buf.getvalue().startswith(
         "REJECT governance-live-api-403:rate-limited"), buf.getvalue()
     assert "Traceback" not in buf.getvalue()
+    # #316 completion: Known gaps no longer lists the issue once
+    # the bounded-retry governance gate is merged and green
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #316 " not in gaps, gaps
 
 
 if __name__ == "__main__":
@@ -2383,5 +2418,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_mutmut207b_governance_exact()
     test_agents_known_gaps_pointer_266()
-    test_live_log_records_279_controls(); test_tdd_chronology_partial_pr_token()
+    test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_tdd_chronology_partial_pr_token()
     print("governance fixtures ok")
