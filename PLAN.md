@@ -1094,6 +1094,7 @@ backfilled check times (#233). Open queue:
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 - #325 Folder list lag bound 30s too short under parallel distinct attempts
 - #326 PR-Agent fails unnamed on every PR since 17:22Z, only cubic acting among free reviewers (REQ-002)
+- #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py
 
 ## Tests — two types, both necessary, 90% coverage
 
