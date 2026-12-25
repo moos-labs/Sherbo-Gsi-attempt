@@ -11,15 +11,15 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**79/115 packages COMPLETE = 68.7%** (36 incomplete, each with an issue).
+**82/115 packages COMPLETE = 71.3%** (33 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
 | Section | Complete |
 |---|---|
-| Governance | 11/12 |
+| Governance | 12/12 |
 | Template file | 9/9 |
-| Per-attempt Grafana | 17/19 |
+| Per-attempt Grafana | 19/19 |
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
 | Challenges and log agent | 10/10 |
@@ -42,7 +42,7 @@ recounted in the #266/#268/#269 motion.
 - REQ-003 issue/PR templates require real label, failing test by name + red evidence before code, acceptance and live evidence; deterministic LLM-free governance gate checks label + TDD fields on every issue/PR event, red by name; issue itself carries Failing test:/Red evidence:/Acceptance:/Live evidence: fields, placeholders reject (#215). **[TPKG-GOV-07 · COMPLETE · test_tpkg_tpkg_gov_07_complete every event type gated, tdd-chronology base-red/head-green on every open PR]**
 - REQ-003 no closing keyword in any PR title/body/commit (#200): gate rejects governance-closing-keyword:#N, negations and fix(#N): prefixes stay green; governance is a required status check on main, body edit re-runs gate and blocks merge until cleaned; issues close manually only after acceptance verified. **[TPKG-GOV-08 · COMPLETE · test_tpkg_tpkg_gov_08_complete closing-keyword incl. URL form, governance required check in live ruleset, manual completed close]**
 - Known gaps list compared against live open-issue set every governance run (#234): exemption verified, never self-declared — only an Issue ref whose Known-gaps line the same PR removes is exempt, manual close after merge; unlisted open gap or listed closed gap rejects by name; pinned list in test_docs_live_state_140 updated same motion. **[TPKG-GOV-09 · COMPLETE · test_known_gaps_live_234, test_terminal_records_243, governance live comparison]**
-- REQ-005 every Grafana policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214); registry docs/grafana-tokens.md names/ids/scopes only, never values; retention/permissions asserted live. **[TPKG-GOV-10 · INCOMPLETE · issue #270]**
+- REQ-005 every Grafana policy read back by name pre-use (grafana-audit) and effective permission probed live per token (#214); registry docs/grafana-tokens.md names/ids/scopes only, never values; retention/permissions asserted live. **[TPKG-GOV-10 · COMPLETE · test_tpkg_tpkg_gov_10_complete, docs/grafana-audit-evidence.md live audit + folder-SA cannot-list + mint-use-revoke + grafana-effective run 51807135635]**
 - Main protected by ruleset (#135): PR required, fixtures CI check required, force-push/deletion blocked, merged branches deleted, secret scanning + push protection enabled; repo Actions settings require SHA pinning; legacy p1-p5 workflows/tools deleted, no schedule trigger anywhere, clean-owner only owner path (#136). **[TPKG-GOV-11 · COMPLETE · test_tpkg_tpkg_gov_08_complete repo-settings live re-query + docs/github-settings-evidence.json 30-day freshness, legacy/schedule/clean-owner pins]**
 - Every workflow declares explicit top-level permissions, clean-owner included (#135). **[TPKG-GOV-12 · COMPLETE · test_workflow_hardening_all_135 every workflow top-level permissions]**
 
@@ -76,9 +76,9 @@ recounted in the #266/#268/#269 motion.
 - Folder create list lag (#120): after create, folder list polled bounded 30s until created folder lists exact; second same-title folder rejects at once; never-listed rejects folder-duplicate count=0 at deadline. **[TPKG-GRAF-14 · COMPLETE · test_tpkg_tpkg_graf_14_complete, live folder create 51609092337]**
 - Creator-admin reset (#120): folder SA-created folder reads canAdmin=true, step resets own folder permission to Edit exact (SA userId from service-account:<id> uid, Editor=Edit, Viewer=View), reads back canAdmin=false; failed reset/unreadable SA uid rejects by name; reused folder already canAdmin=false never touched. **[TPKG-GRAF-15 · COMPLETE · test_folder_creator_admin_120, live folder permissions exact]**
 - REQ-011/015 folder step asserts live logs retention (retention_period metric, 14-day floor, exact value reported), folder permissions exact (hasAcl=false, canEdit=true, canAdmin=false), dashboard permissions exact, dashboard saved version-checked (overwrite=false vs read-back version, concurrent edit rejects not clobbered) (#134). **[TPKG-GRAF-16 · COMPLETE · test_grafana_audit_134, test_folder_per_attempt retention/permissions/version]**
-- Grafana audit (#134): bootstrap grafana-audit reads every access policy (clean-log-write, clean-log-read, clean-owner-read, clean-owner-write) exact by id/scopes/status/realm/selector, folder SA identity, datasource, retention, folder/dashboard permissions, alert-rule state exactly none (alerting is owner watch, not Grafana alert rule; grafanacloud-logs datasource Grafana-managed, verified never provisioned); bootstrap+folder tokens env-only, never runner secrets. **[TPKG-GRAF-17 · INCOMPLETE · issue #270]**
+- Grafana audit (#134): bootstrap grafana-audit reads every access policy (clean-log-write, clean-log-read, clean-owner-read, clean-owner-write) exact by id/scopes/status/realm/selector, folder SA identity, datasource, retention, folder/dashboard permissions, alert-rule state exactly none (alerting is owner watch, not Grafana alert rule; grafanacloud-logs datasource Grafana-managed, verified never provisioned); bootstrap+folder tokens env-only, never runner secrets. **[TPKG-GRAF-17 · COMPLETE · test_tpkg_tpkg_gov_10_complete, docs/grafana-audit-evidence.md live audit + folder-SA cannot-list + mint-use-revoke + grafana-effective run 51807135635]**
 - REQ-005/214 effective-permission probe live per token (grafana-effective in every clean-audit run + dispatch-only workflow): write tokens push nonce and cannot read, read tokens read and cannot push, owner-read reads configured source + audit and is LBAC-filtered from foreign probe source provably present via clean-log-read; widening/denial rejects grafana-effective-* by name; probe lines carry <attempt>-effective-probe label, never enter proof accounting; name-only scope proof never passes. **[TPKG-GRAF-18 · COMPLETE · test_grafana_effective_permission_214, live 51747823462 checks=12]**
-- Minting/rotating Grafana policies + extending owner LBAC selector stay bootstrap work outside runner; cloud-admin credential never a runner secret; folder SA cannot list SAs/policies. **[TPKG-GRAF-19 · INCOMPLETE · issue #270]**
+- Minting/rotating Grafana policies + extending owner LBAC selector stay bootstrap work outside runner; cloud-admin credential never a runner secret; folder SA cannot list SAs/policies. **[TPKG-GRAF-19 · COMPLETE · test_tpkg_tpkg_gov_10_complete, docs/grafana-audit-evidence.md live audit + folder-SA cannot-list + mint-use-revoke + grafana-effective run 51807135635]**
 
 ## Heartbeats, planting, liveness
 - Fixed heartbeats every source; tee forwarder initial + every 10s while streamed step runs; same lossy/buffered path; suppressed plant-off; push failure fails step by name. **[TPKG-HB-01 · COMPLETE · test_tee_heartbeats_every_streamed_step, live secondary_heartbeats 51790914503]**
