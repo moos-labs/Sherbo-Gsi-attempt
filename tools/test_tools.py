@@ -1884,6 +1884,143 @@ def test_tpkg_tpkg_mut_01_complete():
     finally:
         mg.urllib.request.urlopen = orig_urlopen
         os.environ.clear(); os.environ.update(saved_env)
+# [utest->req~req-052~1]
+def test_tpkg_tpkg_test_05_complete():
+    # #284 TPKG-TEST-05/10: coverage.py --branch is a real gate every
+    # build (ci.yml PR+push), not dispatch-only with swallowed report
+    # failures: per-file + total branch ratchets, settrace line-pct
+    # comparison with the test_seq_lock exclusion as the one named
+    # delta, named rejects. The gate script is executed here on
+    # synthetic inputs (made-to-fail), not merely text-asserted; the
+    # dispatch workflow carries the identical script.
+    import json as _json
+    import re as _re
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    ci = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
+    disp = open(os.path.join(
+        ROOT, ".github/workflows/coverage-mutmut.yml")).read()
+    for wf in (ci, disp):
+        assert "|| true" not in wf, wf
+        assert 'coverage==7.6.4' in wf
+        assert "coverage run --branch --append" in wf
+        assert "--data-file=/tmp/cov-branch.data" in wf
+        m = _re.search(r'--include="([^"]+)"', wf)
+        assert m and set(m.group(1).split(",")) == set(gate.TARGETS), m
+        for rel in gate.TEST_FILES:
+            assert rel in wf, rel
+        assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
+        assert "coverage json --data-file=/tmp/cov-branch.data" in wf
+        assert "docs/coverage-branch-ratchets.json" in wf
+    # every build: ci fires on pull_request and push to main, and the
+    # branch step sits in the required fixtures job after settrace
+    assert "pull_request:" in ci and "branches: [main]" in ci
+    assert ci.index("coverage ratchet gate") < ci.index(
+        "coverage.py --branch cross-check gate (#284)")
+    assert "/tmp/coverage.out" in ci
+    # pinned-gate exclusion delta asserted: branch runs the clean
+    # entrypoint (which calls test_seq_lock), settrace excludes it
+    clean_tests = open(os.path.join(
+        ROOT, "clean/test_log_agent.py")).read()
+    entry = clean_tests.split('if __name__ == "__main__":', 1)[1]
+    assert "test_seq_lock()" in entry
+    assert gate.EXCLUDED_TESTS == {"test_seq_lock"}
+    # ratchet map exact: keys are the shipped targets, values are the
+    # fresh measured branch pct minus epsilon (PLAN.md table)
+    ratchets = _json.load(open(os.path.join(
+        ROOT, "docs/coverage-branch-ratchets.json")))
+    assert ratchets == {
+        "files": {
+            "clean/coverage_gate.py": 98.80,
+            "clean/log_agent.py": 99.43,
+            "mutmut_config.py": 97.25,
+            "mutmut_merge.py": 97.15,
+            "tools/governance_gate.py": 96.02,
+            "tools/mutmut_grafana.py": 98.08,
+            "tools/mutmut_parallel_plan.py": 100.0,
+            "tools/mutmut_runner.py": 91.29,
+            "tools/validate_dispatch_inputs.py": 100.0,
+        },
+        "max_settrace_delta": 2.0,
+        "total": 98.28,
+    }, ratchets
+    assert set(ratchets["files"]) == set(gate.TARGETS)
+    # extract and EXECUTE the gate script from both workflows
+    def extract(wf):
+        start = wf.index("python3 - /tmp/cov.json")
+        start = wf.index("\n", start) + 1
+        end = wf.index("\n          PY\n", start)
+        lines = wf[start:end].splitlines()
+        return "\n".join(l[10:] if l.startswith("          ") else l
+                         for l in lines) + "\n"
+    script = extract(ci)
+    assert extract(disp) == script, "dispatch gate script drifted"
+    assert "coverage-branch-below-ratchet" in script
+
+    def run_gate(cov, settrace_text, ratchet_obj=None):
+        with tempfile.TemporaryDirectory() as td:
+            cp, sp, rp = (os.path.join(td, n) for n in
+                          ("cov.json", "st.out", "ratchets.json"))
+            open(cp, "w").write(cov if isinstance(cov, str)
+                                else _json.dumps(cov))
+            open(sp, "w").write(settrace_text)
+            _json.dump(ratchet_obj or ratchets, open(rp, "w"))
+            r = subprocess.run([sys.executable, "-", cp, sp, rp],
+                               input=script, capture_output=True,
+                               text=True, check=False)
+            return r.returncode, r.stdout
+
+    def cov_obj(pct=100.0, line_cov=99, total=99.0, drop=None, extra=None):
+        files = {name: {"summary": {
+            "percent_covered": pct, "covered_lines": line_cov,
+            "num_statements": 100}} for name in ratchets["files"]}
+        if drop:
+            del files[drop]
+        if extra:
+            files[extra] = {"summary": {
+                "percent_covered": 100.0, "covered_lines": 1,
+                "num_statements": 1}}
+        return {"files": files, "totals": {"percent_covered": total}}
+
+    settrace_text = "".join(
+        f"COVERAGE {name} 99/100 = 99.00% threshold=90% ratchet=90%\n"
+        for name in ratchets["files"])
+    rc, out = run_gate(cov_obj(), settrace_text)
+    assert rc == 0, out
+    assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.28 " \
+        "exclusion=test_seq_lock-settrace-only" in out, out
+    assert out.count("COVERAGE-BRANCH ") == 10, out
+    # made-to-fail: each defect reds by its own name
+    rc, out = run_gate(cov_obj(pct=95.0), settrace_text)
+    assert rc == 1 and "coverage-branch-below-ratchet " \
+        "target=clean/log_agent.py pct=95.00 ratchet=99.43" in out, out
+    rc, out = run_gate(cov_obj(pct=80.0), settrace_text)
+    assert rc == 1 and "coverage-branch-below-90" in out, out
+    rc, out = run_gate(cov_obj(total=90.0), settrace_text)
+    assert rc == 1 and "coverage-branch-total-below-ratchet " \
+        "pct=90.00 ratchet=98.28" in out, out
+    rc, out = run_gate(cov_obj(line_cov=90), settrace_text)
+    assert rc == 1 and "coverage-branch-settrace-delta" in out, out
+    rc, out = run_gate(cov_obj(drop="mutmut_merge.py"), settrace_text)
+    assert rc == 1 and "coverage-branch-file-missing " \
+        "target=mutmut_merge.py" in out, out
+    rc, out = run_gate(cov_obj(extra="tools/extra.py"), settrace_text)
+    assert rc == 1 and "coverage-branch-unknown-file " \
+        "target=tools/extra.py" in out, out
+    rc, out = run_gate("{nope", settrace_text)
+    assert rc == 1 and "coverage-branch-input-invalid" in out, out
+    rc, out = run_gate(cov_obj(), "no settrace lines\n")
+    assert rc == 1 and "coverage-branch-settrace-missing" in out, out
+    # PLAN folds the fresh branch measurement + every-build gate
+    plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
+    for needle in ("3059 statements", "22 missed", "1572 branches",
+                   "40 partial", "98.66%",
+                   "branch gate runs in CI on every pull request and "
+                   "push to main",
+                   "docs/coverage-branch-ratchets.json",
+                   "coverage-branch-below-ratchet",
+                   "coverage-branch-settrace-delta"):
+        assert needle in plan, needle
 
 
 
@@ -1998,4 +2135,5 @@ if __name__ == "__main__":
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
     test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact()
+    test_tpkg_tpkg_test_05_complete()
     print("tools tests PASS")
