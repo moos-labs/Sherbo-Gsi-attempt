@@ -119,6 +119,9 @@ def test_governance_main_137():
         return rc, buf.getvalue()
     rc, out = run(["governance_gate.py"])
     assert rc == 1 and "governance-usage" in out, out
+    # #217: commits without its file arg rejects by name, no traceback
+    rc, out = run(["governance_gate.py", "commits"])
+    assert rc == 1 and "governance-commits-usage" in out, out
     rc, out = run(["governance_gate.py", "docs", ROOT])
     assert rc == 0 and "governance docs PASS" in out, out
     with tempfile.TemporaryDirectory() as td:

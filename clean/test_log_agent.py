@@ -2700,13 +2700,14 @@ def test_cli_dispatch():
         code, out = run([])
         assert code == 1 and "REJECT unknown-command" in out, (code, out)
         # folder with no URL/token rejects by name before any network
+        # (#217: printed reject + exit 1, never a traceback)
         code, out = run(["folder"])
-        assert code is None and "REJECT folder-url-missing" in out, (code, out)
+        assert code == 1 and "REJECT folder-url-missing" in out, (code, out)
         # owner/watch without their own tokens reject, never fall back
         for argv in (["owner", "abcd1234", "r1", "1000000000000000"],
                      ["watch", "r1", "10"]):
             code, out = run(argv)
-            assert code is None and "REJECT owner-write-token-missing" in out, (argv, out)
+            assert code == 1 and "REJECT owner-write-token-missing" in out, (argv, out)
         # tee plant-off on empty stdin: no heartbeat, no push, clean exit
         code, out = run(["tee"], {"CONTROL": "plant-off"})
         assert code == 0 and "LOG TEE lines=0 pushed=0" in out, out
@@ -14653,7 +14654,134 @@ def test_mutmut188_prove_control_exact():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-029~1,req~req-031~1]
+def test_accounting_extra_identity_210():
+    # #210: extra stream lines were checked by count only, so a foreign
+    # extra line and a consumed planted@stream line cancelled. Identity:
+    # the remaining stream multiset must equal the planted@stream
+    # multiset exactly, duplicates included.
+    joblog = ["planted@stream a seq=1 run=r mono=1",
+              "hello seq=2 run=r mono=2"]
+    stream = joblog + ["foreign seq=3 run=r mono=3"]
+    c = accounting(joblog, stream)
+    assert c["extra_stream"] == 1, c  # count alone matches planted count
+    assert c["extra_planted_exact"] is False, c
+    assert c["extra_sample"] == ["foreign seq=3 run=r mono=3"], c
+    dup = "planted@stream a seq=2 run=r mono=2"
+    c2 = accounting(["hello seq=1 run=r mono=1"],
+                    ["hello seq=1 run=r mono=1", dup, dup])
+    assert c2["extra_stream"] == 2 and c2["extra_planted_exact"] is True, c2
+    assert c2["extra_sample"] == [dup, dup], c2
+    c3 = accounting(["planted@stream a seq=1 run=r mono=1"],
+                    ["planted@stream a seq=1 run=r mono=1",
+                     "planted@stream a seq=1 run=r mono=1", "foreign"])
+    assert c3["extra_stream"] == 2, c3  # count matches planted count
+    assert c3["extra_planted_exact"] is False, c3
+
+# [utest->req~req-027~1]
+def test_diag_duplicate_multiset_211():
+    # #211: diag pages were a set, so losing one copy of a duplicated
+    # streamed line passed. Multiset: each streamed copy needs its own
+    # page copy.
+    import log_agent
+    dup = "work dup seq=1 run=r mono=1"
+    tail = "AUDIT done control=none challenges=1 heartbeats=1 seq=3 run=r mono=3"
+    stream = [dup, dup, tail]
+    pages_one = [dup, tail]
+    lost = log_agent.diag_cross_check(pages_one, stream)
+    assert lost["verdict"] == "FAIL" and lost["reason"] == "diag-mismatch", lost
+    assert lost["missing"] == 1 and lost["missing_sample"] == [dup], lost
+    assert lost["tail_ok"] is True, lost
+    ok = log_agent.diag_cross_check([dup, dup, tail], stream)
+    assert ok["verdict"] == "PASS" and ok["missing"] == 0, ok
+    # a duplicated tail with one page copy is a mismatch, not tail-broken
+    tail_lost = log_agent.diag_cross_check([dup, tail], [dup, tail, tail])
+    assert tail_lost["reason"] == "diag-mismatch", tail_lost
+    assert tail_lost["missing"] == 1 and tail_lost["tail_ok"] is True, tail_lost
+
+# [utest->req~req-031~1]
+def test_accounting_independent_remainder_212():
+    # #212: remainder = total - sum is tautological (the loop classes
+    # each line once). The independent remainder recomputes from the
+    # multiset intersection: total - intersection - excepted - uncovered.
+    c = accounting(["##[endgroup]", "hello seq=1 run=r mono=1"],
+                   ["##[endgroup]", "hello seq=1 run=r mono=1"])
+    assert c["remainder"] == 0, c  # tautology: closes despite the defect
+    assert c["compared"] == 1 and c["compared_intersection"] == 2, c
+    assert c["independent_remainder"] == -1, c
+    log = ["2026-01-01T00:00:00Z ##[group]Run python3 x",
+           "2026-01-01T00:00:00Z python3 x",
+           "2026-01-01T00:00:00Z ##[endgroup]",
+           "2026-01-01T00:00:01Z hello seq=1 run=r mono=1",
+           "2026-01-01T00:00:02Z mystery"]
+    c2 = accounting(log, ["hello seq=1 run=r mono=1",
+                          "planted@stream X seq=2 run=r mono=2"])
+    assert c2["independent_remainder"] == 0, c2
+    assert c2["extra_planted_exact"] is True, c2
+    # independent recount: a second classifier recounts every class;
+    # pinned here against hand-computed counts, not just agreement
+    assert c2["recount_exact"] is True, c2
+    assert c2["recount"] == {"compared": 1, "pre_job": 0, "post_job": 0,
+                             "measurement": 0, "step_echo": 2,
+                             "group_headers": 1, "annotations": 0,
+                             "action_output": 0, "uncovered": 1}, c2
+    assert c["recount_exact"] is True, c  # recount agrees; remainder exposes
+
+# [utest->req~req-053~1]
+def test_cli_missing_args_named_reject_217():
+    # #217: every subcommand without its required args (or required env)
+    # rejects by name with exit 1, never a traceback.
+    import contextlib, io, runpy
+    agent = os.path.abspath("clean/log_agent.py")
+    saved_argv, saved_env = sys.argv, dict(os.environ)
+    def run(argv, env=None):
+        sys.argv = [agent] + argv
+        for k in list(os.environ):
+            if k.startswith(("LOKI_", "GRAFANA_", "ATTEMPT_CONFIG")) or k in (
+                    "CONTROL", "DURATION_S", "MODE", "NONCE", "RUN_IN",
+                    "CHALLENGE_TS", "GITHUB_TOKEN", "GITHUB_REPOSITORY",
+                    "GITHUB_RUN_ID"):
+                del os.environ[k]
+        os.environ.update(env or {})
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, out.getvalue()
+    try:
+        cases = [
+            (["validate"], "REJECT validate-kind-required"),
+            (["new-runner"], "REJECT config-required"),
+            (["new-runner", "slug"], "REJECT config-required"),
+            (["owner"], "REJECT owner-args-required"),
+            (["owner", "nonce"], "REJECT owner-args-required"),
+            (["owner", "nonce", "r1"], "REJECT owner-args-required"),
+            (["owner", "nonce", "r1", "notanint"],
+             "REJECT owner-ts-invalid"),
+            (["owner", "nonce", "r1", "1000"],
+             "REJECT owner-write-token-missing"),
+            (["watch"], "REJECT watch-args-required"),
+            (["watch", "r1"], "REJECT watch-args-required"),
+            (["watch", "r1", "notanint"], "REJECT watch-duration-invalid"),
+            (["watch", "r1", "10"], "REJECT owner-write-token-missing"),
+            (["folder"], "REJECT folder-url-missing"),
+            (["prove"], "REJECT reason=github-env-missing"),
+            (["control-check"], "REJECT reason=github-env-missing"),
+        ]
+        for argv, name in cases:
+            code, out = run(argv)
+            assert code == 1 and name in out, (argv, code, out)
+            assert "Traceback" not in out, (argv, out)
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+
+
 if __name__ == "__main__":
+    test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()

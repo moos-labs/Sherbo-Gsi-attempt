@@ -429,7 +429,38 @@ def test_mutmut_runner_exit_map_185():
     assert "cat > /tmp/mutmut_runner.py" not in wf, "inline runner back"
 
 
+# [utest->req~req-053~1]
+def test_cli_missing_args_named_reject_217():
+    # #217: shipped CLIs without required args reject by name, never a
+    # traceback (merge usage/cache, planner template path).
+    sys.path.insert(0, ROOT)
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_merge
+    import mutmut_parallel_plan
+    for argv in (["mutmut_merge.py"], ["mutmut_merge.py", "--out"],
+                 ["mutmut_merge.py", "--out", "merged.db"]):
+        try:
+            mutmut_merge.main(argv); raise AssertionError(argv)
+        except SystemExit as e:
+            assert "REJECT merge-usage" in str(e), e
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            mutmut_merge.main(["mutmut_merge.py", "--out",
+                               os.path.join(td, "merged.db"),
+                               os.path.join(td, "missing.db")])
+            raise AssertionError("missing cache accepted")
+        except SystemExit as e:
+            assert "REJECT merge-cache-unreadable" in str(e), e
+        try:
+            mutmut_parallel_plan.parse_template(
+                os.path.join(td, "missing.yml"))
+            raise AssertionError("missing template accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-parallel-plan template-missing" in str(e), e
+
+
 if __name__ == "__main__":
+    test_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
     test_mutmut_parallel_guard_160()
     test_mutmut_merge_accounting_139()

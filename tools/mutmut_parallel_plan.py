@@ -13,7 +13,12 @@ KNOWN_KEYS = ("total_shards", "runners", "parallel_per_runner",
 
 def parse_template(path):
     cfg = {}
-    with open(path) as fh:
+    try:
+        fh = open(path)
+    except OSError:  # #217: missing template rejects by name
+        raise SystemExit(
+            f"REJECT mutmut-parallel-plan template-missing path={path}")
+    with fh:
      for line in fh:
         line = line.split("#", 1)[0].strip()
         if not line or ":" not in line:

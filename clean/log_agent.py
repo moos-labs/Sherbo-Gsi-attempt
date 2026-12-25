@@ -1596,6 +1596,57 @@ def plant_source_mismatch(joblog, streamlines):
     return {"direct": sum((stream - log).values()),
             "lost": sum((log - stream).values())}
 
+def _accounting_recount(joblog, streamlines):
+    """#212: independent recount of every accounting class by a second
+    classifier (same rules, separate code path; parity precedent #126).
+    accounting() compares it per class, so a classification bug in one
+    path disagrees by name instead of closing tautologically."""
+    stream = Counter(l for l in streamlines if not is_result(l))
+    counts = Counter()
+    seen_run = in_echo = in_env = post = action_step = False
+    echo_n = 0
+    for raw in joblog:
+        s = re.sub(r"^\S+Z ", "", raw)
+        if s.startswith("##[group]Run "):
+            seen_run, in_echo, in_env, echo_n = True, True, False, 0
+            action_step = s.startswith("##[group]Run actions/")
+            counts["action_output" if action_step else "step_echo"] += 1
+            continue
+        if s.startswith("##[endgroup]"):
+            in_echo = in_env = False; counts["group_headers"] += 1; continue
+        if s.startswith("##[group]"):
+            counts["group_headers"] += 1; continue
+        if s.startswith("##[error]Process completed"):
+            counts["annotations"] += 1; continue
+        if s.startswith("Post job cleanup") or s.startswith("Cleaning up orphan"):
+            post = True
+        if stream[s] > 0:
+            stream[s] -= 1; counts["compared"] += 1; continue
+        if s.startswith("planted@stream") or \
+                re.search(r" seq=\d+ run=\S+ mono=\d+$", s):
+            counts["uncovered"] += 1; continue
+        if action_step:
+            counts["action_output"] += 1
+        elif in_echo and s == "shell: /usr/bin/bash -e {0}":
+            counts["step_echo"] += 1
+        elif in_echo and s.strip() == "env:":
+            in_env = True; counts["step_echo"] += 1
+        elif in_env and re.fullmatch(r"\s+[A-Z][A-Z0-9_]*: .*", s):
+            counts["step_echo"] += 1
+        elif in_echo and re.fullmatch(r"\x1b\[36;1m.*\x1b\[0m", s):
+            counts["step_echo"] += 1
+        elif in_echo and echo_n < 15:
+            echo_n += 1; counts["step_echo"] += 1
+        elif re.fullmatch(r"LOG TEE lines=\d+ pushed=\d+ control=\S+", s):
+            counts["measurement"] += 1
+        elif not seen_run:
+            counts["pre_job"] += 1
+        elif post:
+            counts["post_job"] += 1
+        else:
+            counts["uncovered"] += 1
+    return counts
+
 def accounting(joblog, streamlines):
     # #39: result@stream lines are their own counted class, absent from the
     # audit job log by design; they never count as extra/uncovered
@@ -1650,15 +1701,37 @@ def accounting(joblog, streamlines):
                                  "step_echo", "group_headers", "annotations", "action_output", "uncovered"]}
     classes["sum"] = sum(classes.values())
     classes["total"] = len(joblog)
-    # #129: total=sum alone is tautological (each line increments one
-    # class); compared is recomputed by independent multiset
-    # intersection and the remainder stated, so a classification bug
-    # that double-counts or drops a line disagrees by name in prove
+    # #129/#212: total=sum alone is tautological (each line increments
+    # one class), so compared is recomputed by independent multiset
+    # intersection and the independent remainder is stated from it:
+    # total - intersection - excepted - uncovered. A classification bug
+    # that double-counts or drops a line disagrees by name in prove;
+    # the plain remainder stays only as the stated closure.
     stripped = Counter(re.sub(r"^\S+Z ", "", l) for l in joblog)
     classes["compared_intersection"] = sum(
         (stripped & Counter(streamlines)).values())
     classes["remainder"] = classes["total"] - classes["sum"]
+    recount = _accounting_recount(joblog, streamlines)
+    class_keys = ("compared", "pre_job", "post_job", "measurement",
+                  "step_echo", "group_headers", "annotations",
+                  "action_output", "uncovered")
+    classes["recount"] = {k: recount[k] for k in class_keys}
+    classes["recount_exact"] = classes["recount"] == {
+        k: classes[k] for k in class_keys}
+    classes["independent_remainder"] = (
+        classes["total"] - classes["compared_intersection"]
+        - sum(recount[k] for k in
+              ("pre_job", "post_job", "measurement", "step_echo",
+               "group_headers", "annotations", "action_output"))
+        - recount["uncovered"])
     classes["extra_stream"] = sum(stream.values())
+    # #210: extra stream lines by identity, not count: the remaining
+    # stream multiset must equal the planted@stream multiset exactly,
+    # so a foreign extra and a consumed planted line cannot cancel.
+    extra = +stream
+    classes["extra_planted_exact"] = extra == Counter(
+        l for l in streamlines if l.startswith("planted@stream"))
+    classes["extra_sample"] = sorted(extra.elements())[:10]
     classes["result_stream"] = result_stream
     # ordered exact after defined strip only (runner timestamp prefix, above):
     # compared job-log lines in order must equal stream order minus planted@stream
@@ -1823,10 +1896,17 @@ def diag_cross_check(page_lines, streamlines):
     the planted@stream class must appear exact in the diag pages, and the
     tail (AUDIT done) must be present. Missing tail = diag-tail-broken;
     a mid-stream hole = diag-mismatch."""
-    norm = {re.sub(r"^\S+Z ", "", l) for l in page_lines}
+    # #211: multiset, not set membership: each streamed copy needs its
+    # own page copy, so losing one duplicate copy is diag-mismatch.
+    norm = Counter(re.sub(r"^\S+Z ", "", l) for l in page_lines)
     want = [l for l in streamlines if not l.startswith("planted@stream")
             and not is_result(l)]  # #39 results postdate the diag pages
-    missing = [l for l in want if l not in norm]  # exact line only, no substring
+    missing = []
+    for l in want:  # exact line only, no substring
+        if norm[l] > 0:
+            norm[l] -= 1
+        else:
+            missing.append(l)
     tail_ok = any("AUDIT done " in l for l in page_lines)
     if not tail_ok:
         reason = "diag-tail-broken"
@@ -2114,12 +2194,25 @@ def _emit_results(lines, wtoken, rtoken, control):
         print(f"REJECT reason=result-not-streamed control={control} detail={e}")
         return False
 
+def _github_env(control):
+    """#217: prove/control-check without their GitHub env reject by
+    name, never a KeyError traceback."""
+    missing = [k for k in ("GITHUB_TOKEN", "GITHUB_REPOSITORY",
+                           "GITHUB_RUN_ID") if not os.environ.get(k)]
+    if missing:
+        print(f"REJECT reason=github-env-missing control={control} "
+              f"env={','.join(missing)}", flush=True)
+        return None
+    return (os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"],
+            os.environ["GITHUB_RUN_ID"])
+
 def control_check(control, wtoken="", rtoken=""):
     """Red-by-name: prove job must have FAILED for the control's named reason.
     Its own result streams into the source stream (#39), no heartbeat."""
     if not RUN: print("REJECT reason=run-id-missing control=" + control); return 1
-    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
-    jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
+    if (env := _github_env(control)) is None: return 1
+    gh, repo, run_id = env
+    jobs = gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs", gh)["jobs"]
     by = {j["name"]: j for j in jobs}
     want = EXPECTED_RED.get(control)
     if not want:
@@ -2155,8 +2248,9 @@ def control_check(control, wtoken="", rtoken=""):
 
 def prove(rtoken, control, wtoken=""):
     if not RUN: print("REJECT reason=run-id-missing control=" + control); return 1
-    gh, repo = os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
-    jobs = gh_get(f"/repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs", gh)["jobs"]
+    if (env := _github_env(control)) is None: return 1
+    gh, repo, run_id = env
+    jobs = gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs", gh)["jobs"]
     audit_job = [j for j in jobs if j["name"] == "audit"][0]
     log = fetch_job_log(repo, gh, audit_job["id"])
     # Loki ingestion lags the last pushes; poll bounded for seq continuity
@@ -2175,7 +2269,8 @@ def prove(rtoken, control, wtoken=""):
     acc = accounting(log.splitlines(), streamlines)
     inter = interleave(vals)
     planted_stream = sum(1 for l in streamlines if l.startswith("planted@stream"))
-    identical = (acc["uncovered"] == 0 and acc["extra_stream"] == planted_stream
+    # #210: extra identity (multiset), never the count alone
+    identical = (acc["uncovered"] == 0 and acc["extra_planted_exact"]
                  and acc["ordered_identical"])
     hb_stream = sum(1 for l in streamlines if is_heartbeat(l))
     canary_stream = sum(1 for l in streamlines if "CANARY" in l)
@@ -2222,7 +2317,9 @@ def prove(rtoken, control, wtoken=""):
     if not identical and acc["uncovered"] == 0 and not psm["direct"]:
         reasons.append("not-identical")
     if acc["total"] != acc["sum"] or acc["remainder"] != 0 \
-            or acc["compared"] != acc["compared_intersection"]:
+            or acc["compared"] != acc["compared_intersection"] \
+            or acc["independent_remainder"] != 0 \
+            or not acc["recount_exact"]:
         reasons.append("accounting-sum")
     if control == "none" and not wm: reasons.append("watch-absent")  # #36
     if wm and (wr := watch_kinds_reason(control, wm.group(3))):
@@ -2321,6 +2418,9 @@ def prove(rtoken, control, wtoken=""):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
+        if len(sys.argv) < 3:  # #217: missing kind rejects by name
+            print("REJECT validate-kind-required "
+                  "usage=validate <audit|owner>", flush=True); sys.exit(1)
         vkind = sys.argv[2]
         vals = ({"control": os.environ.get("CONTROL") or "none",
                  "duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"
@@ -2350,10 +2450,10 @@ if __name__ == "__main__":
                       f"dashboard_version={res['dashboard_version']} "
                       f"permissions=exact readback=exact", flush=True)
             elif cmd == "new-runner":
-                slug = sys.argv[2]
-                if len(sys.argv) < 4:
+                if len(sys.argv) < 4:  # #217: slug and config both required
                     raise RuntimeError("REJECT config-required "
                                        "usage=new-runner <slug> <config>")
+                slug = sys.argv[2]
                 if not os.path.exists(sys.argv[3]):
                     raise RuntimeError(f"REJECT config-missing path={sys.argv[3]}")
                 cfg = load_config(sys.argv[3])
@@ -2403,9 +2503,14 @@ if __name__ == "__main__":
     if cmd == "runtime-tests":
         print("\n".join(runtime_test_lines(CONFIG)), flush=True); sys.exit(0)
     if cmd == "folder":
-        ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
-                              os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
-                              CONFIG["attempt"], SOURCES, CONFIG["grafana"]["datasource_uid"])
+        try:  # #217: named reject printed, never a traceback
+            ensure_attempt_folder(os.environ.get("GRAFANA_URL", ""),
+                                  os.environ.get("GRAFANA_FOLDER_TOKEN", ""),
+                                  CONFIG["attempt"], SOURCES, CONFIG["grafana"]["datasource_uid"])
+        except RuntimeError as e:
+            print(e if str(e).startswith("REJECT") else
+                  f"REJECT folder-failed detail={e}", flush=True)
+            sys.exit(1)
         # #127 folder-readback evidence: only the folder step prints
         # this (fixtures print FOLDER lines too, prove must not count
         # those as the step having run)
@@ -2418,11 +2523,25 @@ if __name__ == "__main__":
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
         sys.exit(0)
-    if cmd == "owner":
-        ow, orr = owner_tokens(os.environ)
-        sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
-    if cmd == "watch":
-        ow, orr = owner_tokens(os.environ)
+    if cmd in ("owner", "watch"):  # #217: args validated by name first
+        need = 5 if cmd == "owner" else 4
+        if len(sys.argv) < need:
+            print(f"REJECT {cmd}-args-required usage=" + (
+                "owner <nonce> <run> <challenge_ts>" if cmd == "owner"
+                else "watch <run> <duration_s>"), flush=True)
+            sys.exit(1)
+        try:
+            int(sys.argv[4] if cmd == "owner" else sys.argv[3])
+        except ValueError:
+            print("REJECT owner-ts-invalid" if cmd == "owner" else
+                  "REJECT watch-duration-invalid", flush=True)
+            sys.exit(1)
+        try:
+            ow, orr = owner_tokens(os.environ)
+        except RuntimeError as e:
+            print(e, flush=True); sys.exit(1)
+        if cmd == "owner":
+            sys.exit(owner(ow, orr, sys.argv[2], sys.argv[3], sys.argv[4]))
         owner_watch(ow, orr, sys.argv[2], int(sys.argv[3])); sys.exit(0)
     if cmd == "diag":
         sys.exit(diag(w, r, control))
