@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 346)]
+                        (207, 219, 279, 286, 287)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -2721,6 +2721,13 @@ def test_governance_316_reviewer_scan_retry_bounded():
         ROOT, ".github/workflows/governance.yml")).read()
     assert "gov.fetch_reviewer_acts(get, pulls)" in wf
     assert "pulls[:5]" not in wf
+    # fold: Known gaps line for #346 removed in the same
+    # motion as the pinned lists; base PLAN still lists it,
+    # so this assertion is the base-red fold gate
+    import re
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert not re.search(r"(?m)^-\s+#346(?:\s|$)", gaps), gaps
 
 
 # [utest->req~req-051~1]
