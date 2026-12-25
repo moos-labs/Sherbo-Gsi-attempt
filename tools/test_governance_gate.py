@@ -1834,6 +1834,33 @@ def test_tpkg_tpkg_gov_05_complete():
 
 
 
+
+# [utest->req~req-051~1]
+def test_mutmut207_merge_live_log_record_51808700259():
+    # #207: merge run 51808700259 terminal failure must carry its
+    # exact live-log record on main; without it the terminal-records
+    # governance step reds every PR past the grace window.
+    path = os.path.join(
+        ROOT, "docs/live-log-records/51808700259.md")
+    assert os.path.exists(path), \
+        "live-log-record-missing:51808700259"
+    text = open(path).read()
+    assert gov.check_live_log_record(text) == [], \
+        gov.check_live_log_record(text)
+    for line in ("# Live-log record run 51808700259",
+                 "Run: 51808700259",
+                 "Workflow: coverage-mutmut-merge",
+                 "Issue: #207",
+                 "Head: a7f8ed4",
+                 "Started: 2026-12-25T15:40:49Z",
+                 "Terminal: 2026-12-25T15:41:36Z",
+                 "Conclusion: failure",
+                 "Run-Attempt: 1",
+                 "Concurrency: ran"):
+        assert line in text.splitlines(), line
+    assert "REJECT merge-schema-mismatch" in text
+    assert "hash_of_tests" in text
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
