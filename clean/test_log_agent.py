@@ -14653,7 +14653,93 @@ def test_mutmut188_prove_control_exact():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-016~1]
+def test_runner_generator_permission_timeout_drift_213():
+    # #213: the generator must not silently inherit permission/timeout
+    # drift from clean-audit.yml; widened, narrowed, added or removed
+    # values reject by name before any runner is generated.
+    import copy, json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    wf = open(os.path.join(root, ".github/workflows/clean-audit.yml")).read()
+    cfg = json.load(open(os.path.join(root, "attempt.config.json")))
+    out = log_agent.generate_runner_workflow(
+        "drift-check", copy.deepcopy(cfg), wf, ["clean-audit.yml"])
+    assert "name: runner-drift-check\n" in out, out
+    drifts = [
+        (wf.replace("  contents: read\n", "  contents: write\n"),
+         "anchor=permissions"),
+        (wf.replace("permissions:\n  actions: write\n",
+                    "permissions:\n  actions: write\n  issues: write\n"),
+         "anchor=permissions"),
+        (wf.replace("  actions: write\n", ""), "anchor=permissions"),
+        (wf.replace("timeout-minutes: 65", "timeout-minutes: 66"),
+         "anchor=timeouts"),
+        (wf.replace("        timeout-minutes: 40", "        timeout-minutes: 41"),
+         "anchor=timeouts"),
+        (wf.replace("    timeout-minutes: 10\n", "", 1),
+         "anchor=timeouts"),
+    ]
+    for bad, want in drifts:
+        try:
+            log_agent.generate_runner_workflow(
+                "drift-check", copy.deepcopy(cfg), bad, ["clean-audit.yml"])
+            raise AssertionError(f"drift accepted: {want}")
+        except RuntimeError as e:
+            assert "runner-audit-workflow-drift" in str(e) and want in str(e), e
+
+
+# [utest->req~req-006~1,req~req-017~1]
+def test_template_missing_fields_reject_216():
+    # #216: an absent template field is never default-filled; clean and
+    # shell validators reject it by name, field by field. The run-id
+    # explanation names the run_attempt identity (#131), not the stale
+    # clean-<github run id> form.
+    import copy, json, os, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    for name in ("attempt.config.json", "attempt.handoff-120.config.json"):
+        text = open(os.path.join(root, name)).read()
+        assert "clean-<github.run_id>-<github.run_attempt>" in text, name
+        assert "clean-<github run id>" not in text, name
+    def drop(*path):
+        cfg = copy.deepcopy(base)
+        node = cfg
+        for key in path[:-1]:
+            node = node[key]
+        del node[path[-1]]
+        return cfg, ".".join(str(p) for p in path)
+    cases = [drop("attempt"), drop("grafana"), drop("sources"),
+             drop("inspection"), drop("runtime_tests"),
+             drop("grafana", "push_url"), drop("grafana", "query_url"),
+             drop("grafana", "user_id"), drop("grafana", "datasource_uid"),
+             drop("inspection", "challenge_gap_min_s"),
+             drop("inspection", "challenge_gap_max_s"),
+             drop("sources", 0, "plantable")]
+    string_source = copy.deepcopy(base)
+    string_source["sources"] = ["github-runner"]
+    cases.append((string_source, "sources.0.plantable"))
+    for cfg, field in cases:
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"missing {field} default-filled")
+        except RuntimeError as e:
+            assert "config-missing-field" in str(e) and field in str(e), \
+                (field, e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert r.returncode == 1 and "config-missing-field" in r.stdout \
+            and field in r.stdout, (field, r.stdout, r.stderr)
+
+
 if __name__ == "__main__":
+    test_runner_generator_permission_timeout_drift_213()
+    test_template_missing_fields_reject_216()
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
