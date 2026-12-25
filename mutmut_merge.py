@@ -41,7 +41,8 @@ VOLATILE_MISC_KEYS = {"baseline_time_elapsed", "hash_of_tests"}
 
 
 def meta_reject(meta, code_hash, shard, expected_run_id):
-    """Checkpoint meta schema (#286/#287): every field required, no
+    """Checkpoint meta schema (#286/#287): every field required and
+    type-exact (shard an int, never true/3.0; the rest strings), no
     defaulting a missing shard/run to the expected value. Returns ""
     when exact, else the reject reason."""
     if not isinstance(meta, dict):
@@ -49,6 +50,11 @@ def meta_reject(meta, code_hash, shard, expected_run_id):
     for field in ("code_hash", "run_id", "head", "saved_at", "shard"):
         if field not in meta or meta[field] in ("", None):
             return "meta-missing-field %s" % field
+    for field in ("code_hash", "run_id", "head", "saved_at"):
+        if type(meta[field]) is not str:
+            return "meta-field-type %s" % field
+    if type(meta["shard"]) is not int:
+        return "meta-field-type shard"
     if meta["code_hash"] != code_hash:
         return "meta-hash-mismatch"
     if meta["shard"] != shard:

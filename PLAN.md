@@ -1099,7 +1099,7 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
-- #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
+- #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
 - #344 PLAN.md branch ratchet total 98.68 contradicts pinned 98.19 (above measured 98.63)
 - #346 Governance reviewer scan top-5 window churns acting evidence out, red-masks later steps
@@ -1311,11 +1311,18 @@ are never embedded in the template.
    push skipped and recorded, after a baseline-failed shard did
    exactly that),
    validates its meta full schema
-   (code hash, shard identity, run id/head/saved-at present, optional
+   (code hash, shard identity, run id/head/saved-at present and
+   type-exact — shard an int, never true/3.0, the rest strings,
+   `meta-field-type` by name — optional
    expected run id so branches
    overwritten by another sharded run reject instead of mixing;
    missing fields never default to expected;
-   missing/meta-mismatch/corrupt shard rejects by name) and merges
+   missing/meta-mismatch/corrupt shard rejects by name; the merge
+   workflow shell itself is executed in
+   test_mutmut_287_merge_workflow_shell_exact with stubbed git/gh:
+   namespaced fetch, legacy fallback shards=16 only, meta/cache/
+   missing guards and skipped/survivor/comment-rc verdicts exact,
+   #287) and merges
    with exact accounting (mutmut_merge.py: identical non-status rows
    per mutant id or REJECT merge-schema-mismatch, MiscData
    baseline_time_elapsed and hash_of_tests are volatile per-runner
@@ -1330,7 +1337,13 @@ are never embedded in the template.
    merge-skipped-all), posting the
    merged accounting and survivors; honest red on incomplete,
    skipped-all or
-   survivors. Mutation result (#71, terminal): 16-shard run
+   survivors. TPKG-MUT-03 (#287) is build-time complete on those
+   guards; its one remaining proof is exact merge accounting on a
+   fresh current-head run, sequenced after the final mutmut proof
+   (#207/#219 below): dispatch the merge with that final run as
+   expected_run_id and every shard meta exact, no schema/missing
+   reject — the survivor verdict itself belongs to #207. Mutation
+   result (#71, terminal): 16-shard run
    51497339318 plus rerun 51508410397 of the six shards whose
    checkpoints a later 32-shard attempt overwrote (1,3,7,9,11,12),
    merged run 51514897917 with exact accounting — total 2776 =

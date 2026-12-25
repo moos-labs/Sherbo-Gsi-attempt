@@ -1666,7 +1666,7 @@ def test_tpkg_tpkg_mut_03_complete():
              "meta-missing-field code_hash"),
             (dict(good, code_hash="xyz"), "meta-hash-mismatch"),
             (dict(good, shard=4), "meta-shard-mismatch"),
-            (dict(good, shard="3"), "meta-shard-mismatch"),
+            (dict(good, shard="3"), "meta-field-type shard"),
             (dict(good, run_id=""), "meta-missing-field run_id"),
             (dict(good, head=""), "meta-missing-field head")):
         assert merge.meta_reject(meta, "abc", 3, "42") == want, meta
@@ -2183,7 +2183,7 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/log_agent.py": 1802,
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 48,
-        "mutmut_merge.py": 138,
+        "mutmut_merge.py": 143,
         "tools/governance_gate.py": 845,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
@@ -2512,6 +2512,165 @@ def test_tpkg_tpkg_test_07_complete():
         assert needle in plan, needle
 
 
+
+# [utest->req~req-058~1]
+def test_mutmut_287_merge_workflow_shell_exact():
+    # #287 TPKG-MUT-03: the merge workflow shell itself executed
+    # (stubbed git/gh/mutmut, real meta_reject + mutmut_merge.py),
+    # not string-pinned: namespaced fetch, legacy fallback shards=16
+    # only, meta missing-field/run-mismatch/unreadable never default,
+    # cache missing/corrupt named, skipped_all and survivors honest
+    # red, comment failure rc honoured. Meta schema is type-exact:
+    # shard true/3.0 and non-string run/head/saved_at reject by name.
+    merge = _merge_mod()
+    good = {"code_hash": "abc", "run_id": "42", "head": "deadbeef",
+            "saved_at": "2026-12-25T00:00:00Z", "shard": 3}
+    for meta, want in (
+            (dict(good, shard=True), "meta-field-type shard"),
+            (dict(good, shard=3.0), "meta-field-type shard"),
+            (dict(good, run_id=42), "meta-field-type run_id"),
+            (dict(good, head=123), "meta-field-type head"),
+            (dict(good, saved_at=123), "meta-field-type saved_at"),
+            (dict(good, code_hash=123), "meta-field-type code_hash")):
+        assert merge.meta_reject(meta, "abc", 3, "42") == want, meta
+    wf = _wf("coverage-mutmut-merge.yml")
+    block = wf.split("        run: |\n", 1)[1]
+    script = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                       for l in block.splitlines())
+    assert "REJECT merge-missing-shard" in script, script[:400]
+
+    def run_merge(branches, shards=2, expected="42", gh_rc="0"):
+        # branches: {branch: {"meta": dict|None, "rows": [...]|bytes|None}}
+        with tempfile.TemporaryDirectory() as td:
+            fix = os.path.join(td, "fix"); os.makedirs(fix)
+            for branch, spec in branches.items():
+                bd = os.path.join(fix, branch); os.makedirs(bd)
+                if spec.get("meta") is not None:
+                    open(os.path.join(
+                        bd, "mutmut-checkpoint-meta.json"), "w").write(
+                        json.dumps(spec["meta"]))
+                rows = spec.get("rows")
+                if isinstance(rows, bytes):
+                    open(os.path.join(bd, ".mutmut-cache"), "wb").write(rows)
+                elif rows is not None:
+                    _cache(os.path.join(bd, ".mutmut-cache"), rows)
+            stub = os.path.join(td, "bin"); os.makedirs(stub)
+            def stubfile(name, body):
+                path = os.path.join(stub, name)
+                open(path, "w").write(body); os.chmod(path, 0o755)
+            stubfile("git", "#!/bin/sh\n"
+                     "if [ \"$1\" = fetch ]; then\n"
+                     "  for a in \"$@\"; do branch=$a; done\n"
+                     "  echo \"fetch $branch\" >> \"$FIX/git.log\"\n"
+                     "  [ -d \"$FIX/$branch\" ] || exit 1\n"
+                     "  echo \"$branch\" > \"$FIX/current\"; exit 0; fi\n"
+                     "if [ \"$1\" = show ]; then\n"
+                     "  f=${2#FETCH_HEAD:}\n"
+                     "  cat \"$FIX/$(cat $FIX/current)/$f\"; exit $?; fi\n"
+                     "exit 99\n")
+            stubfile("gh", "#!/bin/sh\n"
+                     "echo \"gh $@\" >> \"$FIX/gh.log\"\n"
+                     "for a in \"$@\"; do case $a in *.md) "
+                     "cat \"$a\" >> \"$FIX/gh.log\";; esac; done\n"
+                     "exit ${GH_RC:-0}\n")
+            stubfile("mutmut", "#!/bin/sh\necho 'survivors: none'\n")
+            stubfile("python3", "#!/bin/sh\n"
+                     "[ \"$1\" = -m ] && [ \"$2\" = pip ] && exit 0\n"
+                     f"exec {sys.executable} \"$@\"\n")
+            work = os.path.join(td, "work"); os.makedirs(work)
+            open(os.path.join(work, "mutmut_merge.py"), "w").write(
+                open(os.path.join(ROOT, "mutmut_merge.py")).read())
+            env = dict(os.environ, PATH=stub + ":" + os.environ["PATH"],
+                       FIX=fix, GH_RC=gh_rc, ISSUE="287",
+                       SHARDS=str(shards), CODE_HASH_INPUT="abc",
+                       EXPECTED_RUN_ID=expected, GITHUB_RUN_ID="999",
+                       GITHUB_SHA="deadbeef", GH_TOKEN="x")
+            p = subprocess.run(["bash", "-c", script], cwd=work, env=env,
+                               capture_output=True, text=True, timeout=120)
+            logs = ""
+            for name in ("git.log", "gh.log"):
+                path = os.path.join(fix, name)
+                if os.path.exists(path):
+                    logs += open(path).read()
+            return p.returncode, p.stdout + p.stderr, logs
+
+    def meta(shard, **kw):
+        m = {"code_hash": "abc", "run_id": "42", "head": "deadbeef",
+             "saved_at": "2026-12-25T00:00:00Z", "shard": shard}
+        m.update(kw); return m
+
+    killed = {f"mutmut-checkpoint-2-{i}": {
+        "meta": meta(i),
+        "rows": [(1, "ok_killed" if i == 0 else "skipped", 10),
+                 (2, "skipped" if i == 0 else "ok_killed", 11)]}
+        for i in range(2)}
+    rc, out, logs = run_merge(killed)
+    assert rc == 0, (rc, out, logs)
+    assert '"complete": true' in logs and "survivors part 1/1" in logs, logs
+    # survivors: merge exit 0, workflow bad>0 honest red
+    survived = {b: dict(s, rows=[(1, "bad_survived", 10),
+                                  (2, "skipped", 11)])
+                if b.endswith("-0") else s
+                for b, s in killed.items()}
+    rc, out, logs = run_merge(survived)
+    assert rc == 1 and "honest red" in out, (rc, out)
+    # skipped in every shard never green
+    skipped = {b: dict(s, rows=[(1, "skipped", 10), (2, "skipped", 11)])
+               for b, s in killed.items()}
+    rc, out, logs = run_merge(skipped)
+    assert rc == 1 and "REJECT merge-skipped-all" in out, (rc, out)
+    # comment failure rc honoured on an otherwise green merge
+    rc, out, logs = run_merge(killed, gh_rc="7")
+    assert rc == 7, (rc, out, logs)
+    # meta guards executed: missing shard field never defaults to i,
+    # run mismatch vs expected, absent meta unreadable
+    for mutate, want in (
+            (lambda m: {k: v for k, v in m.items() if k != "shard"},
+             "0(meta:meta-missing-field shard)"),
+            (lambda m: dict(m, run_id="99"),
+             "0(meta:meta-run-mismatch)"),
+            (lambda m: dict(m, shard=True),
+             "0(meta:meta-field-type shard)"),
+            (lambda m: dict(m, run_id=42),
+             "0(meta:meta-field-type run_id)"),
+            (lambda m: None, "0(meta:meta-unreadable)")):
+        bad = dict(killed)
+        bad["mutmut-checkpoint-2-0"] = dict(
+            killed["mutmut-checkpoint-2-0"],
+            meta=mutate(meta(0)))
+        rc, out, logs = run_merge(bad)
+        assert rc == 1 and f"REJECT merge-missing-shard: {want}" in out, \
+            (want, rc, out)
+        assert "REJECT merge-missing-shard" in logs, logs
+    # cache guards executed: absent/empty named cache, garbage corrupt
+    for rows, want in ((None, "0(cache)"), (b"", "0(cache)"),
+                       (b"not sqlite at all", "0(corrupt)")):
+        bad = dict(killed)
+        bad["mutmut-checkpoint-2-0"] = dict(
+            killed["mutmut-checkpoint-2-0"], rows=rows)
+        rc, out, logs = run_merge(bad)
+        assert rc == 1 and want in out, (want, rc, out)
+    # missing branch named; legacy readable only at shards=16
+    rc, out, logs = run_merge(
+        {"mutmut-checkpoint-0": killed["mutmut-checkpoint-2-0"],
+         "mutmut-checkpoint-1": killed["mutmut-checkpoint-2-1"]})
+    assert rc == 1 and "REJECT merge-missing-shard: 0 1" in out, (rc, out)
+    legacy = {f"mutmut-checkpoint-{i}": {
+        "meta": meta(i), "rows": [(1, "ok_killed", 10)]}
+        for i in range(16)}
+    rc, out, logs = run_merge(legacy, shards=16)
+    assert rc == 0 and "legacy branch mutmut-checkpoint-0" in out, \
+        (rc, out, logs)
+    # namespaced preferred over a stale legacy branch at shards=16
+    both = dict(legacy)
+    both["mutmut-checkpoint-16-0"] = {
+        "meta": meta(0), "rows": [(1, "ok_killed", 10)]}
+    both["mutmut-checkpoint-0"] = {
+        "meta": meta(0, run_id="99"), "rows": [(1, "ok_killed", 10)]}
+    rc, out, logs = run_merge(both, shards=16)
+    assert rc == 0, (rc, out, logs)
+
+
 if __name__ == "__main__":
     test_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -2522,6 +2681,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")
