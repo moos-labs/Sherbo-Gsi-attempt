@@ -442,6 +442,10 @@ def reviewer_act_kind(author, body, is_review):
     while CodeRabbit/Sourcery/DeepSource skipped. Review objects
     count; comments count only on a known review marker."""
     text = (body or "").lower()
+    if any(phrase in text for phrase in (
+            "didn't review", "did not review", "used all",
+            "does not receive automatic reviews", "skip review")):
+        return "notice"
     if is_review:
         return "review"
     if author == "github-actions[bot]" and "pr reviewer guide" in text:

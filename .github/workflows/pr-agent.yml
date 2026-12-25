@@ -3,7 +3,7 @@ name: PR-Agent
 # GitHub API rate limit exceeded for installation (403 reading PR
 # commits), not the Cohere model/key -- a burst of parallel PRs
 # drained the shared installation quota. Serialize PR-Agent runs
-# (queue: max, none dropped), retry once after a backoff bounded
+# (queue: max; GitHub caps pending at 100, beyond that a run is cancelled by name, never a silent success), retry once after a backoff bounded
 # by the live rate-limit reset, and fail by name if both attempts
 # fail, so the check surface never shows an unnamed failure again.
 on:

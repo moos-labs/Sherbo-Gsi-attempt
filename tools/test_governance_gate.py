@@ -2081,6 +2081,16 @@ def test_pr_agent_reviewer_acting_live():
         assert needle in wf, needle
     assert wf.count("the-pr-agent/pr-agent@") == 2, wf
     assert wf.count("continue-on-error: true") == 2, wf
+    # order + conditions, not mere presence: attempt1, backoff only
+    # on its failure, attempt2 only then, named fail only on its
+    # failure and exiting nonzero (cubic P1 on PR #327)
+    order = [wf.index(s) for s in (
+        "id: attempt1", "pr-agent-retry backoff", "id: attempt2",
+        "pr-agent-failed named reject")]
+    assert order == sorted(order), order
+    assert wf.count("if: steps.attempt1.outcome == 'failure'") == 2
+    assert "if: steps.attempt2.outcome == 'failure'" in wf
+    assert "exit 1" in wf.split("pr-agent-failed named reject")[1]
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
@@ -2095,6 +2105,9 @@ def test_pr_agent_reviewer_acting_live():
     assert kind("coderabbitai[bot]", "findings", True) == "review"
     assert kind("sourcery-ai[bot]", "## Summary by Sourcery",
                 False) == "review"
+    assert kind("sourcery-ai[bot]",
+                "## Summary by Sourcery\nSorry, Sourcery didn't "
+                "review this pull request", False) == "notice"
     assert kind("github-actions[bot]", "## PR Reviewer Guide",
                 False) == "review"
     assert kind("deepsource-io[bot]", "analysis complete",
@@ -2128,6 +2141,10 @@ def test_pr_agent_reviewer_acting_live():
     gwf = open(os.path.join(
         ROOT, ".github/workflows/governance.yml")).read()
     assert "reviewer_act_kind" in gwf and '"kind"' in gwf
+    # classification is wired for reviews AND comments, never a
+    # hardcoded kind="review" label (cubic P1 on PR #327)
+    assert gwf.count("gov.reviewer_act_kind(") == 2, gwf
+    assert '"kind": "review"' not in gwf and "'kind': 'review'" not in gwf
 
 
 if __name__ == "__main__":
