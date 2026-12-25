@@ -68,6 +68,11 @@ jobs:
         run: |
           set +e
           set -uo pipefail
+          # #207: per-process workdir; 8 parallel mutmut processes
+          # execute this shell concurrently on one runner, fixed
+          # shared temp paths race across them (run 51847677063)
+          merge_tmp=$(mktemp -d)
+          trap 'rm -rf "$merge_tmp"' EXIT
           CODE_HASH="$CODE_HASH_INPUT"
           if [ -z "$CODE_HASH" ]; then
             CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py mutmut-parallel.template.yml .github/workflows/mutmut-parallel.yml .github/workflows/coverage-mutmut-merge.yml | sha256sum | cut -d' ' -f1)
@@ -81,61 +86,61 @@ jobs:
             # un-namespaced name, as an explicit fallback
             branch="mutmut-checkpoint-${SHARDS}-${i}"
             legacy_branch="mutmut-checkpoint-${i}"
-            if ! git fetch --depth=1 origin "$branch" 2>/tmp/fetch-$i.err; then
-              if [ "$SHARDS" = "16" ] && git fetch --depth=1 origin "$legacy_branch" 2>>/tmp/fetch-$i.err; then
+            if ! git fetch --depth=1 origin "$branch" 2>$merge_tmp/fetch-$i.err; then
+              if [ "$SHARDS" = "16" ] && git fetch --depth=1 origin "$legacy_branch" 2>>$merge_tmp/fetch-$i.err; then
                 echo "shard $i legacy branch $legacy_branch"
               else
                 missing="$missing $i"; continue
               fi
             fi
-            git show FETCH_HEAD:mutmut-checkpoint-meta.json > /tmp/meta-$i.json 2>/dev/null
+            git show FETCH_HEAD:mutmut-checkpoint-meta.json > $merge_tmp/meta-$i.json 2>/dev/null
             # #287: full meta schema (mutmut_merge.meta_reject); a
             # missing shard/run field never defaults to expected
-            meta_reason=$(SHARD_I=$i CODE_HASH="$CODE_HASH" python3 -c "import json,os,sys; sys.path.insert(0,'.'); import mutmut_merge; print(mutmut_merge.meta_reject(json.load(open('/tmp/meta-%s.json'%os.environ['SHARD_I'])), os.environ['CODE_HASH'], int(os.environ['SHARD_I']), os.environ.get('EXPECTED_RUN_ID','')))" 2>/dev/null || echo meta-unreadable)
+            meta_reason=$(MERGE_TMP=$merge_tmp SHARD_I=$i CODE_HASH="$CODE_HASH" python3 -c "import json,os,sys; sys.path.insert(0,'.'); import mutmut_merge; print(mutmut_merge.meta_reject(json.load(open(os.path.join(os.environ['MERGE_TMP'],'meta-%s.json'%os.environ['SHARD_I']))), os.environ['CODE_HASH'], int(os.environ['SHARD_I']), os.environ.get('EXPECTED_RUN_ID','')))" 2>/dev/null || echo meta-unreadable)
             if [ -n "$meta_reason" ]; then
               echo "shard $i meta reject: $meta_reason"
               missing="$missing $i(meta:$meta_reason)"; continue
             fi
-            if ! git show FETCH_HEAD:.mutmut-cache > /tmp/shard-$i.cache 2>/dev/null || [ ! -s /tmp/shard-$i.cache ]; then
+            if ! git show FETCH_HEAD:.mutmut-cache > $merge_tmp/shard-$i.cache 2>/dev/null || [ ! -s $merge_tmp/shard-$i.cache ]; then
               missing="$missing $i(cache)"; continue
             fi
-            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/shard-$i.cache'); ok=c.execute('PRAGMA integrity_check').fetchone()[0]; sys.exit(0 if ok=='ok' else 1)"; then
+            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('$merge_tmp/shard-$i.cache'); ok=c.execute('PRAGMA integrity_check').fetchone()[0]; sys.exit(0 if ok=='ok' else 1)"; then
               missing="$missing $i(corrupt)"; continue
             fi
-            caches="$caches /tmp/shard-$i.cache"
-            echo "shard $i meta: $(cat /tmp/meta-$i.json)"
+            caches="$caches $merge_tmp/shard-$i.cache"
+            echo "shard $i meta: $(cat $merge_tmp/meta-$i.json)"
           done
           if [ -n "$missing" ]; then
-            { echo "### mutmut sharded merge FAILED (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "REJECT merge-missing-shard:$missing"; } > /tmp/comment.md
-            gh issue comment "$ISSUE" --body-file /tmp/comment.md
+            { echo "### mutmut sharded merge FAILED (run $GITHUB_RUN_ID, head $GITHUB_SHA)"; echo "REJECT merge-missing-shard:$missing"; } > $merge_tmp/comment.md
+            gh issue comment "$ISSUE" --body-file $merge_tmp/comment.md
             echo "REJECT merge-missing-shard:$missing"
             exit 1
           fi
-          python3 -u mutmut_merge.py --out /tmp/merged.cache $caches 2>&1 | tee /tmp/merge.out
+          python3 -u mutmut_merge.py --out $merge_tmp/merged.cache $caches 2>&1 | tee $merge_tmp/merge.out
           merge_rc=${PIPESTATUS[0]}
-          accounting=$(head -1 /tmp/merge.out)
+          accounting=$(head -1 $merge_tmp/merge.out)
           python3 -m pip install --quiet "mutmut==2.5.1" || true
-          cp /tmp/merged.cache .mutmut-cache
-          mutmut results > /tmp/mutmut-results.txt 2>&1 || true
+          cp $merge_tmp/merged.cache .mutmut-cache
+          mutmut results > $merge_tmp/mutmut-results.txt 2>&1 || true
           {
             echo "### mutmut sharded merge (run $GITHUB_RUN_ID, head $GITHUB_SHA) merge_exit=$merge_rc"
             echo '```'
-            cat /tmp/merge.out
+            cat $merge_tmp/merge.out
             echo '```'
-            echo "Survivors / suspicious: complete mutmut results on the merged cache follow in paginated comments (no truncation, #139): $(wc -l < /tmp/mutmut-results.txt) lines."
-          } > /tmp/comment.md
-          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+            echo "Survivors / suspicious: complete mutmut results on the merged cache follow in paginated comments (no truncation, #139): $(wc -l < $merge_tmp/mutmut-results.txt) lines."
+          } > $merge_tmp/comment.md
+          gh issue comment "$ISSUE" --body-file $merge_tmp/comment.md; crc=$?
           # complete survivors, paginated by bytes under the comment
           # size limit (#286: line-count splits overflowed on long lines)
-          rm -f /tmp/survivors-*
-          python3 -c "import sys; sys.path.insert(0,'.'); import mutmut_merge; parts=mutmut_merge.paginate_survivors(open('/tmp/mutmut-results.txt').read()); [open('/tmp/survivors-%03d'%i,'w').write(p) for i,p in enumerate(parts)]" || { echo "REJECT merge-survivors-pagination"; exit 1; }
-          parts=$(ls /tmp/survivors-* 2>/dev/null | wc -l)
+          rm -f $merge_tmp/survivors-*
+          python3 -c "import sys; sys.path.insert(0,'.'); import mutmut_merge; parts=mutmut_merge.paginate_survivors(open('$merge_tmp/mutmut-results.txt').read()); [open('$merge_tmp/survivors-%03d'%i,'w').write(p) for i,p in enumerate(parts)]" || { echo "REJECT merge-survivors-pagination"; exit 1; }
+          parts=$(ls $merge_tmp/survivors-* 2>/dev/null | wc -l)
           part=0
-          for chunk in /tmp/survivors-*; do
+          for chunk in $merge_tmp/survivors-*; do
             [ -f "$chunk" ] || continue
             part=$((part + 1))
-            { echo "### mutmut survivors part $part/$parts (run $GITHUB_RUN_ID)"; echo '```'; cat "$chunk"; echo '```'; } > /tmp/survivors-comment.md
-            gh issue comment "$ISSUE" --body-file /tmp/survivors-comment.md || crc=$?
+            { echo "### mutmut survivors part $part/$parts (run $GITHUB_RUN_ID)"; echo '```'; cat "$chunk"; echo '```'; } > $merge_tmp/survivors-comment.md
+            gh issue comment "$ISSUE" --body-file $merge_tmp/survivors-comment.md || crc=$?
           done
           if [ $merge_rc -ne 0 ]; then exit $merge_rc; fi
           bad=$(printf '%s' "$accounting" | python3 -c "import json,sys; a=json.load(sys.stdin); print(a['survived']+a['timeout']+a['suspicious']+a['skipped_all'])")
