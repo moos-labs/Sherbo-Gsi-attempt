@@ -7004,7 +7004,8 @@ def test_docs_live_state_140():
     for doc in (plan, agents, readme, survivors):
         for stale in ("none remains open", "No unimplemented plan behaviour remains",
                       "no code changed after the proof", "as they land",
-                      "land with their issues", "p2-example-run"):
+                      "land with their issues", "p2-example-run",
+                      "current main is not final-proved"):
             assert stale not in doc, stale
     controls = [c for c in log_agent.CONTROLS if c != "none"]
     assert len(controls) == 9, controls
