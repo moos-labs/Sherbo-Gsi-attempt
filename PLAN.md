@@ -1009,11 +1009,7 @@ closes one removes its line here and updates the pinned list in
 
 - #207 Fresh mutmut proof stale after controller changes
 - #209 Two-source live proof missing
-- #214 Grafana token scope checked by name not effective permission
 - #219 Mutmut covers 1 of 9 shipped files
-- #220 Second-attempt rerun and concurrency lock unexercised live
-- #221 Live-log 5m reading record not in repo per run
-- #222 Runtime 90% coverage denominator undefined
 
 ## Tests — two types, both necessary, 90% coverage
 
