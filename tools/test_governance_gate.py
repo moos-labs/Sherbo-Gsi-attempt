@@ -2063,7 +2063,188 @@ def test_tpkg_live_282_complete():
     assert "Watch: cron:live-watch-282 fired" in record
 
 
+# [utest->req~req-051~1]
+def test_mutmut207_merge_live_log_record_51808700259():
+    # #207: merge run 51808700259 terminal failure must carry its
+    # exact live-log record on main; without it the terminal-records
+    # governance step reds every PR past the grace window.
+    path = os.path.join(
+        ROOT, "docs/live-log-records/51808700259.md")
+    assert os.path.exists(path), \
+        "live-log-record-missing:51808700259"
+    text = open(path).read()
+    assert gov.check_live_log_record(text) == [], \
+        gov.check_live_log_record(text)
+    for line in ("# Live-log record run 51808700259",
+                 "Run: 51808700259",
+                 "Workflow: coverage-mutmut-merge",
+                 "Issue: #207",
+                 "Head: a7f8ed4",
+                 "Started: 2026-12-25T15:40:49Z",
+                 "Terminal: 2026-12-25T15:41:36Z",
+                 "Conclusion: failure",
+                 "Run-Attempt: 1",
+                 "Concurrency: ran"):
+        assert line in text.splitlines(), line
+    assert "REJECT merge-schema-mismatch" in text
+    assert "hash_of_tests" in text
+
+
+
+# [utest->req~req-051~1]
+def test_governance_live_api_403_named_retry():
+    # #316: live-settings fetch died unnamed on urllib HTTPError 403
+    # (run 51813398443) under event fan-out; bounded named retry on
+    # 403/429 honouring Retry-After / rate-limit reset, cache +
+    # call budget bounding fan-out, never an unnamed traceback.
+    import io, json as _json, urllib.error
+    class Resp:
+        def __init__(self, payload):
+            self._b = _json.dumps(payload).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return self._b
+    def err(code, headers, body):
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", code, "e", headers,
+            io.BytesIO(body.encode()))
+    def opener_of(queue, calls):
+        def opener(req, timeout=30):
+            calls.append(req)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return Resp(item)
+        return opener
+    # 403 secondary rate limit + Retry-After, then success
+    calls, sleeps = [], []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(403, {"Retry-After": "7"},
+                              '{"message":"secondary rate limit"}'),
+                          {"ok": 1}], calls),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 1} and sleeps == [7], (out, sleeps)
+    assert calls[0].get_header("User-agent") == \
+        "moos-governance-gate", calls[0].headers
+    assert calls[0].get_header("Authorization") == "Bearer tok"
+    # 429 + x-ratelimit-reset honoured
+    sleeps = []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(429, {"x-ratelimit-remaining": "0",
+                                    "x-ratelimit-reset": "1030"},
+                              '{"message":"API rate limit exceeded"}'),
+                          {"ok": 2}], []),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 2} and sleeps == [30], (out, sleeps)
+    # rate-limit reset already past: wait floor, never a zero-wait
+    # retry burst that burns all attempts in one second
+    sleeps = []
+    out = gov.api_get(
+        "https://api.github.com/repos/o/r", "tok",
+        opener=opener_of([err(403, {"x-ratelimit-remaining": "0",
+                                    "x-ratelimit-reset": "900"},
+                              '{"message":"API rate limit exceeded"}'),
+                          {"ok": 3}], []),
+        sleep=sleeps.append, now=lambda: 1000.0)
+    assert out == {"ok": 3} and sleeps and sleeps[0] >= 5, sleeps
+    # persistent rate-limited 403: bounded attempts + total wait,
+    # then rejects by name, never a bare HTTPError
+    calls, sleeps = [], []
+    try:
+        gov.api_get(
+            "https://api.github.com/repos/o/r", "tok",
+            opener=opener_of(
+                [err(403, {"Retry-After": "10"},
+                     '{"message":"secondary rate limit"}')] * 9,
+                calls),
+            sleep=sleeps.append, now=lambda: 1000.0)
+        raise AssertionError("persistent 403 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == \
+            "governance-live-api-403:rate-limited", exc.name
+    assert len(calls) == gov.LIVE_API_MAX_ATTEMPTS, len(calls)
+    assert sum(sleeps) <= gov.LIVE_API_MAX_WAIT_S, sleeps
+    # plain 403 forbidden: one bounded retry (secondary limits can
+    # arrive headerless), then named forbidden
+    calls, sleeps = [], []
+    try:
+        gov.api_get(
+            "https://api.github.com/repos/o/r", "tok",
+            opener=opener_of([err(403, {}, "Forbidden")] * 9, calls),
+            sleep=sleeps.append, now=lambda: 1000.0)
+        raise AssertionError("plain 403 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-403:forbidden", \
+            exc.name
+    assert 1 < len(calls) <= gov.LIVE_API_MAX_ATTEMPTS, len(calls)
+    assert sum(sleeps) <= gov.LIVE_API_MAX_WAIT_S, sleeps
+    # non-retryable status rejects by name at once
+    calls = []
+    try:
+        gov.api_get("https://api.github.com/repos/o/r", "tok",
+                    opener=opener_of([err(404, {}, "Not Found")],
+                                     calls),
+                    sleep=lambda s: None, now=lambda: 1000.0)
+        raise AssertionError("404 must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-404:http", exc.name
+    assert len(calls) == 1, len(calls)
+    # fan-out bound: cache dedupes repeat paths, budget caps calls
+    calls = []
+    get = gov.make_api_get(
+        "o/r", "tok", opener=opener_of([{"a": 1}, {"b": 2}], calls),
+        sleep=lambda s: None, now=lambda: 1000.0, budget=2)
+    assert get("") == {"a": 1} and get("") == {"a": 1}
+    assert get("/issues") == {"b": 2} and len(calls) == 2, calls
+    try:
+        get("/pulls")
+        raise AssertionError("call budget must reject by name")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-call-budget", exc.name
+    # budget counts retry attempts too, not only distinct paths
+    calls = []
+    get = gov.make_api_get(
+        "o/r", "tok",
+        opener=opener_of([err(503, {}, "unavailable"), {"c": 3}],
+                         calls),
+        sleep=lambda s: None, now=lambda: 1000.0, budget=2)
+    assert get("") == {"c": 3} and len(calls) == 2, calls
+    try:
+        get("/issues")
+        raise AssertionError("retry attempts must consume budget")
+    except gov.LiveApiError as exc:
+        assert exc.name == "governance-live-api-call-budget", exc.name
+    # workflow: every live fetch goes through the bounded helper,
+    # no bare urlopen left to die unnamed
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "urlopen" not in wf, "bare urlopen in governance.yml"
+    # every fetch block pairs the bounded helper with the named
+    # reject hook: five blocks, five of each, no unpaired fetch
+    assert wf.count("make_api_get") == 5, wf.count("make_api_get")
+    assert wf.count("install_named_api_reject()") == 5, \
+        wf.count("install_named_api_reject()")
+    # named reject hook: REJECT line, no traceback
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        gov.named_api_excepthook(
+            gov.LiveApiError,
+            gov.LiveApiError("governance-live-api-403:rate-limited",
+                             "remaining=0"),
+            None)
+    assert buf.getvalue().startswith(
+        "REJECT governance-live-api-403:rate-limited"), buf.getvalue()
+    assert "Traceback" not in buf.getvalue()
+
+
 if __name__ == "__main__":
+    test_governance_live_api_403_named_retry()
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
     test_governance_closing_keyword_200()

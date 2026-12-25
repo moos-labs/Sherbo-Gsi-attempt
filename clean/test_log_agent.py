@@ -7120,7 +7120,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
         ".github/workflows/coverage-mutmut-merge.yml": [30, 2, 2, 25],
         ".github/workflows/coverage-mutmut.yml": [20, 2, 2, 18],
-        ".github/workflows/governance.yml": [15, 2, 2, 3, 2, 2, 2, 10, 2],
+        ".github/workflows/governance.yml": [15, 2, 2, 6, 4, 2, 4, 10, 4],
         ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
@@ -7147,7 +7147,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
     assert seq[".github/workflows/coverage-mutmut-merge.yml"][-1] \
         == 25 < 30
     assert seq[".github/workflows/traceability.yml"] == [5, 2, 2, 3]
-    assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 3, 2, 2, 2, 10, 2]  # #266/#268/#269 live+chronology steps
+    assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 6, 4, 2, 4, 10, 4]  # #266/#268/#269 live+chronology, #316 retry waits
     assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5]
     assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
 
