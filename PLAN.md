@@ -46,7 +46,12 @@ here and in the gate test. It computes requirements
 coverage, writes the gap list (`-v failures`, gaps named), every
 build-time test function is enumerated and an untagged one fails by name,
 the tagged set must equal the testable set exactly, and the gate fails on
-any uncovered testable requirement (drop = new uncovered, red by name). Models may
+any uncovered testable requirement (drop = new uncovered, red by name).
+No test function name may repeat within or across test files: a second
+definition shadows the first and an enumerated name must identify exactly
+one test, so the governance docs gate AST-scans every `test_*.py` and
+rejects each duplicate by name (`governance-duplicate-test:<file>:<name>`,
+unparseable test file `governance-test-parse:<file>`, #330). Models may
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the
@@ -410,7 +415,7 @@ Reusable parallel template one file: total_shards, runners, parallel_per_runner,
 `req~req-061~1`
 Verification: test
 Needs: utest
-Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tagged [utest->req~req-nnn~1], deterministic mature traceability tool (OpenFastTrace) runs every build, writes gaps, gate fails on uncovered/drop; models propose only, deterministic tool judges.
+Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tagged [utest->req~req-nnn~1], deterministic mature traceability tool (OpenFastTrace) runs every build, writes gaps, gate fails on uncovered/drop, duplicate test function names within or across test files reject by name (governance-duplicate-test, #330); models propose only, deterministic tool judges.
 
 ### REQ-062 Parallel mutmut Grafana auto-link deep+surface
 `req~req-062~1`
@@ -1105,7 +1110,6 @@ backfilled check times (#233). Open queue:
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
-- #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
 - #346 Governance reviewer scan top-5 window churns acting evidence out, red-masks later steps
 
 ## Tests — two types, both necessary, 90% coverage
@@ -1167,9 +1171,10 @@ are never embedded in the template.
    epsilon, targets=9): log_agent 2192/2194 = 99.91%
    (ratchet 99.90), coverage_gate 279/284 = 98.24% on the CI runner Python (ratchet 98.23; 282/284 = 99.30% on local 3.12, co_lines covered set differs by version),
    mutmut_config 55/55 = 100%, mutmut_merge 164/167 = 98.20%
-   (ratchet 98.19), governance_gate 948/982 = 96.54%
-   (ratchet 96.53, denominator grown by the #282/#266 governance
-   gates since the 1dbfcdb8 measurement), mutmut_parallel_plan 72/72 = 100%,
+   (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
+   Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
+   governance gates and the #330 duplicate-test gate since the
+   1dbfcdb8 measurement; AST denominator pin 870), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
