@@ -792,7 +792,7 @@ def dash_uid_for(attempt):
 dash_uid = dash_uid_for
 
 def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
-                          wait_s=30, poll_s=2):
+                          wait_s=180, poll_s=2):
     """#29: the attempt's own Grafana folder, dashboard inside it with one
     panel per source plus the audit stream. Create-or-reuse by exact title;
     the read-back is the evidence, never the create response. Home stack is
