@@ -14174,6 +14174,16 @@ def test_diag_cutoff_184():
     assert rc == 1, pushed
     assert "reason=diag-tail-broken" in pushed[0], pushed
     assert "pages_state=static" in pushed[0], pushed
+    # #141 buffered run 51708693668: the diag-step tee initial
+    # heartbeat claims seq 6 (bound=6) and reaches the timestamped
+    # diag pages while buffered holds its push to step EOF; it must
+    # not enter the cutoff or the stream is never complete
+    rc, pushed, out = run(
+        "6", lines + ["planted@source HEARTBEAT run=r seq=6 run=r mono=5"],
+        lambda n, w: lines, wait_s=0)
+    assert rc == 0, pushed
+    assert "expected_seq=5" in pushed[0], pushed
+    assert "verdict=PASS" in pushed[0], pushed
     # missing seq counter: no bound, cutoff advances as before (strict)
     rc, pushed, out = run(None, lines + diag_era[:1],
                           lambda n, w: lines + diag_era[:1], wait_s=0)
