@@ -1059,9 +1059,9 @@ backfilled check times (#233). Open queue:
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
 - #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
 - #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
-- #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
-- #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
-- #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
+- #274 TPKG-TPL-04 TPKG-TPL-09 fresh-agent handoff live proof still owed (TPKG-GRAF-06 complete: regeneration byte-equality gate, live generated runner 51807766950 PROOF PASS, 51807779357 lossy control-check success; neither run is a fresh-agent-only-template 900s handoff)
+- #275 TPKG-GRAF-10 re-run-only-failed-jobs identity inheritance still unexercised live (generated-runner lock queueing exercised live: 51807779357 queued behind 51807766950, cancel drift rejects by name scoped to the concurrency block)
+- #278 TPKG-CHAL-03 owner-only guaranteed communication unproven (validated 204 dispatch receipt + bounded ANSWER/WATCH-REPORT acknowledgement live 51807766950/51807779357; workflow_dispatch cannot guarantee delivery)
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
 - #282 TPKG-LIVE-01..08 live-log watch mechanism and record exactness incomplete
 - #283 TPKG-TEST-03 TPKG-TEST-08 coverage ratchets stale and entrypoint omits a test
@@ -1080,7 +1080,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 71/115 COMPLETE = 61.7%
+package: 72/115 COMPLETE = 62.6%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 

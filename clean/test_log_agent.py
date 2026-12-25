@@ -7123,7 +7123,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [15, 14],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 2, 5, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -17474,6 +17474,24 @@ def test_tpkg_tpkg_graf_10_complete():
         raise AssertionError("cancel missing accepted")
     except RuntimeError as e:
         assert "anchor=concurrency-cancel" in str(e), e
+    # reviewer: a true value masked by a comment/unrelated false
+    # occurrence must still reject - the guard is scoped to the
+    # concurrency block, never a whole-file substring count
+    masked = drifted + "# cancel-in-progress: false\n"
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, masked, [])
+        raise AssertionError("cancel masked drift accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
+    # duplicate cancel key inside the block rejects too
+    dup = audit.replace("  cancel-in-progress: false\n",
+                        "  cancel-in-progress: false\n"
+                        "  cancel-in-progress: true\n", 1)
+    try:
+        log_agent.generate_runner_workflow("handoff-120", cfg, dup, [])
+        raise AssertionError("cancel duplicate accepted")
+    except RuntimeError as e:
+        assert "anchor=concurrency-cancel" in str(e), e
 
 
 # [utest->req~req-036~1]
@@ -17535,6 +17553,23 @@ def test_tpkg_tpkg_chal_03_complete():
                 assert str(e) == (
                     "REJECT dispatch-receipt workflow=clean-owner "
                     f"mode=watch run=r1 status={status}"), e
+        # reviewer: real urlopen raises HTTPError on 404/5xx instead
+        # of returning a response - that path must reject by the
+        # same name, never escape as a raw traceback
+        import urllib.error
+        for code in (404, 500):
+            def raise_http(req, timeout=30, c=code):
+                raise urllib.error.HTTPError(
+                    req.full_url, c, "err", {}, None)
+            log_agent.urllib.request.urlopen = raise_http
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    log_agent.dispatch_owner({"mode": "watch", "run": "r1"})
+                raise AssertionError(f"HTTPError {code} accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT dispatch-receipt workflow=clean-owner "
+                    f"mode=watch run=r1 status={code}"), e
     finally:
         log_agent.urllib.request.urlopen = saved_open
         os.environ.clear(); os.environ.update(saved_env)

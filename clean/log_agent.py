@@ -450,8 +450,17 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
         raise RuntimeError("REJECT runner-audit-workflow-drift anchor=run-id")
     # #275: same-attempt lock queues, never cancels - a cancel drift in
     # clean-audit rejects by name instead of generating a runner whose
-    # second dispatch cancels the running attempt.
-    if audit_workflow.count("cancel-in-progress: false") != 1:
+    # second dispatch cancels the running attempt. Scoped to the
+    # concurrency block exact (reviewer): a true value masked by a
+    # comment or unrelated false occurrence, a duplicate key, or a
+    # second concurrency block all reject, never a substring count.
+    if len(re.findall(r"(?m)^concurrency:$", audit_workflow)) != 1 \
+            or len(re.findall(r"(?m)^\s*cancel-in-progress:",
+                              audit_workflow)) != 1 \
+            or not re.search(
+                r"(?m)^concurrency:\n(?:  #[^\n]*\n)*"
+                r"  group: attempt-[^\n]*\n"
+                r"  cancel-in-progress: false$", audit_workflow):
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=concurrency-cancel")
     # #213: permissions/timeouts are pinned, never inherited drift —
@@ -1359,9 +1368,14 @@ def dispatch_owner(inputs):
     # else rejects by name) and delivery itself is proven by the bounded
     # audit-stream acknowledgement (exact ANSWER / WATCH-REPORT) that the
     # challenge/watch gates already assert with warn-retry-stop.
-    status = getattr(urllib.request.urlopen(req, timeout=30),
-                     "status", None)
     mode, run = inputs.get("mode"), inputs.get("run")
+    try:
+        status = getattr(urllib.request.urlopen(req, timeout=30),
+                         "status", None)
+    except urllib.error.HTTPError as e:
+        # real urlopen raises on 404/5xx (reviewer): same named
+        # reject as a non-204 response, never a raw traceback
+        status = e.code
     if status != 204:
         raise RuntimeError(
             f"REJECT dispatch-receipt workflow=clean-owner mode={mode} "
