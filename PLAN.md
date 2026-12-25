@@ -1112,6 +1112,7 @@ backfilled check times (#233). Open queue:
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
+- #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
 
 ## Tests — two types, both necessary, 90% coverage
 

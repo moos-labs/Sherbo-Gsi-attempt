@@ -194,7 +194,7 @@ jobs:
               echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"
               python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }
               echo '```'
-              for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
+              for progress_shard in $SHARDS; do echo "shard $progress_shard/$TOTAL_SHARDS: $(tail -c 2000 /tmp/s$progress_shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
               echo '```'
             } > /tmp/progress.md
             [ $util_rc -eq 0 ]
