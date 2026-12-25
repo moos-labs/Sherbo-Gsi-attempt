@@ -145,7 +145,47 @@ def test_governance_main_137():
     assert gov.check_event({}) == ["governance-event-unknown"]
 
 
+# [utest->req~req-051~1]
+def test_governance_closing_keyword_200():
+    # #200: cubic's auto-summary appended "Fixes #141" to PR #198/#199
+    # bodies that said "does not close #141"; GitHub parsed the keyword
+    # and auto-closed #141 before acceptance, twice. No PR title/body/
+    # commit may carry a closing keyword; issues close manually only
+    # after acceptance is verified.
+    base = ("Issue: #141\n"
+            "Failing test: test_governance_closing_keyword_200\n"
+            "Red evidence: red\n"
+            "Acceptance: gate red by name on closing keywords\n"
+            "Live evidence: pending; this PR does not close #141\n")
+    good = {"pull_request": {"title": "fix(#141): exactness",
+                             "labels": [{"name": "bug"}], "body": base}}
+    assert gov.check_event(good) == [], gov.check_event(good)
+    for poison in ("Fixes #141 control exactness",
+                   "fixes: #141", "Closes #184", "resolved #141",
+                   "This will close owner/repo#141",
+                   # PR #199's actual cubic sentence: keyword and ref
+                   # in one sentence, not adjacent, still auto-closed
+                   "Fixes the diag cutoff advance so a heartbeat can no "
+                   "longer enter the cutoff, failing the job (#141)."):
+        bad = copy.deepcopy(good)
+        bad["pull_request"]["body"] = base + "\n" + poison + "\n"
+        errors = gov.check_event(bad)
+        assert any(e.startswith("governance-closing-keyword:")
+                   for e in errors), (poison, errors)
+    bad_title = copy.deepcopy(good)
+    bad_title["pull_request"]["title"] = "Fixes #141 exactness"
+    assert any(e.startswith("governance-closing-keyword:")
+               for e in gov.check_event(bad_title))
+    # commit messages are scanned too (squash/merge closes from them)
+    assert gov.check_commits(
+        [{"commit": {"message": "fix(#141): exactness"}}]) == []
+    errors = gov.check_commits(
+        [{"commit": {"message": "fix exactness\n\nFixes #141"}}])
+    assert errors == ["governance-closing-keyword:#141"], errors
+
+
 if __name__ == "__main__":
+    test_governance_closing_keyword_200()
     test_live_log_watch_docs_118()
     test_governance_event_gate_119()
     test_governance_templates_and_ci_119()
