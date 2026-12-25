@@ -6823,6 +6823,20 @@ def test_template_fidelity_125_126_127():
         rc, emitted = run_prove(lines[:1] + lines[2:], control="buffered")
         assert rc == 1 and any(
             "reason=runtime-test-announcement" in l for l in emitted), emitted
+        # #141 diag-tail-broken run 51702728374: DIAG-DETAIL quotes the
+        # missing tail lines in missing_sample; a quoted RUNTIME-TEST
+        # line is not a second announcement and must not red prove
+        detail = ("DIAG-DETAIL missing_sample=['planted@source HEARTBEAT "
+                  "run=run-127 seq=1 run=run-127 mono=0', 'RUNTIME-TEST "
+                  "folder-readback embedded-in-template phase=announced "
+                  "seq=2 run=run-127 mono=100', 'RUNTIME-TEST "
+                  "heartbeat-liveness embedded-in-template "
+                  "phase=announced seq=3 run=run-127 mono=200'] seq=0 "
+                  "run=run-127 mono=23000 seq=21 run=run-127 mono=23100")
+        rc, emitted = run_prove(lines + [detail],
+                                control="diag-tail-broken")
+        assert not any("reason=runtime-test-announcement" in l
+                       for l in emitted), emitted
         # removing watch evidence reds owner-watch by name
         rc, emitted = run_prove(lines, audit=audit_vals[:1] + audit_vals[2:])
         assert rc == 1 and any(
@@ -10663,13 +10677,14 @@ def test_mutmut121_numeric_arithmetic_diag_prove_cli_exact():
                        "heartbeat-stale", "secondary-heartbeat-absent",
                        "not-interleaved", "interleaved-undecidable",
                        "diag-*"),
-        "buffered": rt + ("challenge-count",),
+        "buffered": rt + ("challenge-count", "heartbeat-stale"),
         "heartbeat-stale": rt + ("audit-failed", "challenge-count",
                                  "answers-count", "not-interleaved",
                                  "interleaved-undecidable", "diag-*"),
         "diag-tail-broken": rt + ("audit-failed",),
         "diag-hang": rt + ("audit-failed",),
-        "plant-source-direct": rt,
+        "plant-source-direct": rt + ("audit-failed",
+                                     "countdown-inexact"),
         "plant-source-lost": rt + ("audit-failed", "challenge-count",
                                    "answers-count", "seq-gap",
                                    "uncovered-lines", "not-interleaved",
@@ -11776,13 +11791,14 @@ def test_mutmut121_accounting_diag_prove_control_exact():
                        "answers-count", "heartbeat-stale",
                        "secondary-heartbeat-absent", "not-interleaved",
                        "interleaved-undecidable", "diag-*"),
-        "buffered": rt + ("challenge-count",),
+        "buffered": rt + ("challenge-count", "heartbeat-stale"),
         "heartbeat-stale": rt + ("audit-failed", "challenge-count",
                                  "answers-count", "not-interleaved",
                                  "interleaved-undecidable", "diag-*"),
         "diag-tail-broken": rt + ("audit-failed",),
         "diag-hang": rt + ("audit-failed",),
-        "plant-source-direct": rt,
+        "plant-source-direct": rt + ("audit-failed",
+                                     "countdown-inexact"),
         "plant-source-lost": rt + ("audit-failed", "challenge-count",
                                    "answers-count", "seq-gap",
                                    "uncovered-lines", "not-interleaved",
@@ -13886,13 +13902,14 @@ def test_mutmut121_prove_control_cli_exact():
         assert cc["plant-off"][:5] == log_agent._RT_EVIDENCE
         assert cc["lossy"][-1] == "diag-*" and "seq-gap" in cc["lossy"]
         assert cc["buffered"] == log_agent._RT_EVIDENCE + \
-            ("challenge-count",)
+            ("challenge-count", "heartbeat-stale")
         assert cc["heartbeat-stale"][-1] == "diag-*"
         assert cc["diag-tail-broken"] == log_agent._RT_EVIDENCE + \
             ("audit-failed",)
         assert cc["diag-hang"] == log_agent._RT_EVIDENCE + \
             ("audit-failed",)
-        assert cc["plant-source-direct"] == log_agent._RT_EVIDENCE
+        assert cc["plant-source-direct"] == log_agent._RT_EVIDENCE + \
+            ("audit-failed", "countdown-inexact")
         assert cc["plant-source-lost"][-1] == "diag-*"
         assert cc["anomaly"] == log_agent._RT_EVIDENCE
         assert log_agent.prove_reasons(

@@ -839,7 +839,20 @@ consequences of each control's one defect — listed as `suppressed=`
 on the PROOF line — so a second defect (e.g. `anomaly-not-reported`
 beside `control-cannot-be-goal`) appears as an extra reason and reds
 control-check by name (`extra=`), never hiding behind the expected
-red. Accounting is not tautological: `compared` is recomputed by
+red. Named consequences measured on the #141 control wave
+(2026-12-25, main `c5f827ad`, 6/9 PASS): `buffered` also suppresses
+`heartbeat-stale` (held pushes drain serially at tee EOF with the
+heartbeat thread stopped, mono gap 35.9 s in run 51702667910);
+`plant-source-direct` also suppresses `audit-failed` (direct lines
+never reach the diag pages, `diag-mismatch` fails the audit job) and
+`countdown-inexact` (STREAM-ONLY + canaries push synchronously in
+the audit process before the schedule, first challenge at 4.6 s vs
+the pinned 3 s tolerance, run 51702736361). Not a consequence:
+`runtime-test-announcement` is never suppressed — prove counts
+announcements anchored at line start, so a `DIAG-DETAIL`
+`missing_sample` quoting RUNTIME-TEST lines (diag-tail-broken run
+51702728374) is not a phantom second announcement.
+Accounting is not tautological: `compared` is recomputed by
 independent multiset intersection (`compared_intersection`) with the
 remainder stated, and a streamed-format (trailer-shaped) line missing
 from the stream is uncovered wherever it sits — the step-echo

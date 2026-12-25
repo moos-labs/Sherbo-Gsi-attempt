@@ -2039,13 +2039,24 @@ CONTROL_CONSEQUENCES = {
               "canary-absent", "challenge-count", "answers-count",
               "heartbeat-stale", "secondary-heartbeat-absent",
               "not-interleaved", "interleaved-undecidable", "diag-*"),
-    "buffered": _RT_EVIDENCE + ("challenge-count",),
+    # buffered (#141 run 51702667910): held pushes drain serially at
+    # tee EOF (~0.8s/line, 41 audit lines = 32.6s) with the heartbeat
+    # thread stopped, so the mono heartbeat gap across the drain
+    # (35.9s) reds heartbeat-stale by construction of the one defect
+    "buffered": _RT_EVIDENCE + ("challenge-count", "heartbeat-stale"),
     "heartbeat-stale": _RT_EVIDENCE + ("audit-failed", "challenge-count",
                         "answers-count", "not-interleaved",
                         "interleaved-undecidable", "diag-*"),
     "diag-tail-broken": _RT_EVIDENCE + ("audit-failed",),
     "diag-hang": _RT_EVIDENCE + ("audit-failed",),
-    "plant-source-direct": _RT_EVIDENCE,
+    # plant-source-direct (#141 run 51702736361): direct lines never
+    # reach the diag pages, so diag-mismatch fails the audit job
+    # (audit-failed); and STREAM-ONLY + 3 canaries push synchronously
+    # in the audit process before the schedule (~2.6s over the printed
+    # path), so the first challenge lands at 4.6s, past the pinned 3s
+    # tolerance (countdown-inexact) — both from the one defect
+    "plant-source-direct": _RT_EVIDENCE + ("audit-failed",
+                            "countdown-inexact"),
     "plant-source-lost": _RT_EVIDENCE + ("audit-failed", "challenge-count",
                           "answers-count", "seq-gap", "uncovered-lines",
                           "not-interleaved", "interleaved-undecidable",
@@ -2221,9 +2232,12 @@ def prove(rtoken, control, wtoken=""):
         reasons.append("anomaly-not-reported")
     # #127: each embedded runtime test gated on its real evidence;
     # announcement = exactly one announced + one executed line each
+    # anchored at line start (optional job-log timestamp): a
+    # DIAG-DETAIL missing_sample quoting RUNTIME-TEST lines is not a
+    # second announcement (#141 diag-tail-broken run 51702728374)
     announced = Counter(re.findall(
-        r"RUNTIME-TEST (\S+) embedded-in-template phase=(announced|executed)",
-        log))
+        r"^(?:\S+Z )?RUNTIME-TEST (\S+) embedded-in-template "
+        r"phase=(announced|executed)", log, re.M))
     if any(announced[(n, ph)] != 1 for n in RUNTIME_TESTS
            for ph in ("announced", "executed")):
         reasons.append("runtime-test-announcement")
