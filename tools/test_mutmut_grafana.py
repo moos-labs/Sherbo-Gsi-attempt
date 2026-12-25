@@ -78,6 +78,53 @@ def test_mutmut_grafana():
         mg.urllib.request.urlopen = orig_urlopen
     print("mutmut-grafana tests PASS")
 
+# [utest->req~req-053~1,req~req-062~1]
+def test_cli_missing_env_named_reject_217():
+    # #217: subcommands without their required env reject by name,
+    # never a KeyError/ValueError traceback.
+    saved = {k: os.environ.pop(k, None)
+             for k in ("RUNNERS", "GROUP", "SHARDS")}
+    try:
+        for argv, name in ((["x", "ensure"], "env=RUNNERS"),
+                           (["x", "ship"], "env=GROUP"),
+                           (["x", "prove"], "env=GROUP")):
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert "REJECT mutmut-grafana-env-missing" in str(e), e
+                assert name in str(e), e
+        os.environ.update(RUNNERS="notanint", GROUP="x", SHARDS="a b")
+        for argv, name in ((["x", "ensure"], "env=RUNNERS"),
+                           (["x", "ship"], "env=GROUP"),
+                           (["x", "prove"], "env=GROUP")):
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert "REJECT mutmut-grafana-env-invalid" in str(e), e
+                assert name in str(e), e
+        os.environ.update(GROUP="0", SHARDS="a b")
+        for argv in (["x", "ship"], ["x", "prove"]):
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert "REJECT mutmut-grafana-env-invalid" in str(e), e
+                assert "env=SHARDS" in str(e), e
+        for k in ("RUNNERS", "GROUP", "SHARDS"):
+            os.environ.pop(k, None)
+        os.environ.update(GROUP="0")
+        for argv in (["x", "ship"], ["x", "prove"]):
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert "REJECT mutmut-grafana-env-missing" in str(e), e
+                assert "env=SHARDS" in str(e), e
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
 
 # [utest->req~req-062~1]
 def test_mutmut_grafana_rejects_224():
@@ -193,4 +240,4 @@ def test_mutmut_grafana_rejects_224():
                 os.environ[k] = v
 
 if __name__ == "__main__":
-    test_mutmut_grafana(); test_mutmut_grafana_rejects_224()
+    test_mutmut_grafana(); test_cli_missing_env_named_reject_217(); test_mutmut_grafana_rejects_224()

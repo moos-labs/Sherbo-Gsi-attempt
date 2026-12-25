@@ -97,11 +97,31 @@ def query_count(run, group, shard, source, token, minutes=30):
     return sum(len(s.get("values", []))
                for s in data.get("data", {}).get("result", []))
 
+def _env_int(name):
+    """#217: required env missing/invalid rejects by name, never a
+    KeyError/ValueError traceback."""
+    raw = os.environ.get(name, "")
+    if not raw:
+        raise SystemExit(f"REJECT mutmut-grafana-env-missing env={name}")
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"REJECT mutmut-grafana-env-invalid env={name}")
+
+def _env_shards():
+    raw = os.environ.get("SHARDS", "")
+    if not raw:
+        raise SystemExit("REJECT mutmut-grafana-env-missing env=SHARDS")
+    try:
+        return [int(x) for x in raw.split()]
+    except ValueError:
+        raise SystemExit("REJECT mutmut-grafana-env-invalid env=SHARDS")
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     run = os.environ.get("GITHUB_RUN_ID", "local") + "-" + os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     if cmd == "ensure":
-        runners = int(os.environ["RUNNERS"])
+        runners = _env_int("RUNNERS")
         for attempt_no in range(4):
             try:
                 out = log_agent.ensure_attempt_folder(
@@ -129,8 +149,8 @@ def main(argv):
             time.sleep(5)
         raise SystemExit("REJECT mutmut-grafana-prove readback-missing")
     if cmd == "ship":
-        group = int(os.environ["GROUP"])
-        shards = [int(x) for x in os.environ["SHARDS"].split()]
+        group = _env_int("GROUP")
+        shards = _env_shards()
         surface = tail_new("/tmp/progress.md", "/tmp/grafana-surface.state")
         deep = {s: tail_new(f"/tmp/s{s}/out", f"/tmp/grafana-deep-{s}.state")
                 for s in shards}
@@ -139,8 +159,8 @@ def main(argv):
         print(f"GRAFANA-SHIP group={group} lines={n}")
         return 0
     if cmd == "prove":
-        group = int(os.environ["GROUP"])
-        shards = [int(x) for x in os.environ["SHARDS"].split()]
+        group = _env_int("GROUP")
+        shards = _env_shards()
         total = query_count(run, group, "all", f"runner-{group}-surface",
                             os.environ.get("LOKI_READ_TOKEN", ""))
         deep = sum(query_count(run, group, s, f"runner-{group}-deep",

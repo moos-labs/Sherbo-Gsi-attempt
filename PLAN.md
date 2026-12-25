@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent, diag-pages-lag by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, bounded by the seq counter at diag start (the pre-diag high-water) so diag-era seq lines issued while polling never raise expected_seq past it; diag-step heartbeats and DIAG-POLL progress lines (printed every 30s so silent controls still move the job log and the pages tail can flush) stay the exempted class; pages still advancing at the deadline verdict diag-pages-lag (pages_state=lagging), a static absent tail diag-tail-broken (pages_state=static), no pages diag-absent (pages_state=absent), PASS pages_state=complete. An early-reject audit never prints AUDIT done (heartbeat-stale 51694688332: missing=0, tail_ok=false for the full 720s); when the seq-counter bound is reached (cutoff == bound, stream continuous) and pages carry every pre-diag seq line, the tail is present by construction and diag PASSes — a genuinely missing tail line stays diag-tail-broken. Cutoff advance from the pages strips the job-log timestamp before the heartbeat check: the diag-step tee heartbeat reaching the pages while `buffered` holds its push to step EOF must not enter the cutoff, or the stream is never complete (`diag-stream-incomplete`, #141 buffered run 51708693668).
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent, diag-pages-lag by name; every streamed seq exact except planted@stream/result@stream, as a multiset (each streamed copy needs its own page copy; losing one duplicate copy is diag-mismatch, #211); tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, bounded by the seq counter at diag start (the pre-diag high-water) so diag-era seq lines issued while polling never raise expected_seq past it; diag-step heartbeats and DIAG-POLL progress lines (printed every 30s so silent controls still move the job log and the pages tail can flush) stay the exempted class; pages still advancing at the deadline verdict diag-pages-lag (pages_state=lagging), a static absent tail diag-tail-broken (pages_state=static), no pages diag-absent (pages_state=absent), PASS pages_state=complete. An early-reject audit never prints AUDIT done (heartbeat-stale 51694688332: missing=0, tail_ok=false for the full 720s); when the seq-counter bound is reached (cutoff == bound, stream continuous) and pages carry every pre-diag seq line, the tail is present by construction and diag PASSes — a genuinely missing tail line stays diag-tail-broken. Cutoff advance from the pages strips the job-log timestamp before the heartbeat check: the diag-step tee heartbeat reaching the pages while `buffered` holds its push to step EOF must not enter the cutoff, or the stream is never complete (`diag-stream-incomplete`, #141 buffered run 51708693668).
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -219,7 +219,7 @@ Named classes for lines not both sides, own count/reason; 100% realtime preamble
 `req~req-029~1`
 Verification: test
 Needs: utest
-Exact-line stream vs job log identical=true uncovered=0; extras only counted classes.
+Exact-line stream vs job log identical=true uncovered=0; extras only counted classes, checked by identity: the remaining stream multiset must equal the planted@stream multiset exactly, never the extra count alone (#210).
 
 ### REQ-030 Interleaving true/false/undecidable, only true passes
 `req~req-030~1`
@@ -231,7 +231,7 @@ Interleaving true/false/undecidable, only true passes; undecidable fails by name
 `req~req-031~1`
 Verification: test
 Needs: utest
-Accounting closes total=compared+named classes+uncovered remainder 0.
+Accounting closes total=compared+named classes+uncovered remainder 0; the remainder is not the proof: an independent second classifier recounts every class (recount_exact) and the independent remainder (total - multiset intersection - recounted excepted - recounted uncovered) must be 0 in prove (#212).
 
 ### REQ-032 Countdown first 1s then random 60-600s
 `req~req-032~1`
@@ -355,7 +355,7 @@ Pinned coverage definition: every shipped python file whole-file co_lines denomi
 `req~req-053~1`
 Verification: test
 Needs: utest
-Unknown/missing CLI reject by name.
+Unknown/missing CLI reject by name: every shipped CLI subcommand without its required positional args or required env rejects by name with exit 1, never a traceback (#217: log_agent validate/new-runner/owner/watch/folder/prove/control-check, mutmut_grafana ensure/ship/prove env, mutmut_parallel_plan template path, mutmut_merge usage/cache, governance_gate commits file).
 
 ### REQ-054 coverage.py --branch cross-check independent.
 `req~req-054~1`
@@ -648,7 +648,9 @@ How the mix works (measured, not assumed):
   hung pages read is `diag-hang` by name), checks every streamed seq
   line except the `planted@stream` and `result@stream` (#39, `seq=0`,
   postdates the audit job) classes appears exact in the pages
-  and the tail (`AUDIT done`) is present — a cut tail is
+  as a multiset (#211: each streamed copy consumes its own page
+  copy, so a lost duplicate copy is `diag-mismatch`, never a
+  set-membership pass) and the tail (`AUDIT done`) is present — a cut tail is
   `diag-tail-broken`, a mid-stream hole `diag-mismatch`, no pages
   `diag-absent` — and pushes the `DIAG` verdict to the audit stream;
   the proof job fails by that name unless the verdict is PASS. The
@@ -711,7 +713,15 @@ Proof, computed from the artefacts, never asserted:
 - Whole-log accounting closes: total = compared + sum of named
   classes + uncovered, remainder 0. The `result@stream` class
   (#39, prove/control-check results) is counted by name and is
-  never extra/uncovered.
+  never extra/uncovered. Extra stream lines are checked by
+  identity, not count (#210): the remaining stream multiset must
+  equal the `planted@stream` multiset exactly
+  (`extra_planted_exact`, `extra_sample` stated), so a foreign
+  extra line and a consumed planted line cannot cancel. The
+  remainder alone is tautological (#212): a second independent
+  classifier recounts every class (`recount_exact`) and prove
+  gates on the independent remainder (total - multiset
+  intersection - recounted excepted - recounted uncovered = 0).
 
 ## Challenges and the log agent
 
@@ -852,9 +862,14 @@ the pinned 3 s tolerance, run 51702736361). Not a consequence:
 announcements anchored at line start, so a `DIAG-DETAIL`
 `missing_sample` quoting RUNTIME-TEST lines (diag-tail-broken run
 51702728374) is not a phantom second announcement.
-Accounting is not tautological: `compared` is recomputed by
-independent multiset intersection (`compared_intersection`) with the
-remainder stated, and a streamed-format (trailer-shaped) line missing
+Accounting is not tautological (#212): `compared` is recomputed by
+independent multiset intersection (`compared_intersection`), every
+class is recounted by a second independent classifier
+(`recount_exact`, parity precedent #126), the independent remainder
+(total - intersection - recounted excepted - recounted uncovered)
+is gated in prove alongside the stated remainder, and extra stream
+lines are identity-checked as a multiset against `planted@stream`
+(#210), and a streamed-format (trailer-shaped) line missing
 from the stream is uncovered wherever it sits — the step-echo
 allowance never masks a dropped line. Runner script echo is the
 ANSI bold-cyan wrapped shape and is step_echo however long the
@@ -1060,7 +1075,9 @@ are never embedded in the template.
    reset-seq success paths) and one heartbeat-error race line, all
    exercised by the runtime tests instead. An unknown or missing CLI
    command rejects by name (`REJECT unknown-command`), never a silent
-   exit 0 (#49). Independent cross-check (#71, Muhammad's order):
+   exit 0 (#49); every subcommand of every shipped CLI without its
+   required args or required env likewise rejects by name with
+   exit 1, never a traceback (#217). Independent cross-check (#71, Muhammad's order):
    coverage.py --branch over every shipped python file (#218: all
    nine targets, not the controller alone), fixtures via every
    build test file's script entrypoint with --append (which

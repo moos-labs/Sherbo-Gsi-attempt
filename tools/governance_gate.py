@@ -256,10 +256,13 @@ def main(argv):
     if argv[1] == "docs":
         errors = check_docs(argv[2] if len(argv) > 2 else ".")
     elif argv[1] == "commits":
+        if len(argv) < 3:  # #217: missing file arg rejects by name
+            print("REJECT governance-commits-usage: commits <commits.json>")
+            return 1
         try:
             with open(argv[2]) as fh:
                 errors = check_commits(json.load(fh))
-        except (IndexError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             print(f"REJECT governance-commits-unreadable: {exc}")
             return 1
     else:

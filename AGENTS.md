@@ -90,9 +90,14 @@ pre-use read-back audit: `docs/grafana-tokens.md` /
 - Proof is computed from the artefacts, never asserted: exact-line
   comparison against the GitHub job log (`identical=true`,
   `uncovered=0`), interleaving `true`/`false`/`undecidable`, and
-  whole-log accounting closing with remainder 0. Runner diag pages
-  are a delayed final cross-check only — not streamed, not a realtime
-  claim.
+  whole-log accounting closing with remainder 0, extra stream lines
+  identity-checked as a multiset against `planted@stream` (#210),
+  every class independently recounted (`recount_exact` +
+  independent remainder, #212), diag pages cross-checked as a
+  multiset (#211), and every shipped CLI subcommand without its
+  required args/env rejecting by name, never a traceback (#217).
+  Runner diag pages are a delayed final cross-check only — not
+  streamed, not a realtime claim.
 
 ## Live log watch — every 5 minutes (#118)
 
