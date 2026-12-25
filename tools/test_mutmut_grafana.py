@@ -64,16 +64,16 @@ def test_mutmut_grafana():
                           GRAFANA_FOLDER_TOKEN="f", GROUP="0", SHARDS="0 1")
         assert mg.main(["x", "ensure"]) == 0
         with tempfile.TemporaryDirectory() as td:
-            os.chdir(td); os.makedirs("/tmp/s0", exist_ok=True)
-            os.makedirs("/tmp/s1", exist_ok=True)
-            open("/tmp/progress.md", "w").write("surface line\n")
-            open("/tmp/s0/out", "w").write("deep0\n")
-            open("/tmp/s1/out", "w").write("deep1\n")
-            for f in ("/tmp/grafana-surface.state",):
-                try: os.remove(f)
-                except OSError: pass
+            os.environ["MUTMUT_GRAFANA_TMP"] = td
+            os.makedirs(os.path.join(td, "s0"))
+            os.makedirs(os.path.join(td, "s1"))
+            open(os.path.join(td, "progress.md"), "w").write(
+                "surface line\n")
+            open(os.path.join(td, "s0", "out"), "w").write("deep0\n")
+            open(os.path.join(td, "s1", "out"), "w").write("deep1\n")
             assert mg.main(["x", "ship"]) == 0
             assert mg.main(["x", "prove"]) == 0
+            os.environ.pop("MUTMUT_GRAFANA_TMP", None)
     finally:
         mg.urllib.request.urlopen = orig_urlopen
     print("mutmut-grafana tests PASS")
@@ -192,7 +192,8 @@ def test_mutmut_grafana_rejects_224():
     orig_ensure = mg.log_agent.ensure_attempt_folder
     saved_env = {k: os.environ.get(k) for k in (
         "GROUP", "SHARDS", "RUNNERS", "GITHUB_RUN_ID",
-        "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN", "GRAFANA_FOLDER_TOKEN")}
+        "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN", "GRAFANA_FOLDER_TOKEN",
+        "MUTMUT_GRAFANA_TMP")}
     try:
         mg.urllib.request.urlopen = lambda req, timeout=0: Resp(500)
         try:
@@ -217,13 +218,12 @@ def test_mutmut_grafana_rejects_224():
         except SystemExit as e:
             assert "mutmut-grafana-prove readback-missing" in str(e), e
         # ship with lines but no write token rejects token-missing
-        os.makedirs("/tmp/s0", exist_ok=True)
-        open("/tmp/progress.md", "w").write("surface line\n")
-        open("/tmp/s0/out", "w").write("deep0\n")
-        for state in ("/tmp/grafana-surface.state",
-                      "/tmp/grafana-deep-0.state"):
-            try: os.remove(state)
-            except OSError: pass
+        ship_td = tempfile.mkdtemp()
+        os.environ["MUTMUT_GRAFANA_TMP"] = ship_td
+        os.makedirs(os.path.join(ship_td, "s0"))
+        open(os.path.join(ship_td, "progress.md"), "w").write(
+            "surface line\n")
+        open(os.path.join(ship_td, "s0", "out"), "w").write("deep0\n")
         os.environ.update(GROUP="0", SHARDS="0", LOKI_WRITE_TOKEN="")
         try:
             mg.main(["x", "ship"]); raise AssertionError("tokenless ship ok")
@@ -246,6 +246,10 @@ def test_mutmut219_grafana_exact():
     # env parsing, tail cap and main prints pinned value by value.
     import base64, contextlib, io, urllib.parse
     assert mg.ATTEMPT == "mutmut-parallel"
+    src = open(os.path.abspath(__file__)).read()
+    needle = '"/tmp' + '/s'
+    assert needle not in src and '"/tmp' + '/progress' not in src, \
+        "fixture writes live shard paths (#239)"
     assert mg.dashboard_sources(3) == [
         {"name": f"runner-{i}-{kind}", "plantable": False}
         for i in range(3) for kind in ("surface", "deep")]
@@ -390,7 +394,7 @@ def test_mutmut219_grafana_exact():
     saved_env = {k: os.environ.get(k) for k in (
         "RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
         "GITHUB_RUN_ATTEMPT", "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
-        "GRAFANA_FOLDER_TOKEN")}
+        "GRAFANA_FOLDER_TOKEN", "MUTMUT_GRAFANA_TMP")}
     orig_ensure = mg.log_agent.ensure_attempt_folder
     orig_sleep = mg.time.sleep
     # stateful fake: query readback returns only lines actually
@@ -440,13 +444,13 @@ def test_mutmut219_grafana_exact():
             "GRAFANA-PROVE run=42-1 lines=1 selector="
             + mg.selector("42-1", 0, "all", "runner-0-surface")
             + "\n"), buf.getvalue()
-        os.makedirs("/tmp/s8", exist_ok=True)
-        open("/tmp/progress.md", "w").write("surface-219\n")
-        open("/tmp/s8/out", "w").write("deep-219\n")
-        for state in ("/tmp/grafana-surface.state",
-                      "/tmp/grafana-deep-8.state"):
-            try: os.remove(state)
-            except OSError: pass
+        ship_td = tempfile.mkdtemp()
+        os.environ["MUTMUT_GRAFANA_TMP"] = ship_td
+        os.makedirs(os.path.join(ship_td, "s8"))
+        open(os.path.join(ship_td, "progress.md"), "w").write(
+            "surface-219\n")
+        open(os.path.join(ship_td, "s8", "out"), "w").write(
+            "deep-219\n")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "ship"]) == 0

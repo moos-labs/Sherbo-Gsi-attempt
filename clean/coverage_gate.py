@@ -154,6 +154,7 @@ def run(targets_map, test_files, root=ROOT):
     for rel in ("clean", "tools", ""):
         sys.path.insert(0, os.path.join(root, rel))
     previous = sys.gettrace()
+    previous_threading = threading.gettrace()
     sys.settrace(tracer)
     threading.settrace(tracer)
     tests_run = 0
@@ -173,7 +174,7 @@ def run(targets_map, test_files, root=ROOT):
                 tests_run += 1
     finally:
         sys.settrace(previous)
-        threading.settrace(previous)
+        threading.settrace(previous_threading)
     lines, rejects = [], []
     for rel, ratchet in targets_map.items():
         denom = denominator(os.path.join(root, rel))

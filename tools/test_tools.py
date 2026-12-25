@@ -167,9 +167,21 @@ def test_coverage_gate_units_137():
                     "    raise AssertionError('excluded')\n")
         before_path = list(sys.path)
         before_trace = sys.gettrace()
-        lines, rejects = gate.run({"target.py": 90.0},
-                                  ("test_target.py",), root=td)
-        assert sys.gettrace() is before_trace
+        import threading
+        before_threading = threading.gettrace()
+        def thread_hook(frame, event, arg):
+            return None
+        # distinct threading hook only: replacing the main hook here
+        # would blind the outer coverage tracer for gate.run itself
+        threading.settrace(thread_hook)
+        try:
+            lines, rejects = gate.run({"target.py": 90.0},
+                                      ("test_target.py",), root=td)
+            assert sys.gettrace() is before_trace, sys.gettrace()
+            assert threading.gettrace() is thread_hook, \
+                threading.gettrace()
+        finally:
+            threading.settrace(before_threading)
         assert sys.path[:3] == [os.path.join(td, ""),
                                 os.path.join(td, "tools"),
                                 os.path.join(td, "clean")], sys.path[:3]
@@ -903,9 +915,21 @@ def test_mutmut219_coverage_gate_exact():
             "    raise AssertionError('excluded')\n")
         before_path = list(sys.path)
         before_trace = sys.gettrace()
-        lines, rejects = gate.run({"target.py": 90.0},
-                                  ("test_target.py",), root=td)
-        assert sys.gettrace() is before_trace
+        import threading
+        before_threading = threading.gettrace()
+        def thread_hook(frame, event, arg):
+            return None
+        # distinct threading hook only: replacing the main hook here
+        # would blind the outer coverage tracer for gate.run itself
+        threading.settrace(thread_hook)
+        try:
+            lines, rejects = gate.run({"target.py": 90.0},
+                                      ("test_target.py",), root=td)
+            assert sys.gettrace() is before_trace, sys.gettrace()
+            assert threading.gettrace() is thread_hook, \
+                threading.gettrace()
+        finally:
+            threading.settrace(before_threading)
         assert sys.path[:3] == [os.path.join(td, ""),
                                 os.path.join(td, "tools"),
                                 os.path.join(td, "clean")], sys.path[:3]
