@@ -50,8 +50,20 @@ any uncovered testable requirement (drop = new uncovered, red by name). Models m
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the
-headline percentage is build-covered / all functionalities. Baseline
+headline percentage is build-covered / all functionalities, computed
+by the gate from the parsed REQ sections and printed from its return
+value, never a hardcoded workflow string (#289); the pre-gate
+baseline below is pinned exact by fixture with its arithmetic, and
+models-propose-only is mechanical (the judging workflows invoke no
+model and carry no model secret). Baseline
 2026-12-24 before this gate: 40/60 = 66.7% build-covered.
+Demonstration REQ-056/057/059 are linked to their proving build
+tests by a separate demonstration tag class, `[demonstration: req-056]`
+(colon form) on the line above the test's utest tag, parsed by the
+traceability gate with the exact proving-test registry pinned by
+fixture; the utest tagged set stays exactly the testable set, and
+the colon form is not an OpenFastTrace coverage tag, so OFT judging
+is unchanged (#288).
 
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
@@ -61,7 +73,7 @@ PLAN.md single source; updates in place, no amendments, never shortened; fixed g
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers.
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Every live GitHub API fetch in the governance workflow goes through one bounded helper (#316): retry on 403/429 and transient 5xx/network honouring Retry-After and x-ratelimit-reset, at most 5 attempts and 120 s total wait, explicit User-Agent, per-process cache and call budget plus same-run fetch reuse and early-exit reviewer scan bounding event fan-out cost, and after the bound a named REJECT governance-live-api-<status>:rate-limited/forbidden/http instead of an unnamed traceback (run 51813398443 died unnamed on a fan-out 403; 264 governance runs in ~72 minutes against the shared per-repo GITHUB_TOKEN budget).
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
@@ -1081,8 +1093,6 @@ backfilled check times (#233). Open queue:
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
-- #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
-- #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 - #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
@@ -1097,7 +1107,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 90/115 COMPLETE = 78.3%
+package: 92/115 COMPLETE = 80.0%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
@@ -1376,6 +1386,16 @@ are never embedded in the template.
    docs/mutmut-survivors-207.md: 128 killed by
    `test_mutmut207_*` exact assertions (each re-applied locally,
    red by name; green on the original), 68 proven equivalent.
+   Second fresh 4x8 rerun 51802487908 on main `0daa4340`:
+   universe 5743 = killed 5609 + survived 104 + suspicious 14
+   + timeout 0 + untested 16 exact from the checkpoint caches
+   (merge 51808700259 schema-mismatch on per-runner
+   `hash_of_tests` remedied in PR #322 with real-status
+   precedence over lagging untested rows; group 2 runner
+   shutdown exit 143 left the 16 untested to re-run). Its 118
+   non-killed rows partition exact: 43 killed (35 by
+   `test_mutmut207b_*`, 8 suspicious by first-batch tests),
+   75 proven equivalent (docs/mutmut-survivors-207.md).
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
