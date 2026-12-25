@@ -50,8 +50,20 @@ any uncovered testable requirement (drop = new uncovered, red by name). Models m
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the
-headline percentage is build-covered / all functionalities. Baseline
+headline percentage is build-covered / all functionalities, computed
+by the gate from the parsed REQ sections and printed from its return
+value, never a hardcoded workflow string (#289); the pre-gate
+baseline below is pinned exact by fixture with its arithmetic, and
+models-propose-only is mechanical (the judging workflows invoke no
+model and carry no model secret). Baseline
 2026-12-24 before this gate: 40/60 = 66.7% build-covered.
+Demonstration REQ-056/057/059 are linked to their proving build
+tests by a separate demonstration tag class, `[demonstration: req-056]`
+(colon form) on the line above the test's utest tag, parsed by the
+traceability gate with the exact proving-test registry pinned by
+fixture; the utest tagged set stays exactly the testable set, and
+the colon form is not an OpenFastTrace coverage tag, so OFT judging
+is unchanged (#288).
 
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
@@ -1077,8 +1089,6 @@ backfilled check times (#233). Open queue:
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
-- #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
-- #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 - #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
@@ -1093,7 +1103,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 90/115 COMPLETE = 78.3%
+package: 92/115 COMPLETE = 80.0%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
