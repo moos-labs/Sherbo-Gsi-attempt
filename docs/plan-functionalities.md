@@ -11,8 +11,8 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
-**56/115 packages COMPLETE = 48.7%** (59 incomplete, each with an issue).
-Build-time complete 77/115 = 67.0%; runtime/live complete 83/115 =
+**57/115 packages COMPLETE = 49.6%** (58 incomplete, each with an issue).
+Build-time complete 78/115 = 67.8%; runtime/live complete 83/115 =
 72.2% (a package counts in a type only when no gap of that type was
 found; 11 packages lack both types, so the type counts overlap).
 
@@ -22,7 +22,7 @@ found; 11 packages lack both types, so the type counts overlap).
 | Template file | 3/9 |
 | Per-attempt Grafana | 14/19 |
 | Heartbeats, planting, liveness | 6/6 |
-| Realtime runner log + proof | 11/12 |
+| Realtime runner log + proof | 12/12 |
 | Challenges and log agent | 9/10 |
 | Controls and hardening | 3/9 |
 | Done means | 0/3 |
@@ -30,7 +30,7 @@ found; 11 packages lack both types, so the type counts overlap).
 | Tests | 2/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **56/115 = 48.7%** |
+| **Total** | **57/115 = 49.6%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · INCOMPLETE · issue #266]**
@@ -94,7 +94,7 @@ found; 11 packages lack both types, so the type counts overlap).
 - Actual job log streams realtime line-by-line same stream as heartbeats/challenges/tests/results; synthetic only = deviation. **[TPKG-RT-01 · COMPLETE · test_interleave_realtime_vs_buffered, live interleaved=true 51790914503]**
 - Tee realtime shell lines; diag pages complete delayed final cross-check only, not realtime claim. **[TPKG-RT-02 · COMPLETE · test_diag_pages_cross_check, live DIAG PASS 51790914503]**
 - Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. **[TPKG-RT-03 · COMPLETE · test_diag_pages_cross_check, test_prove_diag_tee_branches, live diag controls]**
-- Named classes for lines not both sides, own count/reason; 100% realtime preamble/actions/post-job unavailable stated. **[TPKG-RT-04 · INCOMPLETE · issue #277]**
+- Named classes for lines not both sides, own count/reason; 100% realtime preamble/actions/post-job unavailable stated. **[TPKG-RT-04 · COMPLETE · test_tpkg_tpkg_rt_04_complete]**
 - Exact-line stream vs job log identical=true uncovered=0; extras only counted classes. **[TPKG-RT-05 · COMPLETE · test_accounting, test_accounting_extra_identity_210, live identical/uncovered=0]**
 - Interleaving true/false/undecidable, only true passes; undecidable fails by name; max_work_run_ms measured; over interval false/work-run-too-long. **[TPKG-RT-06 · COMPLETE · test_interleave_undecidable_and_max_work_run, live interleaved=true]**
 - Accounting closes total=compared+named classes+uncovered remainder 0. **[TPKG-RT-07 · COMPLETE · test_accounting, test_accounting_independent_remainder_212, live total=sum]**
