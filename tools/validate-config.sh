@@ -199,6 +199,28 @@ if jqok 'has("runtime_tests")'; then
   fi
 fi
 
+# 6. no template field is default-filled (#216): absent top/grafana/
+# inspection fields and a source without plantable reject by name,
+# identical to clean/log_agent.py config-missing-field.
+while IFS= read -r field; do
+  [ -z "$field" ] && continue
+  reject "config-missing-field field=$field"
+done < <(jq -r '
+  ((["attempt","grafana","sources","inspection","runtime_tests"]
+    - keys)[]),
+  (if (.grafana|type)=="object" then
+     ((["push_url","query_url","user_id","datasource_uid"]
+      - (.grafana|keys))[] | "grafana.\(.)") else empty end),
+  (if (.inspection|type)=="object" then
+     ((["challenge_gap_min_s","challenge_gap_max_s"]
+      - (.inspection|keys))[] | "inspection.\(.)") else empty end),
+  (if (.sources|type)=="array" then
+     (.sources | to_entries[]
+      | select((.value|type)=="string"
+               or ((.value|type)=="object"
+                   and (.value | has("plantable") | not)))
+      | "sources.\(.key).plantable") else empty end)' "$cfg")
+
 if [ "$fails" -ne 0 ]; then
   echo "CONFIG REJECTED: $fails problem(s) in $cfg"
   exit 1

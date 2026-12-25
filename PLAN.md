@@ -56,33 +56,33 @@ headline percentage is build-covered / all functionalities. Baseline
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
 Verification: inspection
-PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion.
+PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. Mechanically pinned (#223): `tools/governance_gate.py docs` rejects by name if this REQ id, the single-plan-source statement, or AGENTS.md pointing here is removed.
 
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings.
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md.
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content.
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes.
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
 Verification: inspection
-Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path.
+Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. Mechanically pinned (#223): the governance docs gate rejects by name if the repo slug leaves README.md.
 
 ### REQ-005 Tokens
 `req~req-005~1`
 Verification: inspection
-Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit), registry in docs/grafana-tokens.md, retention/permissions asserted live.
+Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret; every policy read back by name pre-use (grafana-audit), registry in docs/grafana-tokens.md, retention/permissions asserted live. Mechanically pinned (#223): the governance docs gate cross-checks every registry policy (name, id, scope, repo secret) against the controller policy table and rejects by name if the bootstrap token name appears in any workflow file.
 
 ### REQ-006 attempt.config.json is THE template
 `req~req-006~1`
 Verification: test
 Needs: utest
-attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. Fidelity (#125): every field takes effect end-to-end or rejects by name — Grafana home is pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, `config-grafana-home`; only datasource_uid varies, verified live), the validated grafana fields drive Loki push/query/uid (disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects `config-grafana-env-mismatch`), unknown/credential-shaped nested keys reject, there is no run_id field (workflow RUN_ID; a run_id key rejects unknown), and the normalized config (grafana included) is exactly what new-runner pins and owner dispatch carries, idempotent on revalidation.
+attempt.config.json is THE template; copy+fill per runner: attempt name, Grafana home, sources {name,plantable}, inspection gaps. Fidelity (#125): every field takes effect end-to-end or rejects by name — Grafana home is pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, `config-grafana-home`; only datasource_uid varies, verified live), the validated grafana fields drive Loki push/query/uid (disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects `config-grafana-env-mismatch`), unknown/credential-shaped nested keys reject, there is no run_id field (workflow RUN_ID; a run_id key rejects unknown), and the normalized config (grafana included) is exactly what new-runner pins and owner dispatch carries, idempotent on revalidation. No template field is default-filled (#216): an absent top field, grafana/inspection sub-field, or source `plantable` (incl. the string-source shorthand) rejects `config-missing-field` naming every absent field, in both validators; the template run-id explanation names `clean-<github.run_id>-<github.run_attempt>`.
 
 ### REQ-007 Nothing else called template
 `req~req-007~1`
@@ -141,13 +141,13 @@ Datasource uid verified Loki on pinned stack; token identity scoped folder SA; w
 `req~req-016~1`
 Verification: test
 Needs: utest
-New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name, attempt concurrency lock pinned to the runner's attempt (#131), run identity with `run_attempt` inherited; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors (incl. run-id anchors) by name.
+New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name, attempt concurrency lock pinned to the runner's attempt (#131), run identity with `run_attempt` inherited; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors (incl. run-id anchors) by name. Permissions and timeouts are pinned exact (#213): the generator rejects `runner-audit-workflow-drift anchor=permissions|timeouts` if clean-audit's permission block or timeout sequence is widened, narrowed, added to or removed from, instead of inheriting the drift into a generated runner.
 
 ### REQ-017 Config validation in clean code + validate-config.sh
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges).
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges). Absent template fields reject `config-missing-field` by field name in both validators (#216), never default-filled; the shell reject-site denominator is 34 plus the CONFIG OK path.
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -944,7 +944,7 @@ anomaly 51725340166 — then 900 s `control=none` run 51727088679 on
 the same head, completed success: challenges 3/3 exact, DIAG
 verdict=PASS missing=0 tail_ok=true, PROOF identical=true
 (exact-line-ordered), interleaved=true, uncovered=0, total=sum=652.
-#141 and #184 closed on this evidence; Known gaps is empty.
+#141 and #184 closed on this evidence; later gaps are listed in Known gaps below.
 
 ## Live log watch — every 5 minutes (Muhammad, 2026-12-24)
 
@@ -976,12 +976,27 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
-None. Final proof landed 2026-12-25 on main `a3080a74` (nine
+Final proof landed 2026-12-25 on main `a3080a74` (nine
 controls red by name, then 900 s run 51727088679 success, exact/
-interleaved/uncovered=0; see Done means). Every unimplemented or
-unproven plan item would be listed here as an issue with a real
-label; a PR that closes one removes its line here and updates the
-pinned list in `test_docs_live_state_140` in the same motion.
+interleaved/uncovered=0; see Done means). Gaps found after that
+proof are listed here as issues with a real label; a PR that
+closes one removes its line here and updates the pinned list in
+`test_docs_live_state_140` in the same motion. Open queue:
+
+- #207 Fresh mutmut proof stale after controller changes
+- #208 PLAN stale mutmut/coverage numbers
+- #209 Two-source live proof missing
+- #210 Prove accounting extra lines by count not identity
+- #211 Diag pages set membership misses duplicate loss
+- #212 Accounting remainder tautological
+- #214 Grafana token scope checked by name not effective permission
+- #217 CLI subcommands without args traceback
+- #218 coverage.py branch cross-check stale/controller only
+- #219 Mutmut covers 1 of 9 shipped files
+- #220 Second-attempt rerun and concurrency lock unexercised live
+- #221 Live-log 5m reading record not in repo per run
+- #222 Runtime 90% coverage denominator undefined
+- #224 Single-link requirements thin tests
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1016,7 +1031,7 @@ are never embedded in the template.
    `tools/test_governance_gate.py`, `tools/test_tools.py`) in file
    order except `test_seq_lock` (multiprocessing), imports included.
    The one shipped shell file, `tools/validate-config.sh`, carries
-   its own named denominator: its 33 reject sites plus the CONFIG
+   its own named denominator: its 34 reject sites plus the CONFIG
    OK path, each exercised by name in
    `test_validate_config_shell_137` (a new site without a case reds
    the pinned count). No line is excluded from any denominator and

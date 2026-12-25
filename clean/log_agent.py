@@ -16,7 +16,9 @@ GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = os.environ.get("SEQF", "/tmp/clean-seq")
 AUDIT_SRC = "log agent audit"
-DEFAULT_CONFIG = {"sources": [{"name": "github-runner", "plantable": True}],
+DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
+                  "grafana": dict(GRAFANA_HOME),
+                  "sources": [{"name": "github-runner", "plantable": True}],
                   "runtime_tests": ["folder-readback", "heartbeat-liveness",
                       "challenge-last5", "stream-identity", "owner-watch"],
                   "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
@@ -116,6 +118,8 @@ def _validate_config(cfg):
     if not isinstance(ds_uid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ds_uid):
         raise RuntimeError(f"REJECT config-datasource-uid uid={ds_uid!r}")
     raw = cfg.get("sources")
+    if raw is None and "sources" not in cfg:  # #216 absent, not empty
+        raise RuntimeError("REJECT config-missing-field fields=sources")
     if not isinstance(raw, list) or not raw:
         raise RuntimeError("REJECT config-sources-empty")
     sources, seen = [], set()
@@ -164,6 +168,23 @@ def _validate_config(cfg):
     if missing:  # #127: subset omits a gated test — reject by name
         raise RuntimeError(
             f"REJECT config-runtime-tests-missing missing={','.join(missing)}")
+    # #216: no template field is default-filled. Present-but-bad values
+    # already rejected above by their own name; an absent field (top,
+    # grafana, inspection, or a source's plantable) rejects here.
+    absent = [f for f in ("attempt", "grafana", "sources", "inspection",
+                          "runtime_tests") if f not in cfg]
+    absent += [f"grafana.{f}" for f in GRAFANA_HOME
+               if isinstance(cfg.get("grafana"), dict)
+               and f not in cfg["grafana"]]
+    absent += [f"inspection.{f}" for f in
+               ("challenge_gap_min_s", "challenge_gap_max_s")
+               if isinstance(cfg.get("inspection"), dict)
+               and f not in cfg["inspection"]]
+    absent += [f"sources.{i}.plantable" for i, item in enumerate(raw)
+               if isinstance(item, str) or "plantable" not in item]
+    if absent:
+        raise RuntimeError(
+            f"REJECT config-missing-field fields={','.join(absent)}")
     return {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
@@ -292,6 +313,18 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             "RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}") != 1 \
             or audit_workflow.count("RUN_ID: ${{ needs.audit.outputs.run_id }}") != 2:
         raise RuntimeError("REJECT runner-audit-workflow-drift anchor=run-id")
+    # #213: permissions/timeouts are pinned, never inherited drift —
+    # a widened/narrowed/added/removed value in clean-audit rejects
+    # by name instead of silently generating a drifted runner.
+    if audit_workflow.count(
+            "permissions:\n  actions: write\n  contents: read\n") != 1:
+        raise RuntimeError(
+            "REJECT runner-audit-workflow-drift anchor=permissions")
+    if [int(v) for v in re.findall(
+            r"timeout-minutes: (\d+)", audit_workflow)] != [
+            65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8]:
+        raise RuntimeError(
+            "REJECT runner-audit-workflow-drift anchor=timeouts")
     pinned = json.dumps(conf, sort_keys=True, separators=(",", ":"))
     out = audit_workflow.replace("name: clean-audit\n", f"name: runner-{slug}\n", 1)
     out = out.replace(anchors[1], "", 1)  # dispatch-only, no push trigger

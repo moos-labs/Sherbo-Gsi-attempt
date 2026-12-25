@@ -22,9 +22,43 @@ DOC_FILES = (
     "README.md",
     "PLAN.md",
     "docs/live-log-watch.md",
+    "docs/grafana-tokens.md",
+    "clean/log_agent.py",
     ".github/ISSUE_TEMPLATE/work-item.md",
     ".github/pull_request_template.md",
     ".github/workflows/governance.yml",
+)
+
+# #223: REQ-001..005 are mechanical, not inspection prose. Each pinned
+# statement must be present in its named file, the token registry must
+# agree with the controller's policy table, and the bootstrap token
+# name must never appear in a workflow (never a runner secret).
+REQ_PINS = (
+    ("PLAN.md", "req~req-001~1", "governance-req-missing:req-001"),
+    ("PLAN.md", "req~req-002~1", "governance-req-missing:req-002"),
+    ("PLAN.md", "req~req-003~1", "governance-req-missing:req-003"),
+    ("PLAN.md", "req~req-004~1", "governance-req-missing:req-004"),
+    ("PLAN.md", "req~req-005~1", "governance-req-missing:req-005"),
+    ("PLAN.md", "single plan source",
+     "governance-req-missing:single-plan-source"),
+    ("AGENTS.md", "PLAN.md", "governance-req-missing:plan-source"),
+    ("AGENTS.md", "Ins has no role", "governance-req-missing:ins-no-role"),
+    ("README.md", "moos-labs/Sherbo-Gsi-attempt",
+     "governance-req-missing:public-repo"),
+    ("docs/grafana-tokens.md", "never a runner secret",
+     "governance-token-registry-missing:bootstrap-not-runner-secret"),
+    ("docs/grafana-tokens.md", "mint, rotate and",
+     "governance-token-registry-missing:bootstrap-mint-rotate-revoke"),
+)
+TOKEN_POLICIES = (
+    ("clean-log-write", "1c182715-3980-44e4-88f8-c2005e941557",
+     "logs:write", "LOKI_WRITE_TOKEN"),
+    ("clean-log-read", "83d4d805-3856-401b-a8ae-ea9e8a0dc858",
+     "logs:read", "LOKI_READ_TOKEN"),
+    ("clean-owner-read", "d4fb800d-018d-45a1-afe3-f5d7e2a79850",
+     "logs:read", "LOKI_OWNER_READ_TOKEN"),
+    ("clean-owner-write", "35cea444-0b22-4319-9039-424e00be6668",
+     "logs:write", "LOKI_OWNER_WRITE_TOKEN"),
 )
 
 LIVE_LOG_PHRASES = (
@@ -127,6 +161,23 @@ def check_docs(root="."):
         for needle in WORKFLOW_NEEDLES:
             if needle not in wf:
                 errors.append(f"governance-workflow-missing:{needle}")
+    for rel, needle, error in REQ_PINS:
+        text = _read(root, rel)
+        if text is None or _norm(needle) not in _norm(text):
+            errors.append(error)
+    registry = _read(root, "docs/grafana-tokens.md") or ""
+    controller = _read(root, "clean/log_agent.py") or ""
+    for name, policy_id, scope, secret in TOKEN_POLICIES:
+        if not all(v in registry
+                   for v in (name, policy_id, scope, secret)) or \
+                not all(v in controller for v in (name, policy_id, scope)):
+            errors.append(f"governance-token-registry-missing:{name}")
+    wfdir = os.path.join(root, ".github/workflows")
+    if os.path.isdir(wfdir):
+        for fn in sorted(os.listdir(wfdir)):
+            text = _read(root, os.path.join(".github/workflows", fn))
+            if text and "GRAFANA_CLOUD_TOKEN" in text:
+                errors.append(f"governance-bootstrap-in-workflow:{fn}")
     return errors
 
 
@@ -145,6 +196,22 @@ def _real_labels(item):
             not label["name"].lower().startswith("review effort")]
 
 
+def _tdd_errors(body):
+    # #215: issues carry the same test-first fields as PRs; acceptance
+    # prose alone is not evidence on either.
+    errors = []
+    failing = _field(body, "Failing test")
+    if not failing or not re.search(r"\btest_\w+", failing):
+        errors.append("governance-failing-test-missing")
+    if not _field(body, "Red evidence"):
+        errors.append("governance-red-evidence-missing")
+    if not _field(body, "Acceptance"):
+        errors.append("governance-acceptance-missing")
+    if not _field(body, "Live evidence"):
+        errors.append("governance-live-evidence-missing")
+    return errors
+
+
 def check_event(payload):
     errors = []
     if "pull_request" in payload:
@@ -154,23 +221,14 @@ def check_event(payload):
             errors.append("governance-label-missing")
         if not re.search(r"(?i)\bissue:\s*#\d+", body):
             errors.append("governance-issue-ref-missing")
-        failing = _field(body, "Failing test")
-        if not failing or not re.search(r"\btest_\w+", failing):
-            errors.append("governance-failing-test-missing")
-        if not _field(body, "Red evidence"):
-            errors.append("governance-red-evidence-missing")
-        if not _field(body, "Acceptance"):
-            errors.append("governance-acceptance-missing")
-        if not _field(body, "Live evidence"):
-            errors.append("governance-live-evidence-missing")
+        errors.extend(_tdd_errors(body))
         errors.extend(_closing_keywords(pr.get("title")))
         errors.extend(_closing_keywords(body))
     elif "issue" in payload:
         issue = payload["issue"]
         if not _real_labels(issue):
             errors.append("governance-label-missing")
-        if not re.search(r"(?i)acceptance", issue.get("body") or ""):
-            errors.append("governance-acceptance-missing")
+        errors.extend(_tdd_errors(issue.get("body") or ""))
     else:
         errors.append("governance-event-unknown")
     return errors

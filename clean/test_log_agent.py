@@ -16,6 +16,16 @@ os.environ["SEQF"] = ("/tmp/clean-seq-fixture-"
 from log_agent import accounting, interleave
 
 
+def _full_cfg(**over):
+    # #216: a complete template config; absent fields reject by name,
+    # so fixtures that mean "valid config" carry every field.
+    import copy
+    import log_agent
+    cfg = copy.deepcopy(log_agent.DEFAULT_CONFIG)
+    cfg.update(over)
+    return cfg
+
+
 def _prove_lines(run, nonce):
     # #127 evidence prefix: folder readback + announced runtime tests,
     # audit start + executed runtime tests, then the proven audit body
@@ -774,9 +784,10 @@ def test_config_defaults_and_rejects():
     assert log_agent.SOURCES == [{"name": "github-runner", "plantable": True}]
     assert log_agent.SRC == "github-runner"
     assert log_agent.load_config("/nonexistent/attempt.config.json")["sources"] == log_agent.SOURCES
-    # legacy string form still valid
+    # complete template config loads exact (#216: no default-filling)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump({"sources": ["github-runner", {"name": "gsi-logcat", "plantable": False}]}, f); path = f.name
+        json.dump(_full_cfg(sources=[{"name": "github-runner", "plantable": True},
+                                     {"name": "gsi-logcat", "plantable": False}]), f); path = f.name
     cfg = log_agent.load_config(path)
     assert cfg["sources"] == [{"name": "github-runner", "plantable": True},
                               {"name": "gsi-logcat", "plantable": False}], cfg
@@ -939,9 +950,9 @@ def test_config_review_round():
         except RuntimeError as e:
             assert want in str(e), (obj, e)
     # owner receives the audit's exact config, not the checked-in default
-    os.environ["ATTEMPT_CONFIG_JSON"] = json.dumps(
-        {"sources": [{"name": "github-runner", "plantable": True},
-                     {"name": "gsi-logcat", "plantable": False}]})
+    os.environ["ATTEMPT_CONFIG_JSON"] = json.dumps(_full_cfg(
+        sources=[{"name": "github-runner", "plantable": True},
+                 {"name": "gsi-logcat", "plantable": False}]))
     try:
         assert [s["name"] for s in log_agent.load_config()["sources"]] == ["github-runner", "gsi-logcat"]
     finally:
@@ -1052,8 +1063,9 @@ def test_folder_per_attempt():
     except RuntimeError as e:
         assert "folder-readback-mismatch" in str(e), e
     # normalized config round-trips (owner receives it verbatim in dispatch)
-    cfg = log_agent._validate_config({"attempt": "My Attempt",
-                                      "sources": [{"name": "github-runner"}]})
+    cfg = log_agent._validate_config(_full_cfg(
+        attempt="My Attempt",
+        sources=[{"name": "github-runner", "plantable": True}]))
     rt = log_agent._validate_config(cfg)
     assert rt["attempt"] == "My Attempt" and rt["grafana"] == cfg["grafana"], rt
     # dashboard uid cannot collide across distinct attempt names
@@ -1067,8 +1079,7 @@ def test_folder_per_attempt():
     except RuntimeError as e:
         assert "folder-wrong-stack" in str(e), e
     # config carries the attempt name; bad name rejected by name
-    cfg = log_agent._validate_config({"attempt": "My Attempt",
-                                      "sources": [{"name": "github-runner"}]})
+    cfg = log_agent._validate_config(_full_cfg(attempt="My Attempt"))
     assert cfg["attempt"] == "My Attempt", cfg
     try:
         log_agent._validate_config({"attempt": "../evil", "sources": [{"name": "x"}]})
@@ -2343,21 +2354,23 @@ def test_new_runner_and_owner_selector_30():
             return
         raise AssertionError(f"accepted, expected reject {name}")
 
-    cfg = {"attempt": "My Attempt",
-           "sources": [{"name": "github-runner", "plantable": True},
-                       {"name": "app.log", "plantable": False}],
-           "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
+    cfg = _full_cfg(attempt="My Attempt",
+                    sources=[{"name": "github-runner", "plantable": True},
+                             {"name": "app.log", "plantable": False}])
     run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
     env3 = "".join(f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: "
                    f"${{{{ inputs.attempt_config }}}}\n      {run_lines[i]}\n"
                    for i in range(3))
+    pins = ("permissions:\n  actions: write\n  contents: read\n"
+            + "".join(f"    timeout-minutes: {v}\n" for v in
+                      (65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
-                "jobs:\n" + env3)
+                + pins + "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
               '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
@@ -2373,7 +2386,7 @@ def test_new_runner_and_owner_selector_30():
               "name: runner-my-runner\non:\n  workflow_dispatch:\n"
               "    inputs:\n"
               "concurrency:\n  group: attempt-My Attempt\n"
-              "jobs:\n" + "".join(
+              + pins + "jobs:\n" + "".join(
                   f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: '{pinned}'\n"
                   f"      {run_lines[i]}\n"
                   for i in range(3)))
@@ -2381,8 +2394,7 @@ def test_new_runner_and_owner_selector_30():
                                              ["clean-audit.yml"])
     assert got == golden, got
     # byte-stable/idempotent: same input, and shuffled config keys, same bytes
-    shuffled = {"inspection": cfg["inspection"], "sources": cfg["sources"],
-                "attempt": cfg["attempt"]}
+    shuffled = dict(reversed(list(cfg.items())))
     assert log_agent.generate_runner_workflow(
         "my-runner", shuffled, template, []) == golden
     # rejects by name: slug shape, collisions, bad config, template drift
@@ -2715,8 +2727,7 @@ def test_cli_dispatch():
             os.makedirs(f"{td}/.github/workflows")
             template = open(".github/workflows/clean-audit.yml").read()
             open(f"{td}/.github/workflows/clean-audit.yml", "w").write(template)
-            cfg = {"attempt": "CliAttempt",
-                   "sources": [{"name": "github-runner", "plantable": True}]}
+            cfg = _full_cfg(attempt="CliAttempt")
             open(f"{td}/cfg.json", "w").write(json.dumps(cfg))
             os.chdir(td)
             code, out = run(["new-runner", "cli-runner", "cfg.json"])
@@ -3080,7 +3091,7 @@ def test_small_reject_table():
             "ATTEMPT_CONFIG_JSON: ${{ inputs.attempt_config }}",
             "ATTEMPT_CONFIG_JSON: ''", 1)
         rejects(lambda: log_agent.generate_runner_workflow(
-            "ok-slug", {"sources": ["github-runner"]}, drifted,
+            "ok-slug", _full_cfg(), drifted,
             ["clean-audit.yml"]), "runner-audit-workflow-drift")
         # folder failures: list, create, duplicate-after-create, dashboard
         url = "https://pinkimpatiens2422.grafana.net"
@@ -3521,10 +3532,12 @@ def test_template_handoff_contract():
         except RuntimeError as e:
             assert "REJECT" in str(e), e
     assert log_agent._strip_comments([{"_comment": "x", "a": 1}, 2]) == [{"a": 1}, 2]
-    nested = log_agent._validate_config(
-        {"_comment": ["a", "b"], "sources": [{"name": "x", "_comment": "s"}],
-         "inspection": {"_comment": "i"},
-         "runtime_tests": list(log_agent.RUNTIME_TESTS)})
+    nested = log_agent._validate_config(_full_cfg(
+        _comment=["a", "b"],
+        sources=[{"name": "x", "plantable": True, "_comment": "s"}],
+        inspection={"_comment": "i", "challenge_gap_min_s": 60,
+                    "challenge_gap_max_s": 600},
+        runtime_tests=list(log_agent.RUNTIME_TESTS)))
     assert nested["runtime_tests"] == list(log_agent.RUNTIME_TESTS)
     lines = log_agent.runtime_test_lines(cfg)
     assert len(lines) == len(cfg["runtime_tests"])
@@ -3538,11 +3551,13 @@ def test_mutmut101_import_and_config_exact():
     import importlib, json, os, tempfile
     import log_agent
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
-    cfg = {"attempt": "Mut101", "grafana": {"datasource_uid": "ds-101"},
-           "sources": [{"name": "src-a"},
-                       {"name": "src-b", "plantable": False}],
-           "inspection": {"challenge_gap_min_s": 70,
-                          "challenge_gap_max_s": 500}}
+    cfg = _full_cfg(
+        attempt="Mut101",
+        grafana=dict(log_agent.GRAFANA_HOME, datasource_uid="ds-101"),
+        sources=[{"name": "src-a", "plantable": True},
+                 {"name": "src-b", "plantable": False}],
+        inspection={"challenge_gap_min_s": 70,
+                    "challenge_gap_max_s": 500})
     want = {"attempt": "Mut101",
             "grafana": dict(log_agent.GRAFANA_HOME, datasource_uid="ds-101"),
             "sources": [{"name": "src-a", "plantable": True},
@@ -4171,8 +4186,7 @@ def test_mutmut101_control_check_prove_cli():
             template = open(".github/workflows/clean-audit.yml").read()
             open(f"{td}/.github/workflows/clean-audit.yml", "w").write(template)
             open(f"{td}/cfg.json", "w").write(json.dumps(
-                {"attempt": "Cli101", "sources": [
-                    {"name": "github-runner", "plantable": True}]}))
+                _full_cfg(attempt="Cli101")))
             os.chdir(td)
             out = _FlushOut()
             code, out = run_cli(["new-runner", "cli101", "cfg.json"], out=out)
@@ -4211,7 +4225,7 @@ def test_mutmut99_arithmetic_exact_a():
         "1929518", "local", "/tmp/clean-seq", "Sherbo-Gsi-attempt"], out.stdout
     # config: every allowed key accepted exact, unknown rejected exact,
     # attempt default exact (whole normalized dict)
-    assert log_agent._validate_config({"sources": ["github-runner"]}) == {
+    assert log_agent._validate_config(_full_cfg()) == {
         "attempt": "Sherbo-Gsi-attempt",
         "grafana": dict(log_agent.GRAFANA_HOME),
         "sources": [{"name": "github-runner", "plantable": True}],
@@ -4220,9 +4234,11 @@ def test_mutmut99_arithmetic_exact_a():
                           "owner-watch"],
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
-    for key, val in [("grafana", {}), ("inspection", {}),
+    for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
+                     ("inspection", {"challenge_gap_min_s": 60,
+                                     "challenge_gap_max_s": 600}),
                      ("attempt", "A")]:
-        cfg = {"sources": ["github-runner"], key: val}
+        cfg = _full_cfg(**{key: val})
         assert log_agent._validate_config(cfg)["sources"] == [
             {"name": "github-runner", "plantable": True}], key
     try:
@@ -4239,12 +4255,15 @@ def test_mutmut99_arithmetic_exact_a():
     env3 = "".join("  j%d:\n    env:\n      ATTEMPT_CONFIG_JSON: "
                    "${{ inputs.attempt_config }}\n      %s\n" % (i, run_lines[i])
                    for i in range(3))
+    pins = ("permissions:\n  actions: write\n  contents: read\n"
+            + "".join(f"    timeout-minutes: {v}\n" for v in
+                      (65, 2, 2, 2, 2, 5, 5, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
     template = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n"
-                "jobs:\n" + env3)
-    cfg = {"attempt": "My Attempt", "sources": [{"name": "github-runner"}]}
+                + pins + "jobs:\n" + env3)
+    cfg = _full_cfg(attempt="My Attempt")
     got = log_agent.generate_runner_workflow(
         "my-runner", cfg, template + "XX\n\n", [])
     assert got.splitlines()[-1] == "XX" and got.endswith("XX\n"), got[-80:]
@@ -4598,7 +4617,7 @@ def test_mutmut99_arithmetic_exact_c():
     # #99: diag verdict lines exact, EXPECTED_RED/named_red exact,
     # control-check/prove GitHub path + proof fields exact, CLI rejects
     # exact with flush=True.
-    import builtins, contextlib, io, os, re, tempfile, types
+    import builtins, contextlib, io, json, os, re, tempfile, types
     import log_agent
     saved = {k: getattr(log_agent, k) for k in (
         "SOURCES", "SRC", "RUN", "push", "query", "time", "gh_get",
@@ -4759,7 +4778,7 @@ def test_mutmut99_arithmetic_exact_c():
             # REJECT line, reaching the {cmd}-failed detail branch exact
             os.makedirs(os.path.join(wf, "clean-audit.yml"))
             open(os.path.join(td, "config.json"), "w").write(
-                '{"sources": ["github-runner"]}')
+                json.dumps(_full_cfg()))
             os.chdir(td)
             try:
                 printed = run_cli(
@@ -4788,7 +4807,8 @@ def test_mutmut100_config_duration_workflow_boundaries():
             fn(); raise AssertionError(f"accepted, want {want}")
         except RuntimeError as e:
             assert want in str(e), (want, e)
-    base = {"attempt": "Mut100", "sources": [{"name": "src-a"}]}
+    base = _full_cfg(attempt="Mut100",
+                     sources=[{"name": "src-a", "plantable": True}])
     try:
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
@@ -4816,7 +4836,8 @@ def test_mutmut100_config_duration_workflow_boundaries():
         # grafana home (#125): nested datasource exact, absent falls
         # back to the pinned home, top-level datasource_uid/run_id
         # reject unknown, wrong home/shape reject by name
-        cfg = dict(base, grafana={"datasource_uid": "graf-100"})
+        cfg = dict(base, grafana=dict(log_agent.GRAFANA_HOME,
+                                      datasource_uid="graf-100"))
         assert log_agent._validate_config(cfg)["grafana"] == \
             dict(log_agent.GRAFANA_HOME, datasource_uid="graf-100")
         assert log_agent._validate_config(base)["grafana"] == \
@@ -4842,12 +4863,11 @@ def test_mutmut100_config_duration_workflow_boundaries():
         for bad in ("src-a-x", 7, {"name": "a", "extra": 1},
                     {"plantable": True, "extra": 1}):
             if isinstance(bad, str):
-                continue  # string items are the admitted shorthand
+                continue  # string items reject missing plantable (#216)
             rejects(lambda bad=bad: log_agent._validate_config(
                 dict(base, sources=[bad])), "config-source-shape")
-        assert log_agent._validate_config(
-            dict(base, sources=["plain"]))["sources"] == [
-                {"name": "plain", "plantable": True}]
+        rejects(lambda: log_agent._validate_config(
+            dict(base, sources=["plain"])), "config-missing-field")
         # audit stream name and duplicates reject; distinct names pass
         # (101, 103)
         rejects(lambda: log_agent._validate_config(
@@ -4857,7 +4877,7 @@ def test_mutmut100_config_duration_workflow_boundaries():
             dict(base, sources=[{"name": "dup"}, {"name": "dup"}])),
             "config-source-duplicate")
         two = log_agent._validate_config(
-            dict(base, sources=[{"name": "a"},
+            dict(base, sources=[{"name": "a", "plantable": True},
                                 {"name": "b", "plantable": False}]))
         assert [s["name"] for s in two["sources"]] == ["a", "b"]
         # plantable must be a real bool: 1/0/"yes" reject, True/False
@@ -4866,12 +4886,14 @@ def test_mutmut100_config_duration_workflow_boundaries():
             rejects(lambda bad=bad: log_agent._validate_config(
                 dict(base, sources=[{"name": "a", "plantable": bad}])),
                 "config-source-plantable")
-        # inspection shape: exactly the two gap keys, either alone
-        # admitted (111-114)
-        for insp, want in (({"challenge_gap_min_s": 70}, (70, 600)),
-                           ({"challenge_gap_max_s": 500}, (60, 500)),
-                           ({"challenge_gap_min_s": 70,
-                             "challenge_gap_max_s": 500}, (70, 500))):
+        # inspection shape: exactly the two gap keys; either alone
+        # rejects missing-field (#216), both admitted exact (111-114)
+        for insp in ({"challenge_gap_min_s": 70},
+                     {"challenge_gap_max_s": 500}):
+            rejects(lambda insp=insp: log_agent._validate_config(
+                dict(base, inspection=insp)), "config-missing-field")
+        for insp, want in (({"challenge_gap_min_s": 70,
+                             "challenge_gap_max_s": 500}, (70, 500)),):
             got = log_agent._validate_config(dict(base, inspection=insp))
             assert (got["inspection"]["challenge_gap_min_s"],
                     got["inspection"]["challenge_gap_max_s"]) == want, got
@@ -6648,10 +6670,13 @@ def test_template_fidelity_125_126_127():
              "runtime_tests": [{"name": n} for n in full]}
         c.update(over); return c
     corpus = [
-        (base(), True, ""), ({"sources": ["github-runner"]}, True, ""),
-        (base(grafana={"datasource_uid": "ds-1"}), True, ""),
+        (base(), True, ""),
+        ({"sources": ["github-runner"]}, False, "config-missing-field"),
+        (base(grafana={"datasource_uid": "ds-1"}), False,
+         "config-missing-field"),
         (base(runtime_tests=full), True, ""),
-        (base(_comment=["x"], sources=[{"name": "a", "_comment": "s"}]),
+        (base(_comment=["x"],
+              sources=[{"name": "a", "plantable": True, "_comment": "s"}]),
          True, ""),
         (base(_comment_api_key="explanation, not a credential"), True, ""),
         (base(inspection={"challenge_gap_min_s": 60.0,
@@ -6679,7 +6704,7 @@ def test_template_fidelity_125_126_127():
          False, "config-source-plantable"),
         (base(sources=[{"name": "a", "extra": 1}]), False, "config-source-shape"),
         (base(sources=[{"name": "a"}, {"name": "b", "plantable": False}]),
-         True, ""),
+         False, "config-missing-field"),
         (base(sources=[{"name": "a"}, {"name": "b"}]),
          False, "config-source-plantable-secondary"),
         (base(inspection={"challenge_gap_min_s": 30}),
@@ -6875,7 +6900,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (33) plus the CONFIG OK path is
+    # tools/validate-config.sh (34) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -6884,7 +6909,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 33, sites
+    assert sites == 34, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -6965,6 +6990,8 @@ def test_validate_config_shell_137():
     cases.append((1, "config-runtime-tests-missing",
                   mutated(lambda c: c.update(
                       runtime_tests=c["runtime_tests"][:1]))))
+    cases.append((1, "config-missing-field field=attempt",
+                  mutated(lambda c: c.pop("attempt"))))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
     for want_rc, needle, (rc, out) in cases:
@@ -6987,7 +7014,8 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = []
+    open_issues = [207, 208, 209, 210, 211, 212, 214, 217, 218,
+                   219, 220, 221, 222, 224]
     assert listed == open_issues, (listed, open_issues)
     if not open_issues:
         # Empty Known gaps is allowed only with the final-proof manifest
@@ -7078,8 +7106,7 @@ def test_run_identity_countdown_watch_131_132_133():
         capture_output=True, text=True, timeout=30, check=False,
         env={**os.environ, "SEQF": "/tmp/clean-seq-fixture-env"})
     assert out.stdout.strip() == "/tmp/clean-seq-fixture-env", out.stdout
-    cfg = {"attempt": "My Attempt",
-           "sources": [{"name": "github-runner", "plantable": True}]}
+    cfg = _full_cfg(attempt="My Attempt")
     out = log_agent.generate_runner_workflow(
         "example-runner", cfg, wf, ["clean-audit.yml"])
     assert "group: attempt-My Attempt\n" in out, out
@@ -7383,7 +7410,8 @@ def test_mutmut122_numeric_config_dispatch_exact():
     finally:
         os.environ.clear(); os.environ.update(saved_env)
         importlib.reload(log_agent)
-    base = {"attempt": "Mut122", "sources": [{"name": "src-a"}]}
+    base = _full_cfg(attempt="Mut122",
+                     sources=[{"name": "src-a", "plantable": True}])
     # lo == hi admitted (128: <= mutated to <), hi == 600 admitted and
     # 601 rejected exact (130)
     got = log_agent._validate_config(
@@ -8605,9 +8633,12 @@ def test_mutmut123_string_config_dispatch_exact():
     import json, os, tempfile
     import log_agent
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
-    base = {"attempt": "Mut123", "sources": [{"name": "src-a"}]}
+    base = _full_cfg(attempt="Mut123",
+                     sources=[{"name": "src-a", "plantable": True}])
     try:
         assert log_agent.DEFAULT_CONFIG == {
+            "attempt": "Sherbo-Gsi-attempt",
+            "grafana": dict(log_agent.GRAFANA_HOME),
             "sources": [{"name": "github-runner", "plantable": True}],
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
                               "challenge-last5", "stream-identity",
@@ -9791,9 +9822,10 @@ def test_mutmut123_string_prove_control_cli_exact():
             os.makedirs(f"{td}/.github/workflows")
             wf = open(".github/workflows/clean-audit.yml").read()
             open(f"{td}/.github/workflows/clean-audit.yml", "w").write(wf)
-            cfg = {"attempt": "Cli123",
-                   "sources": [{"name": "src-a", "plantable": True},
-                               {"name": "src-b", "plantable": False}]}
+            cfg = _full_cfg(
+                attempt="Cli123",
+                sources=[{"name": "src-a", "plantable": True},
+                         {"name": "src-b", "plantable": False}])
             open(f"{td}/cfg.json", "w").write(json.dumps(cfg))
             code, out = run_cli(["new-runner", "cli123", "cfg.json"],
                                 cwd=td)
@@ -10229,7 +10261,8 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
     # before its replace, so no second occurrence can exist.
     import contextlib, io, json, types, urllib.error, urllib.request
     import log_agent
-    base = {"attempt": "Mut121", "sources": [{"name": "src-a"}]}
+    base = _full_cfg(attempt="Mut121",
+                     sources=[{"name": "src-a", "plantable": True}])
     got = log_agent._validate_config(base)
     assert got == {"attempt": "Mut121", "grafana": log_agent.GRAFANA_HOME,
                    "sources": [{"name": "src-a", "plantable": True}],
@@ -10910,7 +10943,8 @@ def test_mutmut121_numeric_string_config_dispatch_exact():
         lambda: log_agent._reject_credential_keys({"a": [{"token": 1}]}),
         "REJECT config-credential-key key=a.0.token")
     full = {"attempt": "Abc 1_.-x",
-            "grafana": {"datasource_uid": "ds-1_2.x"},
+            "grafana": dict(log_agent.GRAFANA_HOME,
+                            datasource_uid="ds-1_2.x"),
             "sources": [{"name": "Src A-1", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "inspection": {"challenge_gap_min_s": 61,
@@ -11020,7 +11054,7 @@ def test_mutmut121_string_numeric_grafana_exact():
         raise AssertionError(want)
     # runner workflow drift anchors exact
     audit_text = open(".github/workflows/clean-audit.yml").read()
-    cfg = {"sources": [{"name": "github-runner", "plantable": True}]}
+    cfg = _full_cfg()
     exact_reject(lambda: log_agent.generate_runner_workflow(
         "slug-a", cfg, audit_text.replace("name: clean-audit\n", "", 1),
         []),
@@ -12176,8 +12210,8 @@ def test_mutmut121_prove_cli_output_exact():
             return code, out
         with tempfile.TemporaryDirectory() as td:
             cfg_path = os.path.join(td, "cfg.json")
-            json.dump({"attempt": "OtherAttempt",
-                       "sources": srcs}, open(cfg_path, "w"))
+            json.dump(_full_cfg(attempt="OtherAttempt", sources=srcs),
+                      open(cfg_path, "w"))
             state["attempt"], state["dash_uid"] = \
                 "OtherAttempt", "otherattempt"
             code, out = run_cli(
@@ -12304,10 +12338,7 @@ def test_mutmut121_other_output_config_cli_exact():
     with tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "cfg.json")
         with open(path, "w") as f:
-            json.dump({"_comment": "template", "attempt": "Mut168",
-                       "sources": ["github-runner"],
-                       "inspection": {"challenge_gap_min_s": 60,
-                                      "challenge_gap_max_s": 600}}, f)
+            json.dump(_full_cfg(_comment="template", attempt="Mut168"), f)
         cfg = log_agent.load_config(path)
     assert cfg["attempt"] == "Mut168", cfg
     assert cfg["sources"] == [{"name": "github-runner",
@@ -12368,8 +12399,7 @@ def test_mutmut121_other_output_config_cli_exact():
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "cfg.json")
             with open(path, "w") as f:
-                json.dump({"attempt": "Mut168",
-                           "sources": ["github-runner"]}, f)
+                json.dump(_full_cfg(attempt="Mut168"), f)
             code, printed = run_main(
                 ["log_agent.py", "owner-selector", path],
                 {"ensure_owner_read_selector": lambda *a: {
@@ -12757,11 +12787,11 @@ def test_mutmut121_config_exact():
     import copy, importlib, json, os, tempfile
     import log_agent
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
-    cfg = {"attempt": "Mut121", "grafana": {"datasource_uid": "ds-121"},
-           "sources": [{"name": "src-a"},
-                       {"name": "src-b", "plantable": False}],
-           "inspection": {"challenge_gap_min_s": 60,
-                          "challenge_gap_max_s": 600}}
+    cfg = _full_cfg(
+        attempt="Mut121",
+        grafana=dict(log_agent.GRAFANA_HOME, datasource_uid="ds-121"),
+        sources=[{"name": "src-a", "plantable": True},
+                 {"name": "src-b", "plantable": False}])
     want = {"attempt": "Mut121",
             "grafana": {"push_url":
                         "https://logs-prod-039.grafana.net/loki/api/v1/push",
@@ -12782,8 +12812,9 @@ def test_mutmut121_config_exact():
         got = log_agent._validate_config(c)
         assert got["inspection"] == want["inspection"]
         assert type(got["inspection"]["challenge_gap_min_s"]) is int
-        # string source + dict runtime-test forms exact
-        c = copy.deepcopy(cfg); c["sources"] = ["only-src"]
+        # dict source + dict runtime-test forms exact
+        c = copy.deepcopy(cfg)
+        c["sources"] = [{"name": "only-src", "plantable": True}]
         c["runtime_tests"] = [{"name": n} for n in log_agent.RUNTIME_TESTS]
         got = log_agent._validate_config(c)
         assert got["sources"] == [{"name": "only-src", "plantable": True}]
@@ -12812,7 +12843,7 @@ def test_mutmut121_config_exact():
                "config-datasource-uid")
         reject(lambda c: c["grafana"].update(datasource_uid="-bad"),
                "config-datasource-uid")
-        reject(lambda c: c.pop("sources"), "config-sources-empty")
+        reject(lambda c: c.pop("sources"), "config-missing-field")
         reject(lambda c: c.update(sources=[]), "config-sources-empty")
         reject(lambda c: c.update(sources="src-a"), "config-sources-empty")
         reject(lambda c: c.update(sources=[5]), "config-source-shape")
