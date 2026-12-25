@@ -2377,7 +2377,7 @@ def prove(rtoken, control, wtoken=""):
           f"canary={canary_stream} seq_continuous={str(seq_continuous).lower()} seq_max={seqs[-1] if seqs else 0} basis=github-job-log total={acc['total']} sum={acc['sum']} "
           f"compared={acc['compared']} pre_job={acc['pre_job']} post_job={acc['post_job']} "
           f"measurement={acc['measurement']} step_echo={acc['step_echo']} group_headers={acc['group_headers']} "
-          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} result_stream={acc['result_stream']} "
+          f"annotations={acc['annotations']} action_output={acc['action_output']} uncovered={acc['uncovered']} extra_stream={acc['extra_stream']} extra_planted_exact={str(acc['extra_planted_exact']).lower()} independent_remainder={acc['independent_remainder']} recount_exact={str(acc['recount_exact']).lower()} result_stream={acc['result_stream']} "
           f"planted_stream={planted_stream} plant_source_direct={psm['direct']} plant_source_lost={psm['lost']} identical={str(identical).lower()} identical_basis=exact-line-ordered interleaved={inter['interleaved']} max_work_run_ms={inter.get('max_work_run_ms')} "
           f"mono_span_ms={inter.get('mono_span_ms')} arrival_span_ms={inter.get('arrival_span_ms')} "
           f"ratio={inter.get('ratio')} offset_spread_ms={inter.get('offset_spread_ms')} "
