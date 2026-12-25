@@ -240,6 +240,7 @@ def test_coverage_gate_units_137():
         os.unlink(_f.name)
 
 
+# [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_config_pre_mutation_137():
     import importlib.util
@@ -406,6 +407,7 @@ def test_mutmut_parallel_guard_160():
     assert "p.wait(timeout=300)" in runner, "runner 300s cap missing"
 
 
+# [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_runner_exit_map_185():
     # mutmut 2.5.1 tests_pass: returncode != 1 means SURVIVED, so
@@ -542,6 +544,7 @@ def test_cli_missing_args_named_reject_217():
         except SystemExit as e:
             assert "REJECT mutmut-parallel-plan template-missing" in str(e), e
 
+# [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_all_shipped_219():
     # #219: mutmut mutated clean/log_agent.py only (1 of 9 shipped
@@ -1144,6 +1147,7 @@ def test_mutmut219_merge_exact():
             ("ok_killed",)
         con.close()
 
+# [demonstration: req-059]
 # [utest->req~req-058~1]
 def test_mutmut219_survivors_tools_exact():
     # req-058 req-052
@@ -1178,6 +1182,7 @@ def test_mutmut219_survivors_tools_exact():
     assert plan["parallel_per_runner"] == 8
     assert plan["shards"] == list(range(32))
 
+# [demonstration: req-059]
 # [utest->req~req-052~1]
 def test_mutmut219_survivors_coverage_config_runner_exact():
     # req-052 req-058
@@ -1509,6 +1514,7 @@ def test_mutmut207_coverage_config_merge_exact():
             assert "merge-schema-mismatch" in str(e), e
 
 
+# [demonstration: req-057]
 # [utest->req~req-058~1]
 def test_mutmut207_final_checkpoint_comment_order():
     # #207 run 51786126378 group 2: final checkpoint_all rc was

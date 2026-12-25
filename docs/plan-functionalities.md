@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**90/115 packages COMPLETE = 78.3%** (25 incomplete, each with an issue).
+**92/115 packages COMPLETE = 80.0%** (23 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
@@ -28,8 +28,8 @@ recounted in the #266/#268/#269 motion.
 | Live log watch | 8/8 |
 | Tests | 3/10 |
 | Mutmut | 3/13 |
-| Requirements traceability | 2/4 |
-| **Total** | **90/115 = 78.3%** |
+| Requirements traceability | 4/4 |
+| **Total** | **92/115 = 80.0%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · COMPLETE · test_tpkg_tpkg_gov_01_complete amendments/duplicate/shortened reject by name, governance docs gate]**
@@ -175,7 +175,7 @@ recounted in the #266/#268/#269 motion.
 - REQ-062 parallel mutmut Grafana auto-link deep+surface (#163): folder/dashboard ensured before launch, marker read back for every runner surface, panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped commit-after-push, final prove per-shard deep by name, ship failure checkpoints + kills shard groups, network/HTTP failures reject by name never traceback. **[TPKG-MUT-13 · INCOMPLETE · issue #286]**
 
 ## Requirements traceability (REQ-061)
-- REQ-061 stable REQ-nnn IDs in PLAN.md (req~req-nnn~1), every build-time test tagged [utest->req~req-nnn~1] with IDs it proves; deterministic mature tool OpenFastTrace (since 2015; immature 0.x trial-only) runs every build. **[TPKG-TRACE-01 · INCOMPLETE · issue #288]**
+- REQ-061 stable REQ-nnn IDs in PLAN.md (req~req-nnn~1), every build-time test tagged [utest->req~req-nnn~1] with IDs it proves; deterministic mature tool OpenFastTrace (since 2015; immature 0.x trial-only) runs every build. **[TPKG-TRACE-01 · COMPLETE · test_tpkg_tpkg_trace_01_complete demonstration tag class registry exact, tagged=testable exact, OFT PASS]**
 - Reusable .github/workflows/traceability.yml gate fires every push + PR, every build workflow needs it, clean-audit fixtures also run it so generated runners inherit; only clean-owner (gating delays live answers) and pr-agent exempt, named in plan + gate test. **[TPKG-TRACE-02 · COMPLETE · test_traceability_gate triggers/needs/exemptions]**
 - Gate computes requirements coverage, writes gap list (-v failures, gaps named), enumerates every build-time test function, untagged fails by name, tagged set must equal testable set exactly, fails any uncovered testable requirement (drop = new uncovered, red by name). **[TPKG-TRACE-03 · COMPLETE · test_traceability_gate enumeration, OpenFastTrace -v failures every build]**
-- Models propose functionalities/links only, deterministic tool judges; runtime items demonstration, governance inspection, both stay named in denominator never silently excluded, headline = build-covered / all functionalities; baseline before gate 40/60 = 66.7% build-covered. **[TPKG-TRACE-04 · INCOMPLETE · issue #289]**
+- Models propose functionalities/links only, deterministic tool judges; runtime items demonstration, governance inspection, both stay named in denominator never silently excluded, headline = build-covered / all functionalities; baseline before gate 40/60 = 66.7% build-covered. **[TPKG-TRACE-04 · COMPLETE · test_tpkg_tpkg_trace_04_complete computed headline, baseline 40/60 pinned, models-propose-only mechanical]**

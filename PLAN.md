@@ -50,8 +50,20 @@ any uncovered testable requirement (drop = new uncovered, red by name). Models m
 only propose functionalities and links — the deterministic tool judges.
 Runtime items are `demonstration` and governance items `inspection`:
 they stay named in the denominator, never silently excluded, so the
-headline percentage is build-covered / all functionalities. Baseline
+headline percentage is build-covered / all functionalities, computed
+by the gate from the parsed REQ sections and printed from its return
+value, never a hardcoded workflow string (#289); the pre-gate
+baseline below is pinned exact by fixture with its arithmetic, and
+models-propose-only is mechanical (the judging workflows invoke no
+model and carry no model secret). Baseline
 2026-12-24 before this gate: 40/60 = 66.7% build-covered.
+Demonstration REQ-056/057/059 are linked to their proving build
+tests by a separate demonstration tag class, `[demonstration: req-056]`
+(colon form) on the line above the test's utest tag, parsed by the
+traceability gate with the exact proving-test registry pinned by
+fixture; the utest tagged set stays exactly the testable set, and
+the colon form is not an OpenFastTrace coverage tag, so OFT judging
+is unchanged (#288).
 
 ### REQ-001 PLAN.md single source
 `req~req-001~1`
@@ -66,7 +78,7 @@ Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
 Verification: inspection
-Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes. Chronology gated mechanically (#268): literally every issue/pull_request/pull_request_review event type triggers the gate (workflow types equal the gate EVENT_TYPES table exactly, unknown/missing action and not-completed close reject by name), and on every open PR the governance workflow runs every linked issue's named failing test in a base worktree carrying only the PR test files (must go red by name) and on head (must pass), with issue-before-PR/commits, real red/live evidence, plan body never shortened versus base and removed gap lines folded in (head plan body grows) checked by `tdd-chronology`. Closing-keyword URL form (`.../issues/N`, no `#`) rejects too (#269). External state gated (#269): every governance run re-queries the live repo + ruleset (`repo-settings`: public, PR required, fixtures+governance required checks, deletion/force-push blocked, no bypass actors, merged branches deleted, squash/merge-commit message forms pinned so no closing keyword rides a merge); admin-only fields (secret scanning + push protection, Actions SHA-pinning, delete-branch-on-merge, squash/merge message forms — all omitted from the workflow token repo read, proven live on PR #298) come from committed `docs/github-settings-evidence.json`, live-queried by Moos and freshness-gated at 30 days (`governance-settings-evidence-stale`).
+Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. Enforced (#119): issue/PR templates require a real label, failing test by name + red evidence before code, acceptance and live evidence; the deterministic LLM-free gate (.github/workflows/governance.yml + tools/governance_gate.py) checks label presence and TDD-evidence fields on every issue/PR event, red by name, models propose only; no PR title/body/commit may carry a GitHub closing keyword at all (#200: cubic's appended summary "Fixes #141" auto-closed #141 twice before acceptance despite the body saying it must not — the gate rejects `governance-closing-keyword:#N` on title, body and commit messages, negations and `fix(#N):` prefixes stay green, and `governance` is a required status check on main so a body edit re-runs the gate and blocks merge until cleaned; issues close manually only after acceptance verified); the 20 retro-labelled unlabelled closed issues (#1, #21, #29-#44, #49, #71) carry real labels matching their content. The issue itself carries the test-first fields (#215): `Failing test:` (a `test_*` name), `Red evidence:`, `Acceptance:` and `Live evidence:` are enforced on issue events exactly as on PR events, placeholders reject by name — acceptance prose alone no longer passes. Chronology gated mechanically (#268): literally every issue/pull_request/pull_request_review event type triggers the gate (workflow types equal the gate EVENT_TYPES table exactly, unknown/missing action and not-completed close reject by name), and on every open PR the governance workflow runs every linked issue's named failing test in a base worktree carrying only the PR test files (must go red by name) and on head (must pass), with issue-before-PR/commits, real red/live evidence, plan body never shortened versus base and removed gap lines folded in (head plan body grows) checked by `tdd-chronology`. Partial PR for a package issue (issue body lists `Packages: TPKG-...`, #279): the PR's own failing test carrying the issue-number token (`test_..._<issue>_...`) is the chronology test (defined, in diff, red on base, green on head, real evidence — every other check unchanged), because the issue's package-completion test cannot be green until the whole package lands; demanding it deadlocked partial landings (PR #318/#319 governance-tdd-test-not-defined for test_tpkg_tpkg_ctrl_01_complete) while the terminal-records step simultaneously red main for the missing records those PRs carry. A PR test without the issue token and not named in the issue still rejects governance-tdd-test-name-mismatch. Closing-keyword URL form (`.../issues/N`, no `#`) rejects too (#269). External state gated (#269): every governance run re-queries the live repo + ruleset (`repo-settings`: public, PR required, fixtures+governance required checks, deletion/force-push blocked, no bypass actors, merged branches deleted, squash/merge-commit message forms pinned so no closing keyword rides a merge); admin-only fields (secret scanning + push protection, Actions SHA-pinning, delete-branch-on-merge, squash/merge message forms — all omitted from the workflow token repo read, proven live on PR #298) come from committed `docs/github-settings-evidence.json`, live-queried by Moos and freshness-gated at 30 days (`governance-settings-evidence-stale`).
 
 ### REQ-004 Public repo moos-labs/Sherbo-Gsi-attempt
 `req~req-004~1`
@@ -1077,13 +1089,11 @@ backfilled check times (#233). Open queue:
 - #285 TPKG-TEST-07 runtime evidence authenticity and freshness unverified
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
-- #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
-- #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
 - #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
 - #325 Folder list lag bound 30s too short under parallel distinct attempts
-- #326 PR-Agent fails unnamed on GitHub installation rate-limit, only cubic acting among free reviewers
+- #326 PR-Agent fails unnamed on every PR since 17:22Z, only cubic acting among free reviewers (REQ-002)
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1093,7 +1103,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 90/115 COMPLETE = 78.3%
+package: 92/115 COMPLETE = 80.0%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 

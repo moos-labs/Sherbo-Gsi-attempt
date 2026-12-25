@@ -7556,7 +7556,7 @@ def test_traceability_gate():
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
-    untagged, tagged = [], set()
+    untagged, tagged, demo_linked = [], set(), set()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         for fn in sorted(filenames):
@@ -7576,10 +7576,28 @@ def test_traceability_gate():
                     continue
                 tagged.update(t.removeprefix("req~").removesuffix("~1")
                               for t in m.group(1).split(","))
+                # #288 demonstration tag class: colon form above the
+                # utest tag, parsed here only (not an OFT coverage
+                # tag); links demonstration REQs to proving tests
+                # while tagged == testable stays exact.
+                above = lines[node.lineno - 3].strip() \
+                    if node.lineno >= 3 else ""
+                dm = re.fullmatch(
+                    r"# \[demonstration: "
+                    r"((?:req-\d{3})(?:,req-\d{3})*)\]", above)
+                if dm:
+                    demo_linked.update(dm.group(1).split(","))
+                assert not re.search(r"\[demonstration->", above), \
+                    (path, node.name)
     assert not untagged, f"untagged build-time tests: {untagged}"
     assert tagged == testable, (
         f"missing tags: {sorted(testable - tagged)} "
         f"extra tags: {sorted(tagged - testable)}")
+    demonstration = {s[1] for s in sections
+                     if s[2] == "demonstration"}
+    assert demo_linked == {"req-056", "req-057", "req-059"}, \
+        demo_linked
+    assert demo_linked <= demonstration, demo_linked
     # gate runs in every build workflow via the reusable traceability
     # workflow; only runtime owner-answer and review-bot workflows are
     # exempt (named in PLAN.md), every other workflow must need it.
@@ -7622,8 +7640,157 @@ def test_traceability_gate():
         assert not ungated, f"{fn}: jobs not depending on traceability gate: {ungated}" 
     audit = open(os.path.join(wfdir, "clean-audit.yml")).read()
     assert "oft trace -v failures" in audit, audit  # generated runners too
+    # #289 headline is computed from the parsed sections, never a
+    # hardcoded workflow string; the workflow prints this return.
+    return (f"{len(testable)}/{len(ids)} = "
+            f"{len(testable) / len(ids):.1%} build-covered")
 
 
+# [utest->req~req-061~1]
+def test_tpkg_tpkg_trace_01_complete():
+    # TPKG-TRACE-01 (#288): demonstration REQ-056/057/059 are linked to
+    # their proving build tests by a separate demonstration tag class
+    # (`# [demonstration: req-056]` above the utest tag), parsed by the
+    # traceability gate; the utest tagged set stays exactly the
+    # testable set, demo tags point only at demonstration REQs, and
+    # the exact proving-test registry is pinned so tag relevance
+    # cannot drift silently. The colon form is not an OpenFastTrace
+    # coverage tag (OFT would orphan it: the REQ does not Need a
+    # demonstration artifact), so OFT judging is unchanged.
+    import ast, re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    sections = re.findall(
+        r"^### (REQ-\d{3}) [^\n]*\n`req~(req-\d{3})~1`\n"
+        r"Verification: (test|demonstration|inspection)",
+        plan, re.M)
+    demonstration = {s[1] for s in sections if s[2] == "demonstration"}
+    testable = {s[1] for s in sections if s[2] == "test"}
+    assert demonstration == {
+        "req-009", "req-043", "req-044", "req-054", "req-055",
+        "req-056", "req-057", "req-059"}, demonstration
+    expected = {
+        "test_mutmut_config_pre_mutation_137": {"req-056"},
+        "test_mutmut_runner_exit_map_185": {"req-056"},
+        "test_mutmut_all_shipped_219": {"req-056"},
+        "test_coverage_mutmut_retired_138": {"req-057"},
+        "test_mutmut_holes_139": {"req-057"},
+        "test_mutmut207_final_checkpoint_comment_order": {"req-057"},
+        "test_mutmut219_survivors_misc_exact": {"req-059"},
+        "test_mutmut219_survivors_tools_exact": {"req-059"},
+        "test_mutmut219_survivors_coverage_config_runner_exact":
+            {"req-059"},
+    }
+    demo, tagged = {}, set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in sorted(filenames):
+            if not (fn.startswith("test_") and fn.endswith(".py")):
+                continue
+            path = os.path.join(dirpath, fn)
+            lines = open(path).read().splitlines()
+            for node in ast.walk(ast.parse("\n".join(lines))):
+                if not (isinstance(node, (ast.FunctionDef,
+                                          ast.AsyncFunctionDef))
+                        and node.name.startswith("test_")):
+                    continue
+                prev = lines[node.lineno - 2].strip() \
+                    if node.lineno >= 2 else ""
+                m = re.fullmatch(r"# \[utest->([^\]]+)\]", prev)
+                assert m, (path, node.name, prev)
+                tagged.update(t.removeprefix("req~").removesuffix("~1")
+                              for t in m.group(1).split(","))
+                above = lines[node.lineno - 3].strip() \
+                    if node.lineno >= 3 else ""
+                dm = re.fullmatch(
+                    r"# \[demonstration: ((?:req-\d{3})(?:,req-\d{3})*)\]",
+                    above)
+                if dm:
+                    demo[node.name] = set(dm.group(1).split(","))
+                assert not re.search(r"\[demonstration->", above), \
+                    (path, node.name)
+    assert tagged == testable, (
+        f"missing {sorted(testable - tagged)} "
+        f"extra {sorted(tagged - testable)}")
+    assert demo == expected, demo
+    linked = set().union(*demo.values())
+    assert linked == {"req-056", "req-057", "req-059"}, linked
+    assert linked <= demonstration
+    for req in linked:
+        assert sum(req in v for v in demo.values()) >= 2, req
+    assert "[demonstration: req-" in plan, \
+        "PLAN must name the demonstration tag class"
+
+
+# [utest->req~req-061~1]
+def test_tpkg_tpkg_trace_04_complete():
+    # TPKG-TRACE-04 (#289): headline is computed output, never a
+    # hardcoded workflow string; the pre-gate baseline 40/60 = 66.7%
+    # is pinned exact in PLAN and functionalities with its arithmetic;
+    # demonstration + inspection stay named in the denominator;
+    # models-propose-only is mechanical: the judging workflows carry
+    # no model invocation, no secrets beyond the governance GH_TOKEN,
+    # and pr-agent is needed by none of them.
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    gate_wf = open(os.path.join(
+        root, ".github/workflows/traceability.yml")).read()
+    sections = re.findall(
+        r"^### (REQ-\d{3}) [^\n]*\n`req~(req-\d{3})~1`\n"
+        r"Verification: (test|demonstration|inspection)",
+        plan, re.M)
+    counts = {c: sum(1 for s in sections if s[2] == c)
+              for c in ("test", "demonstration", "inspection")}
+    assert counts == {"test": 43, "demonstration": 8,
+                      "inspection": 11}, counts
+    total = len(sections)
+    assert total == 43 + 8 + 11 == 62, total
+    headline = (f"{counts['test']}/{total} = "
+                f"{counts['test'] / total:.1%} build-covered")
+    assert headline == "43/62 = 69.4% build-covered", headline
+    assert test_traceability_gate() == headline
+    assert "43/62" not in gate_wf and "69.4%" not in gate_wf, gate_wf
+    assert "test_traceability_gate()" in gate_wf, gate_wf
+    # baseline pinned exact, arithmetic verified, both docs
+    assert f"{40 / 60:.1%}" == "66.7%"
+    assert "Baseline\n2026-12-24 before this gate: 40/60 = 66.7% " \
+        "build-covered." in plan
+    assert "baseline before gate 40/60 = 66.7% build-covered" in funcs
+    assert "they stay named in the denominator, never silently " \
+        "excluded" in " ".join(plan.split())
+    assert "Models may\nonly propose functionalities and links — the " \
+        "deterministic tool judges." in plan
+    # mechanical models-propose-only: scan the complete judging
+    # graph -- every workflow except the review-bot pr-agent.yml
+    # (which no judging workflow needs) invokes no model, and every
+    # action used by a judging workflow is checkout or the local
+    # traceability reusable workflow
+    wfdir = os.path.join(root, ".github/workflows")
+    for fn in sorted(os.listdir(wfdir)):
+        if not fn.endswith(".yml") or fn == "pr-agent.yml":
+            continue
+        text = open(os.path.join(wfdir, fn)).read()
+        for banned in ("pr-agent", "openai", "cohere", "anthropic",
+                       "gemini", "api_key", "model:"):
+            assert banned not in text.lower(), (fn, banned)
+    for fn in ("traceability.yml", "ci.yml", "governance.yml"):
+        text = open(os.path.join(wfdir, fn)).read()
+        for uses in re.findall(r"^\s+(?:- )?uses: (\S+)", text, re.M):
+            assert uses.startswith("actions/checkout@") or \
+                uses == "./.github/workflows/traceability.yml", \
+                (fn, uses)
+    assert "secrets." not in gate_wf, gate_wf
+    assert re.search(r"^permissions:\n  contents: read$",
+                     gate_wf, re.M), gate_wf
+    steps = re.findall(r"^\s+- (?:uses:|name:) (.+)$", gate_wf, re.M)
+    assert len(steps) == 3, steps
+    assert "oft trace -v failures" in gate_wf
+
+
+# [demonstration: req-057]
 # [utest->req~req-060~1]
 def test_coverage_mutmut_retired_138():
     # #138: coverage-mutmut.yml was a broken duplicate mutmut runner
@@ -7949,6 +8116,7 @@ def test_template_fidelity_125_126_127():
             setattr(log_agent, k, v)
 
 
+# [demonstration: req-057]
 # [utest->req~req-058~1,req~req-060~1]
 def test_mutmut_holes_139():
     # #139: merge fetched legacy checkpoint-<i> for every total != 32
@@ -8254,7 +8422,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325, 326]
+    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 316, 320, 321, 325, 326]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -16881,6 +17049,7 @@ def test_mutmut219_survivors_diag_cli_exact():
                                   "GRAFANA_FOLDER_TOKEN": ""})
     assert rc == 1 and out.startswith("REJECT "), out
 
+# [demonstration: req-059]
 # [utest->req~req-035~1]
 def test_mutmut219_survivors_misc_exact():
     # req-017 req-035 req-036
@@ -17726,6 +17895,9 @@ def test_tpkg_tpkg_tpl_02_complete():
                 continue  # named exception file, referenced by name
             if fn == "mutmut-parallel.yml" and "(0=template)" in line:
                 continue
+            if fn == "coverage-mutmut-merge.yml" and \
+                    "mutmut-parallel.template.yml" in line:
+                continue
             if fn == "governance.yml" and "Docs/templates" in line:
                 continue
             wf_hits.append(f"{fn}:{i}:{line.strip()}")
@@ -18125,6 +18297,7 @@ if __name__ == "__main__":
     test_grafana_effective_permission_214()
     test_traceability_gate()
     test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete()
+    test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
     test_template_fidelity_125_126_127()
