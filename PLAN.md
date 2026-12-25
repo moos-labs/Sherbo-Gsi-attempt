@@ -73,7 +73,7 @@ PLAN.md single source; updates in place, no amendments, never shortened; fixed g
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Reviewer acts count only real reviews (#326): quota apologies, automatic-review refusals and summary-only bot comments are notices (`reviewer_act_kind`), so cubic alone reds `governance-live-reviewers-not-acting` instead of false-greening on skipped reviewers. PR-Agent itself is serialized (`concurrency: pr-agent`, `queue: max`, pending capped at 100 by GitHub) with one bounded retry after a GitHub rate-limit-aware backoff (cap 600 s) and a named `pr-agent-failed` reject: the 2026-12-25 unnamed failures were the shared installation API quota (403 reading PR commits, full job log run 51822096144), not the Cohere model/key, and recovered when the quota reset (success runs 51822558165, 51822672601, 51822787937).
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Every live GitHub API fetch in the governance workflow goes through one bounded helper (#316): retry on 403/429 and transient 5xx/network honouring Retry-After and x-ratelimit-reset, at most 5 attempts and 120 s total wait, explicit User-Agent, per-process cache and call budget plus same-run fetch reuse and early-exit reviewer scan bounding event fan-out cost, and after the bound a named REJECT governance-live-api-<status>:rate-limited/forbidden/http instead of an unnamed traceback (run 51813398443 died unnamed on a fan-out 403; 264 governance runs in ~72 minutes against the shared per-repo GITHUB_TOKEN budget). Reviewer acts count only real reviews (#326): quota apologies, automatic-review refusals and summary-only bot comments are notices (`reviewer_act_kind`), so cubic alone reds `governance-live-reviewers-not-acting` instead of false-greening on skipped reviewers. PR-Agent itself is serialized (`concurrency: pr-agent`, `queue: max`, pending capped at 100 by GitHub) with one bounded retry after a GitHub rate-limit-aware backoff (cap 600 s) and a named `pr-agent-failed` reject: the 2026-12-25 unnamed failures were the shared installation API quota (403 reading PR commits, full job log run 51822096144), not the Cohere model/key, and recovered when the quota reset (success runs 51822558165, 51822672601, 51822787937).
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
@@ -1382,6 +1382,16 @@ are never embedded in the template.
    docs/mutmut-survivors-207.md: 128 killed by
    `test_mutmut207_*` exact assertions (each re-applied locally,
    red by name; green on the original), 68 proven equivalent.
+   Second fresh 4x8 rerun 51802487908 on main `0daa4340`:
+   universe 5743 = killed 5609 + survived 104 + suspicious 14
+   + timeout 0 + untested 16 exact from the checkpoint caches
+   (merge 51808700259 schema-mismatch on per-runner
+   `hash_of_tests` remedied in PR #322 with real-status
+   precedence over lagging untested rows; group 2 runner
+   shutdown exit 143 left the 16 untested to re-run). Its 118
+   non-killed rows partition exact: 43 killed (35 by
+   `test_mutmut207b_*`, 8 suspicious by first-batch tests),
+   75 proven equivalent (docs/mutmut-survivors-207.md).
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
