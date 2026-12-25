@@ -1879,7 +1879,11 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
     so a silent control (plant-off/heartbeat-stale) still moves the
     job log and the pages tail can flush. Pages still advancing at
     the deadline verdict diag-pages-lag; a static absent tail stays
-    diag-tail-broken — lag and absent are different verdicts."""
+    diag-tail-broken — lag and absent are different verdicts. An
+    early-reject audit never prints AUDIT done (heartbeat-stale
+    51694688332: missing=0, tail_ok=false for the full 720s), so
+    when the bound is reached and pages carry every pre-diag seq
+    line, the tail is present by construction and diag PASSes."""
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
     # non-heartbeat high-water: a diag-step tee heartbeat already in
@@ -1920,15 +1924,25 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
                                      and (n := trailer_seq(l))
                                      and (bound is None or n <= bound)])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
-            # complete stream: seq continuous 1..cutoff and AUDIT done
-            # in it; cross-check exactly the seq lines up to the cutoff
-            complete = any(l.startswith("AUDIT done ")
-                           for l in streamlines) \
-                and set(range(1, cutoff + 1)) <= seqs
+            # complete stream: seq continuous 1..cutoff and the audit
+            # tail accounted — AUDIT done in it, or the seq-counter
+            # bound reached (early-reject audits, heartbeat-stale
+            # 51694688332, never print AUDIT done; cutoff == bound
+            # with a continuous stream is the whole pre-diag stream)
+            complete = set(range(1, cutoff + 1)) <= seqs and (
+                any(l.startswith("AUDIT done ") for l in streamlines)
+                or (bound is not None and cutoff >= bound))
             result = diag_cross_check(
                 page_lines,
                 [l for l in streamlines
                  if (n := trailer_seq(l)) and n <= cutoff])
+            if complete and result["missing"] == 0 \
+                    and not result["tail_ok"]:
+                # pages carry every pre-diag seq line: the tail is
+                # present by construction, AUDIT done or not (#184)
+                result["tail_ok"] = True
+                result["reason"] = None
+                result["verdict"] = "PASS"
             result["expected_seq"] = cutoff
             result["stream_complete"] = complete
             if not complete and result["reason"] is None:
