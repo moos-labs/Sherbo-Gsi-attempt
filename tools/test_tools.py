@@ -65,12 +65,12 @@ def test_mutmut_merge_accounting_139():
         [(1, "ok_killed", 10), (2, "skipped", 11), (3, "skipped", 12)],
         [(1, "skipped", 10), (2, "bad_survived", 11), (3, "skipped", 12)],
     ])
-    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert r.returncode == 1, (r.stdout, r.stderr)  # #287 skipped_all
     assert a == {"shards": 2, "total": 3, "per_shard_owned": [1, 1],
                  "killed": 1, "survived": 1, "timeout": 0,
                  "suspicious": 0, "skipped_all": 1, "untested": 0,
                  "conflicts": [], "other_statuses": {},
-                 "complete": True}, a
+                 "complete": False}, a
     # two real statuses conflict by name, exact accounting
     r, a = _merge([[(1, "ok_killed", 10)], [(1, "bad_survived", 10)]])
     assert r.returncode == 1 and "REJECT merge-conflict" in r.stdout, r.stdout
@@ -379,15 +379,12 @@ def test_mutmut_parallel_guard_160():
     progress = [line for line in lines
                 if line.strip().startswith("progress_body()")]
     assert len(progress) == 1, ("progress_body line", progress)
-    # anchored in the executed sequence, before the redirect that
-    # ends the function definition: a trailing comment cannot spoof
-    assert ('; echo "guard: per-shard ulimit -v 3145728 (3GiB), '
-            'runner group-kill timeout 300s (#160)"; '
-            'python3 /tmp/util.py 2>/dev/null || '
-            'echo "util: unavailable";'
-            in progress[0]
-            and progress[0].rstrip().endswith(
-                "} > /tmp/progress.md; }")), \
+    # anchored in the executed sequence: a trailing comment cannot spoof
+    body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
+    assert ('echo "guard: per-shard ulimit -v 3145728 (3GiB), '
+            'runner group-kill timeout 300s (#160)"' in body
+            and "REJECT mutmut-util-unavailable" in body
+            and "} > /tmp/progress.md" in body), \
         "live-progress guard line missing"
     assert "`ulimit -v 3145728`" in plan, "PLAN guard value drift"
     assert "per-process bound only" in plan, \
@@ -583,7 +580,10 @@ def test_mutmut_all_shipped_219():
     assert len(baseline_lines) == 2, baseline_lines
     assert all("python3 -u -m pytest" in line
                for line in baseline_lines), baseline_lines
-    hash_cat = "cat " + " ".join(shipped + test_files) + " | sha256sum"
+    hash_cat = "cat " + " ".join(shipped + test_files + [
+        "mutmut-parallel.template.yml",
+        ".github/workflows/mutmut-parallel.yml",
+        ".github/workflows/coverage-mutmut-merge.yml"]) + " | sha256sum"
     assert hash_cat in wf, "mutmut-parallel code hash scope"
     assert hash_cat in merge_wf, "merge code hash scope"
     # covering-test selection: exact nodeids, deduped, order kept,
@@ -992,12 +992,12 @@ def test_mutmut219_merge_exact():
             (5, "skipped", 14), (6, "killed", 15)]
     other = [(i, "skipped", 9 + i) for i in range(1, 7)]
     r, a = _merge([rows, other])
-    assert r.returncode == 0, r.stdout
+    assert r.returncode == 1, r.stdout  # #287 skipped_all honest red
     assert a == {"shards": 2, "total": 6, "per_shard_owned": [5, 0],
                  "killed": 2, "survived": 1, "timeout": 1,
                  "suspicious": 1, "skipped_all": 1, "untested": 0,
                  "conflicts": [], "other_statuses": {},
-                 "complete": True}, a
+                 "complete": False}, a
     # empty-string status is untested, exact reject line
     r, a = _merge([[(1, "", 10)], [(1, "ok_killed", 10)]])
     assert r.returncode == 1
@@ -1510,14 +1510,345 @@ def test_mutmut207_final_checkpoint_comment_order():
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     tail = wf[wf.index("wait $pids"):]
-    assert "for ckpt_try in 1 2 3; do checkpoint_all && break; " \
-        "sleep 10; done; ckpt_rc=$?" in tail, tail[:400]
+    assert "ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all; " \
+        "then ckpt_rc=0; break; fi; sleep 10; done" in tail, tail[:400]
     comment = tail.index('gh issue comment "$ISSUE"')
     ship = tail.index("mutmut_grafana.py ship", tail.index("rows=$rows"))
     prove = tail.index("mutmut_grafana.py prove")
     assert comment < ship < prove, (comment, ship, prove)
     assert 'if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost ' \
         'final"; exit 1; fi' in tail
+
+
+
+def _merge_mod():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_merge_tpkg", os.path.join(ROOT, "mutmut_merge.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _wf(name):
+    return open(os.path.join(ROOT, ".github/workflows", name)).read()
+
+
+def _bash(script):
+    return subprocess.run(["bash", "-c", script], capture_output=True,
+                          text=True, timeout=60)
+
+
+# [utest->req~req-058~1]
+def test_final_checkpoint_retry_rc_265():
+    # #265: three failed checkpoint_all attempts must leave a
+    # non-zero ckpt_rc so REJECT checkpoint-lost final fires; the
+    # old loop recorded sleep's rc (0). Extracted shell, stubbed.
+    wf = _wf("mutmut-parallel.yml")
+    line = [l.strip() for l in wf.splitlines() if "ckpt_try" in l][0]
+    with tempfile.TemporaryDirectory() as td:
+        counter = os.path.join(td, "n")
+        for succeed_at, want_rc, want_tries in ((0, "1", "3"),
+                                                (2, "0", "2"),
+                                                (1, "0", "1")):
+            open(counter, "w").write("0")
+            script = (
+                f"checkpoint_all() {{ n=$(cat {counter}); "
+                f"n=$((n+1)); echo $n > {counter}; "
+                f"[ {succeed_at} -gt 0 ] && [ $n -ge {succeed_at} ]; }}; "
+                f"sleep() {{ :; }}; {line}; "
+                f'echo "rc=$ckpt_rc tries=$(cat {counter})"')
+            p = _bash(script)
+            assert p.stdout.strip() == \
+                f"rc={want_rc} tries={want_tries}", (line, p.stdout,
+                                                      p.stderr)
+
+
+# [utest->req~req-058~1]
+def test_tpkg_tpkg_mut_03_complete():
+    # #287 TPKG-MUT-03: empty-cache guard, merge meta/expected-run-id
+    # (missing fields never default), skipped_all>0 never green,
+    # survivor pagination by bytes.
+    merge = _merge_mod()
+    # skipped in every shard = uncovered mutant: honest red
+    r, a = _merge([
+        [(1, "ok_killed", 10), (2, "skipped", 11)],
+        [(1, "skipped", 10), (2, "skipped", 11)],
+    ])
+    assert r.returncode == 1, r.stdout
+    assert a["skipped_all"] == 1 and a["complete"] is False, a
+    assert "REJECT merge-skipped-all skipped_all=1" in r.stdout, r.stdout
+    # meta validation exact: every field required, no defaults
+    good = {"code_hash": "abc", "run_id": "42", "head": "deadbeef",
+            "saved_at": "2026-12-25T00:00:00Z", "shard": 3}
+    assert merge.meta_reject(good, "abc", 3, "42") == ""
+    assert merge.meta_reject(good, "abc", 3, "") == ""
+    assert merge.meta_reject(good, "abc", 3, "0") == ""
+    for meta, want in (
+            (None, "meta-not-object"),
+            ([], "meta-not-object"),
+            ({k: v for k, v in good.items() if k != "shard"},
+             "meta-missing-field shard"),
+            ({k: v for k, v in good.items() if k != "run_id"},
+             "meta-missing-field run_id"),
+            ({k: v for k, v in good.items() if k != "head"},
+             "meta-missing-field head"),
+            ({k: v for k, v in good.items() if k != "saved_at"},
+             "meta-missing-field saved_at"),
+            ({k: v for k, v in good.items() if k != "code_hash"},
+             "meta-missing-field code_hash"),
+            (dict(good, code_hash="xyz"), "meta-hash-mismatch"),
+            (dict(good, shard=4), "meta-shard-mismatch"),
+            (dict(good, shard="3"), "meta-shard-mismatch"),
+            (dict(good, run_id=""), "meta-missing-field run_id"),
+            (dict(good, head=""), "meta-missing-field head")):
+        assert merge.meta_reject(meta, "abc", 3, "42") == want, meta
+    assert merge.meta_reject(good, "abc", 3, "99") == "meta-run-mismatch"
+    # pagination by bytes, content preserved, long lines hard-split
+    text = "".join(f"line-{i:04d} " + "x" * 90 + "\n"
+                   for i in range(50))
+    parts = merge.paginate_survivors(text, 1000)
+    assert len(parts) > 1 and "".join(parts) == text, parts
+    assert all(len(p.encode()) <= 1000 for p in parts), parts
+    long_line = "y" * 2500 + "\n"
+    parts = merge.paginate_survivors(long_line, 1000)
+    assert "".join(parts) == long_line
+    assert all(len(p.encode()) <= 1000 for p in parts), parts
+    assert merge.paginate_survivors("", 1000) == [""]
+    assert merge.paginate_survivors("a\n", 1000) == ["a\n"]
+    # merge workflow wiring: strict meta, skipped honest red, bytes
+    mwf = _wf("coverage-mutmut-merge.yml")
+    assert "meta_reject" in mwf and "split -l" not in mwf, mwf[-2000:]
+    assert "paginate_survivors" in mwf
+    assert "m.get('shard'" not in mwf and 'm.get("shard"' not in mwf
+    assert "skipped_all" in mwf.split("bad=")[1][:300], mwf
+    for needle in ("mutmut-parallel.template.yml",
+                   ".github/workflows/mutmut-parallel.yml",
+                   ".github/workflows/coverage-mutmut-merge.yml"):
+        assert needle in mwf, needle
+    # empty-cache guard shell: missing/empty/0-row cache never pushes,
+    # logs checkpoint-empty-cache and records the skip
+    wf = _wf("mutmut-parallel.yml")
+    start = wf.index("checkpoint_shard() {")
+    fn = wf[start:wf.index("checkpoint_all() {", start)]
+    fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                   for l in fn.splitlines()).strip()
+    shard = 9871
+    base = f"/tmp/s{shard}"
+    subprocess.run(["rm", "-rf", base])
+    os.makedirs(base)
+    try:
+        for setup in ("missing", "empty", "zero-row"):
+            cache = os.path.join(base, ".mutmut-cache")
+            if os.path.exists(cache):
+                os.unlink(cache)
+            if setup == "empty":
+                open(cache, "w").close()
+            elif setup == "zero-row":
+                con = sqlite3.connect(cache)
+                con.execute("CREATE TABLE Mutant (id INTEGER, "
+                            "status TEXT)")
+                con.commit(); con.close()
+            for f in ("/tmp/ckpt.err", "/tmp/checkpoint.skips"):
+                if os.path.exists(f):
+                    os.unlink(f)
+            p = _bash(
+                "git() { echo GIT-CALLED; return 99; }; "
+                f"CODE_HASH=h GITHUB_RUN_ID=1 GITHUB_SHA=s "
+                f"TOTAL_SHARDS=32 GH_TOKEN=t; {fn}; "
+                f"checkpoint_shard {shard}; echo rc=$?")
+            assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
+            assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
+            err = open("/tmp/ckpt.err").read()
+            assert "checkpoint-empty-cache" in err, (setup, err)
+            assert open("/tmp/checkpoint.skips").read().strip() == \
+                str(shard), setup
+    finally:
+        subprocess.run(["rm", "-rf", base])
+
+
+# [utest->req~req-058~1,req~req-060~1,req~req-062~1]
+def test_tpkg_tpkg_mut_01_complete():
+    # #286 TPKG-MUT-01/02/05/09/10/13: live tail 2000B, cycle bound,
+    # deep ship no cap/no line loss, ensure/prove every runner/shard,
+    # ship failure kills groups, traceback-free network errors,
+    # checkpoint hash incl template/workflows, restore meta schema,
+    # util reject, comment before baselines with restored-vs-fresh.
+    wf = _wf("mutmut-parallel.yml")
+    assert "tail -c 400" not in wf and "tail -c 1500" not in wf
+    assert wf.count("tail -c 2000") >= 3, wf.count("tail -c 2000")
+    assert "util: unavailable" not in wf
+    assert "REJECT mutmut-util-unavailable" in wf
+    assert "restore.status" in wf and "restored" in wf
+    assert "fresh" in wf.split("restore.status")[1][:2000]
+    # live comment created before per-shard baselines launch
+    comment_at = wf.index('issues/$ISSUE/comments" -F body=@/tmp/progress.md')
+    assert comment_at < wf.index("tee baseline.out"), \
+        "live comment after baselines"
+    for needle in ("mutmut-parallel.template.yml",
+                   ".github/workflows/mutmut-parallel.yml",
+                   ".github/workflows/coverage-mutmut-merge.yml"):
+        assert needle in wf, needle
+    assert "meta_reject" in wf
+    assert "checkpoint-resume-meta-invalid" in wf
+    # ship failure in the watch loop kills shard process groups
+    loop = wf[wf.index("while :; do"):wf.index("wait $pids")]
+    ship_line = [l for l in loop.splitlines()
+                 if "mutmut_grafana.py ship" in l][0]
+    assert "kill -TERM -$p" in ship_line, ship_line
+    # cycle bound: nap to next patch/checkpoint/deadline, max 60,
+    # checkpoint by elapsed interval (30s interval not rounded to 60)
+    assert "ckpt_every" not in wf and "next_ckpt" in wf
+    start = wf.index("nap_for() {")
+    fn = wf[start:wf.index("\n          }", start) + len("\n          }")]
+    fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                   for l in fn.splitlines())
+    for args, want in (("100 160 0 0", "60"), ("100 130 0 0", "30"),
+                       ("100 160 120 0", "20"), ("100 160 0 110", "10"),
+                       ("100 90 0 0", "1"), ("100 1000 0 0", "60"),
+                       ("100 160 130 0", "30")):
+        p = _bash(f"{fn}; nap_for {args}")
+        assert p.stdout.strip() == want, (args, p.stdout, p.stderr)
+    # grafana ship/ensure/prove behaviour
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_grafana as mg
+    import urllib.error
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, "out"); st = os.path.join(td, "state")
+        open(f, "w").write("".join(f"line{i}\n" for i in range(250)))
+        assert mg.tail_new(f, st) == [f"line{i}" for i in range(250)]
+    s = mg.streams_for("7", 2, [3], [], {3: [f"m{i}" for i in range(250)]})
+    assert len(s[0]["values"]) == 250, len(s[0]["values"])
+    # network errors reject by name, never traceback
+    orig_urlopen = mg.urllib.request.urlopen
+    saved_env = dict(os.environ)
+    try:
+        def boom(exc):
+            def _open(req, timeout=0):
+                raise exc
+            return _open
+        stream = [{"stream": {}, "values": [["1", "x"]]}]
+        for fn, exc, want in (
+                (lambda: mg.push_streams(stream, "tok"),
+                 urllib.error.URLError("down"),
+                 "REJECT mutmut-grafana-network"),
+                (lambda: mg.push_streams(stream, "tok"),
+                 urllib.error.HTTPError("u", 503, "x", {}, None),
+                 "REJECT mutmut-grafana-push http=503"),
+                (lambda: mg.query_count("r", 0, "all", "s", "tok"),
+                 urllib.error.URLError("down"),
+                 "REJECT mutmut-grafana-network"),
+                (lambda: mg.query_count("r", 0, "all", "s", "tok"),
+                 urllib.error.HTTPError("u", 502, "x", {}, None),
+                 "REJECT mutmut-grafana-query http=502")):
+            mg.urllib.request.urlopen = boom(exc)
+            try:
+                fn(); raise AssertionError(want)
+            except SystemExit as e:
+                assert want in str(e), (want, e)
+        class BadJson:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b"not json"
+        mg.urllib.request.urlopen = lambda req, timeout=0: BadJson()
+        try:
+            mg.query_count("r", 0, "all", "s", "tok")
+            raise AssertionError("bad json accepted")
+        except SystemExit as e:
+            assert "mutmut-grafana-query-invalid-response" in str(e), e
+        # peek/commit edges: missing files commit nothing
+        assert mg.tail_peek("/nonexistent-286/out", "/nonexistent-286/st") == ([], None)
+        assert mg.surface_peek("/nonexistent-286/progress.md",
+                               "/nonexistent-286/st") == ([], None)
+        mg.tail_commit("/nonexistent-286/st", "p", None)
+        mg.surface_commit("/nonexistent-286/st", "p", None)
+        # credential line: named SystemExit, not RuntimeError traceback
+        try:
+            mg.push_streams(mg.streams_for("7", 0, [], ["leak tok123"],
+                                           {}), "tok123")
+            raise AssertionError("credential shipped")
+        except SystemExit as e:
+            assert "credential-in-line" in str(e), e
+        # ship failure advances no tail state: retry ships everything
+        class Resp:
+            status = 204
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b""
+        bodies = []
+        mg.urllib.request.urlopen = lambda req, timeout=0: (
+            bodies.append(json.loads(req.data)), Resp())[1]
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s0"))
+            open(os.path.join(td, "progress.md"), "w").write(
+                "surface-one\n")
+            open(os.path.join(td, "s0", "out"), "w").write(
+                "".join(f"deep{i}\n" for i in range(250)))
+            os.environ.update(GROUP="0", SHARDS="0",
+                              MUTMUT_GRAFANA_TMP=td,
+                              GITHUB_RUN_ID="42", LOKI_WRITE_TOKEN="")
+            try:
+                mg.main(["x", "ship"]); raise AssertionError("ship ok")
+            except SystemExit as e:
+                assert "token-missing" in str(e), e
+            os.environ["LOKI_WRITE_TOKEN"] = "wtok"
+            assert mg.main(["x", "ship"]) == 0
+            shipped = [v[1] for b in bodies for st_ in b["streams"]
+                       for v in st_["values"]]
+            assert "surface-one" in shipped, shipped[:5]
+            assert shipped.count("deep0") == 1, shipped[:5]
+            assert "deep249" in shipped, shipped[-5:]
+            # rewritten shorter progress.md still ships (hash, not size)
+            bodies.clear()
+            open(os.path.join(td, "progress.md"), "w").write("s2\n")
+            assert mg.main(["x", "ship"]) == 0
+            shipped = [v[1] for b in bodies for st_ in b["streams"]
+                       for v in st_["values"]]
+            assert shipped == ["s2"], shipped
+        # ensure proves every runner surface, not runner-0 only
+        pushed, queried = [], []
+        orig_push, orig_query = mg.push_streams, mg.query_count
+        orig_ensure = mg.log_agent.ensure_attempt_folder
+        orig_sleep = mg.time.sleep
+        try:
+            mg.log_agent.ensure_attempt_folder = lambda *a: "dash"
+            mg.push_streams = lambda s, t: (
+                pushed.extend(x["stream"]["source"] for x in s),
+                len(s))[1]
+            mg.query_count = lambda run, g, shard, source, tok: (
+                queried.append(source), 1)[1]
+            mg.time.sleep = lambda s: None
+            os.environ.update(RUNNERS="3", GITHUB_RUN_ID="42",
+                              LOKI_WRITE_TOKEN="w", LOKI_READ_TOKEN="r",
+                              GRAFANA_FOLDER_TOKEN="f")
+            assert mg.main(["x", "ensure"]) == 0
+            assert pushed == [f"runner-{g}-surface" for g in range(3)], \
+                pushed
+            assert queried == pushed, queried
+            # ensure folder failure non-duplicate: named, no traceback
+            mg.log_agent.ensure_attempt_folder = lambda *a: (_ for _ in ()).throw(
+                RuntimeError("folder boom"))
+            try:
+                mg.main(["x", "ensure"]); raise AssertionError("ensure ok")
+            except SystemExit as e:
+                assert str(e) == "REJECT mutmut-grafana-ensure folder boom", e
+            # prove: one empty shard deep rejects naming the shard
+            mg.query_count = lambda run, g, shard, source, tok: \
+                1 if source.endswith("surface") or str(shard) == "8" else 0
+            os.environ.update(GROUP="1", SHARDS="8 9",
+                              LOKI_READ_TOKEN="r")
+            try:
+                mg.main(["x", "prove"]); raise AssertionError("prove ok")
+            except SystemExit as e:
+                assert "empty-stream" in str(e) and "shard=9" in str(e), e
+        finally:
+            mg.push_streams, mg.query_count = orig_push, orig_query
+            mg.log_agent.ensure_attempt_folder = orig_ensure
+            mg.time.sleep = orig_sleep
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        os.environ.clear(); os.environ.update(saved_env)
 
 
 if __name__ == "__main__":
@@ -1530,5 +1861,5 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete()
     print("tools tests PASS")

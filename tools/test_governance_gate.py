@@ -493,6 +493,7 @@ def test_mutmut219_governance_exact():
            "governance-agents-log-agent-missing:dedicated-tokens",
            "governance-agents-log-agent-missing:not-memory",
            "governance-agents-log-agent-missing:reads-live",
+           "governance-agents-known-gaps-pointer-missing",
            "governance-readme-clean-path-missing:clean-path",
            "governance-readme-clean-path-missing:clean-audit",
            "governance-readme-clean-path-missing:clean-owner",
@@ -659,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 270, 272, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316)]
+                        (207, 219, 265, 270, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1284,6 +1285,8 @@ def test_tpkg_tpkg_gov_01_complete():
     # explanation in English + README clean path. Made-to-fail each.
     import json as _json
     assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    # #266 audit follow-up: AGENTS Known-gaps pointer, no duplication
+    test_agents_known_gaps_pointer_266()
     assert gov.PLAN_MIN_NON_GAP_CHARS == 91092
     assert gov.REVIEWER_BOTS == (
         "coderabbitai[bot]", "cubic-dev-ai[bot]", "sourcery-ai[bot]",
@@ -1408,6 +1411,59 @@ def test_tpkg_tpkg_gov_01_complete():
                          path, now]) == 1
         assert gov.main(["governance_gate.py", "live-governance",
                          os.path.join(td, "missing.json"), now]) == 1
+
+
+# [utest->req~req-051~1]
+def test_agents_known_gaps_pointer_266():
+    # #266 audit: AGENTS.md must point at PLAN.md Known gaps as the
+    # single source for the open queue and must not duplicate (and
+    # silently stale) that list with its own issue refs.
+    import re
+    pointer = ("PLAN.md Known gaps is the single source "
+               "for the open queue")
+    agents = open(os.path.join(ROOT, "AGENTS.md")).read()
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert pointer in " ".join(agents.split()), pointer
+    assert "#166-#171" not in agents
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    known = [p for p in re.split(r"\n\s*\n", agents)
+             if "known gaps" in p.lower()]
+    assert known and all(not re.findall(r"#\d+", p) for p in known), \
+        (known, listed)
+    assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    def mutated(fn):
+        with tempfile.TemporaryDirectory() as td:
+            for name in gov.DOC_FILES:
+                path = os.path.join(td, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                text = open(os.path.join(ROOT, name)).read()
+                if name == "AGENTS.md":
+                    text = fn(text)
+                open(path, "w").write(text)
+            return gov.check_docs(td)
+    errors = mutated(lambda t: t.replace(
+        pointer,
+        "PLAN.md Known gaps lists the open queue (#166-#171)"))
+    assert "governance-agents-known-gaps-pointer-missing" in errors, \
+        errors
+    assert "governance-agents-known-gaps-duplicated:#166" in errors, \
+        errors
+    errors = mutated(lambda t: t.replace(
+        pointer, pointer + " (#207)"))
+    assert "governance-agents-known-gaps-duplicated:#207" in errors, \
+        errors
+    # a pointer hidden in an HTML comment is not a visible pointer
+    errors = mutated(lambda t: t.replace(
+        pointer, f"<!-- {pointer} -->"))
+    assert "governance-agents-known-gaps-pointer-missing" in errors, \
+        errors
+    # a copied queue in a paragraph without the Known-gaps wording
+    if len(listed) >= 3:
+        copied = " ".join(f"#{n}" for n in listed[:3])
+        errors = mutated(lambda t: t + f"\n\nOpen queue: {copied}\n")
+        assert (f"governance-agents-known-gaps-duplicated:"
+                f"#{listed[0]}") in errors, errors
 
 
 # [utest->req~req-051~1]
@@ -1877,4 +1933,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_live_01_complete()
     test_tpkg_live_282_record_exactness()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
+    test_agents_known_gaps_pointer_266()
     print("governance fixtures ok")

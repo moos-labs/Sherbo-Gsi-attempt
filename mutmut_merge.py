@@ -17,8 +17,9 @@ mutmut_config.py) and records every other mutant as skipped in its own
 
 Writes the merged cache (first cache as base, statuses updated) and
 prints one JSON accounting line. Exit 0 only when accounting is
-complete (no conflict, no untested); survivors are reported in the
-accounting, the caller owns the red/green verdict on them.
+complete (no conflict, no untested, no skipped-in-every-shard);
+survivors are reported in the accounting, the caller owns the
+red/green verdict on them.
 """
 import json
 import shutil
@@ -27,6 +28,58 @@ import sys
 from collections import Counter
 
 SKIPPED = "skipped"
+
+
+def meta_reject(meta, code_hash, shard, expected_run_id):
+    """Checkpoint meta schema (#286/#287): every field required, no
+    defaulting a missing shard/run to the expected value. Returns ""
+    when exact, else the reject reason."""
+    if not isinstance(meta, dict):
+        return "meta-not-object"
+    for field in ("code_hash", "run_id", "head", "saved_at", "shard"):
+        if field not in meta or meta[field] in ("", None):
+            return "meta-missing-field %s" % field
+    if meta["code_hash"] != code_hash:
+        return "meta-hash-mismatch"
+    if meta["shard"] != shard:
+        return "meta-shard-mismatch"
+    if expected_run_id not in (None, "", "0") \
+            and str(meta["run_id"]) != str(expected_run_id):
+        return "meta-run-mismatch"
+    return ""
+
+
+def paginate_survivors(text, limit=60000):
+    """Split survivors text into comment parts of at most `limit`
+    bytes each (#286: by bytes, not lines; a line longer than the
+    limit is hard-split). Concatenating the parts is the input."""
+    if not text:
+        return [""]
+    parts, cur, cur_bytes = [], "", 0
+    for line in text.splitlines(keepends=True):
+        line_bytes = len(line.encode())
+        if line_bytes > limit:
+            if cur:
+                parts.append(cur)
+                cur, cur_bytes = "", 0
+            chunk, chunk_bytes = "", 0
+            for ch in line:
+                ch_bytes = len(ch.encode())
+                if chunk_bytes + ch_bytes > limit:
+                    parts.append(chunk)
+                    chunk, chunk_bytes = "", 0
+                chunk += ch
+                chunk_bytes += ch_bytes
+            cur, cur_bytes = chunk, chunk_bytes
+        elif cur_bytes + line_bytes > limit:
+            parts.append(cur)
+            cur, cur_bytes = line, line_bytes
+        else:
+            cur += line
+            cur_bytes += line_bytes
+    if cur or not parts:
+        parts.append(cur)
+    return parts
 
 
 def q(name):
@@ -129,8 +182,11 @@ def main(argv):
                                         "suspicious", SKIPPED, "untested",
                                         "conflict")},
     }
+    # #287: skipped in every shard is an uncovered mutant, never a
+    # green merge (zero-unexplained standard, REQ-059)
     accounting["complete"] = not conflicts and accounting["untested"] == 0 \
-        and not accounting["other_statuses"]
+        and not accounting["other_statuses"] \
+        and accounting["skipped_all"] == 0
     shutil.copyfile(paths[0], out)
     con = sqlite3.connect(out)
     for mid, status in merged.items():
@@ -148,6 +204,10 @@ def main(argv):
         return 1
     if accounting["other_statuses"]:
         print("REJECT merge-unknown-status %s" % accounting["other_statuses"])
+        return 1
+    if accounting["skipped_all"]:
+        print("REJECT merge-skipped-all skipped_all=%d"
+              % accounting["skipped_all"])
         return 1
     return 0
 
