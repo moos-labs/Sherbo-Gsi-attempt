@@ -15,6 +15,25 @@ os.environ["SEQF"] = ("/tmp/clean-seq-fixture-"
                       + os.environ.get("MUTMUT_SHARD", "0").replace("/", "-"))
 from log_agent import accounting, interleave
 
+def _eff_kwargs():
+    # #214 fake Loki for audit_grafana call sites: write tokens push
+    # only, read tokens read only, owner-read LBAC filters foreign
+    lines = set()
+    def loki(op, source, token, nonce):
+        if op == "push":
+            if token in ("w", "ow"):
+                lines.add(source); return 204, False
+            return 403, False
+        if token in ("w", "ow"):
+            return 403, False
+        if token == "or" and source.startswith("grafana-audit-probe"):
+            return 200, False
+        return 200, source in lines
+    return {"effective_tokens": {"clean-log-write": "w",
+            "clean-log-read": "r", "clean-owner-read": "or",
+            "clean-owner-write": "ow"}, "loki_http": loki}
+
+
 
 def _prove_lines(run, nonce):
     # #127 evidence prefix: folder readback + announced runtime tests,
@@ -389,7 +408,8 @@ def test_mutmut188_grafana_folder_prove_exact():
         log_agent.audit_grafana(
             "bootstrap", "https://pinkimpatiens2422.grafana.net",
             "foldertok", "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
-            cloud_http=cloud, stack_http=stack("other-folder"))
+            cloud_http=cloud, stack_http=stack("other-folder"),
+            **_eff_kwargs())
         raise AssertionError("dashboard folderUid accepted")
     except RuntimeError as e:
         assert str(e) == ("REJECT dashboard-readback-mismatch "
@@ -4750,7 +4770,7 @@ def test_mutmut99_arithmetic_exact_c():
         printed = run_cli(["log_agent.py", "bogus"])
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
-            "owner-selector,grafana-audit,audit,folder,reset-seq,tee,owner,watch,diag,"
+            "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
             "control-check,prove,runtime-tests",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
@@ -6168,10 +6188,25 @@ def test_grafana_audit_134():
         if path == "/api/v1/provisioning/alert-rules":
             return 200, state["alerts"]
         raise AssertionError(path)
+    eff_tokens = {"clean-log-write": "w", "clean-log-read": "r",
+                  "clean-owner-read": "or", "clean-owner-write": "ow"}
+    eff_lines = set()
+    def loki(op, source, token, nonce):
+        if op == "push":
+            if token in ("w", "ow"):
+                eff_lines.add(source); return 204, False
+            return 403, False
+        if token in ("w", "ow"):
+            return 403, False
+        if token == "or" and source not in (
+                "github-runner", "log agent audit"):
+            return 200, False
+        return 200, source in eff_lines
     out = log_agent.audit_grafana(
         "bootstrap", "https://pinkimpatiens2422.grafana.net", "foldertok",
         "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
-        cloud_http=cloud, stack_http=stack)
+        cloud_http=cloud, stack_http=stack,
+        effective_tokens=eff_tokens, loki_http=loki)
     assert out["policies"] == sorted(log_agent.GRAFANA_POLICIES), out
     assert out["retention_days"] == 31 and out["alert_rules"] == 0, out
     assert out["dashboard_version"] == 3, out
@@ -6180,7 +6215,8 @@ def test_grafana_audit_134():
             log_agent.audit_grafana(
                 "bootstrap", "https://pinkimpatiens2422.grafana.net",
                 "foldertok", "Sherbo-Gsi-attempt", srcs,
-                "grafanacloud-logs", cloud_http=cloud, stack_http=stack)
+                "grafanacloud-logs", cloud_http=cloud, stack_http=stack,
+                effective_tokens=eff_tokens, loki_http=loki)
             raise AssertionError(want)
         except RuntimeError as e:
             assert want in str(e), (want, e)
@@ -6276,7 +6312,31 @@ def test_grafana_audit_134():
     import contextlib, io, json, runpy, urllib.request
     def fake_urlopen(req, timeout=30):
         url = req.full_url
-        if "grafana.com/api/v1/accesspolicies" in url:
+        if "/loki/api/v1/" in url:
+            import base64 as _b64, urllib.error as _ue
+            import urllib.parse as _up
+            tok = _b64.b64decode(
+                req.headers["Authorization"].split()[1]).decode(
+                    ).split(":", 1)[1]
+            if url.endswith("/loki/api/v1/push"):
+                if tok not in ("w", "ow"):
+                    raise _ue.HTTPError(url, 403, "denied", {}, None)
+                eff_lines.add(json.loads(req.data)["streams"][0]
+                              ["stream"]["source"])
+                payload = {}
+            else:
+                if tok in ("w", "ow"):
+                    raise _ue.HTTPError(url, 403, "denied", {}, None)
+                q = _up.parse_qs(_up.urlsplit(url).query)["query"][0]
+                src = q.split('source="', 1)[1].split('"', 1)[0]
+                nonce = q.rsplit('"', 2)[1]
+                found = src in eff_lines and not (
+                    tok == "or" and src not in (
+                        "github-runner", "log agent audit"))
+                payload = {"data": {"result": (
+                    [{"values": [["1", f"probe nonce={nonce}"]]}]
+                    if found else [])}}
+        elif "grafana.com/api/v1/accesspolicies" in url:
             payload = {"items": policies()}
         elif url.endswith("/api/user"):
             payload = {"name": "gsi-attempt-folder", "isGrafanaAdmin": False}
@@ -6305,11 +6365,16 @@ def test_grafana_audit_134():
         return Resp()
     saved_urlopen, saved_argv = urllib.request.urlopen, sys.argv
     saved_env = {k: os.environ.get(k) for k in
-                 ("GRAFANA_CLOUD_TOKEN", "GRAFANA_FOLDER_TOKEN", "GRAFANA_URL")}
+                 ("GRAFANA_CLOUD_TOKEN", "GRAFANA_FOLDER_TOKEN",
+                  "GRAFANA_URL", "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
+                  "LOKI_OWNER_READ_TOKEN", "LOKI_OWNER_WRITE_TOKEN")}
     urllib.request.urlopen = fake_urlopen
     sys.argv = ["log_agent.py", "grafana-audit", "attempt.config.json"]
     os.environ.update(GRAFANA_CLOUD_TOKEN="bootstrap",
-                      GRAFANA_FOLDER_TOKEN="foldertok")
+                      GRAFANA_FOLDER_TOKEN="foldertok",
+                      LOKI_WRITE_TOKEN="w", LOKI_READ_TOKEN="r",
+                      LOKI_OWNER_READ_TOKEN="or",
+                      LOKI_OWNER_WRITE_TOKEN="ow")
     os.environ.pop("GRAFANA_URL", None)
     buf = io.StringIO()
     try:
@@ -6392,7 +6457,7 @@ def test_grafana_audit_134():
             log_agent.audit_grafana(
                 cloud_tok, "https://pinkimpatiens2422.grafana.net", folder_tok,
                 "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
-                cloud_http=cloud, stack_http=stack)
+                cloud_http=cloud, stack_http=stack, **_eff_kwargs())
             raise AssertionError("missing token")
         except RuntimeError as e:
             assert "grafana-audit-token-missing" in str(e), e
@@ -11157,17 +11222,19 @@ def test_mutmut121_string_numeric_grafana_exact():
         return log_agent.audit_grafana(
             "bootstrap", "https://pinkimpatiens2422.grafana.net",
             "foldertok", "Sherbo-Gsi-attempt", srcs,
-            "grafanacloud-logs", cloud_http=cloud, stack_http=stack)
+            "grafanacloud-logs", cloud_http=cloud, stack_http=stack,
+            **_eff_kwargs())
     exact_reject(lambda: log_agent.audit_grafana(
         "", "https://pinkimpatiens2422.grafana.net", "foldertok",
         "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
-        cloud_http=cloud, stack_http=stack),
+        cloud_http=cloud, stack_http=stack, **_eff_kwargs()),
         "REJECT grafana-audit-token-missing env=GRAFANA_CLOUD_TOKEN")
     calls.clear()
     assert audit() == {
         "policies": sorted(log_agent.GRAFANA_POLICIES),
         "retention_days": 31, "alert_rules": 0, "folder_uid": "f1",
-        "dashboard_uid": "sherbo-gsi-attempt", "dashboard_version": 3}
+        "dashboard_uid": "sherbo-gsi-attempt", "dashboard_version": 3,
+        "effective": "exact", "effective_checks": 12}
     stack_calls = [(m, p) for kind, m, p in calls if kind == "stack"]
     assert [m for m, _ in stack_calls] == ["GET"] * 7, stack_calls
     assert [p.split("?")[0] for _, p in stack_calls] == [
@@ -12105,11 +12172,37 @@ def test_mutmut121_prove_cli_output_exact():
             return out
         state = {"attempt": "Sherbo-Gsi-attempt",
                  "dash_uid": "sherbo-gsi-attempt", "dash": {},
-                 "urls": []}
+                 "urls": [], "eff_lines": set()}
         def fake_urlopen(req, timeout=30):
             url, method = req.full_url, req.get_method()
             state["urls"].append(url)
-            if "grafana.com/api/v1/accesspolicies" in url:
+            if "/loki/api/v1/" in url:
+                import base64 as _b64, urllib.error as _ue
+                import urllib.parse as _up
+                tok = _b64.b64decode(
+                    req.headers["Authorization"].split()[1]).decode(
+                        ).split(":", 1)[1]
+                if url.endswith("/loki/api/v1/push"):
+                    if tok not in ("w", "ow"):
+                        raise _ue.HTTPError(url, 403, "denied", {}, None)
+                    state["eff_lines"].add(
+                        json.loads(req.data)["streams"][0]
+                        ["stream"]["source"])
+                    payload = {}
+                else:
+                    if tok in ("w", "ow"):
+                        raise _ue.HTTPError(url, 403, "denied", {}, None)
+                    q = _up.parse_qs(
+                        _up.urlsplit(url).query)["query"][0]
+                    src = q.split('source="', 1)[1].split('"', 1)[0]
+                    nonce = q.rsplit('"', 2)[1]
+                    found = src in state["eff_lines"] and not (
+                        tok == "or" and src not in (
+                            "github-runner", "log agent audit"))
+                    payload = {"data": {"result": (
+                        [{"values": [["1", f"probe nonce={nonce}"]]}]
+                        if found else [])}}
+            elif "grafana.com/api/v1/accesspolicies" in url:
                 payload = {"items": policies()}
             elif url.endswith("/api/user"):
                 payload = {"name": "gsi-attempt-folder",
@@ -12183,13 +12276,17 @@ def test_mutmut121_prove_cli_output_exact():
             code, out = run_cli(
                 ["grafana-audit", cfg_path],
                 {"GRAFANA_CLOUD_TOKEN": "bootstrap",
-                 "GRAFANA_FOLDER_TOKEN": "foldertok"})
+                 "GRAFANA_FOLDER_TOKEN": "foldertok",
+                 "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+                 "LOKI_OWNER_READ_TOKEN": "or",
+                 "LOKI_OWNER_WRITE_TOKEN": "ow"})
             assert code == 0, (code, out.getvalue())
             assert out.getvalue() == (
                 "GRAFANA-AUDIT policies=clean-log-read,clean-log-write,"
                 "clean-owner-read,clean-owner-write retention_days=31 "
                 "alert_rules=0 folder_uid=f1 dashboard_version=3 "
-                "permissions=exact readback=exact\n"), out.getvalue()
+                "permissions=exact readback=exact effective=exact "
+                "effective_checks=12\n"), out.getvalue()
             assert out.flushes == 1, out.flushes
             # cloud token missing exact, no transport touched (3560)
             state["urls"].clear()
@@ -12209,6 +12306,9 @@ def test_mutmut121_prove_cli_output_exact():
                 ["grafana-audit"],
                 {"GRAFANA_CLOUD_TOKEN": "bootstrap",
                  "GRAFANA_FOLDER_TOKEN": "foldertok",
+                 "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+                 "LOKI_OWNER_READ_TOKEN": "or",
+                 "LOKI_OWNER_WRITE_TOKEN": "ow",
                  "GRAFANA_URL": "https://example.test"})
             assert code == 0, (code, out.getvalue())
             assert "https://example.test/api/user" in state["urls"], \
@@ -12357,14 +12457,16 @@ def test_mutmut121_other_output_config_cli_exact():
     try:
         code, printed = run_main(
             ["log_agent.py", "grafana-audit"],
-            {"audit_grafana": lambda *a: {
+            {"audit_grafana": lambda *a, **k: {
                 "policies": ["p1", "p2"], "retention_days": 31,
                 "alert_rules": 3, "folder_uid": "f1",
-                "dashboard_version": 7}})
+                "dashboard_version": 7, "effective": "exact",
+                "effective_checks": 12}})
         assert code == 0 and printed == [((
             "GRAFANA-AUDIT policies=p1,p2 retention_days=31 "
             "alert_rules=3 folder_uid=f1 dashboard_version=7 "
-            "permissions=exact readback=exact",), {"flush": True})], printed
+            "permissions=exact readback=exact effective=exact "
+            "effective_checks=12",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "cfg.json")
             with open(path, "w") as f:
@@ -13097,7 +13199,7 @@ def test_mutmut121_http_retention_folder_audit_exact():
             return log_agent.audit_grafana(
                 "cloud-tok", log_agent.GRAFANA_STACK_URL, "fold-tok",
                 "Mut121", sources, "ds-121",
-                cloud_http=cloud, stack_http=stack)
+                cloud_http=cloud, stack_http=stack, **_eff_kwargs())
         res = run_audit()
         assert res["retention_days"] == 20 and res["folder_uid"] == "fold1"
         assert res["dashboard_version"] == 3 and res["alert_rules"] == 0
@@ -14384,7 +14486,7 @@ def test_mutmut188_grafana_schedule_watchkind_exact():
             "grafanacloud-logs",
             cloud_http=lambda m, u, t, b=None: (200,
                                                 {"items": policies()}),
-            stack_http=stack(overrides))
+            stack_http=stack(overrides), **_eff_kwargs())
     assert audit({})["dashboard_version"] == 3
     _exact_reject(lambda: audit({"/api/dashboards/uid/mut188": (500, {
         "dashboard": {"uid": "mut188", "title": "Mut188", "version": 3},
@@ -14653,6 +14755,200 @@ def test_mutmut188_prove_control_exact():
             setattr(log_agent, k, v)
 
 
+# [utest->req~req-015~1,req~req-036~1,req~req-051~1]
+def test_grafana_effective_permission_214():
+    # #214: policy name/scope read-back is not effective permission.
+    # The probe must prove each token can do exactly its scope live:
+    # write tokens push and cannot read, read tokens read and cannot
+    # push, owner-read LBAC admits configured+audit and filters a
+    # foreign source whose line provably exists (log-read finds it).
+    import log_agent
+    srcs = [{"name": "github-runner", "plantable": True}]
+    tokens = {"clean-log-write": "w", "clean-log-read": "r",
+              "clean-owner-read": "or", "clean-owner-write": "ow"}
+    def fake(state):
+        def http(op, source, token, nonce):
+            state.setdefault("calls", []).append((op, source, token))
+            if state.get("widen_write") and token in ("r", "or") \
+                    and op == "push":
+                return 204, False
+            if state.get("widen_read") and token in ("w", "ow") \
+                    and op == "query":
+                return 200, True
+            if state.get("deny_write") and token == "w" and op == "push":
+                return 403, False
+            if op == "push":
+                if token in ("w", "ow"):
+                    state.setdefault("lines", set()).add(source)
+                    return 204, False
+                return 403, False
+            if token in ("w", "ow"):
+                return 403, False
+            if token == "or" and source not in (
+                    state.get("allowed", "github-runner"),
+                    "log agent audit"):
+                return 200, bool(state.get("lbac_widened")) and \
+                    source in state.get("lines", set())
+            found = source in state.get("lines", set())
+            if state.get("hide") == (token, source):
+                found = False
+            return 200, found
+        return http
+    state = {}
+    out = log_agent.effective_grafana_probe(
+        tokens, "Sherbo-Gsi-attempt", srcs, http=fake(state),
+        nonce="0123456789abcdef", attempts=2, sleep_s=0)
+    assert out["effective"] == "exact" and out["checks"] >= 10, out
+    assert ("push", "grafana-audit-probe", "w") in state["calls"]
+    assert ("query", "grafana-audit-probe", "or") in state["calls"]
+    def rejects(want, toks=None, st=None, nonce="0123456789abcdef"):
+        try:
+            log_agent.effective_grafana_probe(
+                toks or tokens, "Sherbo-Gsi-attempt", srcs,
+                http=fake(st if st is not None else {}), nonce=nonce,
+                attempts=2, sleep_s=0)
+            raise AssertionError(want)
+        except RuntimeError as e:
+            assert want in str(e), (want, e)
+    rejects("grafana-effective-token-missing",
+            toks={k: v for k, v in tokens.items()
+                  if k != "clean-owner-read"})
+    rejects("grafana-effective-token-unknown",
+            toks={**tokens, "extra-policy": "x"})
+    rejects("grafana-effective-nonce-invalid", nonce="zz")
+    rejects("grafana-effective-write-allowed", st={"widen_write": True})
+    rejects("grafana-effective-read-allowed", st={"widen_read": True})
+    rejects("grafana-effective-write-denied", st={"deny_write": True})
+    rejects("grafana-effective-lbac-widened", st={"lbac_widened": True})
+    rejects("grafana-effective-read-denied",
+            st={"hide": ("r", "github-runner")})
+    # empty sources, foreign-name collision, owner foreign query
+    # denied (not filtered) all reject by name
+    try:
+        log_agent.effective_grafana_probe(
+            tokens, "Sherbo-Gsi-attempt", [], http=fake({}),
+            nonce="0123456789abcdef", attempts=1, sleep_s=0)
+        raise AssertionError("empty sources")
+    except RuntimeError as e:
+        assert "grafana-effective-sources-empty" in str(e), e
+    collision = [{"name": "grafana-audit-probe", "plantable": True}]
+    out = log_agent.effective_grafana_probe(
+        tokens, "Sherbo-Gsi-attempt", collision,
+        http=fake({"allowed": "grafana-audit-probe"}),
+        nonce="0123456789abcdef", attempts=1, sleep_s=0)
+    assert out["foreign_source"] == "grafana-audit-probe-foreign", out
+    # stateful: reuse one fake so pushed lines exist
+    shared = fake({})
+    def denied(op, source, token, nonce):
+        if op == "query" and token == "or" and \
+                source == "grafana-audit-probe":
+            return 403, False
+        return shared(op, source, token, nonce)
+    try:
+        log_agent.effective_grafana_probe(
+            tokens, "Sherbo-Gsi-attempt", srcs, http=denied,
+            nonce="0123456789abcdef", attempts=1, sleep_s=0)
+        raise AssertionError("owner foreign denied")
+    except RuntimeError as e:
+        assert "grafana-effective-read-denied" in str(e), e
+    # audit_grafana unknown effective policy rejects before transport
+    try:
+        log_agent.audit_grafana(
+            "bootstrap", "https://pinkimpatiens2422.grafana.net",
+            "foldertok", "Sherbo-Gsi-attempt", srcs,
+            "grafanacloud-logs", effective_tokens={"bogus": "x"},
+            cloud_http=lambda *a: (500, {}),
+            stack_http=lambda *a: (500, {}))
+        raise AssertionError("unknown effective policy")
+    except RuntimeError as e:
+        assert "grafana-effective-token-unknown" in str(e), e
+    # CLI grafana-effective over fake Loki transport
+    import contextlib, io, json, runpy, urllib.error, urllib.parse
+    import urllib.request
+    lines = set()
+    def fake_urlopen(req, timeout=30):
+        url = req.full_url
+        import base64 as _b64
+        tok = _b64.b64decode(
+            req.headers["Authorization"].split()[1]).decode(
+                ).split(":", 1)[1]
+        if url.endswith("/loki/api/v1/push"):
+            if tok not in ("w", "ow"):
+                raise urllib.error.HTTPError(url, 403, "denied",
+                                             {}, None)
+            lines.add(json.loads(req.data)["streams"][0]
+                      ["stream"]["source"])
+            payload = {}
+        else:
+            if tok in ("w", "ow"):
+                raise urllib.error.HTTPError(url, 403, "denied",
+                                             {}, None)
+            q = urllib.parse.parse_qs(
+                urllib.parse.urlsplit(url).query)["query"][0]
+            src = q.split('source="', 1)[1].split('"', 1)[0]
+            nonce = q.rsplit('"', 2)[1]
+            found = src in lines and not (
+                tok == "or" and src not in (
+                    "github-runner", "log agent audit"))
+            payload = {"data": {"result": (
+                [{"values": [["1", f"probe nonce={nonce}"]]}]
+                if found else [])}}
+        class Resp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(payload).encode()
+        return Resp()
+    saved_urlopen, saved_argv = urllib.request.urlopen, sys.argv
+    saved_env = {k: os.environ.get(k) for k in (
+        "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
+        "LOKI_OWNER_READ_TOKEN", "LOKI_OWNER_WRITE_TOKEN")}
+    urllib.request.urlopen = fake_urlopen
+    sys.argv = ["log_agent.py", "grafana-effective",
+                "attempt.config.json"]
+    os.environ.update(LOKI_WRITE_TOKEN="w", LOKI_READ_TOKEN="r",
+                      LOKI_OWNER_READ_TOKEN="or",
+                      LOKI_OWNER_WRITE_TOKEN="ow")
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            try:
+                runpy.run_path(os.path.abspath("clean/log_agent.py"),
+                               run_name="__main__")
+                raise AssertionError("CLI did not exit")
+            except SystemExit as e:
+                assert e.code == 0, (e.code, buf.getvalue())
+    finally:
+        urllib.request.urlopen, sys.argv = saved_urlopen, saved_argv
+        for k, v in saved_env.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    assert buf.getvalue() == (
+        "GRAFANA-EFFECTIVE effective=exact checks=12 "
+        "foreign_source=grafana-audit-probe\n"), buf.getvalue()
+    # env mapping is exact: every policy has one named repo secret
+    assert log_agent.EFFECTIVE_TOKEN_ENV == {
+        "clean-log-write": "LOKI_WRITE_TOKEN",
+        "clean-log-read": "LOKI_READ_TOKEN",
+        "clean-owner-read": "LOKI_OWNER_READ_TOKEN",
+        "clean-owner-write": "LOKI_OWNER_WRITE_TOKEN"}
+    assert log_agent.effective_tokens_from_env(
+        {v: "x" for v in log_agent.EFFECTIVE_TOKEN_ENV.values()}
+    ) == {k: "x" for k in tokens}
+    # audit_grafana without effective tokens must not pass on name alone
+    try:
+        log_agent.audit_grafana(
+            "bootstrap", "https://pinkimpatiens2422.grafana.net",
+            "foldertok", "Sherbo-Gsi-attempt", srcs,
+            "grafanacloud-logs",
+            cloud_http=lambda *a: (500, {}),
+            stack_http=lambda *a: (500, {}))
+        raise AssertionError("name-only audit passed")
+    except RuntimeError as e:
+        assert "grafana-effective-token-missing" in str(e), e
+
+
+
 if __name__ == "__main__":
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
@@ -14660,6 +14956,7 @@ if __name__ == "__main__":
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
+    test_grafana_effective_permission_214()
     test_traceability_gate()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()

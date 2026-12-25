@@ -200,10 +200,81 @@ def test_governance_closing_keyword_200():
             "governance-commits-malformed"], bad
 
 
+# [utest->req~req-051~1]
+def test_live_log_record_221():
+    # #221: every launched run leaves an auditable per-run record in
+    # the repo; a record with a >5m check gap, missing rate/ETA or
+    # CPU/RAM field, or no terminal state rejects by name.
+    good = """# Live-log record run 123
+Run: 123
+Workflow: clean-audit
+Issue: #220
+Head: abc1234
+Started: 2026-12-25T08:00:00Z
+Terminal: 2026-12-25T08:09:00Z
+Conclusion: success
+Run-Attempt: 2
+Concurrency: queued-then-ran
+Checks:
+- 2026-12-25T08:00:30Z phase=queued lines_read="run queued" rate=0/min eta=unknown cpu_ram="no sampler reporting"
+- 2026-12-25T08:05:00Z phase=audit lines_read="AUDIT start" rate=10/min eta=4m cpu_ram="no sampler reporting"
+- 2026-12-25T08:09:00Z phase=terminal lines_read="PROOF verdict=PASS" rate=done eta=0m cpu_ram="no sampler reporting"
+"""
+    assert gov.check_live_log_record(good) == []
+    for bad, want in (
+            (good.replace("2026-12-25T08:05:00Z",
+                          "2026-12-25T08:06:00Z"),
+             "live-log-record-check-gap"),
+            (good.replace(" rate=10/min", ""),
+             "live-log-record-check-field:rate"),
+            (good.replace(' cpu_ram="no sampler reporting"', "", 1),
+             "live-log-record-check-field:cpu_ram"),
+            (good.replace("Conclusion: success\n", ""),
+             "live-log-record-field:Conclusion"),
+            (good.replace("Run: 123", "Run: x"),
+             "live-log-record-run-invalid"),
+            (good.replace("Run-Attempt: 2", "Run-Attempt: 0"),
+             "live-log-record-run-attempt-invalid"),
+            (good.split("Checks:")[0], "live-log-record-checks-missing")):
+        errors = gov.check_live_log_record(bad)
+        assert any(want in e for e in errors), (want, errors)
+    for bad, want in (
+            (good.replace("Head: abc1234", "Head: zz"),
+             "live-log-record-head-invalid"),
+            (good.replace("Started: 2026-12-25T08:00:00Z",
+                          "Started: soon"),
+             "live-log-record-started-invalid"),
+            (good.replace("Terminal: 2026-12-25T08:09:00Z",
+                          "Terminal: later"),
+             "live-log-record-terminal-invalid"),
+            (good.replace("- 2026-12-25T08:05:00Z", "- soon"),
+             "live-log-record-check-time-invalid"),
+            (good.replace("- 2026-12-25T08:00:30Z",
+                          "- 2026-12-25T07:59:00Z"),
+             "live-log-record-check-order")):
+        errors = gov.check_live_log_record(bad)
+        assert any(want in e for e in errors), (want, errors)
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "123.md")
+        open(path, "w").write(good)
+        assert gov.main(["governance_gate.py", "live-record", path]) == 0
+        open(path, "w").write(good.replace("Conclusion: success",
+                                           "Conclusion:"))
+        assert gov.main(["governance_gate.py", "live-record", path]) == 1
+        assert gov.main(["governance_gate.py", "live-record",
+                         os.path.join(td, "missing.md")]) == 1
+    # the mechanism body names the record home + validator
+    body = open(os.path.join(ROOT, "docs/live-log-watch.md")).read()
+    assert "docs/live-log-records/" in body, body
+    assert "live-record" in body, body
+
+
+
 if __name__ == "__main__":
     test_governance_closing_keyword_200()
     test_live_log_watch_docs_118()
     test_governance_event_gate_119()
     test_governance_templates_and_ci_119()
     test_governance_main_137()
+    test_live_log_record_221()
     print("governance fixtures ok")

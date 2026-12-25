@@ -29,3 +29,18 @@ the rule in AGENTS.md/README.md/PLAN.md is removed.
 > last activity?" only from a check made that minute, never from
 > belief. End the watch only at a verified terminal state, with the
 > run id and log evidence recorded on its issue.
+
+## Per-run record (#221)
+
+Every launched run leaves one auditable record in the repo at
+`docs/live-log-records/<run-id>.md`, committed with the work it
+watched. Fields, exact: `Run`, `Workflow`, `Issue`, `Head`,
+`Started`, `Terminal`, `Conclusion`, `Run-Attempt`, `Concurrency`,
+then `Checks:` lines `- <UTC ISO> phase=... lines_read="..." rate=...
+eta=... cpu_ram="..."` — first check within 5 minutes of launch,
+no gap over 5 minutes, terminal check at the terminal state.
+`cpu_ram` carries per-core CPU + RAM utilization or states
+explicitly that no sampler is reporting. The deterministic gate
+`python3 tools/governance_gate.py live-record docs/live-log-records/<run-id>.md`
+rejects a missing field, a >5m gap or a missing terminal state by
+name; a run without its record is not claimed watched.

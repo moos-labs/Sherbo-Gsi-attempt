@@ -1,0 +1,66 @@
+{
+  "challenge-last5": {
+    "head": "a3080a74",
+    "run": 51727088679
+  },
+  "control-anomaly": {
+    "head": "a3080a74",
+    "run": 51725340166
+  },
+  "control-buffered": {
+    "head": "a3080a74",
+    "run": 51720763422
+  },
+  "control-diag-hang": {
+    "head": "a3080a74",
+    "run": 51722697904
+  },
+  "control-diag-tail-broken": {
+    "head": "a3080a74",
+    "run": 51721838251
+  },
+  "control-heartbeat-stale": {
+    "head": "a3080a74",
+    "run": 51715097712
+  },
+  "control-lossy": {
+    "head": "a3080a74",
+    "run": 51718357920
+  },
+  "control-plant-off": {
+    "head": "a3080a74",
+    "run": 51717010171
+  },
+  "control-plant-source-direct": {
+    "head": "a3080a74",
+    "run": 51723505536
+  },
+  "control-plant-source-lost": {
+    "head": "a3080a74",
+    "run": 51725335799
+  },
+  "exact-interleaving-accounting-900s": {
+    "head": "a3080a74",
+    "run": 51727088679
+  },
+  "folder-readback": {
+    "head": "a3080a74",
+    "run": 51727088679
+  },
+  "handoff-template": {
+    "head": "ea769db",
+    "run": 51609092337
+  },
+  "heartbeat-liveness": {
+    "head": "a3080a74",
+    "run": 51727088679
+  },
+  "owner-watch": {
+    "head": "a3080a74",
+    "run": 51727088679
+  },
+  "stream-identity": {
+    "head": "a3080a74",
+    "run": 51727088679
+  }
+}

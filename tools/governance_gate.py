@@ -12,6 +12,7 @@
 
 Every failure is named: REJECT governance-<name> / live-log-watch-... .
 """
+import datetime
 import json
 import os
 import re
@@ -176,11 +177,94 @@ def check_event(payload):
     return errors
 
 
+LIVE_RECORD_FIELDS = ("Run", "Workflow", "Issue", "Head", "Started",
+                      "Terminal", "Conclusion", "Run-Attempt",
+                      "Concurrency")
+LIVE_CHECK_FIELDS = ("phase", "lines_read", "rate", "eta", "cpu_ram")
+
+
+def _parse_ts(value):
+    try:
+        return datetime.datetime.strptime(
+            value, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_live_log_record(text):
+    """#221 auditable per-run live-log record: named fields, checks at
+    most 5 minutes apart from start to terminal, each check carrying
+    phase/lines actually read/rate/ETA/per-core CPU+RAM (or the
+    explicit no-sampler statement). Every defect rejects by name."""
+    errors = []
+    fields = {}
+    for name in LIVE_RECORD_FIELDS:
+        m = re.search(rf"(?m)^{re.escape(name)}:[ \t]*(.+)$", text or "")
+        value = m.group(1).strip() if m else ""
+        if not value or value.lower() in PLACEHOLDERS:
+            errors.append(f"live-log-record-field:{name}")
+        fields[name] = value
+    if fields["Run"] and not fields["Run"].isdigit():
+        errors.append("live-log-record-run-invalid")
+    if fields["Run-Attempt"] and not (
+            fields["Run-Attempt"].isdigit()
+            and int(fields["Run-Attempt"]) >= 1):
+        errors.append("live-log-record-run-attempt-invalid")
+    if fields["Head"] and not re.fullmatch(
+            r"[0-9a-f]{7,40}", fields["Head"]):
+        errors.append("live-log-record-head-invalid")
+    started = _parse_ts(fields["Started"])
+    terminal = _parse_ts(fields["Terminal"])
+    if fields["Started"] and started is None:
+        errors.append("live-log-record-started-invalid")
+    if fields["Terminal"] and terminal is None:
+        errors.append("live-log-record-terminal-invalid")
+    checks = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^- (\S+) (.*)$", line)
+        if not m:
+            continue
+        when = _parse_ts(m.group(1))
+        if when is None:
+            errors.append("live-log-record-check-time-invalid")
+            continue
+        for field in LIVE_CHECK_FIELDS:
+            if not re.search(rf"\b{field}=", m.group(2)):
+                errors.append(f"live-log-record-check-field:{field}")
+        checks.append(when)
+    if not checks:
+        errors.append("live-log-record-checks-missing")
+    elif started is not None and terminal is not None:
+        points = [started] + sorted(checks) + [terminal]
+        if checks != sorted(checks) or checks[0] < started \
+                or checks[-1] > terminal:
+            errors.append("live-log-record-check-order")
+        if any((b - a).total_seconds() > 300
+               for a, b in zip(points, points[1:])):
+            errors.append("live-log-record-check-gap")
+    return errors
+
+
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("docs", "event", "commits"):
+    if len(argv) < 2 or argv[1] not in (
+            "docs", "event", "commits", "live-record"):
         print("REJECT governance-usage: docs [root] | event [event.json]"
-              " | commits [commits.json]")
+              " | commits [commits.json] | live-record [record.md]")
         return 1
+    if argv[1] == "live-record":
+        try:
+            with open(argv[2]) as fh:
+                errors = check_live_log_record(fh.read())
+        except (IndexError, OSError) as exc:
+            print(f"REJECT live-log-record-unreadable: {exc}")
+            return 1
+        for error in errors:
+            print(f"REJECT {error}")
+        if errors:
+            return 1
+        print("live-record PASS")
+        return 0
     if argv[1] == "docs":
         errors = check_docs(argv[2] if len(argv) > 2 else ".")
     elif argv[1] == "commits":
