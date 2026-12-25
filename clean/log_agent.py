@@ -550,13 +550,18 @@ def _verify_owner_policy(p):
                            f"{len(label)}")
     return label[0].get("selector") if label else None
 
-def ensure_owner_read_selector(sources, token, http=None):
+def ensure_owner_read_selector(sources, token, http=None, exact=False):
     """Bootstrap: extend clean-owner-read's LBAC selector to exactly the
     configured sources + audit stream. No-op when already exact; POST
     update (Grafana Cloud API) only when the current selector is a strict
     subset; a widened/foreign selector, wrong policy, extra scopes or a
     mismatched read-back reject by name. Token is the cloud bootstrap,
-    env-only at the CLI, never a runner secret, no fallback."""
+    env-only at the CLI, never a runner secret, no fallback.
+    exact=True (#209) is the deliberate operator narrowing back to the
+    configured set after a source is retired or a multi-source proof
+    ends: a current selector naming extra plain sources is set exact,
+    but a foreign-shaped selector (regex/wildcard) still rejects
+    untouched, and the default mode never narrows silently."""
     if not token:
         raise RuntimeError("REJECT owner-selector-token-missing "
                            "env=GRAFANA_CLOUD_TOKEN")
@@ -585,10 +590,21 @@ def ensure_owner_read_selector(sources, token, http=None):
         if not m:
             raise RuntimeError("REJECT owner-selector-current-shape "
                                f"selector={current!r}")
-        have = {re.sub(r"\\(.)", r"\1", a) for a in m.group(1).split("|") if a}
+        raw_alts = [a for a in m.group(1).split("|") if a]
+        have = {re.sub(r"\\(.)", r"\1", a) for a in raw_alts}
         want = {s.get("name") if isinstance(s, dict) else s for s in sources}
         extra = sorted(have - want - {AUDIT_SRC})
-        if extra:  # admits sources this config does not name: never narrow silently
+        # plain only when the raw alternative is the canonical escaped
+        # form: an unescaped dot (app.log) admits more than its name
+        foreign = [a for a in raw_alts
+                   if a != re.sub(r"([\\.+*?()|\[\]{}^$\"])", r"\\\1",
+                                  re.sub(r"\\(.)", r"\1", a))
+                   or not re.fullmatch(
+                       r"[A-Za-z0-9][A-Za-z0-9 _.-]*",
+                       re.sub(r"\\(.)", r"\1", a))]
+        if extra and not (exact and not foreign):
+            # admits sources this config does not name: never narrow
+            # silently; explicit exact mode narrows plain extras only
             raise RuntimeError(f"REJECT owner-selector-widened extra={extra}")
     body = {"scopes": ["logs:read"],
             "realms": [{"type": "stack", "identifier": GRAFANA_STACK_ID,
@@ -2706,12 +2722,17 @@ if __name__ == "__main__":
             else:
                 if len(sys.argv) < 3:
                     raise RuntimeError("REJECT config-required "
-                                       "usage=owner-selector <config>")
+                                       "usage=owner-selector <config> [--exact]")
+                if len(sys.argv) > 4 or (len(sys.argv) == 4
+                                         and sys.argv[3] != "--exact"):
+                    raise RuntimeError("REJECT owner-selector-usage "
+                                       "usage=owner-selector <config> [--exact]")
                 if not os.path.exists(sys.argv[2]):
                     raise RuntimeError(f"REJECT config-missing path={sys.argv[2]}")
                 cfg = load_config(sys.argv[2])
                 res = ensure_owner_read_selector(
-                    cfg["sources"], os.environ.get("GRAFANA_CLOUD_TOKEN", ""))
+                    cfg["sources"], os.environ.get("GRAFANA_CLOUD_TOKEN", ""),
+                    exact=len(sys.argv) == 4)
                 print(f"OWNER-SELECTOR selector={res['selector']} "
                       f"changed={str(res['changed']).lower()} "
                       f"policy={OWNER_READ_POLICY} readback=exact", flush=True)

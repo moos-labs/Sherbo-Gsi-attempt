@@ -2682,6 +2682,114 @@ def test_new_runner_and_owner_selector_30():
         assert r.returncode == 1 and "owner-selector-token-missing" in r.stdout, r
 
 
+# [utest->req~req-018~1]
+def test_owner_selector_exact_narrow_209():
+    # #209: a two-source live proof admits the secondary source to
+    # the owner-read LBAC selector, then the selector must return to
+    # the configured single-source exact set. Default ensure still
+    # rejects a widened current selector (never narrow silently);
+    # only the explicit exact mode narrows, with the same policy
+    # identity/scopes/realm verification and exact read-back, and a
+    # foreign-shaped selector rejects untouched in both modes.
+    import json, subprocess, tempfile
+    import log_agent
+    pid = "d4fb800d-018d-45a1-afe3-f5d7e2a79850"
+    def policy(selector):
+        return {"id": pid, "name": "clean-owner-read",
+                "displayName": "clean-owner-read",
+                "scopes": ["logs:read"], "status": "active",
+                "conditions": {"allowedSubnets": ["192.0.2.0/24"]},
+                "realms": [{"type": "stack", "identifier": "1971745",
+                            "labelPolicies": [{"selector": selector}]}]}
+    srcs = [{"name": "github-runner", "plantable": True}]
+    wide = '{source=~"ext-log|github-runner|log agent audit"}'
+    want = '{source=~"github-runner|log agent audit"}'
+    def make_http(current, calls):
+        state = {"p": policy(current)}
+        def http(method, url, token, body=None):
+            calls.append((method, url, token, body))
+            if method == "GET" and url.split("?")[0].endswith(
+                    "/accesspolicies"):
+                return 200, {"items": [state["p"]]}
+            if method == "POST":
+                state["p"] = policy(
+                    body["realms"][0]["labelPolicies"][0]["selector"])
+                return 200, state["p"]
+            return 200, state["p"]
+        return http
+    # default mode: widened current rejects exact, no POST
+    calls = []
+    try:
+        log_agent.ensure_owner_read_selector(
+            srcs, "boot-tok", make_http(wide, calls))
+        raise AssertionError("widened selector accepted by default")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT owner-selector-widened "
+                          "extra=['ext-log']"), e
+    assert [c[0] for c in calls] == ["GET"], calls
+    # explicit exact mode: narrows to the configured set exact
+    calls = []
+    res = log_agent.ensure_owner_read_selector(
+        srcs, "boot-tok", make_http(wide, calls), exact=True)
+    assert res == {"selector": want, "changed": True,
+                   "policy_id": pid}, res
+    assert [c[0] for c in calls] == ["GET", "POST", "GET"], calls
+    assert calls[2][1].endswith(
+        f"/accesspolicies/{pid}?region=prod-eu-central-0"), calls[2]
+    posts = [c for c in calls if c[0] == "POST"]
+    assert len(posts) == 1 and posts[0][3] == {
+        "scopes": ["logs:read"],
+        "realms": [{"type": "stack", "identifier": "1971745",
+                    "labelPolicies": [{"selector": want}]}],
+        "displayName": "clean-owner-read", "status": "active",
+        "conditions": {"allowedSubnets": ["192.0.2.0/24"]}}, posts
+    # exact mode still extends a strict subset, never widens past want
+    calls = []
+    res = log_agent.ensure_owner_read_selector(
+        srcs, "boot-tok",
+        make_http('{source=~"log agent audit"}', calls), exact=True)
+    assert res["changed"] is True and res["selector"] == want, res
+    # foreign shape rejects untouched even in exact mode
+    calls = []
+    try:
+        log_agent.ensure_owner_read_selector(
+            srcs, "boot-tok", make_http('{source=~".*"}', calls),
+            exact=True)
+        raise AssertionError("foreign selector accepted in exact mode")
+    except RuntimeError as e:
+        assert "owner-selector-widened" in str(e), e
+    assert [c[0] for c in calls] == ["GET"], calls
+    # unescaped regex metachar in an extra name is foreign-shaped:
+    # app.log admits appXlog too, so exact mode must not narrow it
+    calls = []
+    try:
+        log_agent.ensure_owner_read_selector(
+            srcs, "boot-tok",
+            make_http('{source=~"app.log|github-runner|log agent audit"}',
+                      calls), exact=True)
+        raise AssertionError("unescaped-dot selector narrowed")
+    except RuntimeError as e:
+        assert "owner-selector-widened" in str(e), e
+    assert [c[0] for c in calls] == ["GET"], calls
+    # CLI: --exact is parsed, unknown flags reject by name
+    with tempfile.TemporaryDirectory() as td:
+        cfg = _full_cfg()
+        open(f"{td}/cfg.json", "w").write(json.dumps(cfg))
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("GRAFANA_CLOUD_TOKEN", "ATTEMPT_CONFIG_JSON",
+                            "ATTEMPT_CONFIG")}
+        agent = os.path.abspath("clean/log_agent.py")
+        for argv, name in (
+                (["owner-selector", "cfg.json", "--exact"],
+                 "owner-selector-token-missing"),
+                (["owner-selector", "cfg.json", "--bogus"],
+                 "owner-selector-usage")):
+            r = subprocess.run([sys.executable, agent] + argv, cwd=td,
+                               env=env, capture_output=True, text=True,
+                               check=False)
+            assert r.returncode == 1 and name in r.stdout, (argv, r)
+
+
 # [utest->req~req-053~1]
 def test_cli_dispatch():
     # __main__ dispatch via runpy (in-process, so coverage counts it):
@@ -10076,7 +10184,7 @@ def test_mutmut123_string_prove_control_cli_exact():
                 1, "REJECT config-missing path=nope.json\n")
             assert run_cli(["owner-selector"], cwd=td) == (
                 1, "REJECT config-required "
-                   "usage=owner-selector <config>\n")
+                   "usage=owner-selector <config> [--exact]\n")
             assert run_cli(["owner-selector", "nope.json"], cwd=td) == (
                 1, "REJECT config-missing path=nope.json\n")
             class Resp:
@@ -12673,10 +12781,18 @@ def test_mutmut121_other_output_config_cli_exact():
             path = os.path.join(td, "cfg.json")
             with open(path, "w") as f:
                 json.dump(_full_cfg(attempt="Mut168"), f)
+            exact_calls = []
+            def selector_stub(*a, **k):
+                exact_calls.append(k.get("exact"))
+                return {"selector": "sel-1", "changed": True}
             code, printed = run_main(
                 ["log_agent.py", "owner-selector", path],
-                {"ensure_owner_read_selector": lambda *a: {
-                    "selector": "sel-1", "changed": True}})
+                {"ensure_owner_read_selector": selector_stub})
+            assert exact_calls == [False], exact_calls
+            code, printed = run_main(
+                ["log_agent.py", "owner-selector", path, "--exact"],
+                {"ensure_owner_read_selector": selector_stub})
+            assert exact_calls == [False, True], exact_calls
         assert code == 0 and printed == [((
             "OWNER-SELECTOR selector=sel-1 changed=true policy="
             + log_agent.OWNER_READ_POLICY + " readback=exact",),
