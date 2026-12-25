@@ -10,7 +10,7 @@ COMPLETE only when its tests cover the functionality fully - build-time
 and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
-Coverage measured 2026-12-25 on main `a7787843`:
+Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
 **56/115 packages COMPLETE = 48.7%** (59 incomplete, each with an issue).
 Build-time complete 77/115 = 67.0%; runtime/live complete 83/115 =
 72.2% (a package counts in a type only when no gap of that type was
@@ -68,7 +68,7 @@ found; 11 packages lack both types, so the type counts overlap).
 - New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMPT_CONFIG_JSON, no dispatch override; unique name/concurrency; permissions/pins/timeouts/secret names unchanged; dispatch-only; byte-stable; reject slug collision/invalid slug/bad config/drifted anchors by name. **[TPKG-GRAF-06 · INCOMPLETE · issue #274]**
 - Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown. **[TPKG-GRAF-07 · COMPLETE · fidelity parity corpus, test_validate_config_shell_137]**
 - Owner read-selector: exactly configured sources + audit, escaped/sorted/deduped/no job matcher; computed from template; ensure policy identity, scopes=[logs:read], single stack realm; update only strict subset, exact=no-op; read back exact; reject wrong policy/extra scopes/widened/foreign selector/mismatch/missing bootstrap; no fallback. **[TPKG-GRAF-08 · COMPLETE · test_new_runner_and_owner_selector_30, live widen/narrow #209]**
-- First/only source now: GitHub runner itself. [Superseded by latest PLAN (#209): secondary direct sources exist and are live-proven (ext-log); only the primary source may be plantable (REQ-023).] **[TPKG-GRAF-09 · COMPLETE · live two-source 51790914503 PROOF PASS, plantable-secondary rejects]**
+- First/only source now: GitHub runner itself. [REQ-019 primary source is the GitHub runner itself; REQ-023 adds secondary direct sources, live-proven (#209); only the primary source may be plantable.] **[TPKG-GRAF-09 · COMPLETE · live two-source 51790914503 PROOF PASS, plantable-secondary rejects]**
 
 - REQ-014 run identity clean-<github.run_id>-<github.run_attempt> (#131): re-run lines never mix into next attempt proof/challenges/watch; prove/control-check inherit audit job run id as job output so re-running only failed jobs keeps streamed identity; same-attempt runners locked by attempt concurrency group (queued, never cancelled) in clean-audit and generated runners; exercised live (#220) incl. run_attempt 2 identity. **[TPKG-GRAF-10 · INCOMPLETE · issue #275]**
 - REQ-016 generator pins attempt concurrency lock + run_attempt identity; permissions/timeouts pinned exact (#213): generator rejects runner-audit-workflow-drift anchor=permissions|timeouts if clean-audit permission block or timeout sequence widened/narrowed/added/removed, never inherits drift. **[TPKG-GRAF-11 · COMPLETE · test_runner_generator_permission_timeout_drift_213]**
