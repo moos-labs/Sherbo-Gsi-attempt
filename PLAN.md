@@ -1078,6 +1078,7 @@ backfilled check times (#233). Open queue:
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #288 TPKG-TRACE-01 traceability tags do not link demonstration REQs to proving tests
 - #289 TPKG-TRACE-04 traceability headline hardcoded, baseline unpinned
+- #316 TPKG-GOV-02 TPKG-GOV-11 governance live step crashes unnamed on GitHub API 403, required check blocks all merges
 
 ## Tests — two types, both necessary, 90% coverage
 
