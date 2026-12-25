@@ -407,7 +407,8 @@ def test_mutmut219_governance_exact():
         "tools/governance_gate.py event",
         "tools/governance_gate.py known-gaps",
         "tools/governance_gate.py live-records",
-        "tools/test_governance_gate.py", "timeout-minutes:")
+        "tools/test_governance_gate.py", "timeout-minutes:",
+        "runner-")
     assert gov.REQ_PINS == (
         ("PLAN.md", "req~req-001~1", "governance-req-missing:req-001"),
         ("PLAN.md", "req~req-002~1", "governance-req-missing:req-002"),
@@ -532,9 +533,9 @@ def test_mutmut219_governance_exact():
               "Conclusion: success\nRun-Attempt: 1\n"
               "Concurrency: ran\nChecks:\n"
               "- 2026-12-25T08:05:00Z phase=audit "
-              "lines_read=\"x\" rate=1/min eta=5m cpu_ram=\"none\"\n"
+              "lines_read=\"x\" rate=1/min eta=5m cpu_ram=\"no sampler reporting\"\n"
               "- 2026-12-25T08:10:00Z phase=terminal "
-              "lines_read=\"y\" rate=done eta=0m cpu_ram=\"none\"\n")
+              "lines_read=\"y\" rate=done eta=0m cpu_ram=\"no sampler reporting\"\n")
     assert gov.check_live_log_record(record) == []
     assert gov.check_live_log_record(
         record.replace("08:05:00", "08:05:01")) == [
@@ -563,7 +564,8 @@ def test_mutmut219_governance_exact():
     usage = ("REJECT governance-usage: docs [root] | event "
              "[event.json] | commits [commits.json] | live-record "
              "[record.md] | known-gaps [issues.json] [exempt...] "
-             "| live-records [runs.json] [records-dir] [now-iso]\n")
+             "| live-records [runs.json] [records-dir] [now-iso]"
+             " | prelaunch [prelaunch.md]\n")
     assert run(["governance_gate.py"]) == (1, usage)
     assert run(["governance_gate.py", "docs", ROOT]) == (
         0, "governance docs PASS\n")
@@ -715,9 +717,9 @@ def test_reconstructed_vague_marker_259():
             "Concurrency: ran\n{marker}"
             "Checks:\n"
             "- 2026-12-25T08:00:30Z phase=audit "
-            "lines_read=\"x\" rate=1/min eta=59m cpu_ram=\"none\"\n"
+            "lines_read=\"x\" rate=1/min eta=59m cpu_ram=\"no sampler reporting\"\n"
             "- 2026-12-25T09:00:00Z phase=terminal "
-            "lines_read=\"y\" rate=done eta=0m cpu_ram=\"none\"\n")
+            "lines_read=\"y\" rate=done eta=0m cpu_ram=\"no sampler reporting\"\n")
     for marker in ("Reconstructed: watched live gap\n",
                    "Reconstructed: watched live, gaps occurred\n",
                    "Reconstructed: watched live; gap 99:99-99:99\n",
@@ -933,6 +935,282 @@ def test_mutmut207_governance_exact():
             "REJECT governance-label-missing", buf.getvalue()
 
 
+# [utest->req~req-051~1]
+def test_tpkg_tpkg_live_01_complete():
+    # #282 TPKG-LIVE-01/05/06: a launch is gated before dispatch by a
+    # deterministic prelaunch check -- live route guaranteed and
+    # verified advancing, watch instantiated (cron/hook fired
+    # immediately), checkpoint/resume designed when the expected
+    # runtime may exceed the limit, and a failed previous run's full
+    # log read before any redispatch. Each defect rejects by name.
+    good = ("Workflow: mutmut-parallel\n"
+            "Issue: #282\n"
+            "Live-Route: grafana-loki verified-advancing "
+            "2026-12-25T16:59:00Z\n"
+            "Watch: cron:live-watch-282 fired 2026-12-25T16:59:30Z\n"
+            "Checkpoint: designed mutmut-checkpoint-cache\n"
+            "Expected-Minutes: 90\n"
+            "Previous-Conclusion: failure\n"
+            "Full-Log: read-full 2026-12-25T16:58:00Z "
+            "step=mutmut-shards\n")
+    assert gov.check_prelaunch(good) == [], gov.check_prelaunch(good)
+    # generated runner workflows are launched runs too
+    assert gov.check_prelaunch(
+        good.replace("mutmut-parallel", "runner-my-slug")) == []
+    short = good.replace("Expected-Minutes: 90",
+                         "Expected-Minutes: 10").replace(
+        "Checkpoint: designed mutmut-checkpoint-cache",
+        "Checkpoint: not-needed expected-under-limit").replace(
+        "Previous-Conclusion: failure\n", "").replace(
+        "Full-Log: read-full 2026-12-25T16:58:00Z step=mutmut-shards",
+        "Full-Log: not-applicable")
+    assert gov.check_prelaunch(short) == [], gov.check_prelaunch(short)
+    for bad, want in (
+            (good.replace("Live-Route: grafana-loki verified-advancing "
+                          "2026-12-25T16:59:00Z\n", ""),
+             "prelaunch-field:Live-Route"),
+            (good.replace("verified-advancing", "assumed"),
+             "prelaunch-live-route-invalid"),
+            (good.replace("Watch: cron:live-watch-282 fired "
+                          "2026-12-25T16:59:30Z\n", ""),
+             "prelaunch-field:Watch"),
+            (good.replace("cron:live-watch-282", "later"),
+             "prelaunch-watch-invalid"),
+            (good.replace("Checkpoint: designed "
+                          "mutmut-checkpoint-cache",
+                          "Checkpoint: not-needed expected-under-limit"),
+             "prelaunch-checkpoint-required"),
+            (good.replace("Expected-Minutes: 90",
+                          "Expected-Minutes: soon"),
+             "prelaunch-expected-invalid"),
+            (good.replace("Full-Log: read-full "
+                          "2026-12-25T16:58:00Z step=mutmut-shards",
+                          "Full-Log: not-applicable"),
+             "prelaunch-full-log-required"),
+            (good.replace("Workflow: mutmut-parallel",
+                          "Workflow: governance"),
+             "prelaunch-workflow-invalid"),
+            (good.replace("Issue: #282", "Issue: soon"),
+             "prelaunch-issue-invalid")):
+        errors = gov.check_prelaunch(bad)
+        assert want in errors, (want, errors)
+    # CLI: pass / reject by name / unreadable, never a traceback
+    import contextlib, io
+    def run(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "prelaunch.md")
+        open(path, "w").write(good)
+        assert run(["governance_gate.py", "prelaunch", path]) == \
+            (0, "prelaunch PASS\n")
+        open(path, "w").write(good.replace("verified-advancing",
+                                           "assumed"))
+        rc, out = run(["governance_gate.py", "prelaunch", path])
+        assert rc == 1 and \
+            "REJECT prelaunch-live-route-invalid" in out, out
+        rc, out = run(["governance_gate.py", "prelaunch",
+                       os.path.join(td, "missing.md")])
+        assert rc == 1 and \
+            out.startswith("REJECT prelaunch-unreadable: "), out
+
+
+# [utest->req~req-051~1]
+def test_tpkg_live_282_record_exactness():
+    # #282 TPKG-LIVE-02/03/04/05/07/08: record fields exact (no
+    # unknown/duplicate header field, title exact, workflow/issue/
+    # conclusion shapes), rate/eta/cpu_ram values validated, browser
+    # q5m evidence per check, full-log and checkpoint fields, and
+    # generated runner-<slug> runs enumerated as launched.
+    good = ("# Live-log record run 999\n"
+            "Run: 999\n"
+            "Workflow: runner-my-slug\n"
+            "Issue: #282\n"
+            "Head: abc1234\n"
+            "Started: 2026-12-25T17:00:00Z\n"
+            "Terminal: 2026-12-25T17:09:00Z\n"
+            "Conclusion: success\n"
+            "Run-Attempt: 1\n"
+            "Concurrency: ran\n"
+            "Live-Route: grafana-loki verified-advancing "
+            "2026-12-25T17:00:30Z\n"
+            "Watch: hook:live-watch-282 fired 2026-12-25T17:00:10Z\n"
+            "Full-Log: not-applicable\n"
+            "Checkpoint: not-needed expected-under-limit\n"
+            "Checks:\n"
+            "- 2026-12-25T17:00:30Z phase=start "
+            "lines_read=\"first lines\" rate=0/min eta=unknown "
+            "cpu_ram=\"no sampler reporting\" "
+            "browser=moos-browser\n"
+            "- 2026-12-25T17:05:00Z phase=audit "
+            "lines_read=\"AUDIT start\" rate=10/min eta=4m "
+            "cpu_ram=\"cpu0=90% cpu1=91% ram=13%\" "
+            "browser=moos-browser\n"
+            "- 2026-12-25T17:09:00Z phase=terminal "
+            "lines_read=\"PROOF verdict=PASS\" rate=done eta=0m "
+            "cpu_ram=\"no sampler reporting\" "
+            "browser=moos-browser\n")
+    assert gov.check_live_log_record(good) == [], \
+        gov.check_live_log_record(good)
+    for bad, want in (
+            (good.replace("Full-Log: not-applicable\n", ""),
+             "live-log-record-field:Full-Log"),
+            (good.replace("Live-Route: grafana-loki "
+                          "verified-advancing 2026-12-25T17:00:30Z\n",
+                          ""),
+             "live-log-record-field:Live-Route"),
+            (good.replace("Watch: hook:live-watch-282 fired "
+                          "2026-12-25T17:00:10Z\n", ""),
+             "live-log-record-field:Watch"),
+            (good.replace("Checkpoint: not-needed "
+                          "expected-under-limit\n", ""),
+             "live-log-record-field:Checkpoint"),
+            (good.replace(" browser=moos-browser", "", 1),
+             "live-log-record-check-field:browser"),
+            (good.replace("browser=moos-browser",
+                          "browser=summary", 1),
+             "live-log-record-browser-invalid"),
+            (good.replace("rate=10/min", "rate=banana"),
+             "live-log-record-rate-invalid"),
+            (good.replace("eta=4m", "eta=soon"),
+             "live-log-record-eta-invalid"),
+            (good.replace('cpu_ram="cpu0=90% cpu1=91% ram=13%"',
+                          'cpu_ram="fine"'),
+             "live-log-record-cpu-ram-invalid"),
+            (good.replace("Run: 999\n", "Run: 999\nRun: 999\n"),
+             "live-log-record-field-duplicate:Run"),
+            (good.replace("Checks:\n", "Extra: nope\nChecks:\n"),
+             "live-log-record-field-unknown:Extra"),
+            (good.replace("# Live-log record run 999",
+                          "# Live-log record run 998"),
+             "live-log-record-title-invalid"),
+            (good.replace("Workflow: runner-my-slug",
+                          "Workflow: governance"),
+             "live-log-record-workflow-invalid"),
+            (good.replace("Issue: #282", "Issue: 282"),
+             "live-log-record-issue-invalid"),
+            (good.replace("Conclusion: success",
+                          "Conclusion: fine"),
+             "live-log-record-conclusion-invalid"),
+            (good.replace("Terminal: 2026-12-25T17:09:00Z",
+                          "Terminal: 2026-12-25T16:59:00Z"),
+             "live-log-record-terminal-before-started"),
+            (good.replace("rate=10/min eta=4m",
+                          "eta=4m rate=10/min"),
+             "live-log-record-check-shape"),
+            (good.replace("verified-advancing "
+                          "2026-12-25T17:00:30Z",
+                          "verified-advancing "
+                          "2026-12-25T18:00:00Z"),
+             "live-log-record-live-route-invalid"),
+            (good.replace("hook:live-watch-282 fired "
+                          "2026-12-25T17:00:10Z",
+                          "hook:live-watch-282 fired "
+                          "2026-12-25T18:00:00Z"),
+             "live-log-record-watch-invalid")):
+        errors = gov.check_live_log_record(bad)
+        assert want in errors, (want, errors)
+    # failure without a full-log read named rejects; naming the
+    # read (exact step) passes; long run without a designed
+    # checkpoint rejects
+    failed = good.replace("Conclusion: success",
+                          "Conclusion: failure")
+    assert "live-log-record-full-log-invalid" in \
+        gov.check_live_log_record(failed)
+    read = failed.replace(
+        "Full-Log: not-applicable",
+        "Full-Log: read-full 2026-12-25T17:12:00Z step=audit")
+    assert gov.check_live_log_record(read) == [], \
+        gov.check_live_log_record(read)
+    long_run = good.replace("Terminal: 2026-12-25T17:09:00Z",
+                            "Terminal: 2026-12-25T18:09:00Z").replace(
+        "- 2026-12-25T17:09:00Z phase=terminal",
+        "- 2026-12-25T17:10:00Z phase=audit "
+        "lines_read=\"x\" rate=1/min eta=59m "
+        "cpu_ram=\"no sampler reporting\" browser=moos-browser\n"
+        "- 2026-12-25T18:09:00Z phase=terminal")
+    # (the >5m gaps in long_run are their own named defect; the
+    # checkpoint defect must be named alongside)
+    assert "live-log-record-checkpoint-required" in \
+        gov.check_live_log_record(long_run)
+    designed = long_run.replace(
+        "Checkpoint: not-needed expected-under-limit",
+        "Checkpoint: designed checkpoint-cache")
+    assert "live-log-record-checkpoint-required" not in \
+        gov.check_live_log_record(designed)
+    # reconstructed post-epoch record: absence named, never claimed
+    recon = good.replace(
+        "Live-Route: grafana-loki verified-advancing "
+        "2026-12-25T17:00:30Z", "Live-Route: none-reconstructed"
+    ).replace(
+        "Watch: hook:live-watch-282 fired 2026-12-25T17:00:10Z",
+        "Watch: none-reconstructed"
+    ).replace("browser=moos-browser", "browser=none-reconstructed"
+    ).replace("Checks:\n",
+              "Reconstructed: no live watch happened; reconstructed "
+              "2026-12-25T18:00:00Z from GitHub API run record, "
+              "gap interval 2026-12-25T17:00:00Z-"
+              "2026-12-25T17:09:00Z named\nChecks:\n")
+    assert gov.check_live_log_record(recon) == [], \
+        gov.check_live_log_record(recon)
+    # claiming none-reconstructed without the marker rejects
+    claimed = good.replace(
+        "Live-Route: grafana-loki verified-advancing "
+        "2026-12-25T17:00:30Z", "Live-Route: none-reconstructed")
+    assert "live-log-record-live-route-invalid" in \
+        gov.check_live_log_record(claimed)
+    # enumeration: generated runner-<slug> terminal runs require a
+    # record exactly like the named launched workflows
+    now = "2026-12-25T19:00:00Z"
+    def run(rid, name):
+        return {"id": rid, "name": name,
+                "event": "workflow_dispatch", "status": "completed",
+                "created_at": "2026-12-25T17:00:00Z",
+                "updated_at": "2026-12-25T17:10:00Z"}
+    assert gov.check_terminal_records(
+        [run(21, "runner-my-slug")], set(), now) == [
+        "live-log-record-missing:21"]
+    assert gov.check_terminal_records(
+        [run(21, "runner-my-slug")], {21}, now) == []
+    assert gov.check_terminal_records(
+        [run(22, "runner-")], set(), now) == []
+    # watch body pins: removing a field name from the mechanism
+    # body is red by name in the docs gate
+    body = open(os.path.join(ROOT, "docs/live-log-watch.md")).read()
+    for needle in ("Live-Route:", "Watch:", "browser=moos-browser",
+                   "Full-Log:", "Checkpoint:", "runner-<slug>",
+                   "prelaunch"):
+        assert needle in body, needle
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "runner-" in wf, "governance enumeration misses runner-*"
+    # live-records CLI: .gitkeep is the one named placeholder, any
+    # other extra file in the records home rejects by name
+    import contextlib, io, json as _json
+    def run_lr(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        recdir = os.path.join(td, "records")
+        os.makedirs(recdir)
+        open(os.path.join(recdir, ".gitkeep"), "w").write("")
+        open(os.path.join(recdir, "999.md"), "w").write(good)
+        runs = os.path.join(td, "runs.json")
+        with open(runs, "w") as f:
+            _json.dump([], f)
+        assert run_lr(["governance_gate.py", "live-records", runs,
+                       recdir, now]) == (0, "live-records PASS\n")
+        open(os.path.join(recdir, "notes.md"), "w").write("x\n")
+        rc, out = run_lr(["governance_gate.py", "live-records",
+                          runs, recdir, now])
+        assert rc == 1 and \
+            "live-log-record-file-unknown:notes.md" in out, out
+
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -945,4 +1223,6 @@ if __name__ == "__main__":
     test_mutmut219_governance_exact()
     test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
+    test_tpkg_tpkg_live_01_complete()
+    test_tpkg_live_282_record_exactness()
     print("governance fixtures ok")

@@ -131,12 +131,32 @@ jobs:
           import json, os, urllib.parse, urllib.request
           # per launched workflow, fully paginated: the all-runs
           # list would bury launched runs under gate-workflow runs
+          # #282: generated runner-<slug> workflows are launched
+          # runs too; enumerate the workflow list instead of a
+          # fixed tuple a generated runner would escape
+          launched = ("clean-audit.yml", "clean-owner.yml",
+                      "coverage-mutmut.yml",
+                      "coverage-mutmut-merge.yml",
+                      "grafana-effective.yml", "mutmut-parallel.yml",
+                      "runner-handoff-120.yml")
+          req = urllib.request.Request(
+              "https://api.github.com/repos/"
+              f"${{ github.repository }}"
+              "/actions/workflows?per_page=100",
+              headers={"Authorization":
+                       f"Bearer {os.environ['GH_TOKEN']}",
+                       "Accept":
+                       "application/vnd.github+json"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              workflows = json.load(resp)["workflows"]
+          files = []
+          for w in workflows:
+              base = (w.get("path") or "").rsplit("/", 1)[-1]
+              if base in launched or (base.startswith("runner-")
+                                      and base.endswith(".yml")):
+                  files.append(base)
           runs = []
-          for wf in ("clean-audit.yml", "clean-owner.yml",
-                     "coverage-mutmut.yml",
-                     "coverage-mutmut-merge.yml",
-                     "grafana-effective.yml", "mutmut-parallel.yml",
-                     "runner-handoff-120.yml"):
+          for wf in sorted(set(files)):
               page = 1
               while True:
                   q = urllib.parse.urlencode(
