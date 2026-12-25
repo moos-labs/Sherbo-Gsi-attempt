@@ -1093,7 +1093,16 @@ docs/live-log-records/ and rejects a missing record by name
 audit-dependent. A run
 nobody watched live is recorded only as an explicit
 `Reconstructed:` live-log record naming the gap, never with
-backfilled check times (#233). Open queue:
+backfilled check times (#233). The r2 control records on
+a0ae212 carry watched shape where watch evidence exists
+(prelaunch route verified 2026-12-25T18:18:23Z, watch cron
+live-watch-279 fired 18:15:48Z, q5m aggregate-watch checks,
+browser gap named per record, #279); the clean-owner records
+of that wave are Reconstructed from the API record only.
+Issue 336 completed 2026-12-25 after the fixtures step timeout
+5m to 15m landed on main 8989d66; its Known gaps line and both
+pinned entries were removed in the same records motion so the
+list matches the live open-issue set. Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
@@ -1101,6 +1110,7 @@ backfilled check times (#233). Open queue:
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
+- #344 PLAN.md branch ratchet total 98.68 contradicts pinned 98.19 (above measured 98.63)
 
 ## Tests — two types, both necessary, 90% coverage
 
