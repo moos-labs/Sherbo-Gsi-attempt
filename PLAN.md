@@ -1029,6 +1029,7 @@ backfilled check times (#233). Open queue:
 - #237 coverage_gate.run restores threading trace from main hook; fixture checks only sys.gettrace
 - #239 test_mutmut_grafana fixtures truncate live /tmp/s0|s1|s8/out shard outputs mid-run
 - #243 Live-log records missing for terminal runs 51759615936 and 51767402175
+- #246 Live-log record missing for terminal mutmut-parallel run 51770072846
 
 ## Tests — two types, both necessary, 90% coverage
 
