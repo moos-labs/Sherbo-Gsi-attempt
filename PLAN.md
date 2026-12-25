@@ -1025,6 +1025,8 @@ backfilled check times (#233). Open queue:
 - #219 Mutmut covers 1 of 9 shipped files
 - #233 Live-log record missing for launched run 51752729476; PLAN workflow timeout list stale
 - #234 PLAN Known gaps omits open #233; test_docs_live_state_140 hardcoded pin passes anyway
+- #236 Live-log record missing for cancelled mutmut-parallel run 51754837992
+- #237 coverage_gate.run restores threading trace from main hook; fixture checks only sys.gettrace
 
 ## Tests — two types, both necessary, 90% coverage
 
