@@ -105,7 +105,7 @@ Handoff: another agent with only filled template + repo link fills, launches, au
 `req~req-010~1`
 Verification: test
 Needs: utest
-Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Full set required (#127): a subset rejects `config-runtime-tests-missing`, extra keys in an entry reject `config-runtime-test-shape`; each test is announced `phase=announced` (runtime-tests step) and `phase=executed` (audit), prove requires exactly one of each (`runtime-test-announcement`) and gates each test on its real evidence — folder readback exact, heartbeat liveness, challenge last-5 exact+answers, stream identity/interleaving/accounting/diag, owner watch report — named `runtime-test-<name>` on the PROOF line (`runtime_tests=<name>:pass|fail`); on controls those failures are named suppressed consequences so the exact control reason set (#129) is preserved. Build tests separate files, never embedded.
+Embedded runtime_tests field executed every run, announced embedded-in-template; unknown/duplicate rejects by name. Full set required (#127): a subset rejects `config-runtime-tests-missing`, extra keys in an entry reject `config-runtime-test-shape`; each test is announced `phase=announced` (runtime-tests step) and `phase=executed` (audit), prove requires exactly one of each, exact set — unknown test/phase announcements red the same name (#273, `test_tpkg_tpkg_tpl_08_complete`) (`runtime-test-announcement`) and gates each test on its real evidence — folder readback exact, heartbeat liveness, challenge last-5 exact+answers, stream identity/interleaving/accounting/diag, owner watch report — named `runtime-test-<name>` on the PROOF line (`runtime_tests=<name>:pass|fail`); on controls those failures are named suppressed consequences so the exact control reason set (#129) is preserved. Build tests separate files, never embedded.
 
 ### REQ-011 Own folder/group/project per attempt on pinned stack pinkimpatiens2422/logs-prod-039
 `req~req-011~1`
@@ -1063,7 +1063,6 @@ backfilled check times (#233). Open queue:
 - #270 TPKG-GOV-10 TPKG-GRAF-17 TPKG-GRAF-19 grafana-audit live evidence and SA limits unproven
 - #271 TPKG-TPL-02 TPKG-TPL-03 template naming and comment content ungated
 - #272 TPKG-TPL-07 multi-absent template fields not all named, validator parity break
-- #273 TPKG-TPL-08 runtime-test announcement exactly-one unproven for all five
 - #274 TPKG-TPL-04 TPKG-TPL-09 TPKG-GRAF-06 fresh handoff and generated-runner live proof stale
 - #275 TPKG-GRAF-10 re-run-only-failed-jobs identity and generated-runner lock unexercised live
 - #278 TPKG-CHAL-03 owner-only guaranteed communication unproven
@@ -1085,8 +1084,8 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 61/115 COMPLETE = 53.0%
-(build-time 82/115 = 71.3%, runtime/live 84/115 = 73.0%).
+package: 62/115 COMPLETE = 53.9%
+(build-time 83/115 = 72.2%, runtime/live 84/115 = 73.0%).
 
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field

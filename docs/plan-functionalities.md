@@ -11,15 +11,15 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE):
-**61/115 packages COMPLETE = 53.0%** (54 incomplete, each with an issue).
-Build-time complete 82/115 = 71.3%; runtime/live complete 84/115 =
+**62/115 packages COMPLETE = 53.9%** (53 incomplete, each with an issue).
+Build-time complete 83/115 = 72.2%; runtime/live complete 84/115 =
 73.0% (a package counts in a type only when no gap of that type was
 found; 10 packages lack both types, so the type counts overlap).
 
 | Section | Complete |
 |---|---|
 | Governance | 3/12 |
-| Template file | 3/9 |
+| Template file | 4/9 |
 | Per-attempt Grafana | 15/19 |
 | Heartbeats, planting, liveness | 6/6 |
 | Realtime runner log + proof | 12/12 |
@@ -30,7 +30,7 @@ found; 10 packages lack both types, so the type counts overlap).
 | Tests | 2/10 |
 | Mutmut | 3/13 |
 | Requirements traceability | 2/4 |
-| **Total** | **61/115 = 53.0%** |
+| **Total** | **62/115 = 53.9%** |
 
 ## Governance
 - PLAN.md single source; updates in place, no amendments, never shortened; fixed gaps folded in same motion. **[TPKG-GOV-01 · INCOMPLETE · issue #266]**
@@ -56,7 +56,7 @@ found; 10 packages lack both types, so the type counts overlap).
 
 - REQ-006 template fidelity (#125): every field takes effect end-to-end or rejects by name; Grafana home pinned pinkimpatiens2422/logs-prod-039 (push/query/user exact, config-grafana-home; only datasource_uid varies, verified live); validated grafana fields drive Loki push/query/uid, disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects config-grafana-env-mismatch; unknown/credential-shaped nested keys reject; no run_id field (workflow RUN_ID; run_id key rejects unknown); normalized config exactly what new-runner pins and owner dispatch carries, idempotent on revalidation. **[TPKG-TPL-06 · COMPLETE · test_template_fidelity_125_126_127]**
 - REQ-006/017 no template field default-filled (#216): absent top field, grafana/inspection sub-field, or source plantable (incl. string-source shorthand) rejects config-missing-field naming every absent field, both validators; template run-id explanation names clean-<github.run_id>-<github.run_attempt>. **[TPKG-TPL-07 · INCOMPLETE · issue #272]**
-- REQ-010 runtime_tests full set required (#127): subset rejects config-runtime-tests-missing, extra entry keys reject config-runtime-test-shape; each announced phase=announced (runtime-tests step) and phase=executed (audit), prove requires exactly one of each (runtime-test-announcement) and gates each on real evidence (folder readback exact, heartbeat liveness, challenge last-5 exact+answers, stream identity/interleaving/accounting/diag, owner watch report), named runtime-test-<name> on PROOF line; on controls failures are named suppressed consequences preserving exact control reason set. **[TPKG-TPL-08 · INCOMPLETE · issue #273]**
+- REQ-010 runtime_tests full set required (#127): subset rejects config-runtime-tests-missing, extra entry keys reject config-runtime-test-shape; each announced phase=announced (runtime-tests step) and phase=executed (audit), prove requires exactly one of each (runtime-test-announcement) and gates each on real evidence (folder readback exact, heartbeat liveness, challenge last-5 exact+answers, stream identity/interleaving/accounting/diag, owner watch report), named runtime-test-<name> on PROOF line; on controls failures are named suppressed consequences preserving exact control reason set. **[TPKG-TPL-08 · COMPLETE · test_tpkg_tpkg_tpl_08_complete, live announcements 51790914503]**
 - REQ-009 handoff proof landed (#120): fresh agent given only template + repo link filled config, generated runner, owner-selector read back exact, dispatched 900s, folder/dashboard/streams created and read back live, PROVE PASS; earlier Moos-direct launch is not the handoff proof. **[TPKG-TPL-09 · INCOMPLETE · issue #274]**
 
 ## Per-attempt Grafana behaviour

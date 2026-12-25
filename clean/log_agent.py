@@ -2545,9 +2545,11 @@ def prove(rtoken, control, wtoken=""):
     # second announcement (#141 diag-tail-broken run 51702728374)
     announced = Counter(re.findall(
         r"^(?:\S+Z )?RUNTIME-TEST (\S+) embedded-in-template "
-        r"phase=(announced|executed)", log, re.M))
-    if any(announced[(n, ph)] != 1 for n in RUNTIME_TESTS
-           for ph in ("announced", "executed")):
+        r"phase=(\S+)", log, re.M))
+    # #273: exact set — an unknown test or unknown phase announcement
+    # is not exactly-one-of-each and reds by the same name
+    if announced != Counter({(n, ph): 1 for n in RUNTIME_TESTS
+                             for ph in ("announced", "executed")}):
         reasons.append("runtime-test-announcement")
     folder_ok = bool(re.search(
         r"^\S+Z FOLDER-STEP attempt=" + re.escape(ATTEMPT) +

@@ -8246,7 +8246,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -17288,6 +17288,113 @@ def test_tpkg_tpkg_graf_14_complete():
             log_agent.time = saved_time
         assert state["lists_after_create"] == 1, state
         assert clock["sleeps"] == [], clock
+# [utest->req~req-010~1]
+def test_tpkg_tpkg_tpl_08_complete():
+    # #273 TPKG-TPL-08: prove requires exactly one phase=announced and
+    # one phase=executed announcement for EACH of the five embedded
+    # runtime tests: removing any one of the ten, duplicating any one
+    # of the ten, or adding an unknown/extra-phase announcement reds
+    # runtime-test-announcement by name; the intact set passes.
+    import contextlib, io, types
+    import log_agent
+    full = list(log_agent.RUNTIME_TESTS)
+    assert full == ["folder-readback", "heartbeat-liveness",
+                    "challenge-last5", "stream-identity", "owner-watch"]
+    bodies = ["FOLDER-STEP attempt=Sherbo-Gsi-attempt "
+              "datasource_uid=grafanacloud-logs readback=exact"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=announced"
+               for n in full]
+    bodies += ["AUDIT start control=none duration_s=90"]
+    bodies += [f"RUNTIME-TEST {n} embedded-in-template phase=executed"
+               for n in full]
+    bodies += ["AUDIT schedule challenges=1 offsets=[1]", "work line 0",
+               "planted@source HEARTBEAT run=run-273",
+               "planted@source CANARY",
+               "planted@source HEARTBEAT run=run-273", "work line 1",
+               "AUDIT cycle=1 nonce=abc273 expected=5 received=5 "
+               "exact=true response_time_s=1.0",
+               "AUDIT done control=none challenges=1 heartbeats=2"]
+    monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
+                                            15000, 20000, 21000, 22000]
+    lines = [f"{b} seq={i + 1} run=run-273 mono={m}"
+             for i, (b, m) in enumerate(zip(bodies, monos))]
+    audit_vals = [[str(i), l] for i, l in enumerate([
+        "ANSWER nonce=abc273 lines=[] seq=0 run=run-273 mono=1",
+        "WATCH-REPORT lines_read=20 anomalies=0 kinds=none seq=0 "
+        "run=run-273 mono=2",
+        "DIAG pages=1 exempted=0 verdict=PASS seq=0 run=run-273 mono=3"])]
+    saved = {k: getattr(log_agent, k) for k in (
+        "gh_get", "fetch_job_log", "_emit_results", "query", "push",
+        "SOURCES", "SRC", "RUN", "ATTEMPT", "CONFIG", "time")}
+    saved_env = dict(os.environ)
+    try:
+        os.environ.update({"GITHUB_TOKEN": "ght",
+                           "GITHUB_REPOSITORY": "o/r",
+                           "GITHUB_RUN_ID": "42"})
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+        log_agent.SRC, log_agent.RUN = "github-runner", "run-273"
+        log_agent.ATTEMPT = "Sherbo-Gsi-attempt"
+        log_agent.CONFIG = log_agent._validate_config(_full_cfg())
+        log_agent.time = types.SimpleNamespace(
+            time=lambda: 100.0, monotonic=lambda: 1000.0,
+            time_ns=lambda: 10**18, sleep=lambda s: None)
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 1, "conclusion": "success"}]}
+        log_agent.push = lambda s, line, tok: None
+        def run_prove(log_lines, src_lines=None):
+            log_agent.fetch_job_log = lambda repo, tok, jid: "\n".join(
+                f"2026-01-01T00:00:{i:02d}Z {l}"
+                for i, l in enumerate(log_lines))
+            chosen = lines if src_lines is None else src_lines
+            src = [[str((monos[i] if i < len(monos) else 23000)
+                         * 10**6), l] for i, l in enumerate(chosen)]
+            log_agent.query = lambda s, t, **kw: \
+                src if s == "github-runner" else audit_vals
+            emitted = []
+            log_agent._emit_results = lambda ls, w, r, c: \
+                emitted.append(list(ls)) or True
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = log_agent.prove("rtok", "none", "wtok")
+            reasons = {l.split("reason=")[1].split()[0]
+                       for l in emitted[-1][1:]}
+            return rc, emitted[-1], reasons
+        rc, emitted, reasons = run_prove(lines)
+        assert rc == 0 and reasons == set(), emitted
+        assert "verdict=PASS reasons=none" in emitted[0], emitted
+        # announcement line indices: announced 1..5, executed 7..11
+        ann_idx = [(n, "announced", 1 + i) for i, n in enumerate(full)]
+        ann_idx += [(n, "executed", 7 + i) for i, n in enumerate(full)]
+        for name, phase, idx in ann_idx:
+            assert f"RUNTIME-TEST {name} embedded-in-template " \
+                   f"phase={phase}" in lines[idx], (name, phase, idx)
+            # removal of this one announcement reds by name
+            rc, emitted, reasons = run_prove(lines[:idx] + lines[idx + 1:])
+            assert rc == 1 and "runtime-test-announcement" in reasons, \
+                (name, phase, "removed", emitted)
+            # duplicate of this one announcement (job log only, and
+            # paired job-log+stream) reds by name
+            dup = lines[:idx + 1] + [lines[idx]] + lines[idx + 1:]
+            rc, emitted, reasons = run_prove(dup)
+            assert rc == 1 and "runtime-test-announcement" in reasons, \
+                (name, phase, "duplicated-log", emitted)
+            rc, emitted, reasons = run_prove(dup, src_lines=dup)
+            assert rc == 1 and "runtime-test-announcement" in reasons, \
+                (name, phase, "duplicated-both", emitted)
+        # an unknown runtime-test announcement, or a known test in an
+        # unknown phase, is not exactly-one-of-each: reds by name even
+        # paired on both sides
+        for extra in ("RUNTIME-TEST bogus-test embedded-in-template "
+                      "phase=announced seq=21 run=run-273 mono=23000",
+                      "RUNTIME-TEST folder-readback embedded-in-template "
+                      "phase=started seq=21 run=run-273 mono=23000"):
+            both = lines + [extra]
+            rc, emitted, reasons = run_prove(both, src_lines=both)
+            assert rc == 1 and "runtime-test-announcement" in reasons, \
+                (extra, emitted)
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
 
 
 if __name__ == "__main__":
@@ -17321,4 +17428,5 @@ if __name__ == "__main__":
     test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact()
     test_tpkg_tpkg_rt_04_complete()
     test_tpkg_tpkg_graf_14_complete()
+    test_tpkg_tpkg_tpl_08_complete()
     print("fixtures ok")
