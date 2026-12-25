@@ -7778,7 +7778,7 @@ def test_tpkg_tpkg_trace_01_complete():
         "test_mutmut_all_shipped_219": {"req-056"},
         "test_coverage_mutmut_retired_138": {"req-057"},
         "test_mutmut_holes_139": {"req-057"},
-        "test_mutmut207_final_checkpoint_comment_order": {"req-057"},
+        "test_mutmut207_merge_live_log_record_51808700259": {"req-057"},
         "test_mutmut219_survivors_misc_exact": {"req-059"},
         "test_mutmut219_survivors_tools_exact": {"req-059"},
         "test_mutmut219_survivors_coverage_config_runner_exact":
@@ -8525,7 +8525,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 316, 320, 321, 325, 326]
+    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 316, 320, 321, 325, 326, 330]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
