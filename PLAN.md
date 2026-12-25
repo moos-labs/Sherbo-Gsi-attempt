@@ -505,6 +505,12 @@ plus one special stream named `log agent audit`.
   policy, extra scopes, a widened or foreign-shaped current selector,
   a mismatched read-back, or a missing bootstrap token — no fallback
   token, and the bootstrap credential is never a runner secret.
+  Retiring a source (or ending a multi-source proof, #209) narrows
+  back only through the explicit `owner-selector <config> --exact`
+  operator mode: plain extra source names are set exact with the
+  same verification and read-back, a foreign-shaped (regex/wildcard)
+  selector still rejects untouched, and the default mode never
+  narrows silently.
 - The runner executes the LLM-free commands in that file: create the
   attempt's Grafana folder, create one stream per source inside it,
   and run the log tests automatically. Implemented (#29): the clean
