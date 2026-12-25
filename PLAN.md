@@ -546,14 +546,18 @@ plus one special stream named `log agent audit`.
   literally), queued with `cancel-in-progress: false`; the folder
   duplicate check and version-checked dashboard save (#134) remain
   the by-name rejects if the lock is ever bypassed; after a folder
-  create the folder list is polled bounded (30 s) until the created
+  create the folder list is polled bounded (180 s) until the created
   folder lists exact, because the Grafana Cloud folder list lags a
   just-created folder (#120 run 51605371987: create succeeded,
-  immediate re-list `count=0` rejected `folder-duplicate`); a second
-  same-title folder rejects at once and a list that never shows the
-  created folder rejects `folder-duplicate count=0` at the deadline
-  (default bound wait_s=30/poll_s=2 pinned exact, both shipped call
-  sites override-free, by `test_tpkg_tpkg_graf_14_complete`, #276);
+  immediate re-list `count=0` rejected `folder-duplicate`; #279
+  2026-12-25 nine parallel distinct-attempt controls: lag exceeded
+  the former 30 s bound on 6/9 new folders, runs 51814063619,
+  51814068743, 51814073831, 51814079663, 51814084898, 51814109354);
+  a second same-title folder rejects at once and a list that never
+  shows the created folder rejects `folder-duplicate count=0` at
+  the deadline (default bound wait_s=180/poll_s=2 pinned exact,
+  both shipped call sites override-free, by
+  `test_tpkg_tpkg_graf_14_complete`, #276/#279);
   a folder the folder SA creates itself reads back `canAdmin=true`
   (creator-admin, #120), so the folder step resets its own folder
   permission to Edit exact (SA userId from its `service-account:<id>`
