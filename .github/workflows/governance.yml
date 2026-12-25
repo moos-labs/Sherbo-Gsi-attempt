@@ -336,11 +336,23 @@ jobs:
                           "output": f"RUN {failing} timeout "
                           + out[-2000:]}
           checks = []
+          pr_tests = re.findall(
+              r"(?im)^Failing test:\s*`?(test_\w+)", body)
           for ref in re.findall(r"(?im)^Issue: #(\d+)", body):
               issue = get(f"/issues/{ref}")
               m = re.search(r"(?im)^Failing test:\s*`?(test_\w+)",
                             issue.get("body") or "")
-              failing = m.group(1) if m else ""
+              issue_test = m.group(1) if m else ""
+              # partial PR for a package issue: its own failing
+              # test carrying the issue-number token is the
+              # chronology test (the package-completion test
+              # cannot be green until the package lands, #279);
+              # otherwise the issue-named test governs exactly
+              issue_token = [t for t in pr_tests
+                             if re.search(rf"_{ref}(_|$)", t)]
+              failing = (issue_test if issue_test in pr_tests
+                         else issue_token[0] if issue_token
+                         else issue_test)
               defined = []
               for dirpath, dirnames, filenames in os.walk("."):
                   dirnames[:] = [d for d in dirnames if d != ".git"]

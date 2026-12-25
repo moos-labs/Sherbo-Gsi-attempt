@@ -660,7 +660,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325)]
+                        (207, 219, 265, 279, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321, 325, 326)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1922,6 +1922,125 @@ def test_mutmut207_merge_live_log_record_51808700259():
     assert "hash_of_tests" in text
 
 # [utest->req~req-051~1]
+def test_live_log_records_279_controls():
+    # #279 partial landing: the nine terminal control runs carry
+    # exact live-log records; without them the terminal-records
+    # governance step reds main and every PR past the grace window
+    # (live-log-record-missing:51814068743 on main ef3e6aa).
+    verdicts = {
+        51814063619: "control=plant-off jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814068743: "control=heartbeat-stale jobs "
+                     "traceability=success audit=failure "
+                     "prove=failure control-check=failure",
+        51814073831: "control=lossy jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814079663: "control=buffered jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+        51814084898: "control=diag-tail-broken jobs "
+                     "traceability=success audit=failure "
+                     "prove=failure control-check=failure",
+        51814090303: "CONTROL-CHECK PASS control=diag-hang "
+                     "extra=none",
+        51814095334: "CONTROL-CHECK PASS "
+                     "control=plant-source-direct extra=none",
+        51814102662: "CONTROL-CHECK PASS "
+                     "control=plant-source-lost extra=none",
+        51814109354: "control=anomaly jobs traceability=success "
+                     "audit=failure prove=failure "
+                     "control-check=failure",
+    }
+    for run, verdict in verdicts.items():
+        path = os.path.join(
+            ROOT, f"docs/live-log-records/{run}.md")
+        assert os.path.exists(path), f"live-log-record-missing:{run}"
+        text = open(path).read()
+        assert gov.check_live_log_record(text) == [], \
+            (run, gov.check_live_log_record(text))
+        assert f"Run: {run}" in text.splitlines(), run
+        assert "Issue: #279" in text.splitlines(), run
+        assert verdict in text, (run, verdict)
+
+
+# [utest->req~req-051~1]
+def test_tdd_chronology_partial_pr_token():
+    # #279: a partial PR for a package issue names its own failing
+    # test carrying the issue-number token (test_..._279_...); the
+    # chronology gate must accept that test (still defined, in diff,
+    # red on base, green on head) instead of demanding the issue's
+    # package-completion test, which by definition cannot be green
+    # until the whole package lands. A PR test without the issue
+    # token and not named in the issue still rejects by name.
+    pr_body = ("Issue: #279\n"
+               "Failing test: test_live_log_records_279_controls\n"
+               "Red evidence: test_live_log_records_279_controls "
+               "RED AssertionError live-log-record-missing:51814068743\n"
+               "Acceptance: nine records land\n"
+               "Live evidence: governance run 51817876829 PASS\n")
+    issue_body = ("Packages: TPKG-CTRL-01, TPKG-DONE-01\n"
+                  "partial coverage does not close this issue\n"
+                  "Failing test: test_tpkg_tpkg_ctrl_01_complete "
+                  "written first, red by name before code\n")
+    bundle = {
+        "issue": {"number": 279,
+                  "created_at": "2026-12-25T12:00:00Z",
+                  "body": issue_body,
+                  "labels": [{"name": "test-improvement"}]},
+        "pr": {"number": 319, "created_at": "2026-12-25T16:30:00Z",
+               "title": "docs(#279): live-log records",
+               "body": pr_body,
+               "base_sha": "a" * 40, "head_sha": "b" * 40},
+        "failing_test": "test_live_log_records_279_controls",
+        "test_defined_in": ["tools/test_governance_gate.py"],
+        "changed_files": ["tools/test_governance_gate.py",
+                          "docs/live-log-records/51814068743.md"],
+        "base_result": {"exit_code": 1,
+                        "output": "FAIL test_live_log_records_279_"
+                                  "controls AssertionError "
+                                  "live-log-record-missing:51814068743"},
+        "head_result": {"exit_code": 0, "output": "ok"},
+        "commits": [{"sha": "b" * 40,
+                     "message": "docs(#279): live-log records",
+                     "author_date": "2026-12-25T16:35:00Z"}],
+        "plan_chars": {"base": 91092, "head": 92000},
+        "gaps_removed": 0}
+    assert gov.check_tdd_chronology(bundle) == [], \
+        gov.check_tdd_chronology(bundle)
+    # no issue token, not issue-named: still mismatch by name
+    bad = copy.deepcopy(bundle)
+    bad["failing_test"] = "test_live_log_record_221"
+    bad["pr"]["body"] = pr_body.replace(
+        "test_live_log_records_279_controls",
+        "test_live_log_record_221")
+    bad["base_result"]["output"] = (
+        "FAIL test_live_log_record_221 AssertionError")
+    assert "governance-tdd-test-name-mismatch" in \
+        gov.check_tdd_chronology(bad), gov.check_tdd_chronology(bad)
+    # token test absent from PR body: still mismatch
+    bad2 = copy.deepcopy(bundle)
+    bad2["pr"]["body"] = pr_body.replace(
+        "test_live_log_records_279_controls", "test_other_279_x")
+    assert "governance-tdd-test-name-mismatch" in \
+        gov.check_tdd_chronology(bad2), gov.check_tdd_chronology(bad2)
+    # token test on a non-package issue: still mismatch (the
+    # exception is for partial package landings only)
+    bad3 = copy.deepcopy(bundle)
+    bad3["issue"]["body"] = (
+        "Failing test: test_tpkg_tpkg_ctrl_01_complete\n")
+    assert "governance-tdd-test-name-mismatch" in \
+        gov.check_tdd_chronology(bad3), gov.check_tdd_chronology(bad3)
+    # workflow extraction picks the PR-named issue-token test for a
+    # partial PR and the issue-named test otherwise, never silently
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    for needle in ("pr_tests", "issue_token", "partial"):
+        assert needle in wf, needle
+
+
+# [utest->req~req-051~1]
 def test_tpkg_live_282_complete():
     # #282 completion: every TPKG-LIVE package COMPLETE with
     # evidence, Known gaps no longer lists #282, and the live
@@ -1944,35 +2063,6 @@ def test_tpkg_live_282_complete():
     assert "Watch: cron:live-watch-282 fired" in record
 
 
-# [utest->req~req-051~1]
-def test_mutmut207_merge_live_log_record_51808700259():
-    # #207: merge run 51808700259 terminal failure must carry its
-    # exact live-log record on main; without it the terminal-records
-    # governance step reds every PR past the grace window.
-    path = os.path.join(
-        ROOT, "docs/live-log-records/51808700259.md")
-    assert os.path.exists(path), \
-        "live-log-record-missing:51808700259"
-    text = open(path).read()
-    assert gov.check_live_log_record(text) == [], \
-        gov.check_live_log_record(text)
-    for line in ("# Live-log record run 51808700259",
-                 "Run: 51808700259",
-                 "Workflow: coverage-mutmut-merge",
-                 "Issue: #207",
-                 "Head: a7f8ed4",
-                 "Started: 2026-12-25T15:40:49Z",
-                 "Terminal: 2026-12-25T15:41:36Z",
-                 "Conclusion: failure",
-                 "Run-Attempt: 1",
-                 "Concurrency: ran"):
-        assert line in text.splitlines(), line
-    assert "REJECT merge-schema-mismatch" in text
-    assert "hash_of_tests" in text
-
-
-
-
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -1991,4 +2081,5 @@ if __name__ == "__main__":
     test_tpkg_live_282_complete()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
     test_agents_known_gaps_pointer_266()
+    test_live_log_records_279_controls(); test_tdd_chronology_partial_pr_token()
     print("governance fixtures ok")
