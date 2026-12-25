@@ -6833,10 +6833,18 @@ def test_template_fidelity_125_126_127():
                   "heartbeat-liveness embedded-in-template "
                   "phase=announced seq=3 run=run-127 mono=200'] seq=0 "
                   "run=run-127 mono=23000 seq=21 run=run-127 mono=23100")
-        rc, emitted = run_prove(lines + [detail],
+        diag_fail = audit_vals[:2] + [[
+            "2", "DIAG pages=1 exempted=0 verdict=FAIL "
+            "reason=diag-tail-broken seq=0 run=run-127 mono=3"]]
+        rc, emitted = run_prove(lines + [detail], audit=diag_fail,
+                                src_lines=lines + [detail],
+                                src_monos=monos + [23100],
                                 control="diag-tail-broken")
-        assert not any("reason=runtime-test-announcement" in l
-                       for l in emitted), emitted
+        assert rc == 1 and not any(
+            "reason=runtime-test-announcement" in l for l in emitted), \
+            emitted
+        assert {l.split("reason=")[1].split()[0] for l in emitted[1:]} \
+            == {"diag-tail-broken", "control-cannot-be-goal"}, emitted
         # removing watch evidence reds owner-watch by name
         rc, emitted = run_prove(lines, audit=audit_vals[:1] + audit_vals[2:])
         assert rc == 1 and any(
