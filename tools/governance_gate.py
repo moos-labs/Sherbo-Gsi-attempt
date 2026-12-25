@@ -28,7 +28,66 @@ DOC_FILES = (
     ".github/ISSUE_TEMPLATE/work-item.md",
     ".github/pull_request_template.md",
     ".github/workflows/governance.yml",
+    ".coderabbit.yaml",
+    "cubic.yaml",
+    ".sourcery.yaml",
+    ".deepsource.toml",
+    ".github/workflows/pr-agent.yml",
+    "docs/github-settings-evidence.json",
 )
+
+# #266 TPKG-GOV-01..04: plan never shortened (non-Known-gaps chars
+# floor; removing a gap line and folding the fix in cannot shrink
+# the plan body), free reviewers configured to act, AGENTS.md
+# explains the log agent in English, README describes the clean path.
+PLAN_MIN_NON_GAP_CHARS = 91092
+REVIEWER_BOTS = ("coderabbitai[bot]", "cubic-dev-ai[bot]",
+                 "sourcery-ai[bot]", "deepsource-io[bot]",
+                 "github-actions[bot]")
+REVIEWER_PINS = (
+    (".coderabbit.yaml", "coderabbit",
+     "auto_review:\n    enabled: true"),
+    ("cubic.yaml", "cubic", "reviews:\n  enabled: true"),
+    (".sourcery.yaml", "sourcery", "summary: true"),
+    (".deepsource.toml", "deepsource",
+     'name = "secrets"\nenabled = true'),
+    (".github/workflows/pr-agent.yml", "pr-agent",
+     "github_action_config.auto_review: true"),
+)
+AGENTS_PINS = (
+    ("log agent belongs to the attempt owner", "owner"),
+    ("only answers, never challenges", "answers-only"),
+    ("log agent audit", "audit-stream"),
+    ("dedicated tokens", "dedicated-tokens"),
+    ("never from memory or summary", "not-memory"),
+    ("reads the logs live", "reads-live"),
+)
+README_PINS = (
+    ("## the clean path", "clean-path"),
+    ("clean-audit.yml", "clean-audit"),
+    ("clean-owner.yml", "clean-owner"),
+    ("only owner path", "only-owner"),
+    ("made to fail, red by name", "controls"),
+    ("attempt.config.json", "template"),
+)
+# #268: literally every issue/PR event type is gated; the workflow
+# trigger types must equal this table exactly (check_docs).
+EVENT_TYPES = {
+    "issues": ("opened", "edited", "deleted", "transferred", "pinned",
+               "unpinned", "closed", "reopened", "assigned",
+               "unassigned", "labeled", "unlabeled", "locked",
+               "unlocked", "milestoned", "demilestoned", "typed",
+               "untyped"),
+    "pull_request": ("opened", "edited", "closed", "reopened",
+                     "assigned", "unassigned", "review_requested",
+                     "review_request_removed", "labeled", "unlabeled",
+                     "synchronize", "converted_to_draft", "locked",
+                     "unlocked", "ready_for_review",
+                     "auto_merge_enabled", "auto_merge_disabled",
+                     "enqueued", "dequeued", "milestoned",
+                     "demilestoned"),
+    "pull_request_review": ("submitted", "edited", "dismissed"),
+}
 
 # #223: REQ-001..005 are mechanical, not inspection prose. Each pinned
 # statement must be present in its named file, the token registry must
@@ -87,6 +146,11 @@ WORKFLOW_NEEDLES = ("issues:", "pull_request:",
                     "tools/governance_gate.py known-gaps",
                     "tools/governance_gate.py live-records",
                     "tools/test_governance_gate.py",
+                    "tools/governance_gate.py repo-settings",
+                    "tools/governance_gate.py live-governance",
+                    "tools/governance_gate.py tdd-chronology",
+                    "fetch-depth: 0",
+                    "pull_request_review:",
                     "timeout-minutes:", "runner-")
 
 # #282 TPKG-LIVE-01..08: the watch mechanism body must name the
@@ -108,11 +172,20 @@ _CLOSING_RE = re.compile(
     r"(?i)(?<!not )(?<!n't )(?<!never )"
     r"\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)"
     r"\b(?!\()[^.\n]*?#(\d+)")
+# #269: the full-URL form auto-closes too and carries no '#'.
+_CLOSING_URL_RE = re.compile(
+    r"(?i)(?<!not )(?<!n't )(?<!never )"
+    r"\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)"
+    r"\b(?!\()[^\n]*?github\.com/[\w.-]+/[\w.-]+/issues/(\d+)")
 
 
 def _closing_keywords(text):
+    hits = [(m.start(), m.group(1))
+            for m in _CLOSING_RE.finditer(text or "")]
+    hits += [(m.start(), m.group(1))
+             for m in _CLOSING_URL_RE.finditer(text or "")]
     return [f"governance-closing-keyword:#{n}"
-            for n in _CLOSING_RE.findall(text or "")]
+            for _, n in sorted(hits)]
 
 
 def check_commits(commits):
@@ -210,6 +283,59 @@ def check_docs(root="."):
             text = _read(root, os.path.join(".github/workflows", fn))
             if text and "GRAFANA_CLOUD_TOKEN" in text:
                 errors.append(f"governance-bootstrap-in-workflow:{fn}")
+    errors.extend(_check_docs_governance(root, wf))
+    return errors
+
+
+def _check_docs_governance(root, wf):
+    """#266/#268/#269 docs-side pins: plan in place, reviewers on,
+    AGENTS/README content, workflow event types exact, committed
+    settings evidence present."""
+    errors = []
+    plan = _read(root, "PLAN.md") or ""
+    if re.search(r"(?im)^##+ .*amendment", plan):
+        errors.append("governance-plan-amendments-present")
+    non_gap = len(plan) - sum(
+        len(line) + 1 for line in plan.splitlines()
+        if re.match(r"^- #\d+ ", line))
+    if non_gap < PLAN_MIN_NON_GAP_CHARS:
+        errors.append("governance-plan-shortened")
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in sorted(filenames):
+            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            if rel in ("PLAN.md", "docs/plan-functionalities.md"):
+                continue
+            if re.fullmatch(r"(?i)(plan.*|.*amendments.*)\.md", fn):
+                errors.append(f"governance-plan-source-duplicate:{rel}")
+    agents = _read(root, "AGENTS.md") or ""
+    for needle, slug in AGENTS_PINS:
+        if _norm(needle) not in _norm(agents):
+            errors.append(f"governance-agents-log-agent-missing:{slug}")
+    if agents and sum(ord(c) > 127 for c in agents) / len(agents) > 0.02:
+        errors.append("governance-agents-not-english")
+    readme = _read(root, "README.md") or ""
+    for needle, slug in README_PINS:
+        if _norm(needle) not in _norm(readme):
+            errors.append(f"governance-readme-clean-path-missing:{slug}")
+    for rel, slug, needle in REVIEWER_PINS:
+        if needle not in (_read(root, rel) or ""):
+            errors.append(f"governance-reviewer-config:{slug}")
+    for kind, types in EVENT_TYPES.items():
+        m = re.search(rf"(?m)^  {kind}:\n    types: \[([^\]]+)\]",
+                      wf or "")
+        listed = tuple(t.strip() for t in m.group(1).split(",")) \
+            if m else ()
+        if listed != types:
+            errors.append(f"governance-workflow-event-types:{kind}")
+    evidence = _read(root, "docs/github-settings-evidence.json")
+    try:
+        fetched = json.loads(evidence or "{}").get("fetched_at", "")
+    except ValueError:
+        fetched = ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+                        fetched or ""):
+        errors.append("governance-settings-evidence-missing")
     return errors
 
 
@@ -246,6 +372,19 @@ def _tdd_errors(body):
 
 def check_event(payload):
     errors = []
+    kind = ("pull_request_review" if "review" in payload else
+            "pull_request" if "pull_request" in payload else
+            "issues" if "issue" in payload else None)
+    if kind is not None:
+        action = payload.get("action")
+        if action is None:
+            errors.append("governance-event-action-missing")
+        elif action not in EVENT_TYPES[kind]:
+            errors.append(
+                f"governance-event-action-unknown:{kind}:{action}")
+        if kind == "issues" and action == "closed" and \
+                payload["issue"].get("state_reason") != "completed":
+            errors.append("governance-issue-close-not-completed")
     if "pull_request" in payload:
         pr = payload["pull_request"]
         body = pr.get("body") or ""
@@ -263,6 +402,216 @@ def check_event(payload):
         errors.extend(_tdd_errors(issue.get("body") or ""))
     else:
         errors.append("governance-event-unknown")
+    return errors
+
+
+def _fresh(bundle, now, max_age_s, error):
+    fetched = _parse_ts(bundle.get("fetched_at") or "")
+    moment = _parse_ts(now) if now else fetched
+    if fetched is None or moment is None or not (
+            -300 <= (moment - fetched).total_seconds() <= max_age_s):
+        return [error]
+    return []
+
+
+def check_live_governance(bundle, now=None):
+    """#266 live: open issues labelled, >=2 free reviewers acted in
+    30 days, recent merges by Moos (never Ins), closes completed."""
+    if not isinstance(bundle, dict):
+        return ["governance-live-malformed"]
+    errors = _fresh(bundle, now, 3600, "governance-live-evidence-stale")
+    for issue in bundle.get("open_issues") or []:
+        if not _real_labels(issue):
+            errors.append(
+                f"governance-live-issue-unlabelled:#{issue.get('number')}")
+    fetched = _parse_ts(bundle.get("fetched_at") or "")
+    acting = {act.get("author") for act in bundle.get("reviewer_acts")
+              or [] if act.get("author") in REVIEWER_BOTS
+              and fetched is not None
+              and _parse_ts(act.get("at") or "") is not None
+              and 0 <= (fetched - _parse_ts(act["at"])).total_seconds()
+              <= 30 * 86400}
+    if len(acting - {"github-actions[bot]"}) < 2:
+        # PR-Agent acts via github-actions; it never substitutes
+        # for two independent free reviewers
+        errors.append("governance-live-reviewers-not-acting")
+    if not bundle.get("merged_prs"):
+        errors.append("governance-live-merged-missing")
+    for pr in bundle.get("merged_prs") or []:
+        if pr.get("merged_by") != "moos-sherbo":
+            errors.append(
+                f"governance-live-merge-not-moos:#{pr.get('number')}")
+        if re.match(r"(?i)ins([-_]|$)|instinct",
+                    pr.get("author") or ""):
+            errors.append(
+                f"governance-live-author-ins:#{pr.get('number')}")
+    if not bundle.get("closed_issues"):
+        errors.append("governance-live-closed-missing")
+    for issue in bundle.get("closed_issues") or []:
+        if issue.get("state_reason") != "completed":
+            errors.append("governance-live-close-not-completed:"
+                          f"#{issue.get('number')}")
+        comment = issue.get("closing_comment") or {}
+        body = comment.get("body") or ""
+        if comment.get("author") != "moos-sherbo" or not re.search(
+                r"Acceptance verified|COMPLETE|Done\.", body) or \
+                not re.search(r"PR #\d+|run \d+|main [0-9a-f]{7}",
+                              body):
+            errors.append("governance-live-close-evidence-missing:"
+                          f"#{issue.get('number')}")
+    return errors
+
+
+def check_tdd_chronology(bundle):
+    """#268: named test red by name on base+test-files, green on
+    head, issue before PR and commits, evidence real, no closing
+    keyword in any commit."""
+    if not isinstance(bundle, dict):
+        return ["governance-tdd-malformed"]
+    if bundle.get("checks") is not None:
+        # one chronology check per linked issue, never only the first
+        if not bundle["checks"]:
+            return ["governance-tdd-checks-missing"]
+        errors = []
+        for check in bundle["checks"]:
+            errors.extend(check_tdd_chronology(check))
+        return errors
+    errors = []
+    issue = bundle.get("issue") or {}
+    pr = bundle.get("pr") or {}
+    failing = bundle.get("failing_test") or ""
+    if not re.fullmatch(r"test_\w+", failing) or \
+            failing not in (issue.get("body") or "") or \
+            failing not in (pr.get("body") or ""):
+        errors.append("governance-tdd-test-name-mismatch")
+    if not _real_labels(issue):
+        errors.append("governance-tdd-issue-unlabelled")
+    defined = bundle.get("test_defined_in") or []
+    if not defined:
+        errors.append("governance-tdd-test-not-defined")
+    if not set(defined) & set(bundle.get("changed_files") or []):
+        errors.append("governance-tdd-test-not-in-diff")
+    issue_at = _parse_ts(issue.get("created_at") or "")
+    pr_at = _parse_ts(pr.get("created_at") or "")
+    if issue_at is None or pr_at is None or issue_at > pr_at:
+        errors.append("governance-tdd-issue-after-pr")
+    base = bundle.get("base_result") or {}
+    if base.get("exit_code") in (0, None):
+        errors.append("governance-tdd-base-not-red")
+    elif failing not in (base.get("output") or ""):
+        errors.append("governance-tdd-base-red-unnamed")
+    if (bundle.get("head_result") or {}).get("exit_code") != 0:
+        errors.append("governance-tdd-head-not-green")
+    commits = bundle.get("commits") or []
+    if not commits:
+        errors.append("governance-tdd-commits-missing")
+    for commit in commits:
+        errors.extend(_closing_keywords(commit.get("message")))
+        at = _parse_ts(commit.get("author_date") or "")
+        if at is None or issue_at is None or at < issue_at:
+            errors.append("governance-tdd-commit-before-issue")
+    red = _field(pr.get("body") or "", "Red evidence") or ""
+    if failing not in red or not re.search(
+            r"AssertionError|AttributeError|REJECT|Traceback|RED", red):
+        errors.append("governance-tdd-red-evidence-unreal")
+    live = _field(pr.get("body") or "", "Live evidence") or ""
+    if not re.search(r"governance|fixtures|actions/runs/\d+", live,
+                     re.I) or not re.search(
+            r"PASS|green|success", live, re.I):
+        errors.append("governance-tdd-live-evidence-unreal")
+    plan = bundle.get("plan_chars") or {}
+    if plan:
+        if plan.get("head", 0) < plan.get("base", 0):
+            errors.append("governance-tdd-plan-shortened")
+        if bundle.get("gaps_removed", 0) and \
+                plan.get("head", 0) <= plan.get("base", 0):
+            errors.append("governance-tdd-gap-not-folded")
+    return errors
+
+
+def check_repo_settings(bundle, now=None):
+    """#269: external GitHub state exact — public repo, ruleset
+    (PR required, fixtures+governance required, deletion/force-push
+    blocked, no bypass), merged-branch deletion, secret scanning +
+    push protection, Actions SHA pinning, squash/merge message
+    forms pinned so no closing keyword can ride a merge. Live
+    repo+ruleset are re-queried every governance run; admin-only
+    fields come from committed evidence, fresh within 30 days."""
+    if not isinstance(bundle, dict):
+        return ["governance-settings-malformed"]
+    errors = []
+    evidence = dict(bundle)
+    evidence["fetched_at"] = bundle.get("evidence_fetched_at") or \
+        bundle.get("fetched_at")
+    errors.extend(_fresh(evidence, now, 30 * 86400,
+                         "governance-settings-evidence-stale"))
+    if bundle.get("evidence_fetched_at"):
+        errors.extend(_fresh(bundle, now, 3600,
+                             "governance-settings-live-stale"))
+    repo = bundle.get("repo") or {}
+    sec = repo.get("security_and_analysis") or {}
+    checks = (
+        (repo.get("full_name") == "moos-labs/Sherbo-Gsi-attempt",
+         "governance-settings-full-name"),
+        (repo.get("private") is False, "governance-settings-private"),
+        (repo.get("visibility") == "public",
+         "governance-settings-visibility"),
+        (repo.get("default_branch") == "main",
+         "governance-settings-default-branch"),
+        (repo.get("delete_branch_on_merge") is True,
+         "governance-settings-delete-branch-on-merge"),
+        ((sec.get("secret_scanning") or {}).get("status") == "enabled",
+         "governance-settings-secret-scanning"),
+        ((sec.get("secret_scanning_push_protection") or {})
+         .get("status") == "enabled",
+         "governance-settings-push-protection"),
+        (repo.get("squash_merge_commit_title") ==
+         "COMMIT_OR_PR_TITLE", "governance-settings-squash-title"),
+        (repo.get("squash_merge_commit_message") == "COMMIT_MESSAGES",
+         "governance-settings-squash-message"),
+        (repo.get("merge_commit_title") == "MERGE_MESSAGE",
+         "governance-settings-merge-title"),
+        (repo.get("merge_commit_message") == "PR_TITLE",
+         "governance-settings-merge-message"),
+    )
+    errors.extend(error for ok, error in checks if not ok)
+    actions = bundle.get("actions_permissions") or {}
+    if actions.get("enabled") is not True:
+        errors.append("governance-settings-actions-enabled")
+    if actions.get("sha_pinning_required") is not True:
+        errors.append("governance-settings-sha-pinning")
+    rulesets = bundle.get("rulesets") or []
+    if not rulesets:
+        errors.append("governance-settings-ruleset-missing")
+        return errors
+    if len(rulesets) != 1:
+        errors.append("governance-settings-ruleset-count")
+    rs = rulesets[0]
+    if rs.get("enforcement") != "active" or rs.get("target") != "branch":
+        errors.append("governance-settings-ruleset-enforcement")
+    if rs.get("bypass_actors") or \
+            rs.get("current_user_can_bypass") != "never":
+        errors.append("governance-settings-ruleset-bypass")
+    ref = (rs.get("conditions") or {}).get("ref_name") or {}
+    if ref.get("include") != ["~DEFAULT_BRANCH"] or ref.get("exclude"):
+        errors.append("governance-settings-ruleset-target")
+    rules = {r.get("type"): r for r in rs.get("rules") or []}
+    for kind in ("deletion", "non_fast_forward", "pull_request",
+                 "required_status_checks"):
+        if kind not in rules:
+            errors.append(f"governance-settings-rule-missing:{kind}")
+    contexts = sorted(
+        c.get("context") for c in
+        (rules.get("required_status_checks") or {}).get(
+            "parameters", {}).get("required_status_checks") or [])
+    if contexts != ["fixtures", "governance"]:
+        errors.append("governance-settings-required-checks")
+    pr_params = (rules.get("pull_request") or {}).get("parameters") or {}
+    if pr_params.get("required_approving_review_count") != 0:
+        errors.append("governance-settings-approving-reviews")
+    if sorted(pr_params.get("allowed_merge_methods") or []) != \
+            ["merge", "rebase", "squash"]:
+        errors.append("governance-settings-merge-methods")
     return errors
 
 
@@ -677,12 +1026,16 @@ def check_known_gaps(plan_text, open_issues, exempt=()):
 def main(argv):
     if len(argv) < 2 or argv[1] not in (
             "docs", "event", "commits", "live-record", "known-gaps",
-            "live-records", "prelaunch"):
+            "live-records", "prelaunch", "repo-settings",
+            "live-governance", "tdd-chronology"):
         print("REJECT governance-usage: docs [root] | event [event.json]"
               " | commits [commits.json] | live-record [record.md]"
               " | known-gaps [issues.json] [exempt...]"
               " | live-records [runs.json] [records-dir] [now-iso]"
-              " | prelaunch [prelaunch.md]")
+              " | prelaunch [prelaunch.md]"
+              " | repo-settings [settings.json] [now-iso]"
+              " | live-governance [live.json] [now-iso]"
+              " | tdd-chronology [chronology.json]")
         return 1
     if argv[1] == "prelaunch":
         try:
@@ -691,11 +1044,29 @@ def main(argv):
         except (IndexError, OSError) as exc:
             print(f"REJECT prelaunch-unreadable: {exc}")
             return 1
+    elif argv[1] in ("repo-settings", "live-governance",
+                      "tdd-chronology"):
+        try:
+            with open(argv[2]) as fh:
+                bundle = json.load(fh)
+        except (IndexError, OSError, ValueError) as exc:
+            print(f"REJECT governance-{argv[1]}-unreadable: {exc}")
+            return 1
+        now = argv[3] if len(argv) > 3 else None
+        if argv[1] == "repo-settings":
+            errors = check_repo_settings(bundle, now)
+        elif argv[1] == "live-governance":
+            errors = check_live_governance(bundle, now)
+        else:
+            errors = check_tdd_chronology(bundle)
+    if argv[1] in ("prelaunch", "repo-settings", "live-governance",
+                   "tdd-chronology"):
         for error in errors:
             print(f"REJECT {error}")
         if errors:
             return 1
-        print("prelaunch PASS")
+        print("prelaunch PASS" if argv[1] == "prelaunch"
+              else f"governance {argv[1]} PASS")
         return 0
     if argv[1] == "live-records":
         try:

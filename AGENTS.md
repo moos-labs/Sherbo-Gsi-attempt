@@ -132,8 +132,14 @@ failing test by name (TDD): the PR records `Issue:`, `Failing test:`,
 `.github/pull_request_template.md`). The deterministic, LLM-free
 gate `.github/workflows/governance.yml` +
 `tools/governance_gate.py` checks label presence and TDD-evidence
-fields on every issue/PR event and goes red by name; models may
-only propose, the tool judges.
+fields on literally every issue/PR/review event type and goes red
+by name; models may only propose, the tool judges. It also proves
+TDD chronology per open PR (named test red on base+test-files,
+green on head, #268), re-queries live repo/ruleset settings and
+reviewer/merge/label state every run (#266, #269; admin-only
+settings from `docs/github-settings-evidence.json`, 30-day
+freshness), and rejects plan amendments/shortening, disabled
+reviewer configs, and closing keywords in any form incl. URL.
 
 ## Controls and tests
 

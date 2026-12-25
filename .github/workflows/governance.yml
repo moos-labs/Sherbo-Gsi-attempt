@@ -4,9 +4,11 @@ name: governance
 # carries a real label and (PRs) failing-test-first evidence.
 on:
   issues:
-    types: [opened, edited, labeled, unlabeled, reopened]
+    types: [opened, edited, deleted, transferred, pinned, unpinned, closed, reopened, assigned, unassigned, labeled, unlabeled, locked, unlocked, milestoned, demilestoned, typed, untyped]
   pull_request:
-    types: [opened, edited, labeled, unlabeled, reopened, synchronize]
+    types: [opened, edited, closed, reopened, assigned, unassigned, review_requested, review_request_removed, labeled, unlabeled, synchronize, converted_to_draft, locked, unlocked, ready_for_review, auto_merge_enabled, auto_merge_disabled, enqueued, dequeued, milestoned, demilestoned]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,16 +23,139 @@ jobs:
   governance:
     needs: traceability
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
+        with:
+          fetch-depth: 0
       - name: governance fixtures + docs gate (#118, #119)
         timeout-minutes: 2
         run: |
           set -o pipefail
           python3 -u tools/test_governance_gate.py 2>&1 | tee /tmp/governance-fixtures.log
           python3 -u tools/governance_gate.py docs . 2>&1 | tee /tmp/governance-docs.log
+
+      - name: Live repo settings + governance state (#266, #269)
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request
+          REPO = "${{ github.repository }}"
+          BOTS = {"coderabbitai[bot]", "cubic-dev-ai[bot]",
+                  "sourcery-ai[bot]", "deepsource-io[bot]",
+                  "github-actions[bot]"}
+          def get(path):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{REPO}{path}",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+          def paged(path):
+              items, page = [], 1
+              while True:
+                  batch = get(f"{path}{'&' if '?' in path else '?'}"
+                              f"per_page=100&page={page}")
+                  items.extend(batch)
+                  if len(batch) < 100:
+                      return items
+                  page += 1
+          now = datetime.datetime.now(
+              datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          # #269 settings: live repo + rulesets re-queried every run;
+          # admin-only fields (Actions SHA pinning, secret scanning)
+          # come from committed evidence, freshness-gated at 30 days
+          committed = json.load(open(
+              "docs/github-settings-evidence.json"))
+          repo = get("")
+          keys = ("full_name", "private", "visibility",
+                  "default_branch", "delete_branch_on_merge",
+                  "allow_squash_merge", "allow_merge_commit",
+                  "allow_rebase_merge", "squash_merge_commit_title",
+                  "squash_merge_commit_message", "merge_commit_title",
+                  "merge_commit_message", "security_and_analysis")
+          # github.token omits admin-only repo fields (merge forms,
+          # delete-branch, secret scanning): those fall back to the
+          # committed evidence, freshness-gated at 30 days
+          live_repo = {k: (repo.get(k) if repo.get(k) is not None
+                           else committed["repo"].get(k))
+                       for k in keys}
+          rulesets = []
+          for rs in get("/rulesets"):
+              d = get(f"/rulesets/{rs['id']}")
+              rulesets.append({k: d.get(k) for k in (
+                  "id", "name", "target", "source_type", "source",
+                  "enforcement", "conditions", "rules",
+                  "bypass_actors", "current_user_can_bypass",
+                  "created_at", "updated_at")})
+          json.dump({"fetched_at": now,
+                     "evidence_fetched_at": committed["fetched_at"],
+                     "repo": live_repo, "rulesets": rulesets,
+                     "actions_permissions":
+                         committed["actions_permissions"]},
+                    open("/tmp/repo-settings.json", "w"))
+          # #266 live governance: labelled open issues, free
+          # reviewers acting, Moos merges, closes completed
+          open_issues = [{"number": i["number"], "labels": i["labels"]}
+                         for i in paged("/issues?state=open")
+                         if "pull_request" not in i]
+          pulls = get("/pulls?state=all&per_page=30&sort=updated"
+                      "&direction=desc")
+          acts = []
+          for pr in pulls[:5]:
+              for rev in get(f"/pulls/{pr['number']}/reviews"):
+                  if rev["user"]["login"] in BOTS:
+                      acts.append({"author": rev["user"]["login"],
+                                   "at": rev["submitted_at"],
+                                   "pr": pr["number"]})
+              for com in get(f"/issues/{pr['number']}/comments"):
+                  if com["user"]["login"] in BOTS and not (
+                          com["user"]["login"] ==
+                          "github-actions[bot]" and
+                          "PR Reviewer Guide" not in
+                          (com.get("body") or "")):
+                      acts.append({"author": com["user"]["login"],
+                                   "at": com["created_at"],
+                                   "pr": pr["number"]})
+          merged = []
+          for pr in [x for x in pulls if x.get("merged_at")][:5]:
+              detail = get(f"/pulls/{pr['number']}")
+              merged.append({
+                  "number": pr["number"],
+                  "author": pr["user"]["login"],
+                  "merged_by": (detail.get("merged_by") or {})
+                      .get("login"),
+                  "merged_at": pr["merged_at"]})
+          closed = []
+          for i in [x for x in get(
+                  "/issues?state=closed&per_page=30&sort=updated"
+                  "&direction=desc")
+                  if "pull_request" not in x][:5]:
+              comments = get(f"/issues/{i['number']}/comments"
+                             "?per_page=100")
+              last = comments[-1] if comments else {}
+              closed.append({
+                  "number": i["number"],
+                  "state_reason": i.get("state_reason"),
+                  "closed_at": i["closed_at"],
+                  "closing_comment": {
+                      "author": (last.get("user") or {}).get("login"),
+                      "body": last.get("body") or ""}})
+          json.dump({"fetched_at": now, "open_issues": open_issues,
+                     "reviewer_acts": acts, "merged_prs": merged,
+                     "closed_issues": closed},
+                    open("/tmp/live-governance.json", "w"))
+          print(f"live fetched: open={len(open_issues)} "
+                f"reviewer_acts={len(acts)} merged={len(merged)} "
+                f"closed={len(closed)} rulesets={len(rulesets)}")
+          PY
+          python3 -u tools/governance_gate.py repo-settings /tmp/repo-settings.json 2>&1 | tee /tmp/governance-settings.log
+          python3 -u tools/governance_gate.py live-governance /tmp/live-governance.json 2>&1 | tee /tmp/governance-live.log
       - name: Known gaps vs live open issues (#234)
         timeout-minutes: 2
         env:
@@ -121,6 +246,140 @@ jobs:
           PY
           python3 -u tools/governance_gate.py commits /tmp/pr-commits.json 2>&1 | tee /tmp/governance-commits.log
 
+      - name: TDD chronology base-red head-green (#268)
+        if: github.event_name == 'pull_request' && github.event.pull_request.state == 'open'
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PATH: ${{ github.event_path }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, os, re, shutil, subprocess, sys
+          import urllib.request
+          REPO = "${{ github.repository }}"
+          def get(path):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{REPO}{path}",
+                  headers={"Authorization":
+                           f"Bearer {os.environ['GH_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+          def paged(path):
+              items, page = [], 1
+              while True:
+                  batch = get(f"{path}?per_page=100&page={page}")
+                  items.extend(batch)
+                  if len(batch) < 100:
+                      return items
+                  page += 1
+          event = json.load(open(os.environ["EVENT_PATH"]))
+          pr = event["pull_request"]
+          body = pr.get("body") or ""
+          n = os.environ["PR_NUMBER"]
+          commits = [{"sha": c["sha"],
+                      "message": c["commit"]["message"],
+                      "author_date": c["commit"]["author"]["date"]}
+                     for c in paged(f"/pulls/{n}/commits")]
+          changed = [f["filename"]
+                     for f in paged(f"/pulls/{n}/files")]
+          # base worktree + only the PR test files: each linked
+          # issue's named test must go red by name before the code
+          # change and green on head (never only the first issue)
+          subprocess.run(["git", "worktree", "add", "--detach",
+                          "/tmp/tdd-base", pr["base"]["sha"]],
+                         check=True, capture_output=True, text=True)
+          for path in changed:
+              if os.path.basename(path).startswith("test_") and \
+                      path.endswith(".py"):
+                  dst = os.path.join("/tmp/tdd-base", path)
+                  if os.path.exists(path):
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copyfile(path, dst)
+                  elif os.path.exists(dst):
+                      os.remove(dst)
+          def plan_stats(root):
+              text = open(os.path.join(root, "PLAN.md")).read()
+              gaps = [line for line in text.splitlines()
+                      if re.match(r"^- #\d+ ", line)]
+              return (len(text) - sum(len(g) + 1 for g in gaps),
+                      len(gaps))
+          base_chars, base_gaps = plan_stats("/tmp/tdd-base")
+          head_chars, head_gaps = plan_stats(".")
+          runner = (
+              "import importlib.util, sys\n"
+              "name, path = sys.argv[1], sys.argv[2]\n"
+              "print(f'RUN {name} {path}', flush=True)\n"
+              "spec = importlib.util.spec_from_file_location("
+              "'tdd_mod', path)\n"
+              "mod = importlib.util.module_from_spec(spec)\n"
+              "spec.loader.exec_module(mod)\n"
+              "getattr(mod, name)()\n"
+              "print(f'PASS {name}', flush=True)\n")
+          def run_named(cwd, failing, defined):
+              if not defined:
+                  return {"exit_code": 1,
+                          "output": f"RUN {failing} not-defined"}
+              try:
+                  proc = subprocess.run(
+                      [sys.executable, "-c", runner, failing,
+                       defined[0]], cwd=cwd, capture_output=True,
+                      text=True, timeout=240,
+                      env={**os.environ, "ATTEMPT_CONFIG_JSON": ""})
+                  return {"exit_code": proc.returncode,
+                          "output": (proc.stdout + proc.stderr)[-4000:]}
+              except subprocess.TimeoutExpired as exc:
+                  out = (exc.stdout or b"").decode(errors="replace")
+                  return {"exit_code": 124,
+                          "output": f"RUN {failing} timeout "
+                          + out[-2000:]}
+          checks = []
+          for ref in re.findall(r"(?im)^Issue: #(\d+)", body):
+              issue = get(f"/issues/{ref}")
+              m = re.search(r"(?im)^Failing test:\s*`?(test_\w+)",
+                            issue.get("body") or "")
+              failing = m.group(1) if m else ""
+              defined = []
+              for dirpath, dirnames, filenames in os.walk("."):
+                  dirnames[:] = [d for d in dirnames if d != ".git"]
+                  for fn in sorted(filenames):
+                      if fn.startswith("test_") and \
+                              fn.endswith(".py"):
+                          path = os.path.relpath(
+                              os.path.join(dirpath, fn), ".")
+                          if f"def {failing}(" in open(path).read():
+                              defined.append(path)
+              checks.append({
+                  "issue": {"number": issue.get("number"),
+                            "created_at": issue.get("created_at"),
+                            "body": issue.get("body") or "",
+                            "labels": issue.get("labels") or []},
+                  "pr": {"number": pr["number"],
+                         "created_at": pr["created_at"],
+                         "title": pr.get("title") or "",
+                         "body": body,
+                         "base_sha": pr["base"]["sha"],
+                         "head_sha": pr["head"]["sha"]},
+                  "failing_test": failing,
+                  "test_defined_in": defined,
+                  "changed_files": changed,
+                  "base_result": run_named("/tmp/tdd-base", failing,
+                                           defined),
+                  "head_result": run_named(".", failing, defined),
+                  "commits": commits,
+                  "plan_chars": {"base": base_chars,
+                                 "head": head_chars},
+                  "gaps_removed": max(0, base_gaps - head_gaps)})
+              print(f"chronology issue=#{ref} test={failing} "
+                    f"defined={defined} "
+                    f"base_exit={checks[-1]['base_result']['exit_code']} "
+                    f"head_exit={checks[-1]['head_result']['exit_code']}")
+          json.dump({"checks": checks},
+                    open("/tmp/tdd-chronology.json", "w"))
+          PY
+          python3 -u tools/governance_gate.py tdd-chronology /tmp/tdd-chronology.json 2>&1 | tee /tmp/governance-chronology.log
       - name: Terminal launched runs vs live-log records (#243)
         timeout-minutes: 2
         env:

@@ -7115,7 +7115,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
         ".github/workflows/coverage-mutmut-merge.yml": [30, 2, 2, 25],
         ".github/workflows/coverage-mutmut.yml": [20, 2, 2, 18],
-        ".github/workflows/governance.yml": [5, 2, 2, 2, 2, 2, 2],
+        ".github/workflows/governance.yml": [15, 2, 2, 3, 2, 2, 2, 10, 2],
         ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
@@ -7142,7 +7142,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
     assert seq[".github/workflows/coverage-mutmut-merge.yml"][-1] \
         == 25 < 30
     assert seq[".github/workflows/traceability.yml"] == [5, 2, 2, 3]
-    assert seq[".github/workflows/governance.yml"][0] == 5
+    assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 3, 2, 2, 2, 10, 2]  # #266/#268/#269 live+chronology steps
     assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5]
     assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
 
@@ -8246,7 +8246,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 266, 267, 268, 269, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
+    open_issues = [207, 219, 265, 267, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
