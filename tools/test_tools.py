@@ -1527,6 +1527,7 @@ def test_mutmut207_merge_live_log_record_51808700259():
     test_mutmut207_coverage_config_merge_exact()
 
 
+# [demonstration: req-057]
 # [utest->req~req-058~1]
 def test_mutmut207_final_checkpoint_comment_order():
     # #207 run 51786126378 group 2: final checkpoint_all rc was

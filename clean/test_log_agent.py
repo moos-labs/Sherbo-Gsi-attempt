@@ -7779,6 +7779,8 @@ def test_tpkg_tpkg_trace_01_complete():
         "test_coverage_mutmut_retired_138": {"req-057"},
         "test_mutmut_holes_139": {"req-057"},
         "test_mutmut207_final_checkpoint_comment_order": {"req-057"},
+        "test_mutmut207_merge_live_log_record_51808700259":
+            {"req-057"},
         "test_mutmut219_survivors_misc_exact": {"req-059"},
         "test_mutmut219_survivors_tools_exact": {"req-059"},
         "test_mutmut219_survivors_coverage_config_runner_exact":

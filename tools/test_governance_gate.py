@@ -2265,6 +2265,7 @@ def test_pr_agent_reviewer_acting_live():
     # hardcoded kind="review" label (cubic P1 on PR #327)
     assert gwf.count("gov.reviewer_act_kind(") == 2, gwf
     assert '"kind": "review"' not in gwf and "'kind': 'review'" not in gwf
+    assert 'a.get("kind") == "review"' in gwf  # early-exit counts reviews only
 
 
 # [utest->req~req-051~1]
