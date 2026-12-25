@@ -2052,11 +2052,84 @@ def interleave(vals):
             "max_work_run_ms": max_work_run,
             "hb_between": hb_between, "hb_need": hb_need, "heartbeats": len(hb), "n": len(pts)}
 
+# #320: bounded named retry for GitHub API reads, mirroring the
+# #316 governance pattern (tools/governance_gate.py api_get, PR
+# #317) -- different code path, the shipped single file cannot
+# import tools/. A transient 403 killed heartbeat-stale
+# control-check (run 51814068743) with an unhandled traceback.
+GH_GET_MAX_ATTEMPTS = 5
+GH_GET_MAX_WAIT_S = 120
+
 def gh_get(path, token):
-    req = urllib.request.Request(f"https://api.github.com{path}", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    waited = 0
+    for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):
+        req = urllib.request.Request(
+            f"https://api.github.com{path}", headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            headers = {str(k).lower(): str(v)
+                       for k, v in (e.headers.items()
+                                    if e.headers else [])}
+            if e.code not in (403, 429) and not 500 <= e.code < 600:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-{e.code} path={path} "
+                    f"attempts={attempt}") from None
+            retry_after = headers.get("retry-after", "")
+            reset = headers.get("x-ratelimit-reset", "")
+            if retry_after.isdigit():
+                wait = int(retry_after)
+            elif retry_after:
+                # Retry-After HTTP-date form (cubic PR #323): honour
+                # the server-directed delay, never retry early
+                import email.utils
+                try:
+                    when = email.utils.parsedate_to_datetime(
+                        retry_after)
+                    wait = max(0, int(when.timestamp())
+                               - int(time.time()))
+                except (TypeError, ValueError, OverflowError):
+                    wait = 60 if e.code in (403, 429) else \
+                        min(5 * 2 ** (attempt - 1), 40)
+            elif headers.get("x-ratelimit-remaining") == "0" \
+                    and reset.isdigit():
+                wait = max(0, int(reset) - int(time.time()))
+            elif e.code in (403, 429):
+                wait = 60  # headerless secondary limit: GitHub guidance
+            else:
+                wait = min(5 * 2 ** (attempt - 1), 40)
+            if attempt == GH_GET_MAX_ATTEMPTS \
+                    or waited + wait > GH_GET_MAX_WAIT_S:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-{e.code} path={path} "
+                    f"attempts={attempt}") from None
+            waited += wait
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError,
+                ConnectionError, http.client.HTTPException) as e:
+            # transport failure (cubic PR #323): same bounded
+            # backoff, then a named reject, never a traceback
+            wait = min(5 * 2 ** (attempt - 1), 40)
+            if attempt == GH_GET_MAX_ATTEMPTS \
+                    or waited + wait > GH_GET_MAX_WAIT_S:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-transport "
+                    f"path={path} attempts={attempt}") from None
+            waited += wait
+            time.sleep(wait)
+
+def _jobs_or_reject(control, gh, repo, run_id):
+    """prove/control-check job list; a bounded gh_get reject prints
+    by name with its control and returns None, never a traceback."""
+    try:
+        return gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs",
+                      gh)["jobs"]
+    except RuntimeError as e:
+        print(f"{e} control={control}", flush=True)
+        return None
 
 def fetch_job_log(repo, token, job_id):
     req = urllib.request.Request(
@@ -2246,8 +2319,10 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
             # the heartbeat check or the diag-step tee heartbeat
             # (held to EOF under buffered, #141 run 51708693668)
             # enters the cutoff and the stream is never complete
-            cutoff = max([cutoff] + [n for l in streamlines + [
-                re.sub(r"^\S+Z ", "", p) for p in page_lines]
+            page_stripped = [re.sub(r"^\S+Z ", "", p)
+                             for p in page_lines]
+            cutoff = max([cutoff] + [n for l in streamlines
+                                     + page_stripped
                 if not is_heartbeat(l)
                 and (n := trailer_seq(l))
                 and (bound is None or n <= bound)])
@@ -2256,10 +2331,23 @@ def diag(wtoken, rtoken, control, wait_s=720, poll_print_s=30):
             # tail accounted — AUDIT done in it, or the seq-counter
             # bound reached (early-reject audits, heartbeat-stale
             # 51694688332, never print AUDIT done; cutoff == bound
-            # with a continuous stream is the whole pre-diag stream)
+            # with a continuous stream is the whole pre-diag stream).
+            # #321: the bound includes the diag-tee initial heartbeat
+            # seq while the cutoff excludes heartbeats, so with
+            # heartbeats on cutoff < bound forever and early-reject
+            # completeness was unreachable (buffered 51814079663:
+            # missing=0, full 720s, diag-pages-lag). Every seq in
+            # (cutoff, bound] accounted as a heartbeat in the stream
+            # or the pages completes it truthfully; an unaccounted
+            # seq in that range still blocks completion by name.
+            hb_accounted = {n for l in streamlines + page_stripped
+                            if is_heartbeat(l)
+                            and (n := trailer_seq(l))}
             complete = set(range(1, cutoff + 1)) <= seqs and (
                 any(l.startswith("AUDIT done ") for l in streamlines)
-                or (bound is not None and cutoff >= bound))
+                or (bound is not None and all(
+                    n in hb_accounted
+                    for n in range(cutoff + 1, bound + 1))))
             result = diag_cross_check(
                 page_lines,
                 [l for l in streamlines
@@ -2455,7 +2543,9 @@ def control_check(control, wtoken="", rtoken=""):
     if not RUN: print("REJECT reason=run-id-missing control=" + control); return 1
     if (env := _github_env(control)) is None: return 1
     gh, repo, run_id = env
-    jobs = gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs", gh)["jobs"]
+    jobs = _jobs_or_reject(control, gh, repo, run_id)
+    if jobs is None:
+        return 1
     by = {j["name"]: j for j in jobs}
     want = EXPECTED_RED.get(control)
     if not want:
@@ -2493,7 +2583,9 @@ def prove(rtoken, control, wtoken=""):
     if not RUN: print("REJECT reason=run-id-missing control=" + control); return 1
     if (env := _github_env(control)) is None: return 1
     gh, repo, run_id = env
-    jobs = gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs", gh)["jobs"]
+    jobs = _jobs_or_reject(control, gh, repo, run_id)
+    if jobs is None:
+        return 1
     audit_job = [j for j in jobs if j["name"] == "audit"][0]
     log = fetch_job_log(repo, gh, audit_job["id"])
     # Loki ingestion lags the last pushes; poll bounded for seq continuity
