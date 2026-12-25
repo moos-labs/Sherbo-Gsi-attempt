@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**70/115 packages COMPLETE = 60.9%** (45 incomplete, each with an issue).
+**71/115 packages COMPLETE = 61.7%** (44 incomplete, each with an issue).
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 | Per-attempt Grafana | 15/19 |
@@ -31,7 +31,7 @@ recounted in the #266/#268/#269 motion.
 - Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. **[TPKG-GOV-02 · COMPLETE · test_tpkg_tpkg_gov_01_complete reviewer configs pinned, live-governance re-query every governance run (reviewers acting, Moos merges, no Ins author)]**
 - Every item/gap/instruction is a GitHub issue with real label; close only fully done; partial merges no closing keywords. **[TPKG-GOV-03 · COMPLETE · test_tpkg_tpkg_gov_01_complete live open-issue labels + completed closes, known-gaps live comparison, closing-keyword gate]**
 - Public repo moos-labs/Sherbo-Gsi-attempt; AGENTS.md points to plan, explains log agent in English; README describes clean path. **[TPKG-GOV-04 · COMPLETE · test_tpkg_tpkg_gov_01_complete AGENTS log-agent English + README clean-path pins, repo-settings live public]**
-- Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret. **[TPKG-GOV-05 · INCOMPLETE · issue #267]**
+- Tokens: one full bootstrap per service, mint/rotate/revoke only; scoped narrow day-to-day; bootstrap never runner secret. **[TPKG-GOV-05 · COMPLETE · test_tpkg_tpkg_gov_05_complete, docs/token-services.md all-services registry cross-check + live scoped-narrow and Resend mint-use-revoke probes 2026-12-25]**
 
 - REQ-001..005 mechanical pins (#223): governance docs gate rejects by name if REQ id / single-plan-source statement / AGENTS.md plan pointer / Ins-no-role statement / repo slug in README is removed; registry policies cross-checked against controller policy table; bootstrap token name in any workflow file rejects. **[TPKG-GOV-06 · COMPLETE · test_governance_token_mechanical_223, test_mutmut219_governance_exact, governance docs gate]**
 - REQ-003 issue/PR templates require real label, failing test by name + red evidence before code, acceptance and live evidence; deterministic LLM-free governance gate checks label + TDD fields on every issue/PR event, red by name; issue itself carries Failing test:/Red evidence:/Acceptance:/Live evidence: fields, placeholders reject (#215). **[TPKG-GOV-07 · COMPLETE · test_tpkg_tpkg_gov_07_complete every event type gated, tdd-chronology base-red/head-green on every open PR]**

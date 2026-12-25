@@ -659,7 +659,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 265, 267, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289)]
+                        (207, 219, 265, 270, 271, 272, 274, 275, 278, 279, 282, 283, 284, 285, 286, 287, 288, 289)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -1678,6 +1678,132 @@ def test_tpkg_tpkg_gov_08_complete():
         assert gov.main(["governance_gate.py", "repo-settings",
                          os.path.join(td, "missing.json"), now]) == 1
 
+# [utest->req~req-051~1]
+def test_tpkg_tpkg_gov_05_complete():
+    # #267 TPKG-GOV-05: every service in the token-factory registry
+    # (plus Grafana) is cross-checked in docs/token-services.md --
+    # exactly one bootstrap, pinned mint verdict, scoped day-to-day
+    # tokens or a named none-reason, bootstrap use pinned to
+    # mint/rotate/revoke-only or a named exception. Metadata only:
+    # secret-shaped values anywhere in the doc reject by name, and
+    # no bootstrap marker may appear in a workflow (runner secret).
+    import re
+    expected = {
+        "Cloudflare": ("MINTING-SUPPORTED", "mint-rotate-revoke-only"),
+        "Resend": ("MINTING-SUPPORTED", "mint-rotate-revoke-only"),
+        "Brevo": ("UI-ONLY", "exception:ui-only-no-mint-api"),
+        "SendPulse": ("UI-ONLY", "exception:ui-only-static-keys"),
+        "SMTP2GO": ("MINTING-SUPPORTED-BOOTSTRAP-INSUFFICIENT",
+                    "exception:stored-key-already-scoped-send-only"),
+        "deSEC": ("MINTING-SUPPORTED-BOOTSTRAP-NOT-AUTHORIZED",
+                  "exception:bootstrap-lacks-perm-manage-tokens"),
+        "ImprovMX": ("UI-ONLY", "exception:ui-only-single-key"),
+        "Netlify": ("MINTING-SUPPORTED", "mint-rotate-revoke-only"),
+        "GitHub": ("MINTING-SUPPORTED-VIA-APP",
+                   "exception:user-pat-ui-only-day-to-day"),
+        "Groq": ("UI-ONLY", "exception:ui-only-console-key"),
+        "OpenRouter": ("MINTING-SUPPORTED-BOOTSTRAP-INFERENCE-ONLY",
+                       "exception:provisioning-key-not-yet-made"),
+        "NVIDIA": ("UI-ONLY", "exception:ui-only-console-key"),
+        "Gemini": ("UI-ONLY", "exception:ui-only-api-key"),
+        "GoatCounter": ("UI-ONLY", "exception:ui-only-dashboard-token"),
+        "OCI": ("NOT-APPLICABLE",
+                "exception:compartment-policy-scoping-not-tokens"),
+        "Grafana": ("MINTING-SUPPORTED", "mint-rotate-revoke-only"),
+    }
+    secret_re = re.compile(
+        r"(glc_[A-Za-z0-9+/=_-]{16,}|ghp_[A-Za-z0-9]{16,}|"
+        r"github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|"
+        r"re_[A-Za-z0-9]{16,}|xox[bpars]-[A-Za-z0-9-]{10,}|"
+        r"AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+        r"Bearer\s+[A-Za-z0-9+/=_.-]{24,})")
+    def check(text):
+        errors = []
+        if secret_re.search(text):
+            errors.append("token-services-secret-value")
+        rows = {}
+        for line in text.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) == 6 and cells[0] in expected:
+                if cells[0] in rows:
+                    errors.append(f"token-services-duplicate:{cells[0]}")
+                rows[cells[0]] = cells
+        for svc, (verdict, use) in expected.items():
+            row = rows.get(svc)
+            if row is None:
+                errors.append(f"token-services-missing:{svc}")
+                continue
+            if not row[1] or "standby" in row[1].lower() or (
+                    " plus " in row[1] and svc not in (
+                        "GitHub", "OCI")):
+                # one primary bootstrap; GitHub App key is the
+                # minting mechanism and OCI is keypair+password+TOTP,
+                # both named exceptions, never a second day-to-day
+                errors.append(f"token-services-bootstrap:{svc}")
+            if row[2] != verdict:
+                errors.append(f"token-services-verdict:{svc}")
+            if not row[3] or row[3].lower() == "full" or (
+                    row[3].lower().startswith("none")
+                    and len(row[3]) < 24):
+                errors.append(f"token-services-scoped:{svc}")
+            if row[4] != use:
+                errors.append(f"token-services-bootstrap-use:{svc}")
+            if not row[5]:
+                errors.append(f"token-services-exception:{svc}")
+        for svc in rows:
+            if svc not in expected:
+                errors.append(f"token-services-unexpected:{svc}")
+        return errors
+    path = os.path.join(ROOT, "docs/token-services.md")
+    assert os.path.exists(path), "token-services-missing:file"
+    text = open(path).read()
+    assert check(text) == [], check(text)
+    # live bootstrap-use / scoped-narrow evidence committed, dated
+    for marker in ("RESEND-MONITOR sending_access GET /api-keys http=401",
+                   "RESEND-MINT POST /api-keys http=201",
+                   "RESEND-REVOKED-USE GET /domains http=400",
+                   "CLOUDFLARE-MONITOR-DEPLOY GET /zones http=200 zones=0",
+                   "GRAFANA-AUDIT policies=clean-log-read,clean-log-write,"
+                   "clean-owner-read,clean-owner-write",
+                   "never values"):
+        assert marker in text, marker
+    # bootstrap never a runner secret, for every service marker
+    wfdir = os.path.join(ROOT, ".github/workflows")
+    for fn in sorted(os.listdir(wfdir)):
+        wf = open(os.path.join(wfdir, fn)).read()
+        for marker in ("GRAFANA_CLOUD_TOKEN", "bootstrap-standby",
+                       "custom.cloudflare", "custom.resend",
+                       "custom.brevo", "custom.sendpulse",
+                       "custom.smtp2go", "custom.desec",
+                       "custom.improvmx", "custom.netlify",
+                       "custom.github", "custom.groq",
+                       "custom.openrouter", "custom.nvidia",
+                       "custom.gemini", "custom.goatcounter"):
+            assert marker not in wf, (fn, marker)
+    # made-to-fail controls, each red by name
+    lines = text.splitlines(True)
+    row = next(l for l in lines if l.startswith("| Resend |"))
+    assert "token-services-missing:Resend" in check(
+        text.replace(row, ""))
+    assert "token-services-duplicate:Resend" in check(text + row)
+    assert "token-services-verdict:Resend" in check(
+        text.replace("| Resend |", "| Resend |", 1).replace(
+            "MINTING-SUPPORTED | monitor", "UI-ONLY | monitor", 1)) \
+        or "token-services-verdict:Cloudflare" in check(text.replace(
+            "MINTING-SUPPORTED", "UI-ONLY", 1))
+    graf = next(l for l in lines if l.startswith("| Grafana |"))
+    assert "token-services-bootstrap-use:Grafana" in check(
+        text.replace(graf, graf.replace(
+            "mint-rotate-revoke-only", "day-to-day")))
+    assert "token-services-secret-value" in check(
+        text + "\nglc_" + "A" * 24 + "\n")
+    assert "token-services-scoped:Groq" in check(text.replace(
+        next(l for l in lines if l.startswith("| Groq |")),
+        "| Groq | console key | UI-ONLY | none | "
+        "exception:ui-only-console-key | named |\n"))
+
+
+
 if __name__ == "__main__":
     test_issue_test_first_fields_215()
     test_governance_token_mechanical_223()
@@ -1690,6 +1816,7 @@ if __name__ == "__main__":
     test_mutmut219_governance_exact()
     test_known_gaps_live_234(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
+    test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
     test_tpkg_live_282_record_exactness()
     test_tpkg_tpkg_gov_01_complete(); test_tpkg_tpkg_gov_07_complete(); test_tpkg_tpkg_gov_08_complete()
