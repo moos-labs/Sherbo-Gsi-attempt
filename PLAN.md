@@ -1095,8 +1095,6 @@ backfilled check times (#233). Open queue:
 - #287 TPKG-MUT-03 merge empty-cache, meta and skipped guards untested
 - #320 gh_get has no bounded retry or named reject: transient GitHub 403 kills control-check with traceback
 - #321 Diag early-reject completeness unreachable with heartbeats on: bound includes diag-tee heartbeat seq cutoff excludes
-- #325 Folder list lag bound 30s too short under parallel distinct attempts
-- #326 PR-Agent fails unnamed on every PR since 17:22Z, only cubic acting among free reviewers (REQ-002)
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
 
 ## Tests — two types, both necessary, 90% coverage
