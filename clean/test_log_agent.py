@@ -8254,7 +8254,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 270, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321]
+    open_issues = [207, 219, 265, 279, 282, 283, 284, 285, 286, 287, 288, 289, 316, 320, 321]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -18035,6 +18035,82 @@ def test_tpkg_tpkg_tpl_07_complete():
         text = open(os.path.join(root, name)).read()
         assert "clean-<github.run_id>-<github.run_attempt>" in text, name
 
+# [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
+def test_tpkg_tpkg_gov_10_complete():
+    # #270 TPKG-GOV-10/GRAF-17/GRAF-19: inactive policy status
+    # rejects by name in the audit (mutation), the registry doc is
+    # secret-scanned beyond its policy rows, and the committed
+    # live evidence (grafana-audit at head, folder SA cannot list,
+    # mint/use/revoke with revoked-use denied, dispatched
+    # grafana-effective run) is present and secret-free.
+    import copy, re, log_agent
+    srcs = [{"name": "github-runner", "plantable": True}]
+    def policies(status="active"):
+        out = []
+        for name, (pid, scopes) in log_agent.GRAFANA_POLICIES.items():
+            p = {"id": pid, "name": name, "scopes": list(scopes),
+                 "status": status,
+                 "realms": [{"type": "stack", "identifier": "1971745",
+                             "labelPolicies": (
+                                 [{"selector":
+                                   log_agent.owner_read_selector(srcs)}]
+                                 if name == "clean-owner-read" else [])}]}
+            out.append(p)
+        return out
+    eff = {p: "x" for p in log_agent.GRAFANA_POLICIES}
+    for status in ("inactive", "disabled", None):
+        bad = policies()
+        bad[0]["status"] = status
+        try:
+            log_agent.audit_grafana(
+                "bootstrap", "https://pinkimpatiens2422.grafana.net",
+                "foldertok", "Sherbo-Gsi-attempt", srcs,
+                "grafanacloud-logs",
+                cloud_http=lambda m, u, t, b=None: (200, {"items": bad}),
+                stack_http=lambda m, p, b=None: (200, {}),
+                effective_tokens=eff,
+                loki_http=lambda *a: (200, True))
+            raise AssertionError(status)
+        except RuntimeError as e:
+            assert "grafana-policy-realm" in str(e), (status, e)
+    secret_re = re.compile(
+        r"(glc_[A-Za-z0-9+/=_-]{16,}|ghp_[A-Za-z0-9]{16,}|"
+        r"github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|"
+        r"re_[A-Za-z0-9]{16,}|xox[bpars]-[A-Za-z0-9-]{10,}|"
+        r"AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+        r"Bearer\s+[A-Za-z0-9+/=_.-]{24,})")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    registry = open(os.path.join(root, "docs/grafana-tokens.md")).read()
+    # whole registry scanned, not only the policy table rows
+    assert not secret_re.search(registry), "registry-secret-value"
+    assert secret_re.search(registry + "\nglc_" + "B" * 24), \
+        "secret scan must go red on a planted value"
+    ev_path = os.path.join(root, "docs/grafana-audit-evidence.md")
+    assert os.path.exists(ev_path), "grafana-audit-evidence-missing"
+    ev = open(ev_path).read()
+    assert not secret_re.search(ev), "evidence-secret-value"
+    for marker in (
+            "GRAFANA-AUDIT policies=clean-log-read,clean-log-write,"
+            "clean-owner-read,clean-owner-write retention_days=31 "
+            "alert_rules=0",
+            "effective=exact effective_checks=12",
+            "FOLDER-SA GET /api/serviceaccounts/search http=403",
+            "FOLDER-SA GET /api/access-control/roles http=403",
+            "FOLDER-SA GET /api/v1/accesspolicies http=401",
+            "MINT policy=clean-log-write http=200",
+            "MINT policy=clean-owner-read http=200",
+            "REVOKE policy=clean-log-write",
+            "http=204",
+            "REVOKED-USE policy=clean-log-write loki push http=401",
+            "grafana-effective run 51807135635 completed success",
+            "never values"):
+        assert marker in ev, marker
+    # live-log record for the dispatched run is committed
+    rec = os.path.join(root, "docs/live-log-records/51807135635.md")
+    assert os.path.exists(rec), "live-log-record-missing:51807135635"
+    assert "Workflow: grafana-effective" in open(rec).read()
+
+
 
 if __name__ == "__main__":
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_cli_missing_args_named_reject_217()
@@ -18045,7 +18121,7 @@ if __name__ == "__main__":
     test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
-    test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134()
+    test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
     test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete()
