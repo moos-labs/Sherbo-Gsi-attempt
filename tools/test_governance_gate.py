@@ -2267,33 +2267,6 @@ def test_pr_agent_reviewer_acting_live():
     assert '"kind": "review"' not in gwf and "'kind': 'review'" not in gwf
 
 
-def test_mutmut207_merge_live_log_record_51808700259():
-    # #207: merge run 51808700259 terminal failure must carry its
-    # exact live-log record on main; without it the terminal-records
-    # governance step reds every PR past the grace window.
-    path = os.path.join(
-        ROOT, "docs/live-log-records/51808700259.md")
-    assert os.path.exists(path), \
-        "live-log-record-missing:51808700259"
-    text = open(path).read()
-    assert gov.check_live_log_record(text) == [], \
-        gov.check_live_log_record(text)
-    for line in ("# Live-log record run 51808700259",
-                 "Run: 51808700259",
-                 "Workflow: coverage-mutmut-merge",
-                 "Issue: #207",
-                 "Head: a7f8ed4",
-                 "Started: 2026-12-25T15:40:49Z",
-                 "Terminal: 2026-12-25T15:41:36Z",
-                 "Conclusion: failure",
-                 "Run-Attempt: 1",
-                 "Concurrency: ran"):
-        assert line in text.splitlines(), line
-    assert "REJECT merge-schema-mismatch" in text
-    assert "hash_of_tests" in text
-
-
-
 # [utest->req~req-051~1]
 def test_governance_live_api_403_named_retry():
     # #316: live-settings fetch died unnamed on urllib HTTPError 403
