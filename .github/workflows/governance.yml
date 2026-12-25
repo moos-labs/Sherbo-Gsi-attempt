@@ -37,25 +37,23 @@ jobs:
           python3 -u tools/governance_gate.py docs . 2>&1 | tee /tmp/governance-docs.log
 
       - name: Live repo settings + governance state (#266, #269)
-        timeout-minutes: 3
+        timeout-minutes: 6
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import datetime, json, os, urllib.request
+          import datetime, json, os, sys
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
+          gov.install_named_api_reject()
           REPO = "${{ github.repository }}"
           BOTS = {"coderabbitai[bot]", "cubic-dev-ai[bot]",
                   "sourcery-ai[bot]", "deepsource-io[bot]",
                   "github-actions[bot]"}
-          def get(path):
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/{REPO}{path}",
-                  headers={"Authorization":
-                           f"Bearer {os.environ['GH_TOKEN']}",
-                           "Accept": "application/vnd.github+json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  return json.load(resp)
+          # #316: bounded named retry + cache + call budget on
+          # every live fetch; never an unnamed 403 traceback
+          get = gov.make_api_get(REPO, os.environ["GH_TOKEN"])
           def paged(path):
               items, page = [], 1
               while True:
@@ -108,6 +106,24 @@ jobs:
                       "&direction=desc")
           acts = []
           for pr in pulls[:5]:
+              # #316 fan-out bound: the gate needs two distinct
+              # non-actions reviewers acting within 30 days; stop
+              # fetching once two current ones are proven instead
+              # of scanning all five PRs (stale acts prove nothing)
+              fresh = set()
+              for a in acts:
+                  try:
+                      at = datetime.datetime.strptime(
+                          a["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                              tzinfo=datetime.timezone.utc)
+                  except (TypeError, ValueError):
+                      continue
+                  if 0 <= (datetime.datetime.now(
+                          datetime.timezone.utc)
+                          - at).total_seconds() <= 30 * 86400:
+                      fresh.add(a["author"])
+              if len(fresh - {"github-actions[bot]"}) >= 2:
+                  break
               for rev in get(f"/pulls/{pr['number']}/reviews"):
                   if rev["user"]["login"] in BOTS:
                       acts.append({"author": rev["user"]["login"],
@@ -150,6 +166,9 @@ jobs:
                      "reviewer_acts": acts, "merged_prs": merged,
                      "closed_issues": closed},
                     open("/tmp/live-governance.json", "w"))
+          # #316: known-gaps step reuses this same-run fetch
+          # instead of re-querying the open-issue list
+          json.dump(open_issues, open("/tmp/open-issues.json", "w"))
           print(f"live fetched: open={len(open_issues)} "
                 f"reviewer_acts={len(acts)} merged={len(merged)} "
                 f"closed={len(closed)} rulesets={len(rulesets)}")
@@ -157,31 +176,32 @@ jobs:
           python3 -u tools/governance_gate.py repo-settings /tmp/repo-settings.json 2>&1 | tee /tmp/governance-settings.log
           python3 -u tools/governance_gate.py live-governance /tmp/live-governance.json 2>&1 | tee /tmp/governance-live.log
       - name: Known gaps vs live open issues (#234)
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_PATH: ${{ github.event_path }}
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import json, os, sys, urllib.request
+          import json, os, sys
           sys.path.insert(0, "tools")
           import governance_gate as gov
-          issues, page = [], 1
-          while True:
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/${{ github.repository }}"
-                  f"/issues?state=open&per_page=100&page={page}",
-                  headers={"Authorization":
-                           f"Bearer {os.environ['GH_TOKEN']}",
-                           "Accept": "application/vnd.github+json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  batch = json.load(resp)
-              issues.extend(batch)
-              if len(batch) < 100:
-                  break
-              page += 1
-          json.dump(issues, open("/tmp/open-issues.json", "w"))
+          gov.install_named_api_reject()
+          get = gov.make_api_get("${{ github.repository }}",
+                                 os.environ["GH_TOKEN"])
+          # #316: reuse the live step's same-run open-issue fetch
+          try:
+              issues = json.load(open("/tmp/open-issues.json"))
+          except (OSError, ValueError):
+              issues, page = [], 1
+              while True:
+                  batch = get("/issues?state=open&per_page=100"
+                              f"&page={page}")
+                  issues.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              json.dump(issues, open("/tmp/open-issues.json", "w"))
           exempt = []
           try:
               event = json.load(open(os.environ["EVENT_PATH"]))
@@ -193,16 +213,10 @@ jobs:
           # Issue ref whose Known-gaps line this PR removes exempts
           patch = ""
           if pr.get("number"):
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/${{ github.repository }}"
-                  f"/pulls/{pr['number']}/files?per_page=100",
-                  headers={"Authorization":
-                           f"Bearer {os.environ['GH_TOKEN']}",
-                           "Accept": "application/vnd.github+json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  for f in json.load(resp):
-                      if f.get("filename") == "PLAN.md":
-                          patch = f.get("patch") or ""
+              for f in get(f"/pulls/{pr['number']}/files"
+                           "?per_page=100"):
+                  if f.get("filename") == "PLAN.md":
+                      patch = f.get("patch") or ""
           exempt = [str(n) for n in gov.closing_exempt(body, patch)]
           open("/tmp/known-gaps-exempt.txt", "w").write(" ".join(exempt))
           print(f"open fetched: {len(issues)} exempt: {exempt}")
@@ -218,25 +232,23 @@ jobs:
           python3 -u tools/governance_gate.py event "$EVENT_PATH" 2>&1 | tee /tmp/governance-event.log
       - name: PR commit closing-keyword gate (#200)
         if: github.event_name == 'pull_request'
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import json, os, urllib.request
+          import json, os, sys
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
+          gov.install_named_api_reject()
+          get = gov.make_api_get("${{ github.repository }}",
+                                 os.environ["GH_TOKEN"])
           commits, page = [], 1
           while True:
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/${{ github.repository }}"
-                  f"/pulls/{os.environ['PR_NUMBER']}/commits"
-                  f"?per_page=100&page={page}",
-                  headers={"Authorization":
-                           f"Bearer {os.environ['GH_TOKEN']}",
-                           "Accept": "application/vnd.github+json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  batch = json.load(resp)
+              batch = get(f"/pulls/{os.environ['PR_NUMBER']}/commits"
+                          f"?per_page=100&page={page}")
               commits.extend(batch)
               if len(batch) < 100:
                   break
@@ -257,16 +269,11 @@ jobs:
           set -o pipefail
           python3 - <<'PY'
           import json, os, re, shutil, subprocess, sys
-          import urllib.request
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
+          gov.install_named_api_reject()
           REPO = "${{ github.repository }}"
-          def get(path):
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/{REPO}{path}",
-                  headers={"Authorization":
-                           f"Bearer {os.environ['GH_TOKEN']}",
-                           "Accept": "application/vnd.github+json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  return json.load(resp)
+          get = gov.make_api_get(REPO, os.environ["GH_TOKEN"])
           def paged(path):
               items, page = [], 1
               while True:
@@ -279,10 +286,15 @@ jobs:
           pr = event["pull_request"]
           body = pr.get("body") or ""
           n = os.environ["PR_NUMBER"]
+          # #316: reuse the commits step's same-run fetch
+          try:
+              raw_commits = json.load(open("/tmp/pr-commits.json"))
+          except (OSError, ValueError):
+              raw_commits = paged(f"/pulls/{n}/commits")
           commits = [{"sha": c["sha"],
                       "message": c["commit"]["message"],
                       "author_date": c["commit"]["author"]["date"]}
-                     for c in paged(f"/pulls/{n}/commits")]
+                     for c in raw_commits]
           changed = [f["filename"]
                      for f in paged(f"/pulls/{n}/files")]
           # base worktree + only the PR test files: each linked
@@ -393,13 +405,18 @@ jobs:
           PY
           python3 -u tools/governance_gate.py tdd-chronology /tmp/tdd-chronology.json 2>&1 | tee /tmp/governance-chronology.log
       - name: Terminal launched runs vs live-log records (#243)
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           python3 - <<'PY'
-          import json, os, urllib.parse, urllib.request
+          import json, os, sys, urllib.parse
+          sys.path.insert(0, "tools")
+          import governance_gate as gov
+          gov.install_named_api_reject()
+          get = gov.make_api_get("${{ github.repository }}",
+                                 os.environ["GH_TOKEN"])
           # per launched workflow, fully paginated: the all-runs
           # list would bury launched runs under gate-workflow runs
           # #282: generated runner-<slug> workflows are launched
@@ -410,16 +427,8 @@ jobs:
                       "coverage-mutmut-merge.yml",
                       "grafana-effective.yml", "mutmut-parallel.yml",
                       "runner-handoff-120.yml")
-          req = urllib.request.Request(
-              "https://api.github.com/repos/"
-              f"${{ github.repository }}"
-              "/actions/workflows?per_page=100",
-              headers={"Authorization":
-                       f"Bearer {os.environ['GH_TOKEN']}",
-                       "Accept":
-                       "application/vnd.github+json"})
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              workflows = json.load(resp)["workflows"]
+          workflows = get("/actions/workflows?per_page=100")[
+              "workflows"]
           files = []
           for w in workflows:
               base = (w.get("path") or "").rsplit("/", 1)[-1]
@@ -433,17 +442,9 @@ jobs:
                   q = urllib.parse.urlencode(
                       {"per_page": 100, "page": page,
                        "created": ">=2026-12-25T08:08:11Z"})
-                  req = urllib.request.Request(
-                      "https://api.github.com/repos/"
-                      f"${{ github.repository }}"
-                      f"/actions/workflows/{wf}/runs?{q}",
-                      headers={"Authorization":
-                               f"Bearer {os.environ['GH_TOKEN']}",
-                               "Accept":
-                               "application/vnd.github+json"})
-                  with urllib.request.urlopen(req,
-                                              timeout=30) as resp:
-                      batch = json.load(resp)["workflow_runs"]
+                  batch = get(
+                      f"/actions/workflows/{wf}/runs?{q}")[
+                      "workflow_runs"]
                   runs.extend(batch)
                   if len(batch) < 100:
                       break
