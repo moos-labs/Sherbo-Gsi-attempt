@@ -73,7 +73,7 @@ PLAN.md single source; updates in place, no amendments, never shortened; fixed g
 ### REQ-002 Moos builds alone
 `req~req-002~1`
 Verification: inspection
-Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Every live GitHub API fetch in the governance workflow goes through one bounded helper (#316): retry on 403/429 and transient 5xx/network honouring Retry-After and x-ratelimit-reset, at most 5 attempts and 120 s total wait, explicit User-Agent, per-process cache and call budget plus same-run fetch reuse and early-exit reviewer scan bounding event fan-out cost, and after the bound a named REJECT governance-live-api-<status>:rate-limited/forbidden/http instead of an unnamed traceback (run 51813398443 died unnamed on a fan-out 403; 264 governance runs in ~72 minutes against the shared per-repo GITHUB_TOKEN budget; merged in PR #317 to main 67281a4, live-settings step passing under rate limiting after bounded retry, Known gaps line removed on completion in the records dedupe motion (PR #328 merged to main 795db74 carrying the eight terminal records, duplicate records dropped from this lane on rebase) with manual completed issue transition following governance green on main). Reviewer acts count only real reviews (#326): quota apologies, automatic-review refusals and summary-only bot comments are notices (`reviewer_act_kind`), so cubic alone reds `governance-live-reviewers-not-acting` instead of false-greening on skipped reviewers. The acting-evidence scan itself is bounded-widened (#316 follow-up, runs 51835359924/51836687739): at most 15 most-recently-updated PRs, early exit at two acting, then bounded backoff re-scans (5 s, 15 s, cache-busted) for reviewer lag before the named reject stands — the old top-5 window churned real sourcery/deepsource reviews out under PR-update volume and red-masked every later governance step; the per-process call budget is 150, sized to that worst case, with early exit keeping the normal cost unchanged. The same motion folds Known gaps to live truth: #336 out (completed, closing evidence on the issue, fold PR #343 superseded by this fold) and #344 in, pinned open-issue lists updated with it; PR #348 then corrects the #344 branch-ratchet total in place and removes its Known gaps line with the pinned lists in the same motion, manual completed transition following merge. PR-Agent itself is serialized (`concurrency: pr-agent`, `queue: max`, pending capped at 100 by GitHub) with one bounded retry after a GitHub rate-limit-aware backoff (cap 600 s) and a named `pr-agent-failed` reject: the 2026-12-25 unnamed failures were the shared installation API quota (403 reading PR commits, full job log run 51822096144), not the Cohere model/key, and recovered when the quota reset (success runs 51822558165, 51822672601, 51822787937).
+Moos builds alone; Ins no role incl. review; free reviewers review, Moos decides findings. Mechanically pinned (#223): the governance docs gate rejects by name if the Ins-no-role statement leaves AGENTS.md. Acting gated live (#266): reviewer configs (CodeRabbit, cubic, Sourcery, DeepSource, PR-Agent) must stay enabled (`governance-reviewer-config:<name>`), and every governance run re-queries live state (`live-governance`): at least two free-reviewer bots acted within 30 days, recent merges are by moos-sherbo and never authored by Ins, open issues carry real labels, recent closes are `completed` with a Moos closing-evidence comment (acceptance verified + PR/run/main reference) — each defect rejects by name; PR-Agent via github-actions never substitutes for two independent free reviewers. Every live GitHub API fetch in the governance workflow goes through one bounded helper (#316): retry on 403/429 and transient 5xx/network honouring Retry-After and x-ratelimit-reset, at most 5 attempts and 120 s total wait, explicit User-Agent, per-process cache and call budget plus same-run fetch reuse and early-exit reviewer scan bounding event fan-out cost, and after the bound a named REJECT governance-live-api-<status>:rate-limited/forbidden/http instead of an unnamed traceback (run 51813398443 died unnamed on a fan-out 403; 264 governance runs in ~72 minutes against the shared per-repo GITHUB_TOKEN budget; merged in PR #317 to main 67281a4, live-settings step passing under rate limiting after bounded retry, Known gaps line removed on completion in the records dedupe motion (PR #328 merged to main 795db74 carrying the eight terminal records, duplicate records dropped from this lane on rebase) with manual completed issue transition following governance green on main). Reviewer acts count only real reviews (#326): quota apologies, automatic-review refusals and summary-only bot comments are notices (`reviewer_act_kind`), so cubic alone reds `governance-live-reviewers-not-acting` instead of false-greening on skipped reviewers. The acting-evidence scan itself is bounded-widened (#316 follow-up, runs 51835359924/51836687739): at most 15 most-recently-updated PRs, early exit at two acting, then bounded backoff re-scans (5 s, 15 s, cache-busted) for reviewer lag before the named reject stands — the old top-5 window churned real sourcery/deepsource reviews out under PR-update volume and red-masked every later governance step; the per-process call budget is 150, sized to that worst case, with early exit keeping the normal cost unchanged. The same motion folds Known gaps to live truth: #336 out (completed, closing evidence on the issue, fold PR #343 superseded by this fold) and #344 in, pinned open-issue lists updated with it. PR-Agent itself is serialized (`concurrency: pr-agent`, `queue: max`, pending capped at 100 by GitHub) with one bounded retry after a GitHub rate-limit-aware backoff (cap 600 s) and a named `pr-agent-failed` reject: the 2026-12-25 unnamed failures were the shared installation API quota (403 reading PR commits, full job log run 51822096144), not the Cohere model/key, and recovered when the quota reset (success runs 51822558165, 51822672601, 51822787937).
 
 ### REQ-003 Every item/gap/instruction is a GitHub issue with real label
 `req~req-003~1`
@@ -949,12 +949,7 @@ through per-line tee pushes, measured 302 s with every suite PASS
 before the 5 m bound killed plant-off run 51828057102 pre-trace;
 15 m is >2x headroom, pinned by `test_fixtures_step_timeout_bound`
 and the exact sequence pins including the generator drift anchor in
-`clean/log_agent.py`. Issue #336 reached completed state after
-PR #338 merged as main `8989d66f` with fixtures and governance
-green on its head, so the Known-gaps line for #336 is removed in
-the fold motion that follows the manual transition, while the
-15 m bound, its named test and every exact sequence pin stay in
-place permanently as the regression gate for this defect class.
+`clean/log_agent.py`.
 
 Dispatch inputs are hardened (#42, completed #135): `control` and
 owner `mode` are typed choice inputs (control options exactly the
@@ -1102,10 +1097,11 @@ backfilled check times (#233). Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes
 - #219 Mutmut covers 1 of 9 shipped files
-- #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed
+- #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed; r3 evidence 2026-12-25: 9/9 controls CONTROL-CHECK PASS extra=none on 8989d66 (plant-off 51835458897 attempt Sherbo-Gsi-279r3-plant-off, heartbeat-stale 51835466851 Sherbo-Gsi-279r3-heartbeat-stale, lossy 51835474615 Sherbo-Gsi-279r3-lossy, buffered 51835482254 Sherbo-Gsi-279r3-buffered, diag-tail-broken 51835490426 Sherbo-Gsi-279r3-diag-tail-broken, diag-hang 51835498407 Sherbo-Gsi-279r3-diag-hang, plant-source-direct 51835506680 Sherbo-Gsi-279r3-plant-source-direct, plant-source-lost 51835516608 Sherbo-Gsi-279r3-plant-source-lost, anomaly 51835526214 Sherbo-Gsi-279r3-anomaly), then 900s control=none run 51838335258 success on 94a146b (shipped files identical to 8989d66, docs/test/records-only move verified) challenges 3/3 exact, identical=true, interleaved=true, uncovered=0, independent_remainder=0, diag=pass; main then moved shipped files (113dbfb coverage_gate/governance, c3f5371 mutmut_merge) during/after the sequence, so r3 is not the final-head proof and final-head controls + 900s re-run remains owed after the queue settles, sequenced with #207 (DONE-02)
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #330 Duplicate test function name shadows enumerated test in tools/test_governance_gate.py (false assurance)
+- #344 PLAN.md branch ratchet total 98.68 contradicts pinned 98.19 (above measured 98.63)
 - #346 Governance reviewer scan top-5 window churns acting evidence out, red-masks later steps
 
 ## Tests — two types, both necessary, 90% coverage
@@ -1218,7 +1214,7 @@ are never embedded in the template.
    settrace ratchet step whose output it compares against):
    per-file and total branch ratchets pinned in
    docs/coverage-branch-ratchets.json (measured minus epsilon,
-   total 98.19), each file's branch line-pct within 2.00 of its
+   total 98.68), each file's branch line-pct within 2.00 of its
    settrace pct (the test_seq_lock exclusion is the one named
    delta, printed on the total line), rejecting by name
    coverage-branch-below-90, coverage-branch-below-ratchet,
@@ -1226,17 +1222,7 @@ are never embedded in the template.
    coverage-branch-settrace-delta, coverage-branch-file-missing,
    coverage-branch-unknown-file and
    coverage-branch-input-invalid; report/json failures exit
-   nonzero, never swallowed. The branch-ratchet total stated
-   here is the pinned total in docs/coverage-branch-ratchets.json
-   itself (98.19, measured minus epsilon against the fresh
-   98.63% branch measurement above), never a second hand-copied
-   figure: test_tpkg_tpkg_test_05_complete extracts this total
-   from PLAN.md and asserts it equals the json total exactly,
-   so the plan text, the pinned ratchets, the functionalities
-   inventory and the CI branch gate cannot drift apart again
-   (the 98.68 figure that contradicted the pin and sat above
-   the measured value is corrected in place, #344). The
-   dispatch-only workflow
+   nonzero, never swallowed. The dispatch-only workflow
    (.github/workflows/coverage-mutmut.yml) re-runs the identical
    gate script and posts the report to the issue; its duplicate mutmut job
    retired (#138: the root .coverage copied into shard dirs matched
