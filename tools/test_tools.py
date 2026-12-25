@@ -2193,7 +2193,7 @@ def test_tpkg_tpkg_test_03_complete():
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
         "clean/coverage_gate.py": 207,
-        "mutmut_config.py": 48,
+        "mutmut_config.py": 64,
         "mutmut_merge.py": 148,
         "tools/governance_gate.py": 870,
         "tools/mutmut_parallel_plan.py": 59,
@@ -2746,6 +2746,101 @@ def test_mutmut_207_coverage_env_isolation():
                        "ISSUE": "207"}, \
         f"merge-env-leak:COVERAGE {cleaned}"
     assert "COVERAGE_FILE" in env, env
+# [utest->req~req-058~1]
+def test_mutmut_baseline_live_ship_and_coverage_prune():
+    # Run 51855107476: (1) 8 sequential per-shard baselines ran
+    # before any Grafana ship / live-comment PATCH, a designed
+    # 15-19m blind window; (2) every group then died in mutmut
+    # check_coverage_data_filepaths: baseline tests copy
+    # mutmut_merge.py into temp dirs, --cov=mutmut_merge measures
+    # those copies, the temp dirs are deleted, and mutmut rejects
+    # any .coverage filepath that no longer exists. g1/g2 only
+    # looked special: g0 failed identically minutes later, g3 was
+    # still in baselines. Fix: ship/PATCH immediately and every
+    # 60s during baselines (baseline output teed into the shipped
+    # per-shard out), and prune non-existent filepaths from each
+    # shard .coverage after its baseline, before mutmut launch.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config_prune", os.path.join(ROOT, "mutmut_config.py"))
+    cfg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cfg)
+    from coverage import CoverageData
+    with tempfile.TemporaryDirectory() as td:
+        live = os.path.join(td, "live.py")
+        open(live, "w").write("x = 1\n")
+        stale = os.path.join(td, "gone", "work", "mutmut_merge.py")
+        data = CoverageData(basename=os.path.join(td, ".coverage"))
+        data.set_context("clean/test_log_agent.py::test_x|run")
+        data.add_lines({live: [1], stale: [1, 2]})
+        data.write()
+        # made-to-fail control: mutmut 2.5.1
+        # check_coverage_data_filepaths exact semantics raise the
+        # exact terminal error on this .coverage before the fix;
+        # CI never caught it because CI installs coverage only
+        # (no mutmut --use-coverage consumer) and the baseline
+        # pytest only warns couldnt-parse on the deleted temp
+        # copies, so the first existence check was mutmut itself,
+        # after all 8 baselines. This test is the gate.
+        def mutmut_filepath_check(path):
+            d = CoverageData(basename=path); d.read()
+            for filepath in d.measured_files():
+                if not os.path.exists(filepath):
+                    raise ValueError(
+                        "Filepaths in .coverage not recognized, "
+                        "try recreating the .coverage file manually.")
+        try:
+            mutmut_filepath_check(os.path.join(td, ".coverage"))
+            raise AssertionError("stale coverage path accepted")
+        except ValueError as e:
+            assert str(e) == (
+                "Filepaths in .coverage not recognized, try "
+                "recreating the .coverage file manually."), e
+        assert cfg.prune_stale_coverage_paths(
+            os.path.join(td, ".coverage")) == [stale]
+        back = CoverageData(basename=os.path.join(td, ".coverage"))
+        back.read()
+        assert back.measured_files() == {live}, back.measured_files()
+        assert back.lines(live) == [1]
+        assert back.contexts_by_lineno(live) == {
+            1: ["clean/test_log_agent.py::test_x|run"]}
+        mutmut_filepath_check(os.path.join(td, ".coverage"))
+        # idempotent: nothing stale, nothing pruned, data intact
+        assert cfg.prune_stale_coverage_paths(
+            os.path.join(td, ".coverage")) == []
+        back = CoverageData(basename=os.path.join(td, ".coverage"))
+        back.read()
+        assert back.measured_files() == {live}
+    wf = _wf("mutmut-parallel.yml")
+    # live ship/PATCH exists before the baseline loop and repeats
+    # inside it; baseline output lands in the shipped out file
+    assert "ship_patch()" in wf, "baseline-live-ship-missing"
+    loop = wf.index("for shard in $SHARDS; do\n            echo \"shard $shard baseline starting")
+    assert wf.index("ship_patch ||") < loop, "baseline-first-ship-late"
+    baseline = wf[loop:wf.index("cp tools/mutmut_runner.py")]
+    assert "tee baseline.out >> out" in baseline, "baseline-out-not-shipped"
+    assert "ship_patch" in baseline, "baseline-ship-not-repeated"
+    assert "prune_stale_coverage_paths" in baseline, \
+        "coverage-prune-missing"
+    assert "REJECT mutmut-coverage-prune" in baseline
+    # prune happens after baseline rc check, before mutmut launch
+    assert baseline.index("mutmut-parallel-baseline") < \
+        baseline.index("prune_stale_coverage_paths")
+    # exact cadence + teardown: 60s ship timer inside the poll
+    # loop, baseline in its own session so a ship/PATCH failure
+    # kills the whole baseline process group, not just the shell
+    assert baseline.count("next_ship=$(( $(date +%s) + 60 ))") == 2
+    assert "sleep 5" in baseline
+    assert 'setsid bash -c \'cd "$SHARD_DIR"' in baseline
+    assert "ship_patch || { kill -TERM -$bpid" in baseline
+    ci = _wf("ci.yml")
+    assert ci.index('pip install --quiet "coverage==7.6.4"') < \
+        ci.index("python3 tools/test_tools.py"), \
+        "coverage-control-not-in-ci-fixtures"
+    gov_wf = _wf("governance.yml")
+    assert gov_wf.index('pip install --quiet "coverage==7.6.4"') < \
+        gov_wf.index("tdd-chronology /tmp/tdd-chronology.json"), \
+        "coverage-control-not-in-chronology"
 
 
 if __name__ == "__main__":
@@ -2758,6 +2853,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")

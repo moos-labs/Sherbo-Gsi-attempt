@@ -54,7 +54,7 @@ TARGETS = {
 DENOMINATORS = {
     "clean/log_agent.py": 1802,
     "clean/coverage_gate.py": 207,
-    "mutmut_config.py": 48,
+    "mutmut_config.py": 64,
     "mutmut_merge.py": 148,
     "tools/governance_gate.py": 870,
     "tools/mutmut_parallel_plan.py": 59,

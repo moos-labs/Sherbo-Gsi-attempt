@@ -24,6 +24,10 @@ jobs:
         timeout-minutes: 10
         run: |
           set -o pipefail
+          # #354: pinned coverage before fixtures, so the stale
+          # .coverage prune control runs in CI (it previously ran
+          # only in the later branch cross-check step)
+          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
           python3 clean/test_log_agent.py 2>&1 | tee /tmp/fixtures.out
           python3 tools/test_mutmut_parallel_plan.py 2>&1 | tee /tmp/parallel-plan.out
           python3 tools/test_mutmut_grafana.py 2>&1 | tee /tmp/mutmut-grafana.out
