@@ -8541,7 +8541,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 320, 321, 330]
+    open_issues = [207, 219, 265, 279, 283, 284, 285, 286, 287, 330]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -18215,6 +18215,248 @@ def test_tpkg_tpkg_tpl_03_complete():
             in plan), "PLAN _comment contract"
     assert ("Comment content pinned phrase-exact in both template "
             "files (#271, `test_tpkg_tpkg_tpl_03_complete`)" in plan)
+# [utest->req~req-021~1]
+def test_gh_get_bounded_named_retry_279():
+    # #320 (from #279 comment 8071348234): heartbeat-stale run
+    # 51814068743 control-check died with an unhandled traceback on a
+    # transient GitHub HTTP 403 in gh_get -- no bounded retry, no
+    # named reject. Mirror the #316 governance pattern (PR #317,
+    # different code path: shipped log_agent cannot import tools/):
+    # retry 403/429/5xx honouring Retry-After / x-ratelimit-reset,
+    # capped attempts and total wait, then REJECT by name.
+    import contextlib, io, json as _json, time as _time
+    import urllib.error
+    import log_agent
+    class Resp:
+        def __init__(self, payload): self._b = _json.dumps(payload).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return self._b
+    def err(code, headers=None):
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", code, "e", headers or {},
+            io.BytesIO(b"{}"))
+    orig_open, orig_sleep = (log_agent.urllib.request.urlopen,
+                             log_agent.time.sleep)
+    def run(queue):
+        calls, sleeps = [], []
+        def opener(req, timeout=30):
+            calls.append(req)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return Resp(item)
+        log_agent.urllib.request.urlopen = opener
+        log_agent.time.sleep = sleeps.append
+        try:
+            return log_agent.gh_get("/repos/o/r/actions/runs/1/jobs",
+                                    "ght"), calls, sleeps
+        finally:
+            log_agent.urllib.request.urlopen = orig_open
+            log_agent.time.sleep = orig_sleep
+    def run_reject(queue):
+        try:
+            run(queue)
+        except RuntimeError as e:
+            return str(e)
+        raise AssertionError("gh_get must reject by name, not succeed")
+    # transient 403 + Retry-After, then success; exact request shape
+    out, calls, sleeps = run([err(403, {"Retry-After": "7"}),
+                              {"jobs": []}])
+    assert out == {"jobs": []} and sleeps == [7] and len(calls) == 2, \
+        (out, sleeps, len(calls))
+    assert calls[0].full_url == \
+        "https://api.github.com/repos/o/r/actions/runs/1/jobs"
+    assert dict(calls[0].headers) == {
+        "Authorization": "Bearer " + "ght",
+        "Accept": "application/vnd.github+json"}, calls[0].headers
+    # 429 + rate-limit reset honoured
+    reset = int(_time.time()) + 30
+    out, calls, sleeps = run(
+        [err(429, {"x-ratelimit-remaining": "0",
+                   "x-ratelimit-reset": str(reset)}), {"ok": 2}])
+    assert out == {"ok": 2} and len(sleeps) == 1 \
+        and 28 <= sleeps[0] <= 30, (out, sleeps)
+    # 5xx deterministic backoff, then success
+    out, calls, sleeps = run([err(503), err(502), {"ok": 3}])
+    assert out == {"ok": 3} and sleeps == [5, 10], (out, sleeps)
+    # persistent 403: bounded attempts, named reject, no HTTPError
+    msg = run_reject([err(403, {"Retry-After": "10"})] * 9)
+    assert msg == ("REJECT reason=github-api-403 "
+                   "path=/repos/o/r/actions/runs/1/jobs attempts=5"), msg
+    # persistent 5xx: backoff capped, named reject at the bound
+    queue = [err(503)] * 9
+    calls, sleeps = [], []
+    def opener503(req, timeout=30):
+        calls.append(req); raise queue.pop(0)
+    log_agent.urllib.request.urlopen = opener503
+    log_agent.time.sleep = sleeps.append
+    try:
+        log_agent.gh_get("/x", "ght")
+        raise AssertionError("persistent 503 must reject by name")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT reason=github-api-503 path=/x "
+                          "attempts=5"), e
+    finally:
+        log_agent.urllib.request.urlopen = orig_open
+        log_agent.time.sleep = orig_sleep
+    assert len(calls) == 5 and sleeps == [5, 10, 20, 40], (calls, sleeps)
+    # Retry-After beyond the total-wait cap rejects at once, no sleep
+    msg = run_reject([err(429, {"Retry-After": "999"}), {"ok": 4}])
+    assert msg == ("REJECT reason=github-api-429 "
+                   "path=/repos/o/r/actions/runs/1/jobs attempts=1"), msg
+    # headerless 403 waits bounded (60s class), never unbounded
+    queue = [err(403)] * 9
+    calls, sleeps = [], []
+    def opener403(req, timeout=30):
+        calls.append(req); raise queue.pop(0)
+    log_agent.urllib.request.urlopen = opener403
+    log_agent.time.sleep = sleeps.append
+    try:
+        log_agent.gh_get("/x", "ght")
+        raise AssertionError("headerless 403 must reject by name")
+    except RuntimeError as e:
+        assert "reason=github-api-403" in str(e), e
+    finally:
+        log_agent.urllib.request.urlopen = orig_open
+        log_agent.time.sleep = orig_sleep
+    assert 1 < len(calls) <= 5 and sum(sleeps) <= 120, (calls, sleeps)
+    # non-retryable status rejects by name at once
+    msg = run_reject([err(404), {"ok": 5}])
+    assert msg == ("REJECT reason=github-api-404 "
+                   "path=/repos/o/r/actions/runs/1/jobs attempts=1"), msg
+    # Retry-After HTTP-date form honoured (cubic PR #323)
+    import email.utils as _eu, datetime as _dt
+    when = _eu.format_datetime(_dt.datetime.now(_dt.timezone.utc)
+                               + _dt.timedelta(seconds=20),
+                               usegmt=True)
+    out, calls, sleeps = run([err(403, {"Retry-After": when}),
+                              {"ok": 6}])
+    assert out == {"ok": 6} and len(sleeps) == 1 \
+        and 18 <= sleeps[0] <= 20, (out, sleeps)
+    # transport failures: bounded backoff then success, and a
+    # named reject at the bound, never a traceback (cubic PR #323)
+    out, calls, sleeps = run(
+        [urllib.error.URLError("down"), TimeoutError("slow"),
+         {"ok": 7}])
+    assert out == {"ok": 7} and sleeps == [5, 10], (out, sleeps)
+    msg = run_reject([urllib.error.URLError("down")] * 9)
+    assert msg == ("REJECT reason=github-api-transport "
+                   "path=/repos/o/r/actions/runs/1/jobs "
+                   "attempts=5"), msg
+    # invalid Retry-After falls back bounded, never crashes:
+    # 403 headerless class 60s, 5xx backoff 5s
+    out, calls, sleeps = run([err(403, {"Retry-After": "soon"}),
+                              {"ok": 8}])
+    assert out == {"ok": 8} and sleeps == [60], (out, sleeps)
+    out, calls, sleeps = run([err(503, {"Retry-After": "soon"}),
+                              {"ok": 9}])
+    assert out == {"ok": 9} and sleeps == [5], (out, sleeps)
+    # transport failure past the total-wait cap rejects by name
+    msg = run_reject([err(403, {"Retry-After": "116"}),
+                      urllib.error.URLError("down"), {"ok": 10}])
+    assert msg == ("REJECT reason=github-api-transport "
+                   "path=/repos/o/r/actions/runs/1/jobs "
+                   "attempts=2"), msg
+    # prove/control-check surface the named reject, never a traceback
+    orig = (log_agent.gh_get, log_agent.RUN)
+    env = {k: os.environ.get(k) for k in
+           ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")}
+    os.environ.update(GITHUB_TOKEN="ght", GITHUB_REPOSITORY="o/r",
+                      GITHUB_RUN_ID="1")
+    log_agent.RUN = "r"
+    def boom(path, tok):
+        raise RuntimeError(f"REJECT reason=github-api-403 path={path} "
+                           "attempts=5")
+    log_agent.gh_get = boom
+    try:
+        for fn, args in ((log_agent.control_check, ("heartbeat-stale",)),
+                         (log_agent.prove, ("rtok", "none"))):
+            out_io = io.StringIO()
+            with contextlib.redirect_stdout(out_io):
+                rc = fn(*args)
+            assert rc == 1, (fn, rc)
+            assert out_io.getvalue().strip() == (
+                "REJECT reason=github-api-403 "
+                "path=/repos/o/r/actions/runs/1/jobs attempts=5 "
+                f"control={args[-1]}"), out_io.getvalue()
+    finally:
+        log_agent.gh_get, log_agent.RUN = orig
+        for k, v in env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+# [utest->req~req-027~1]
+def test_diag_early_reject_heartbeat_bound_279():
+    # #321 (from #279 comment 8071348234): buffered run 51814079663
+    # burned the full 720s and red diag-pages-lag with missing=0 --
+    # early-reject completeness was unreachable with heartbeats on:
+    # the seq-counter bound includes the diag-tee initial heartbeat
+    # seq, cutoff advance excludes heartbeats, and no AUDIT done
+    # exists. Every seq in (cutoff, bound] accounted as a heartbeat
+    # in stream or pages completes the stream; a genuinely missing
+    # seq or page line still FAILs by name.
+    import contextlib, io, tempfile, time as _time
+    import log_agent
+    lines = ["SEQ RESET run=r seq=1 run=r mono=0",
+             "planted@source HEARTBEAT run=r seq=2 run=r mono=1",
+             "AUDIT start control=buffered duration_s=90 seq=3 run=r mono=2",
+             "REJECT folder-duplicate count=0 seq=4 run=r mono=3"]
+    hb5 = "planted@source HEARTBEAT run=r seq=5 run=r mono=4"
+    hb6 = "planted@source HEARTBEAT run=r seq=6 run=r mono=5"
+    ts = "2026-01-01T00:00:00Z "
+    orig = (log_agent.find_diag_pages, log_agent.query, log_agent.push,
+            log_agent.SEQF)
+    def run(seqf, page_lines, stream, wait_s=3):
+        pushed = []
+        with tempfile.TemporaryDirectory() as d:
+            log_agent.SEQF = os.path.join(d, "seq")
+            open(log_agent.SEQF, "w").write(seqf)
+            with open(os.path.join(d, "a_1.log"), "w") as f:
+                f.write("\n".join(ts + l for l in page_lines) + "\n")
+            log_agent.find_diag_pages = lambda env=None: d
+            log_agent.query = lambda s, t, run=None: [
+                [str(i), l] for i, l in enumerate(stream)]
+            log_agent.push = lambda src, line, tok: pushed.append(line)
+            started = _time.monotonic()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = log_agent.diag("w", "r", "buffered",
+                                        wait_s=wait_s)
+            finally:
+                (log_agent.find_diag_pages, log_agent.query,
+                 log_agent.push, log_agent.SEQF) = orig
+        return rc, pushed, _time.monotonic() - started
+    # diag-tee heartbeat in pages only (buffered holds its push):
+    # PASS fast, no AUDIT done, cutoff stays at the non-heartbeat 4
+    rc, pushed, elapsed = run("5", lines + [hb5], lines)
+    assert rc == 0 and elapsed < 3, (pushed, elapsed)
+    assert ("expected_seq=4 stream_complete=true missing=0 "
+            "tail_ok=true") in pushed[0], pushed
+    assert "verdict=PASS" in pushed[0], pushed
+    # heartbeat in stream only: same completion, counted exempted
+    rc, pushed, elapsed = run("5", lines, lines + [hb5])
+    assert rc == 0 and "stream_complete=true" in pushed[0], pushed
+    assert "exempted=1" in pushed[0], pushed
+    # two heartbeat seqs above the cutoff both accounted
+    rc, pushed, elapsed = run("6", lines + [hb5, hb6], lines)
+    assert rc == 0 and "stream_complete=true" in pushed[0], pushed
+    # genuinely missing seq 5 (only heartbeat 6 accounted): still red
+    rc, pushed, elapsed = run("6", lines + [hb6], lines, wait_s=0)
+    assert rc == 1 and "stream_complete=false" in pushed[0], pushed
+    assert "verdict=FAIL" in pushed[0], pushed
+    # missing page line still FAILs by name despite heartbeat bound
+    rc, pushed, elapsed = run("5", lines[:3] + [hb5], lines, wait_s=0)
+    assert rc == 1 and "missing=1" in pushed[0], pushed
+    assert "reason=diag-tail-broken" in pushed[0], pushed
+    # non-heartbeat seq above cutoff in pages only is not accounted
+    # by the heartbeat rule: stream still incomplete, still red
+    work5 = "work seq=5 run=r mono=4"
+    rc, pushed, elapsed = run("5", lines + [work5], lines, wait_s=0)
+    assert rc == 1 and "stream_complete=false" in pushed[0], pushed
 
 
 # [utest->req~req-006~1,req~req-017~1]
@@ -18435,7 +18677,7 @@ if __name__ == "__main__":
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact(); test_mutmut207b_log_exact()
     test_tpkg_tpkg_rt_04_complete()
-    test_tpkg_tpkg_graf_14_complete()
+    test_tpkg_tpkg_graf_14_complete(); test_gh_get_bounded_named_retry_279(); test_diag_early_reject_heartbeat_bound_279()
     test_tpkg_tpkg_tpl_08_complete()
     test_tpkg_tpkg_tpl_04_complete(); test_tpkg_tpkg_graf_10_complete(); test_tpkg_tpkg_chal_03_complete()
     test_tpkg_tpkg_tpl_02_complete(); test_tpkg_tpkg_tpl_03_complete()
