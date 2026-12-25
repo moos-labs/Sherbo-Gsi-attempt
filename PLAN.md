@@ -207,7 +207,7 @@ Tee realtime shell lines; diag pages complete delayed final cross-check only, no
 `req~req-027~1`
 Verification: test
 Needs: utest
-Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling to pre-diag non-heartbeat seqs seen in later queries, diag-step heartbeats stay exempted.
+Diag: bounded poll/read; diag-hang, diag-tail-broken, diag-mismatch, diag-absent by name; every streamed seq exact except planted@stream/result@stream; tail present; DIAG verdict to audit stream; proof fails unless PASS. Cutoff is the highest seq streamed when diag starts: every seq up to it, including lines after AUDIT done, is cross-checked; seq lines issued after it (the diag step's own tee heartbeats/verdict) are the named `exempted` class, counted on the DIAG verdict and as `diag_exempted=` on the PROOF line; a PASS without the count fails `diag-exemption-unnamed` (#130). Poll bound 720s (measured pages tail lag exceeds 240s, #184); cutoff advances while polling only to pre-diag non-heartbeat seqs (mono before diag start) seen in later queries, diag-era lines stay exempted. Diag prints DIAG-POLL progress lines while polling (first poll, then every 5th): a silent diag step (plant-off/heartbeat-stale) never drives the runner to flush the pages tail (still missing=10 at 720s, plant-off 51686742594/51688125081), while heartbeat-printing diag steps heal in ~215s (anomaly 51648848073, none 51600744536).
 
 ### REQ-028 Named classes for lines not both sides, own count/reason
 `req~req-028~1`
@@ -669,7 +669,16 @@ How the mix works (measured, not assumed):
   polling to pre-diag non-heartbeat seqs that only appear in later
   queries (a cutoff frozen at a lagging first query exempted the
   final REJECT forever); diag-step tee heartbeats never advance it
-  and stay the exempted class.
+  and stay the exempted class. Re-proof at 720 s still failed
+  (plant-off 51686742594/51688125081: missing=10 seq71-80,
+  tail_ok=false, extra=diag-tail-broken) while diag steps printing
+  tee heartbeats heal in ~215 s (anomaly 51648848073, none
+  51600744536): a silent diag step (plant-off/heartbeat-stale print
+  nothing) never drives the runner to flush the pages tail. Diag
+  prints `DIAG-POLL` progress lines while polling (first poll, then
+  every 5th; exempted diag-era class, counted), and cutoff
+  advancement is bounded to lines stamped before diag started
+  (mono), so only a late-appearing pre-diag line raises it.
 - 100% realtime including preamble, actions and post-job is not
   available on a hosted runner; every line that cannot be on both
   sides sits in a named class with its own count and reason.
@@ -949,7 +958,7 @@ must never drift apart again. Final proof #141 runs only after
 all other merges land, including the #121 survivor follow-ups.
 
 - #141 Final-head re-proof missing: controls + 900s goal run not executed on current main (final proof).
-- #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query; fix: 720s bound under a 15m diag step timeout, cutoff advances to pre-diag non-heartbeat seqs seen while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
+- #184 Diag-pages cross-check lags final REJECT line (root cause: pages tail lag exceeds the old 240s poll bound + cutoff frozen at a lagging first query, then at 720s a silent diag step never flushes the pages tail — plant-off 51686742594/51688125081 missing=10; fix: 720s bound under a 15m diag step timeout, cutoff advances only to pre-diag non-heartbeat seqs (mono-bounded), DIAG-POLL progress lines while polling; live plant-off + heartbeat-stale control proof on the final head still owed).
 
 ## Tests — two types, both necessary, 90% coverage
 

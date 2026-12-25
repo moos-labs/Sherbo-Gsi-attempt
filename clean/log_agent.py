@@ -838,6 +838,11 @@ def trailer_seq(line):
     n = int(m.group(1)) if m else 0
     return n or None
 
+def trailer_mono(line):
+    """Mono stamp of a streamed line's tee trailer, anchored at end."""
+    m = re.search(r" mono=(\d+)$", line)
+    return int(m.group(1)) if m else None
+
 def query(source, token, end_ns=None, run=None, limit=1000, window_s=21600):
     # 6h window covers a 900s run + long prove delay; a full page reaching the
     # window start means older lines may be cut off -> named reject, never silent.
@@ -1858,7 +1863,17 @@ def diag(wtoken, rtoken, control, wait_s=720):
     non-heartbeat seqs that only appear in later queries — a cutoff
     frozen at a lagging first query exempted the final REJECT line
     forever. Diag-step tee heartbeats never advance it (chasing them
-    would never converge); they stay the exempted class."""
+    would never converge); they stay the exempted class.
+    #184 re-proof: at 720s the tail was still missing (plant-off
+    51686742594/51688125081, missing=10) while controls whose diag
+    step prints tee heartbeats heal in ~215s — a silent diag step
+    (plant-off/heartbeat-stale print nothing) never drives the
+    runner to flush the pages tail. Diag therefore prints DIAG-POLL
+    progress lines while polling (first poll, then every 5th), and
+    cutoff advancement is bounded to lines stamped before diag
+    started (mono), so diag-era lines (heartbeats, DIAG-POLL) stay
+    exempted and only a late-appearing pre-diag line raises it."""
+    t0 = time.monotonic(); start_mono = int(t0 * 1000)
     pdir = find_diag_pages()
     streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
     # non-heartbeat high-water: a diag-step tee heartbeat already in
@@ -1874,8 +1889,10 @@ def diag(wtoken, rtoken, control, wait_s=720):
         pages = 0
     else:
         pages = len(glob.glob(os.path.join(pdir, "*.log")))
-        deadline = time.monotonic() + wait_s
+        deadline = t0 + wait_s
+        polls = 0
         while True:
+            polls += 1
             try:
                 page_lines = read_diag_pages(pdir, control,
                                              deadline_s=10 if control == "diag-hang" else 60)
@@ -1886,9 +1903,12 @@ def diag(wtoken, rtoken, control, wait_s=720):
                 break
             # advance from both sides: a pre-diag line visible in the
             # pages but not yet in Loki still raises the cutoff, so
-            # stream completeness cannot PASS on a lagging prefix
+            # stream completeness cannot PASS on a lagging prefix;
+            # diag-era lines (mono at/after diag start) never raise it
             cutoff = max([cutoff] + [n for l in streamlines + page_lines
                                      if not is_heartbeat(l)
+                                     and (m := trailer_mono(l)) is not None
+                                     and m < start_mono
                                      and (n := trailer_seq(l))])
             seqs = {n for l in streamlines if (n := trailer_seq(l))}
             # complete stream: seq continuous 1..cutoff and AUDIT done
@@ -1908,9 +1928,19 @@ def diag(wtoken, rtoken, control, wait_s=720):
             # control, or the deadline) ends the poll; controls stay
             # red by their own name
             if control in ("diag-tail-broken", "diag-hang") \
-                    or result["verdict"] == "PASS" \
-                    or time.monotonic() >= deadline:
+                    or result["verdict"] == "PASS":
                 break
+            now = time.monotonic()
+            if now >= deadline:
+                break
+            if polls % 5 == 1:  # job-log activity flushes the pages tail
+                print(f"DIAG-POLL poll={polls} "
+                      f"elapsed_s={int(now - t0)} "
+                      f"pages_lines={result['lines']} missing={result['missing']} "
+                      f"tail_ok={str(result['tail_ok']).lower()} "
+                      f"expected_seq={cutoff} "
+                      f"stream_complete={str(complete).lower()} "
+                      f"reason={result['reason']}", flush=True)
             time.sleep(2)
             streamlines = [v[1] for v in query(SRC, rtoken, run=RUN)]
     if result["verdict"] == "PASS":

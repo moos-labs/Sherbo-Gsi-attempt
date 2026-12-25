@@ -14070,6 +14070,61 @@ def test_diag_lag_184():
     assert "exempted=1 verdict=PASS" in pushed[-1], pushed
 
 
+# [utest->req~req-027~1]
+def test_diag_poll_flush_184():
+    # #184 live re-proof (plant-off 51686742594 / 51688125081): diag
+    # verdicted FAIL diag-tail-broken after the full 720s poll,
+    # missing=10 (seq71-80, tail_ok=false), while controls whose diag
+    # step prints tee heartbeats every 10s heal in ~215s (anomaly
+    # 51648848073, none 51600744536). Plant-off/heartbeat-stale print
+    # nothing during the poll, so the runner never flushes the pages
+    # tail. Diag must print DIAG-POLL progress lines while polling
+    # (job-log activity drives the flush; also live visibility), and
+    # those diag-era non-heartbeat lines must never advance the
+    # cutoff past the pre-diag high-water: cutoff advancement is
+    # bounded to lines stamped before diag started (mono), so a
+    # pre-diag REJECT appearing late still raises it and a diag-era
+    # line never does.
+    import contextlib, io, tempfile
+    import log_agent
+    lines = ["SEQ RESET run=r seq=1 run=r mono=0",
+             "work seq=2 run=r mono=1",
+             "work seq=3 run=r mono=2",
+             "AUDIT done control=plant-off challenges=0 heartbeats=0 seq=4 run=r mono=3",
+             "REJECT plant-off heartbeats=0 control=plant-off seq=5 run=r mono=4"]
+    future = 999999999999  # mono at/after diag start: diag-era class
+    poll6 = f"DIAG-POLL poll=1 missing=2 tail_ok=false seq=6 run=r mono={future}"
+    hb7 = f"planted@source HEARTBEAT run=r seq=7 run=r mono={future}"
+    ts = "2026-01-01T00:00:00Z "
+    pushed, calls = [], []
+    orig = (log_agent.find_diag_pages, log_agent.query, log_agent.push)
+    with tempfile.TemporaryDirectory() as d:
+        page = os.path.join(d, "a_1.log")
+        with open(page, "w") as f:  # pages tail lagging: done+REJECT absent
+            f.write("\n".join(ts + l for l in lines[:3]) + "\n")
+        def query(src, tok, run=None):
+            calls.append(1)
+            if len(calls) == 1:  # Loki lags too: REJECT not yet visible
+                return [[str(i), l] for i, l in enumerate(lines[:4])]
+            with open(page, "w") as f:  # poll activity flushes pages tail
+                f.write("\n".join(ts + l for l in lines) + "\n")
+            return [[str(i), l] for i, l in enumerate(lines + [poll6, hb7])]
+        log_agent.find_diag_pages = lambda env=None: d
+        log_agent.query = query
+        log_agent.push = lambda src, line, tok: pushed.append(line)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.diag("w", "r", "plant-off", wait_s=10)
+        finally:
+            log_agent.find_diag_pages, log_agent.query, log_agent.push = orig
+    assert rc == 0, pushed
+    assert "expected_seq=5 stream_complete=true" in pushed[-1], pushed
+    assert "exempted=2 verdict=PASS" in pushed[-1], pushed
+    assert "DIAG-POLL poll=1" in out.getvalue(), out.getvalue()
+    assert log_agent.anomaly_kind(poll6) is None, poll6
+
+
 # [utest->req~req-041~1,req~req-036~1]
 def test_mutmut188_grafana_schedule_watchkind_exact():
     # #188 remaining survivors: exact discriminators. Equivalents
@@ -14464,5 +14519,5 @@ if __name__ == "__main__":
     test_mutmut121_numeric_arithmetic_config_http_exact(); test_mutmut121_numeric_arithmetic_tee_audit_owner_exact(); test_mutmut121_numeric_arithmetic_watch_accounting_exact(); test_mutmut121_numeric_arithmetic_diag_prove_cli_exact()
     test_mutmut121_other_output_config_cli_exact(); test_mutmut121_other_output_watch_exact(); test_mutmut121_other_output_challenge_diag_exact()
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184()
-    test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
+    test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact(); test_diag_poll_flush_184()
     print("fixtures ok")
