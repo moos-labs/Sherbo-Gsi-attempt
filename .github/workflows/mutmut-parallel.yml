@@ -235,7 +235,10 @@ jobs:
             if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
           done
           wait $pids 2>/dev/null || true
-          checkpoint_all; ckpt_rc=$?
+          # #207: final checkpoint retried and its rc honoured; a
+          # single failed push lost shard 16's final cache (run
+          # 51786126378 group 2, ram=88% at checkpoint)
+          for ckpt_try in 1 2 3; do checkpoint_all && break; sleep 10; done; ckpt_rc=$?
           progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
           for shard in $SHARDS; do echo "== shard $shard out tail =="; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -5; ( cd /tmp/s$shard && mutmut results 2>&1 | head -20 ); done
@@ -245,8 +248,11 @@ jobs:
             echo "shard $shard mutant rows=$rows"
             if [ "${rows:-0}" -eq 0 ]; then echo "REJECT mutmut-parallel-empty-shard shard=$shard"; rc=1; fi
           done
+          # #207: terminal comment posts before Grafana ship/prove,
+          # so a ship/prove failure can never lose the group record
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
           progress_body; python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; exit 1; }
           python3 tools/mutmut_grafana.py prove || { echo "REJECT mutmut-grafana-prove"; exit 1; }
-          gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
+          if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost final"; exit 1; fi
           if [ $rc -ne 0 ]; then exit $rc; fi
           exit $crc

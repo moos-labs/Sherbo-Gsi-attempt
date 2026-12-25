@@ -70,6 +70,550 @@ def _prove_lines(run, nonce):
     return ([f"{b} seq={i + 1} run={run} mono={m}"
              for i, (b, m) in enumerate(zip(bodies, monos))], monos)
 
+# [utest->req~req-051~1]
+def test_mutmut207_config_effective_exact():
+    # #207 run 51786126378: exact fast kills, first in file so
+    # covering-test selection runs these before hang-prone tests.
+    # Equivalents: docs/mutmut-survivors-207.md.
+    import copy, types
+    import log_agent
+    # 172: absent gap-min defaults lo=60 exact (61 would red gaps)
+    cfg = _full_cfg()
+    cfg["inspection"] = {"challenge_gap_max_s": 60}
+    try:
+        log_agent._validate_config(cfg); raise AssertionError("accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT config-missing-field "
+                          "fields=inspection.challenge_gap_min_s"), e
+    # 226: absent grafana fields named exact
+    cfg = _full_cfg(); cfg["grafana"] = {}
+    try:
+        log_agent._validate_config(cfg); raise AssertionError("accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT config-missing-field fields=" +
+                          ",".join(f"grafana.{f}"
+                                   for f in log_agent.GRAFANA_HOME)), e
+    # 536/550/551/552/553: effective probe retry/sleep exact
+    tokens = {"clean-log-write": "w", "clean-log-read": "r",
+              "clean-owner-read": "or", "clean-owner-write": "ow"}
+    sleeps = []
+    saved_time = log_agent.time
+    clock = types.SimpleNamespace(sleep=sleeps.append)
+    log_agent.time = clock
+    try:
+        def http_ok(op, source, token, nonce):
+            if op == "push":
+                return (204, False) if token in ("w", "ow") else (403, False)
+            if token in ("w", "ow"):
+                return 403, False
+            if token == "or" and source == "grafana-audit-probe":
+                return 200, False
+            return 200, True
+        res = log_agent.effective_grafana_probe(
+            tokens, "att207", ["src207"], http=http_ok,
+            nonce="abcd1234", attempts=3, sleep_s=7)
+        assert res["effective"] == "exact" and sleeps == [], (res, sleeps)
+        assert res["checks"] == 12, res
+        # attempts=0: missing status is the initial 0 exact
+        try:
+            log_agent.effective_grafana_probe(
+                tokens, "att207", ["src207"], http=http_ok,
+                nonce="abcd1234", attempts=0, sleep_s=7)
+            raise AssertionError("attempts=0 accepted")
+        except RuntimeError as e:
+            assert str(e) == ("REJECT grafana-effective-read-denied "
+                              "policy=clean-log-read source=src207 "
+                              "http=0"), e
+        # found on 3rd attempt: exactly 2 sleeps, none after last
+        state = {"queries": 0}
+        def http_late(op, source, token, nonce):
+            if op == "query" and token == "r" and source == "src207":
+                state["queries"] += 1
+                if state["queries"] < 3:
+                    return 200, False
+            return http_ok(op, source, token, nonce)
+        sleeps.clear()
+        res = log_agent.effective_grafana_probe(
+            tokens, "att207", ["src207"], http=http_late,
+            nonce="abcd1234", attempts=3, sleep_s=7)
+        assert res["effective"] == "exact" and sleeps == [7, 7], sleeps
+        # never found: sleeps between attempts only, exact reject
+        def http_never(op, source, token, nonce):
+            if op == "query" and token == "r" and source == "src207":
+                return 503, False
+            return http_ok(op, source, token, nonce)
+        sleeps.clear()
+        try:
+            log_agent.effective_grafana_probe(
+                tokens, "att207", ["src207"], http=http_never,
+                nonce="abcd1234", attempts=3, sleep_s=7)
+            raise AssertionError("never-found accepted")
+        except RuntimeError as e:
+            assert str(e) == ("REJECT grafana-effective-read-denied "
+                              "policy=clean-log-read source=src207 "
+                              "http=503"), e
+        assert sleeps == [7, 7], sleeps
+    finally:
+        log_agent.time = saved_time
+    # 849/850/851/854/855: owner selector escaped-dot exact
+    assert log_agent.owner_read_selector(["app.log"]) == \
+        '{source=~"app\\.log|log agent audit"}'
+    policy = {"id": log_agent.OWNER_READ_POLICY_ID,
+              "name": log_agent.OWNER_READ_POLICY,
+              "scopes": ["logs:read"], "status": "active",
+              "realms": [{"type": "stack",
+                          "identifier": log_agent.GRAFANA_STACK_ID,
+                          "labelPolicies": [{"selector":
+                              '{source=~"app\\.log|extra207|'
+                              'log agent audit"}'}]}]}
+    calls = []
+    def fake_http(method, url, token, body=None):
+        calls.append((method, url, body))
+        if method == "GET" and "name=" in url:
+            return 200, {"items": [copy.deepcopy(policy)]}
+        if method == "POST":
+            policy["realms"][0]["labelPolicies"][0]["selector"] = \
+                body["realms"][0]["labelPolicies"][0]["selector"]
+            return 200, {}
+        return 200, copy.deepcopy(policy)
+    res = log_agent.ensure_owner_read_selector(
+        ["app.log"], "tok", http=fake_http, exact=True)
+    assert res == {"selector": '{source=~"app\\.log|log agent audit"}',
+                   "changed": True,
+                   "policy_id": log_agent.OWNER_READ_POLICY_ID}, res
+    assert [c[0] for c in calls] == ["GET", "POST", "GET"], calls
+    policy["realms"][0]["labelPolicies"][0]["selector"] = \
+        '{source=~"app\\.log|extra207|log agent audit"}'
+    try:
+        log_agent.ensure_owner_read_selector(
+            ["app.log"], "tok", http=fake_http, exact=False)
+        raise AssertionError("widened accepted")
+    except RuntimeError as e:
+        assert str(e) == \
+            "REJECT owner-selector-widened extra=['extra207']", e
+    policy["realms"][0]["labelPolicies"][0]["selector"] = \
+        '{source=~"\\.app|extra207|log agent audit"}'
+    try:
+        log_agent.ensure_owner_read_selector(
+            ["app.log"], "tok", http=fake_http, exact=True)
+        raise AssertionError("foreign accepted")
+    except RuntimeError as e:
+        assert str(e).startswith(
+            "REJECT owner-selector-widened extra="), e
+    # 987: unknown effective policies joined exact
+    try:
+        log_agent.audit_grafana(
+            "ct", log_agent.GRAFANA_STACK_URL, "ft", "att207",
+            ["src207"], "grafanacloud-logs",
+            effective_tokens={"zzz207": "x", "aaa207": "y"})
+        raise AssertionError("unknown policies accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT grafana-effective-token-unknown "
+                          "policies=aaa207,zzz207"), e
+    # 2444/2445/2446: heartbeat-gap dict exact
+    vals = [[str(10**18), "work line 0 seq=1 run=r mono=0"]]
+    assert log_agent.scan_anomalies(vals, "src207") == [
+        {"kind": "heartbeat-gap", "source": "src207",
+         "detail": "max_gap_s=0.0 tail_gap_s=None bound_s=15"}], \
+        log_agent.scan_anomalies(vals, "src207")
+    # accounting exact classes (2587/2594/2619/2625/2626/2633/2634/
+    # 2635/2698/2898): recount parity + exact counts
+    job = ["##[group]Run echo hi", "echo hi", "echo hi",
+           "Cleaning up orphan processes", "planted@stream X seq=1 "
+           "run=r mono=1", "dropped seq=2 run=r mono=2",
+           "dropped seq=3 run=r mono=3"]
+    acc = log_agent.accounting(job, ["echo hi"])
+    assert acc["compared"] == 1 and acc["step_echo"] == 3, acc
+    assert acc["uncovered"] == 3 and acc["post_job"] == 0, acc
+    assert acc["sum"] == acc["total"] == 7, acc
+    assert acc["recount_exact"] is True, acc
+    assert acc["extra_sample"] == [], acc
+    job2 = ["##[group]Run actions/checkout@v4", "a", "b"]
+    acc2 = log_agent.accounting(job2, [])
+    assert acc2["action_output"] == 3, acc2
+    extra = [f"extra{i:02d}" for i in range(11)]
+    acc3 = log_agent.accounting([], extra)
+    assert acc3["extra_sample"] == extra[:10], acc3
+    assert acc3["extra_stream"] == 11, acc3
+    # recount-only mutants: two groups (2594), env-style after echo
+    # exhausted (2587), Cleaning-up post class (2619), planted
+    # without trailer (2633), plain uncovered pair (2698)
+    echo15 = [f"echo{i}" for i in range(15)]
+    for jobx, want in (
+            (["##[group]Run a", "##[group]Run b"], {"step_echo": 2}),
+            (["##[group]Run a"] + echo15 + ["    FOO207: bar"],
+             {"step_echo": 16, "uncovered": 1}),
+            (["##[group]Run a"] + echo15 +
+             ["Cleaning up orphan processes", "tail207"],
+             {"post_job": 2}),
+            (["##[group]Run a", "planted@stream X"], {"uncovered": 1}),
+            (["##[group]Run a"] + echo15 + ["plain207a", "plain207b"],
+             {"uncovered": 2})):
+        accx = log_agent.accounting(jobx, [])
+        assert accx["recount_exact"] is True, accx
+        for k, v in want.items():
+            assert accx[k] == v, (jobx, accx)
+
+
+# [utest->req~req-051~1]
+def test_mutmut207_tee_challenge_watch_diag_exact():
+    # #207 suspicious (hang) mutants: bounded fakes kill in ms.
+    import builtins, contextlib, io, json, tempfile, threading
+    import time as real_time, types
+    import log_agent
+    saved = {k: getattr(log_agent, k) for k in
+             ("push", "query", "plant", "expected_last5",
+              "dispatch_owner", "dispatch_watch", "find_diag_pages",
+              "read_diag_pages", "seq_high_water", "SOURCES", "SRC",
+              "RUN", "time", "SEQF", "accounting", "gh_get",
+              "fetch_job_log", "stream_results", "owner_push",
+              "CONTROL")}
+    saved_stdin = log_agent.sys.stdin
+    def fake_clock(start=100.0):
+        clock = types.SimpleNamespace(now=start)
+        clock.time = lambda: clock.now
+        clock.monotonic = lambda: clock.now
+        clock.time_ns = lambda: int(clock.now * 10**9)
+        clock.sleep = lambda s: setattr(clock, "now", clock.now + s)
+        return clock
+    try:
+        log_agent.SOURCES = [{"name": "github-runner",
+                              "plantable": True}]
+        log_agent.SRC = "github-runner"; log_agent.RUN = "r207"
+        log_agent.SEQF = "/tmp/clean-seq-fixture-207"
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        # 1704 tee EOF break; 1685 heartbeat keeps beating
+        pushed = []
+        log_agent.push = lambda s, line, tok: pushed.append(line)
+        log_agent.sys.stdin = io.StringIO("work line 0\n")
+        out = io.StringIO()
+        th = threading.Thread(
+            target=lambda: log_agent.tee("tok", "none",
+                                         heartbeat_s=3600),
+            daemon=True)
+        with contextlib.redirect_stdout(out):
+            th.start(); th.join(3)
+        assert not th.is_alive(), "tee did not end at EOF"
+        pushed = []
+        class SlowStdin:
+            def __iter__(self):
+                real_time.sleep(0.22)
+                yield "work line 0\n"
+        log_agent.sys.stdin = SlowStdin()
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.tee("tok", "none", heartbeat_s=0.05)
+        beats = [l for l in pushed if "HEARTBEAT" in l]
+        assert len(beats) >= 3, pushed
+        # 1952/1953/1955 challenge ANSWER filter exact; 1968 payload
+        clock = fake_clock(1000.0); log_agent.time = clock
+        expected = [f"line {i}" for i in range(5)]
+        log_agent.plant = lambda body, tok, source=None: None
+        log_agent.expected_last5 = lambda tok, ts, run: list(expected)
+        dispatched = []
+        log_agent.dispatch_owner = dispatched.append
+        def answer_query(payload):
+            def q(source, token, run=None, **kw):
+                nonce = dispatched[-1]["nonce"]
+                return [["0", "noise seq=0 run=r mono=0"],
+                        ["1", f"ANSWER nonce={nonce} lines={payload} "
+                              "seq=0 run=r mono=1"]]
+            return q
+        log_agent.query = answer_query(json.dumps(expected))
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = log_agent.do_challenge("w", "r", 1, 1, 0,
+                                         window_s=10, poll_s=1)
+        assert res["ok"] is True and res["received"] == expected, res
+        assert res["reason"] == "exact", res
+        log_agent.query = answer_query("42")
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = log_agent.do_challenge("w", "r", 1, 1, 0,
+                                         window_s=10, poll_s=1)
+        assert res["ok"] is False and \
+            res["reason"] == "challenge-answer-unreadable", res
+        # 2140 audit countdown due exact (buffered, fake clock)
+        clock = fake_clock(1_700_000_000.0); log_agent.time = clock
+        log_agent.dispatch_watch = lambda dur: True
+        log_agent.push = lambda s, line, tok: None
+        log_agent.query = lambda s, t, run=None, **kw: [[
+            str(clock.time_ns()),
+            "planted@source HEARTBEAT run=r seq=1 run=r "
+            f"mono={int(clock.now * 1000)}"]]
+        lines = []
+        class Sink:
+            def write(self, text):
+                lines.append(text)
+                if len(lines) > 200:
+                    raise KeyboardInterrupt("work bound")
+                return len(text)
+            def flush(self): pass
+        with contextlib.redirect_stdout(Sink()):
+            log_agent.seq_reset()
+            rc = log_agent.audit("w", "r", "buffered", 90)
+        work = [l for l in "".join(lines).splitlines()
+                if l.startswith("work line")]
+        assert rc == 0 and len(work) == 19, (rc, work)
+        # owner_watch exact: 2487/2512/2515/2526/2528/2536/2537/
+        # 2544/2545
+        start = "AUDIT start control=none duration_s=90 seq=1 run=r mono=0"
+        done = "AUDIT done control=none challenges=1 heartbeats=1 seq=2 run=r mono=1"
+        workl = "work line 0 seq=3 run=r mono=2"
+        def run_watch(polls, dur=10):
+            clock = fake_clock(); log_agent.time = clock
+            calls = []
+            def fake_query(source, token, run=None, **kw):
+                calls.append(source)
+                if len(calls) > 8:
+                    raise KeyboardInterrupt("poll bound")
+                item = polls[min(len(calls) - 1, len(polls) - 1)]
+                if isinstance(item, Exception):
+                    raise item
+                return item
+            log_agent.query = fake_query
+            log_agent.owner_push = lambda s, line, tok: None
+            with contextlib.redirect_stdout(io.StringIO()):
+                res = log_agent.owner_watch("w", "r", "r207", dur,
+                                            poll_s=1)
+            return res, calls
+        res, calls = run_watch([[[100, start], [200, done]]])
+        assert res == {"lines_read": 2, "anomalies": 1,
+                       "kinds": "heartbeat-gap:1", "suppressed": 0}, res
+        assert len(calls) == 1, calls
+        res, calls = run_watch([[[0, done]]])
+        assert res["lines_read"] == 1 and len(calls) == 1, (res, calls)
+        pre = "setup noise seq=9 run=r mono=0"
+        res, calls = run_watch([
+            [[50, pre], [100, start], [150, workl]],
+            [[50, pre], [100, start], [150, workl], [200, done]]])
+        assert res["lines_read"] == 3 and len(calls) == 2, (res, calls)
+        err = RuntimeError("loki down")
+        res, calls = run_watch(
+            [err, err, [[100, start]], err, [[100, start], [200, done]]])
+        assert res["kinds"] == "heartbeat-gap:1", res
+        assert len(calls) == 5, calls
+        res, calls = run_watch([[[100, start]]], dur=0)
+        assert res["lines_read"] == 1 and len(calls) == 1, (res, calls)
+        # diag exact: 3299/3318/3363/3364/3367/3368/3371/3386
+        ts = "2026-01-01T00:00:00Z "
+        done = "AUDIT done control=none challenges=1 heartbeats=1 seq=1 run=r mono=0"
+        workl = "work line 0 seq=2 run=r mono=1"
+        def run_diag(control="none", stream=None, pages=None,
+                     wait_s=10, bound=2):
+            clock = fake_clock(); log_agent.time = clock
+            log_agent.find_diag_pages = lambda env=None: "/pages207"
+            log_agent.seq_high_water = lambda: bound
+            stream = [done, workl] if stream is None else stream
+            log_agent.query = lambda s, t, run=None, **kw: [
+                [str(i), l] for i, l in enumerate(stream)]
+            pushed, reads, prints = [], [], []
+            log_agent.push = lambda s, line, tok: pushed.append(line)
+            def fake_read(pdir, ctrl="none", deadline_s=60):
+                reads.append(ctrl)
+                if len(reads) > 5:
+                    raise KeyboardInterrupt("read bound")
+                return [ts + l for l in
+                        (pages if pages is not None else stream)]
+            log_agent.read_diag_pages = fake_read
+            orig_print = builtins.print
+            builtins.print = lambda *a, **kw: prints.append((a, kw))
+            try:
+                rc = log_agent.diag("w", "r", control, wait_s=wait_s,
+                                    poll_print_s=0)
+            finally:
+                builtins.print = orig_print
+            return rc, pushed, reads, prints
+        rc, pushed, reads, prints = run_diag()
+        assert rc == 0 and len(reads) == 1, (rc, pushed, reads)
+        assert "verdict=PASS" in pushed[0], pushed
+        assert "reason=" not in pushed[0], pushed
+        assert any(kw.get("flush") is True for _a, kw in prints), prints
+        rc, pushed, reads, _p = run_diag(control="diag-tail-broken",
+                                         pages=[workl])
+        assert rc == 1 and len(reads) == 1, (rc, pushed, reads)
+        assert "reason=diag-tail-broken" in pushed[0], pushed
+        rc, pushed, reads, _p = run_diag(stream=[done, workl],
+                                         pages=[done, workl],
+                                         wait_s=0, bound=99)
+        assert rc == 0 and len(reads) == 1, (rc, pushed, reads)
+        assert "stream_complete=true" in pushed[0], pushed
+        # 3318: tail present by construction clears reason exact
+        rc, pushed, reads, _p = run_diag(
+            stream=["work line 0 seq=1 run=r mono=0",
+                    "planted@stream AUDIT done seq=2 run=r mono=2"],
+            pages=["work line 0 seq=1 run=r mono=0"], bound=2)
+        assert rc == 0 and "verdict=PASS" in pushed[0], pushed
+        assert "reason=" not in pushed[0], pushed
+        # 3386: DIAG-POLL print flush exact
+        rc, pushed, reads, prints = run_diag(
+            stream=[done, workl], pages=[workl], wait_s=2, bound=99)
+        polls = [(a, kw) for a, kw in prints
+                 if a and str(a[0]).startswith("DIAG-POLL ")]
+        assert polls and all(kw.get("flush") is True
+                             for _a, kw in polls), prints
+        # 1271 folder poll break: created folder lists exact once
+        folders = {"n": 0}
+        def folder_http(method, url, body=None):
+            if url == "/api/user":
+                return 200, {"name": "gsi-attempt-folder",
+                             "isGrafanaAdmin": False,
+                             "uid": "service-account:7"}
+            if "/api/datasources/uid/" in url:
+                return 200, {"uid": "grafanacloud-logs", "type": "loki"}
+            if "grafanacloud-usage" in url:
+                return 200, {"data": {"result": [
+                    {"value": [0, str(30 * 86400 * 10**9)]}]}}
+            if method == "GET" and url == "/api/folders":
+                folders["n"] += 1
+                if folders["n"] > 4:
+                    raise KeyboardInterrupt("folder bound")
+                if folders["n"] == 1:
+                    return 200, []
+                return 200, [{"uid": "u207", "title": "att207"}]
+            if method == "POST" and url == "/api/folders":
+                return 200, {"uid": "u207"}
+            return 500, {}
+        try:
+            log_agent.ensure_attempt_folder(
+                log_agent.GRAFANA_STACK_URL, "tok", "att207",
+                [{"name": "src207", "plantable": True}],
+                "grafanacloud-logs", http=folder_http,
+                wait_s=5, poll_s=0)
+        except RuntimeError:
+            pass  # later readback stage; poll count is the evidence
+        assert folders["n"] == 2, folders
+        # 3839 accounting-sum reason exact via patched accounting
+        log_agent.accounting = lambda job, stream: {
+            "sum": 1, "total": 2, "recount_exact": True,
+            "extra_stream": 0, "result_stream": 0,
+            "ordered_identical": True, "extra_planted_exact": True,
+            "compared": 0, "uncovered": 0, "compared_intersection": 0,
+            "independent_remainder": 0, "remainder": 0,
+            "pre_job": 0, "post_job": 0, "measurement": 0,
+            "step_echo": 0, "group_headers": 0, "annotations": 0,
+            "action_output": 0,
+            "uncovered_sample": [], "extra_sample": [],
+            "excepted": {}}
+        log_agent.gh_get = lambda path, tok: {"jobs": [
+            {"name": "audit", "id": 1, "conclusion": "success"}]}
+        log_agent.fetch_job_log = lambda repo, tok, jid: \
+            "work line 0 seq=1 run=r mono=0\n"
+        log_agent.stream_results = lambda lines, w, r: None
+        clock = fake_clock(); log_agent.time = clock
+        log_agent.query = lambda s, t, run=None, **kw: []
+        import os as _os
+        saved_env = {k: _os.environ.get(k) for k in
+                     ("GITHUB_TOKEN", "GITHUB_REPOSITORY",
+                      "GITHUB_RUN_ID")}
+        out = io.StringIO()
+        try:
+            _os.environ.update(GITHUB_TOKEN="t207",
+                               GITHUB_REPOSITORY="o/r",
+                               GITHUB_RUN_ID="207")
+            with contextlib.redirect_stdout(out):
+                rc = log_agent.prove("r", "none", "w")
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    _os.environ.pop(k, None)
+                else:
+                    _os.environ[k] = v
+        assert rc == 1 and "REJECT reason=accounting-sum " in \
+            out.getvalue(), out.getvalue()
+    finally:
+        log_agent.sys.stdin = saved_stdin
+        for k, v in saved.items():
+            setattr(log_agent, k, v)
+
+
+# [utest->req~req-051~1]
+def test_mutmut207_cli_flush_exact():
+    # #207 flush/CLI exact: 3562/4068/4078/4081/4104/4149/4153/
+    # 4162/4292/4293
+    import builtins
+    import log_agent
+    prints = []
+    orig_print = builtins.print
+    def capture(*a, **kw):
+        prints.append((a, kw))
+    builtins.print = capture
+    saved_env = dict(os.environ)
+    try:
+        for k in ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"):
+            os.environ.pop(k, None)
+        assert log_agent._github_env("none") is None
+        assert prints[-1] == (("REJECT reason=github-env-missing "
+                               "control=none env=GITHUB_TOKEN,"
+                               "GITHUB_REPOSITORY,GITHUB_RUN_ID",),
+                              {"flush": True}), prints
+        prints.clear()
+        assert log_agent._cli_owner_watch("watch", ["x", "watch"],
+                                          {}) == 1
+        assert prints[-1] == (("REJECT watch-args-required "
+                               "usage=watch <run> <duration_s>",),
+                              {"flush": True}), prints
+        prints.clear()
+        assert log_agent._cli_owner_watch(
+            "watch", ["x", "watch", "r", "abc"], {}) == 1
+        assert prints[-1] == (("REJECT watch-duration-invalid",),
+                              {"flush": True}), prints
+        prints.clear()
+        assert log_agent._cli_owner_watch(
+            "watch", ["x", "watch", "r", "5"], {}) == 1
+        assert prints[-1][1] == {"flush": True}, prints
+        assert str(prints[-1][0][0]) == \
+            "REJECT owner-write-token-missing", prints
+    finally:
+        builtins.print = orig_print
+        os.environ.clear(); os.environ.update(saved_env)
+    # __main__ via transformed copy with stubbed probe/folder
+    src = open(os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "log_agent.py")).read()
+    stub = (
+        "\ndef effective_grafana_probe(tokens, attempt, sources):\n"
+        "    print('PROBE-ATTEMPT ' + attempt, flush=True)\n"
+        "    return {'effective': 'exact', 'checks': 9,"
+        " 'foreign_source': 'grafana-audit-probe'}\n"
+        "def ensure_attempt_folder(*a, **kw):\n"
+        "    raise RuntimeError('boom207')\n")
+    code = src.replace('\nif __name__ == "__main__":',
+                       stub + '\nif __name__ == "__main__":', 1)
+    assert code != src
+    def run_main(argv):
+        prints.clear()
+        saved_argv = sys.argv
+        sys.argv = argv
+        builtins.print = capture
+        try:
+            exec(compile(code, "log_agent207", "exec"),
+                 {"__name__": "__main__", "__file__": "log_agent.py"})
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            return e.code
+        finally:
+            builtins.print = orig_print
+            sys.argv = saved_argv
+    assert run_main(["log_agent.py", "validate"]) == 1
+    assert prints[-1] == (("REJECT validate-kind-required "
+                           "usage=validate <audit|owner>",),
+                          {"flush": True}), prints
+    import json as _json, tempfile as _tf
+    cfg207 = _json.loads(_json.dumps(log_agent.DEFAULT_CONFIG))
+    cfg207["attempt"] = "att207x"
+    with _tf.NamedTemporaryFile("w", suffix=".json",
+                                delete=False) as f:
+        _json.dump(cfg207, f); cfgpath = f.name
+    assert run_main(["log_agent.py", "grafana-effective",
+                     cfgpath]) == 0
+    texts = [str(a[0]) for a, _kw in prints]
+    assert "PROBE-ATTEMPT att207x-effective-probe" in texts, texts
+    assert prints[-1][0][0].startswith(
+        "GRAFANA-EFFECTIVE effective=exact checks=9"), prints
+    assert prints[-1][1] == {"flush": True}, prints
+    assert run_main(["log_agent.py", "folder"]) == 1
+    assert prints[-1] == (("REJECT folder-failed detail=boom207",),
+                          {"flush": True}), prints
+
+
 # [utest->req~req-036~1,req~req-037~1,req~req-051~1]
 def test_mutmut188_watch_exact():
     # #188 (fresh 4x8 run 51664326384, merge 51670384428/51670726059,
@@ -16204,4 +16748,5 @@ if __name__ == "__main__":
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_tail_early_reject_184()
     test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact(); test_mutmut219_survivors2_exact(); test_countdown_clock_starts_after_setup_209()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
+    test_mutmut207_config_effective_exact(); test_mutmut207_tee_challenge_watch_diag_exact(); test_mutmut207_cli_flush_exact()
     print("fixtures ok")

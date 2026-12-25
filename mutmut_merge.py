@@ -82,7 +82,11 @@ def main(argv):
                 "differ from %s" % (path, paths[0]))
         for mid, rec in rows.items():
             base = base_rows[mid]
-            if any(rec[k] != base[k] for k in cols if k != "status"):
+            # tested_against_hash is empty until a shard tests the
+            # mutant: it is progress, not identity (#207 shard 16
+            # incomplete merge misreported as schema-mismatch)
+            if any(rec[k] != base[k] for k in cols
+                   if k not in ("status", "tested_against_hash")):
                 raise SystemExit(
                     "REJECT merge-schema-mismatch %s mutant %s non-status "
                     "columns differ" % (path, mid))
