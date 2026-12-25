@@ -15958,7 +15958,9 @@ def test_mutmut219_survivors_diag_cli_exact():
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
         "prove,runtime-tests\n")
-    rc, out = cli("grafana-effective")
+    rc, out = cli("grafana-effective", env={
+        "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
+        "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
     assert rc == 1 and out == (
         "REJECT grafana-effective-token-missing "
         "policy=clean-log-write env=LOKI_WRITE_TOKEN\n"), out
