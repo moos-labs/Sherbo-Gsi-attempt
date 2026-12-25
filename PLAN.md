@@ -237,7 +237,7 @@ Accounting closes total=compared+named classes+uncovered remainder 0; the remain
 `req~req-032~1`
 Verification: test
 Needs: utest
-Countdown first 1s then random 60-600s; secondary seeded at start; canary after first; uniform feasible narrowed bound; never before scheduled/previous+gap; proof countdown-inexact reject; first actual within 3 s is the pinned tolerance (#132 — watch dispatch + seeding run after the countdown clock starts; the scheduled 1 s offset itself is exact).
+Countdown first 1s then random 60-600s; secondary seeded at start; canary after first; uniform feasible narrowed bound; never before scheduled/previous+gap; proof countdown-inexact reject; first actual within 3 s is the pinned tolerance (#132; #209 countdown clock starts at schedule announcement after setup — watch dispatch, canaries, secondary seeds — so setup time is not challenge lateness; the scheduled 1 s offset itself is exact).
 
 ### REQ-033 At zero challenge into source stream asking last 5 lines every source into audit branch.
 `req~req-033~1`

@@ -3970,7 +3970,7 @@ def test_mutmut101_audit_owner_watch():
             calls["time"] += 1
             if calls["time"] > 30:
                 raise KeyboardInterrupt("audit deadline boundary looped")
-            return 100.0 if calls["time"] == 1 else 110.0
+            return 100.0 if calls["time"] <= 2 else 110.0  # t0 + #209 clock reset
         log_agent.time = types.SimpleNamespace(
             time=fake_time, monotonic=lambda: 5.0, sleep=lambda s: None,
             time_ns=lambda: 10**18)
@@ -16057,6 +16057,124 @@ def test_mutmut219_survivors_misc_exact():
     assert out == {"interleaved": "undecidable", "reason": "too-few",
                    "n": 1, "mono_span_ms": 0, "max_work_run_ms": None}
 
+# [utest->req~req-017~1]
+def test_mutmut219_survivors2_exact():
+    import contextlib, io, os, subprocess
+    import log_agent as la
+    for toks, want in (
+            ({"x": "1"}, "REJECT grafana-effective-token-unknown policies=x"),
+            ({}, "REJECT grafana-effective-token-missing "
+                 "policy=clean-log-write env=LOKI_WRITE_TOKEN")):
+        try:
+            la.audit_grafana("cloud", "https://x", "folder", "Att",
+                             ["s1"], "uid", effective_tokens=toks)
+        except RuntimeError as e:
+            assert str(e) == want, e
+        else:
+            raise AssertionError("no reject")
+    saved = {k: os.environ.pop(k, None) for k in
+             ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")}
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            assert la._github_env("none") is None
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+    assert buf.getvalue() == (
+        "REJECT reason=github-env-missing control=none "
+        "env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID\n"), buf.getvalue()
+    pushed = []
+    orig = (la.query, la.owner_push, la.expected_last5, la.RUN)
+    la.query = lambda src, tok, run=None: [
+        (0, "planted@source CHALLENGE nonce=aabbccdd"),
+        (0, 'ANSWER nonce=aabbccdd lines=["a","b","c","d","e"] '
+            'seq=0 run=r1 mono=1')]
+    la.owner_push = lambda src, line, tok: pushed.append(line)
+    la.expected_last5 = lambda tok, ts, run: ["a", "b", "c", "d", "e"]
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            assert la.owner("w", "r", "aabbccdd", "r1",
+                            "1700000000000000000") == 0
+    finally:
+        la.query, la.owner_push, la.expected_last5, la.RUN = orig
+    assert buf.getvalue() == (
+        "OWNER answered nonce=aabbccdd lines=5 sources=1 "
+        "readback=payload-equal nonce_verified=true\n"), buf.getvalue()
+    sleeps = []
+    real_sleep = la.time.sleep
+    la.time.sleep = lambda s: sleeps.append(s)
+    toks = {"clean-log-write": "w", "clean-log-read": "r",
+            "clean-owner-read": "or", "clean-owner-write": "ow"}
+    def http(op, source, token, nonce):
+        if op == "push":
+            return (204, False) if token in ("w", "ow") else (401, False)
+        if token in ("w", "ow"):
+            return 403, False
+        return 200, source != "grafana-audit-probe" or token == "r"
+    try:
+        la.effective_grafana_probe(toks, "A", ["s1"], http=http,
+                                   nonce="aabbccdd", attempts=3,
+                                   sleep_s=7)
+    finally:
+        la.time.sleep = real_sleep
+    assert sleeps == [], sleeps
+
+# [utest->req~req-032~1]
+def test_countdown_clock_starts_after_setup_209():
+    # two-source live runs 51781181348/51782403395: setup (watch
+    # dispatch + canaries + secondary seeds) took ~6.6s before the
+    # schedule, so actual_offset_s=6.6/6.7 exceeded the pinned 3s
+    # first-challenge tolerance and prove red countdown-inexact
+    # although every other proof field passed. The countdown clock
+    # starts when the schedule is announced, after setup.
+    import contextlib, io
+    import log_agent as la
+    saved = {k: getattr(la, k) for k in (
+        "time", "dispatch_owner", "push", "query",
+        "challenge_with_retry", "SOURCES", "SRC", "CONTROL", "RUN")}
+    class Clock:
+        def __init__(self): self.now = 1_700_000_000.0
+        def time(self): return self.now
+        def monotonic(self): return self.now
+        def time_ns(self): return int(self.now * 10**9)
+        def sleep(self, s): self.now += s
+    clock = Clock()
+    challenged = []
+    la.time = clock
+    la.RUN = "r1"
+    la.SOURCES = [{"name": "github-runner", "plantable": True},
+                  {"name": "ext-log", "plantable": False}]
+    la.SRC = "github-runner"
+    def slow_dispatch(inputs):
+        clock.now += 10  # watch dispatch + seeding setup time
+    la.dispatch_owner = slow_dispatch
+    la.push = lambda s, line, tok: None
+    la.challenge_with_retry = lambda w, r, cycle, off, gap, \
+        actual_offset_s=None: challenged.append(actual_offset_s) or True
+    def fake_query(source, token, end_ns=None, run=None, **kw):
+        now_ms = int(clock.now * 1000)
+        if source == la.AUDIT_SRC:
+            return [[str(clock.time_ns()),
+                     "WATCH-REPORT lines_read=10 anomalies=0 kinds=none "
+                     f"seq=0 run=r1 mono={now_ms}"]]
+        return [[str(clock.time_ns()),
+                 f"planted@source HEARTBEAT seq=1 run=r1 mono={now_ms}"],
+                [str(clock.time_ns()),
+                 f"planted@source CANARY seq=2 run=r1 mono={now_ms}"]]
+    la.query = fake_query
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            la.seq_reset()
+            rc = la.audit("w", "r", "none", 90)
+    finally:
+        for k, v in saved.items():
+            setattr(la, k, v)
+    assert rc == 0, rc
+    assert challenged and challenged[0] <= 3, challenged
+
 
 
 if __name__ == "__main__":
@@ -16084,6 +16202,6 @@ if __name__ == "__main__":
     test_mutmut121_numeric_arithmetic_config_http_exact(); test_mutmut121_numeric_arithmetic_tee_audit_owner_exact(); test_mutmut121_numeric_arithmetic_watch_accounting_exact(); test_mutmut121_numeric_arithmetic_diag_prove_cli_exact()
     test_mutmut121_other_output_config_cli_exact(); test_mutmut121_other_output_watch_exact(); test_mutmut121_other_output_challenge_diag_exact()
     test_mutmut121_config_exact(); test_mutmut121_http_retention_folder_audit_exact(); test_mutmut121_tee_liveness_schedule_exact(); test_mutmut121_challenge_audit_owner_exact(); test_mutmut121_watch_exact(); test_mutmut121_accounting_diag_exact(); test_mutmut121_prove_control_cli_exact(); test_diag_lag_184(); test_diag_cutoff_184(); test_diag_tail_early_reject_184()
-    test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact()
+    test_mutmut219_survivors_config_effective_exact(); test_mutmut219_survivors_accounting_retry_exact(); test_mutmut219_survivors_diag_cli_exact(); test_mutmut219_survivors_misc_exact(); test_mutmut219_survivors2_exact(); test_countdown_clock_starts_after_setup_209()
     test_mutmut188_grafana_schedule_watchkind_exact(); test_mutmut188_tee_challenge_watch_diag_exact(); test_mutmut188_prove_control_exact()
     print("fixtures ok")

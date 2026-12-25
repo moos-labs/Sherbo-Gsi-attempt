@@ -1474,6 +1474,10 @@ def audit(wtoken, rtoken, control, dur):
     if control != "buffered" and len(sched) < want:
         print(f"REJECT config-inspection-gaps-cannot-fit challenges={len(sched)} want={want} duration_s={dur}", flush=True)
         return 1
+    # #209: countdown clock starts at schedule announcement, after
+    # setup (watch dispatch, canaries, secondary seeds); setup time
+    # is not challenge lateness
+    t0 = time.time()
     print(f"AUDIT schedule challenges={len(sched)} offsets={sched}", flush=True)
     i = 0; prev = None; prev_actual = None
     for cycle, off in enumerate(sched, 1):
