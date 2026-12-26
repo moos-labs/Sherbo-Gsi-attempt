@@ -313,7 +313,12 @@ def _query_values(run, group, shard, source, token, minutes,
     return [v for stream in data.get("data", {}).get("result", [])
             for v in stream.get("values", [])]
 
-def query_count(run, group, shard, source, token, minutes=30):
+def query_count(run, group, shard, source, token, minutes=24 * 60):
+    # window covers run start, not just the last 30m (#286):
+    # prove runs at the end of a job allowed 350m, so a shard
+    # quiet since early in the run read as false empty-stream;
+    # selector pins the exact run, so 24h cannot borrow lines
+    # from another run, and limit=5 bounds the response
     return len(_query_values(run, group, shard, source, token,
                              minutes, 5, "backward"))
 

@@ -1119,7 +1119,7 @@ backfilled check times (#233). Open queue:
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; per-cycle mutmut-heartbeat-stale verdict with blind interval in the #363 fix PR, live smoke/proof owed
 - #373 Watchdog jobs fetch unauthenticated: GitHub 403 poisons jobs cache, stale in_progress jobs fake surface silence; authenticated helper route, cache written only on 200+valid jobs, non-200 is QUERY_FAILED never silence (tools/mutmut_silence_watchdog.py)
 - #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control; bounded-delta/async fix PR parallel to the #361 fix, subset smoke then fresh proof owed after proof 51863358813 is terminal, no merge moving the proof head
-- #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process fixture paths, 8-parallel made-to-fail control
+- #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process checkpoint root in PR #378 (supersedes PR #379 fixture-only route), 8-parallel made-to-fail control; subset smoke then fresh 4x8 exact merge owed
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1345,7 +1345,19 @@ are never embedded in the template.
    missing/empty/0-mutant cache over a good checkpoint,
    `checkpoint-empty-cache`
    push skipped and recorded, after a baseline-failed shard did
-   exactly that),
+   exactly that; every checkpoint path — shard cache input,
+   staging dir, ckpt.err, checkpoint.skips, checkpoint.status —
+   is parameterised by MUTMUT_CKPT_TMP, a test seam unset in
+   production (default /tmp, production unchanged; restore and
+   the shard lifecycle stay fixed /tmp, so a set root is only
+   ever a test's per-process root) so the 8 parallel mutmut
+   processes executing this shell and its tests on one runner
+   never share fixed checkpoint paths:
+   test_tpkg_tpkg_mut_03_complete raced on fixed /tmp/s9871
+   (7/8 red in 8-way parallel, 2026-12-26) and now runs against
+   a per-process root, pinned executable by
+   test_mutmut287_ckpt_tmp_isolation (empty-cache skip and a
+   valid cache copied from the root into staging, 8/8 green),
    validates its meta full schema
    (code hash, shard identity, run id/head/saved-at present and
    type-exact — shard an int, never true/3.0, the rest strings,
