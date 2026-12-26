@@ -56,10 +56,10 @@ DENOMINATORS = {
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 148,
-    "tools/governance_gate.py": 880,
+    "tools/governance_gate.py": 913,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 229,
+    "tools/mutmut_grafana.py": 323,
     "tools/mutmut_runner.py": 20,
 }
 TEST_FILES = (
