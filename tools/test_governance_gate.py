@@ -933,7 +933,7 @@ def test_known_gaps_412_fold_exact():
       'surface=5 deep=10 shards=0:5,1:5, HEARTBEAT-VERDICT hb_max_gap_s=61 '
       'heartbeats=119 verdict=pass and surface hb_max_gap_s=64 '
       'verdict=pass, checkpoint fails=0, no REJECT guard line in shipped '
-      'output; survivors only',
+      'output; survivors only, guards-only exact-proof-not-established',
       'done',
       '0m',
       'cpu0=1% cpu1=20% cpu2=21% cpu3=2% ram=6% (0.0/15.0GiB)',
@@ -4375,7 +4375,9 @@ def test_live_log_record_51969568699_412_exact():
         return all(token in lines_read for token in (
             "GRAFANA-PROVE group=0 surface=5 deep=10",
             "HEARTBEAT-VERDICT hb_max_gap_s=61",
-            "rows=8176")) and terminal.endswith(
+            "rows=8176",
+            "guards-only exact-proof-not-established")) \
+            and terminal.endswith(
                 "browser=none-reconstructed")
     assert record_exact_ok(record), \
         "test_live_log_record_51969568699_412_exact exact lines"
@@ -4393,7 +4395,8 @@ def test_live_log_record_51969568699_412_exact():
         "test_live_log_record_51969568699_412_exact header control"
     # made-to-fail control: dropping Terminal rejects by name
     broken = record.replace("Terminal: 2026-12-26T16:21:44Z\n", "")
-    assert gov.check_live_log_record(broken), \
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
         "test_live_log_record_51969568699_412_exact control"
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
