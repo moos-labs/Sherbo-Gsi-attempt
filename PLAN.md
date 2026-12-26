@@ -1113,6 +1113,9 @@ backfilled check times (#233). Open queue:
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
+- #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
+- #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
+- #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; verdict contract landed in the fix PR, subset smoke then fresh proof owed after proof 51863358813 terminal, no merge moving the proof head
 
 ## Tests — two types, both necessary, 90% coverage
