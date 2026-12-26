@@ -12,6 +12,63 @@ import log_agent
 
 ATTEMPT = "mutmut-parallel"
 
+# #362 silence watchdog: surface-stream silence over the threshold
+# during an in_progress mutmut run alarms by name at once, repeats
+# on a bounded cadence, and recovery names the blind interval.
+# Pull-based watching with no threshold let run 51863358813 sit
+# blind (surface ages 571.1/487.3/315.2/268.0s) until the 30m audit.
+SILENCE_THRESHOLD_S = 120
+WATCHDOG_REPEAT_S = 60
+
+def watchdog_verdict(run, status, now, last_seen, state=None,
+                     threshold=SILENCE_THRESHOLD_S,
+                     repeat=WATCHDOG_REPEAT_S):
+    """Pure verdict over fixture/stubbed stream timestamps.
+
+    last_seen: {group: epoch seconds of newest surface line, or
+    None when the group has no surface line in the query window}.
+    state: prior per-group alarm state (JSON-able, str keys).
+    Returns (lines, new_state, alarming). Alarm lines are named
+    WATCHDOG-ALARM mutmut-surface-silence with run/group/age;
+    repeats are suppressed inside `repeat` seconds (alarming stays
+    True so the caller still exits non-zero); recovery lines name
+    the blind interval. Non-in_progress runs never alarm."""
+    state = dict(state or {})
+    lines, alarming = [], False
+    for group in sorted(last_seen, key=lambda g: int(g)):
+        key, seen = str(group), last_seen[group]
+        age = None if seen is None else now - seen
+        silent = (status == "in_progress"
+                  and (age is None or age > threshold))
+        prev = state.get(key)
+        if silent:
+            alarming = True
+            if prev and now - prev["last_alarm_at"] < repeat:
+                continue
+            count = prev["alarms"] + 1 if prev else 1
+            blind_since = prev["blind_since"] if prev else (
+                seen if seen is not None else now)
+            state[key] = {"alarms": count, "last_alarm_at": now,
+                          "blind_since": blind_since}
+            age_text = "unknown" if age is None else f"{age:.1f}"
+            lines.append(
+                f"WATCHDOG-ALARM mutmut-surface-silence run={run} "
+                f"group={group} stream_age_s={age_text} "
+                f"threshold_s={threshold:g} status=in_progress "
+                f"alarm={count}")
+        elif prev:
+            del state[key]
+            reason = ("terminal" if status != "in_progress"
+                      else "stream-advanced")
+            blind = (seen if seen is not None
+                     and seen > prev["blind_since"] else now)
+            lines.append(
+                f"WATCHDOG-RECOVERED mutmut-surface-silence run={run} "
+                f"group={group} reason={reason} "
+                f"blind_interval_s={blind - prev['blind_since']:.1f} "
+                f"alarms={prev['alarms']}")
+    return lines, state, alarming
+
 def dashboard_sources(runners):
     out = []
     for g in range(int(runners)):
@@ -174,6 +231,28 @@ def query_count(run, group, shard, source, token, minutes=30):
     return sum(len(s.get("values", []))
                for s in data.get("data", {}).get("result", []))
 
+def query_latest(run, group, token, minutes=60):
+    """#362: epoch seconds of the newest surface line for a group,
+    or None when the window holds none (watchdog silence input)."""
+    if not token:
+        raise SystemExit("REJECT mutmut-grafana-read-token-missing")
+    end = time.time_ns(); start = end - minutes * 60 * 10**9
+    q = urllib.parse.urlencode({
+        "query": selector(run, group, "all", f"runner-{group}-surface"),
+        "start": start, "end": end, "limit": 1, "direction": "backward"})
+    req = urllib.request.Request(
+        log_agent.GRAFANA_HOME["query_url"] + "?" + q,
+        headers={"Authorization": _auth(token)})
+    with _open(req, "query") as r:
+        try:
+            data = json.load(r)
+        except ValueError:
+            raise SystemExit(
+                "REJECT mutmut-grafana-query-invalid-response")
+    stamps = [int(v[0]) for s in data.get("data", {}).get("result", [])
+              for v in s.get("values", [])]
+    return max(stamps) / 10**9 if stamps else None
+
 def _env_int(name):
     """#217: required env missing/invalid rejects by name, never a
     KeyError/ValueError traceback."""
@@ -280,6 +359,46 @@ def main(argv):
                 raise SystemExit("REJECT mutmut-grafana-prove "
                                  f"empty-stream shard={s}")
         return 0
+    if cmd == "watchdog":
+        # #362: one poll; the watch cron/hook calls this at most
+        # every 60s and relays WATCHDOG-ALARM/WATCHDOG-RECOVERED
+        # lines to the GSI chat at once (docs/live-log-watch.md).
+        # Exit 2 while any group is silent over threshold, even
+        # when the repeat line is cadence-suppressed.
+        status = os.environ.get("WATCHDOG_STATUS", "")
+        if not status:
+            raise SystemExit("REJECT mutmut-grafana-env-missing "
+                             "env=WATCHDOG_STATUS")
+        runners = _env_int("RUNNERS")
+        run_id = os.environ.get("WATCHDOG_RUN") or run
+        raw_now = os.environ.get("WATCHDOG_NOW", "")
+        try:
+            now = float(raw_now) if raw_now else time.time()
+        except ValueError:
+            raise SystemExit("REJECT mutmut-grafana-env-invalid "
+                             "env=WATCHDOG_NOW")
+        state_path = os.environ.get(
+            "WATCHDOG_STATE", "/tmp/mutmut-watchdog-state.json")
+        try:
+            state = json.load(open(state_path))
+        except Exception:
+            state = {}
+        last_seen = {g: query_latest(
+            run_id, g, os.environ.get("LOKI_READ_TOKEN", ""))
+            for g in range(runners)}
+        lines, state, alarming = watchdog_verdict(
+            run_id, status, now, last_seen, state)
+        json.dump(state, open(state_path, "w"))
+        for line in lines:
+            print(line)
+        if not lines and alarming:
+            print(f"WATCHDOG-ALARM-SUPPRESSED run={run_id} "
+                  f"repeat_s={WATCHDOG_REPEAT_S:g}")
+        elif not lines:
+            print(f"WATCHDOG-OK run={run_id} groups={runners} "
+                  f"threshold_s={SILENCE_THRESHOLD_S:g} "
+                  f"status={status}")
+        return 2 if alarming else 0
     raise SystemExit("REJECT mutmut-grafana-unknown-command")
 
 if __name__ == "__main__":

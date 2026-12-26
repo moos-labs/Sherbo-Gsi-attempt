@@ -756,8 +756,154 @@ def test_mutmut207_grafana_exact():
             (p.stdout, p.stderr)
 
 
+# [utest->req~req-046~1,req~req-062~1]
+def test_mutmut_watchdog_silence_alarm():
+    # #362 made-to-fail control first: injected surface-stream
+    # silence over 120s during a simulated in_progress run alarms
+    # by name (run/group/age); under threshold and terminal runs
+    # do not alarm; repeats are cadence-bounded; recovery names
+    # the blind interval. Evidence ages: run 51863358813 surface
+    # ages 571.1/487.3/315.2/268.0s with no alarm before the audit.
+    import contextlib, io
+    assert mg.SILENCE_THRESHOLD_S == 120 and mg.WATCHDOG_REPEAT_S == 60
+    run, now = "51863358813-1", 1_000_000.0
+    last = {0: now - 571.1, 1: now - 487.3, 2: now - 315.2,
+            3: now - 268.0}
+    lines, state, alarming = mg.watchdog_verdict(
+        run, "in_progress", now, last)
+    assert alarming and len(lines) == 4, lines
+    assert lines[0] == ("WATCHDOG-ALARM mutmut-surface-silence "
+                        f"run={run} group=0 stream_age_s=571.1 "
+                        "threshold_s=120 status=in_progress "
+                        "alarm=1"), lines[0]
+    assert "group=3 stream_age_s=268.0" in lines[3], lines[3]
+    # boundary: at/under 120s no alarm, over 120s alarms
+    for age, want in ((119.9, 0), (120.0, 0), (120.1, 1)):
+        l, _s, a = mg.watchdog_verdict(
+            run, "in_progress", now, {0: now - age})
+        assert len(l) == want and a == bool(want), (age, l)
+    # terminal/queued runs never alarm, however old the stream
+    for status in ("completed", "queued", "failure"):
+        l, _s, a = mg.watchdog_verdict(
+            run, status, now, {0: now - 9999})
+        assert l == [] and not a, (status, l)
+    # no surface line in window during in_progress alarms unknown
+    l, _s, a = mg.watchdog_verdict(run, "in_progress", now, {0: None})
+    assert a and "stream_age_s=unknown" in l[0], l
+    # repeat cadence: suppressed inside 60s (still alarming),
+    # repeats at 60s with alarm count escalated
+    _l, st, _a = mg.watchdog_verdict(
+        run, "in_progress", now, {0: now - 300})
+    l, st, a = mg.watchdog_verdict(
+        run, "in_progress", now + 30, {0: now - 300}, st)
+    assert l == [] and a, (l, a)
+    l, st, a = mg.watchdog_verdict(
+        run, "in_progress", now + 60, {0: now - 300}, st)
+    assert len(l) == 1 and "alarm=2" in l[0] and \
+        "stream_age_s=360.0" in l[0], l
+    # recovery when the stream advances names the blind interval
+    l, st, a = mg.watchdog_verdict(
+        run, "in_progress", now + 90, {0: now + 85}, st)
+    assert not a and st == {}, (l, st)
+    assert l == [f"WATCHDOG-RECOVERED mutmut-surface-silence "
+                 f"run={run} group=0 reason=stream-advanced "
+                 "blind_interval_s=385.0 alarms=2"], l
+    # terminal after an alarm: recovery, never a fresh alarm
+    _l, st, _a = mg.watchdog_verdict(
+        run, "in_progress", now, {0: now - 300})
+    l, st, a = mg.watchdog_verdict(
+        run, "completed", now + 120, {0: now - 300}, st)
+    assert not a and "reason=terminal" in l[0] and \
+        "blind_interval_s=420.0" in l[0], l
+    # query_latest: newest stamp parsed, empty window None,
+    # missing token rejects by name
+    class QResp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return json.dumps({"data": {"result": [
+            {"values": [["1700000000500000000", "x"],
+                        ["1700000000000000000", "y"]]}]}}).encode()
+    orig_urlopen = mg.urllib.request.urlopen
+    seen = {}
+    mg.urllib.request.urlopen = lambda req, timeout=0: (
+        seen.update(url=req.full_url), QResp())[1]
+    try:
+        assert mg.query_latest(run, 2, "rtok") == 1700000000.5
+        assert "runner-2-surface" in seen["url"] or \
+            "runner-2-surface" in mg.selector(
+                run, 2, "all", "runner-2-surface"), seen
+        class Empty(QResp):
+            def read(self): return json.dumps(
+                {"data": {"result": []}}).encode()
+        mg.urllib.request.urlopen = lambda req, timeout=0: Empty()
+        assert mg.query_latest(run, 2, "rtok") is None
+        try:
+            mg.query_latest(run, 2, ""); raise AssertionError("token")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-read-token-missing", e
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    # CLI watchdog: alarm exit 2, suppressed repeat exit 2,
+    # recovery + OK exit 0, missing/invalid env rejects by name
+    saved_env = dict(os.environ)
+    orig_latest = mg.query_latest
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            state_path = os.path.join(td, "watchdog-state.json")
+            os.environ.update(
+                RUNNERS="1", WATCHDOG_RUN=run,
+                WATCHDOG_STATUS="in_progress",
+                WATCHDOG_STATE=state_path, LOKI_READ_TOKEN="rtok",
+                WATCHDOG_NOW=str(now))
+            mg.query_latest = lambda r, g, t: now - 571.1
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 2
+            assert "WATCHDOG-ALARM mutmut-surface-silence" in \
+                buf.getvalue() and "stream_age_s=571.1" in \
+                buf.getvalue(), buf.getvalue()
+            os.environ["WATCHDOG_NOW"] = str(now + 30)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 2
+            assert buf.getvalue() == (
+                f"WATCHDOG-ALARM-SUPPRESSED run={run} "
+                "repeat_s=60\n"), buf.getvalue()
+            mg.query_latest = lambda r, g, t: now + 85
+            os.environ["WATCHDOG_NOW"] = str(now + 90)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 0
+            assert "WATCHDOG-RECOVERED" in buf.getvalue() and \
+                "blind_interval_s=656.1" in buf.getvalue(), \
+                buf.getvalue()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 0
+            assert buf.getvalue() == (
+                f"WATCHDOG-OK run={run} groups=1 threshold_s=120 "
+                "status=in_progress\n"), buf.getvalue()
+            os.environ.pop("WATCHDOG_STATUS", None)
+            try:
+                mg.main(["x", "watchdog"])
+                raise AssertionError("status env accepted missing")
+            except SystemExit as e:
+                assert "env=WATCHDOG_STATUS" in str(e), e
+            os.environ.update(WATCHDOG_STATUS="in_progress",
+                              WATCHDOG_NOW="notanumber")
+            try:
+                mg.main(["x", "watchdog"])
+                raise AssertionError("now env accepted invalid")
+            except SystemExit as e:
+                assert "env=WATCHDOG_NOW" in str(e), e
+    finally:
+        mg.query_latest = orig_latest
+        os.environ.clear(); os.environ.update(saved_env)
+
 if __name__ == "__main__":
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact()
+    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_watchdog_silence_alarm()
