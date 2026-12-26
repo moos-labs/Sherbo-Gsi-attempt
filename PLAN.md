@@ -1191,7 +1191,7 @@ are never embedded in the template.
    1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 480/481 = 99.79% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper + #362 silence watchdog, AST denominator pin 356),
-   mutmut_runner 49/50 = 98.00% (ratchet 96.14, AST denominator pin 38 after the #398 SIGTERM/SIGINT pytest-group termination handler),
+   mutmut_runner 49/50 = 98.00% (ratchet 97.99, AST denominator pin 38 after the #398 SIGTERM/SIGINT pytest-group termination handler),
    mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
    AST denominator pin 146). Each target's
  Each target's
