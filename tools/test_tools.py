@@ -2896,6 +2896,7 @@ def test_mutmut_354_progress_shard_isolation():
 
 
 
+# [utest->req~req-062~1]
 def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
     # #373 made-to-fail: unauthenticated jobs polling (60/h quota at
     # 30s cadence = 120/h) guarantees a 403; the old curl -o wrote the
