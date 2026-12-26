@@ -2859,6 +2859,57 @@ def test_mutmut_354_progress_shard_isolation():
     assert "/tmp/s$progress_shard/out" in body, body
 
 
+def _watchdog():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_watchdog", os.path.join(ROOT, "tools", "mutmut_watchdog.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# [utest->req~req-060~1]
+def test_mutmut_watchdog_silence_alarm():
+    # #362 made-to-fail: injected silence over 120s during a
+    # simulated in_progress run alarms by name; under threshold
+    # and terminal runs do not; repeats bounded, recovery names
+    # the blind interval.
+    wd = _watchdog()
+    alarm = wd.silence_alarm("51863358813", 1, "in_progress", 1000, 1316)
+    assert alarm and "MUTMUT_SURFACE_SILENCE" in alarm, alarm
+    assert "run=51863358813" in alarm and "group=1" in alarm, alarm
+    assert "age_s=316" in alarm, alarm
+    assert wd.silence_alarm("r", 0, "in_progress", 1000, 1120) is None
+    assert wd.silence_alarm("r", 0, "completed", 1000, 9999) is None
+    state = wd.WatchdogState(repeat_s=120)
+    first = state.observe("r", 2, "in_progress", 1000, 1200)
+    assert first and "MUTMUT_SURFACE_SILENCE" in first, first
+    assert state.observe("r", 2, "in_progress", 1000, 1250) is None
+    repeat = state.observe("r", 2, "in_progress", 1000, 1330)
+    assert repeat and "MUTMUT_SURFACE_SILENCE" in repeat, repeat
+    recovery = state.observe("r", 2, "in_progress", 1400, 1410)
+    assert recovery and "MUTMUT_SURFACE_RECOVERED" in recovery, recovery
+    assert "blind_s=400" in recovery, recovery
+
+
+# [utest->req~req-060~1]
+def test_mutmut_named_silence_verdict():
+    # #363 made-to-fail: a blocked cycle (slow checkpoint, last
+    # ship long ago) yields the named stale verdict; healthy
+    # cadence yields ok; every cycle emits a heartbeat line even
+    # with zero new mutant lines.
+    wd = _watchdog()
+    stale = wd.heartbeat_line(0, 7, last_ship_ts=1000, now=1571)
+    assert "MUTMUT-HEARTBEAT" in stale, stale
+    assert "verdict=mutmut-heartbeat-stale" in stale, stale
+    assert "group=0" in stale and "age_s=571" in stale, stale
+    ok = wd.heartbeat_line(0, 8, last_ship_ts=1000, now=1060)
+    assert "verdict=ok" in ok, ok
+    wf = _wf("mutmut-parallel.yml")
+    assert "mutmut_watchdog.py heartbeat" in wf, "watchdog-not-wired"
+    assert "heartbeat.status" in wf, "heartbeat-not-in-progress-body"
+
+
 if __name__ == "__main__":
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -2871,4 +2922,5 @@ if __name__ == "__main__":
     test_runtime_coverage_denominator_222()
     test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
+    test_mutmut_watchdog_silence_alarm(); test_mutmut_named_silence_verdict()
     print("tools tests PASS")

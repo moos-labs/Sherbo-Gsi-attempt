@@ -189,6 +189,7 @@ jobs:
             util_rc=${util_rc:-0}
             { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
               echo "updated $(date -u +%FT%TZ)"
+              cat /tmp/heartbeat.status 2>/dev/null
               cat /tmp/checkpoint.status 2>/dev/null
               cat /tmp/restore.status 2>/dev/null
               echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"
@@ -238,9 +239,20 @@ jobs:
           # for all 8 baselines (15-19m designed blind window, run
           # 51855107476). Baseline output tees into the shipped
           # per-shard out, so deep streams carry live baseline lines.
+          # #363: named heartbeat verdict every cycle, even with
+          # zero new mutant lines; a blocked cycle (slow
+          # checkpoint) ages last_ship and the verdict names
+          # mutmut-heartbeat-stale in surface stream + live comment
+          last_ship=$(date +%s)
+          heartbeat() {
+            python3 tools/mutmut_watchdog.py heartbeat --group "$GROUP" --cycle "${cycles:-0}" --last-ship "$last_ship" --now "$(date +%s)" > /tmp/heartbeat.status
+            cat /tmp/heartbeat.status
+          }
           ship_patch() {
+            heartbeat
             progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
             python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; return 1; }
+            last_ship=$(date +%s)
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; return 1; }
           }
           ship_patch || exit 1
@@ -304,8 +316,10 @@ jobs:
             fi
             if [ $now -ge $next_patch ]; then
               next_patch=$((next_patch + 60)); [ $next_patch -le $now ] && next_patch=$((now + 60))
+              heartbeat
               progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
               python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
+              last_ship=$(date +%s)
               if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
               if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi

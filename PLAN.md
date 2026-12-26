@@ -1113,6 +1113,10 @@ backfilled check times (#233). Open queue:
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
+- #359 PR 358 merged with cubic P2s unaddressed (string-only shard-isolation test, live-log record substantiation)
+- #361 Watch loop blind during synchronous checkpoint (ship/PATCH blocked, surface ages to 944s on run 51863358813)
+- #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit; named MUTMUT_SURFACE_SILENCE verdict with bounded repeat and recovery blind-interval announcement implemented in tools/mutmut_watchdog.py with made-to-fail control test_mutmut_watchdog_silence_alarm, live alarm wiring sequenced by coordinator
+- #363 Mutmut runner lacks named silence/heartbeat verdict; MUTMUT-HEARTBEAT line every cycle with mutmut-heartbeat-stale verdict past 120s bound wired into surface stream and live comment, made-to-fail control test_mutmut_named_silence_verdict
 
 ## Tests — two types, both necessary, 90% coverage
 
