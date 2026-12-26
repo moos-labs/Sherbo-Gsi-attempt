@@ -54,7 +54,7 @@ TARGETS = {
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
     "clean/log_agent.py": 1802,
-    "clean/coverage_gate.py": 207,
+    "clean/coverage_gate.py": 209,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,
     "tools/governance_gate.py": 913,
