@@ -217,3 +217,74 @@ Tests when it lands; #207/#219 close only on a fresh 4x8
 `resume=false` run whose exact merge shows killed + the
 equivalents above = total, suspicious/timeout/untested/
 conflicts = 0.
+
+## Third batch — run 51863358813, governance_gate lane
+
+Fresh 4x8 `resume=false` on main `eaeeefed`: universe 7373,
+terminal failure 2026-12-26T00:46:32Z, exact merge run
+51873195332 rejected `merge-missing-shard` for shards
+3/16/25/30 (their final checkpoints never landed, PR #360
+root fix), so no exact union of that run exists. The 28 valid
+checkpoint caches partition the visible survivors exact:
+334 survived = governance_gate 208, log_agent 61,
+coverage_gate 39, mutmut_grafana 11, mutmut_merge 7,
+mutmut_config 4, mutmut_parallel_plan 2,
+validate_dispatch_inputs 1, plus 1 in a truncated tally.
+This lane triages the 208 visible `tools/governance_gate.py`
+survivors (cache ids below); governance mutants on lines
+owned by missing shards 3/16/25/30 remain unknown until the
+next fresh run, never triaged away.
+
+208 = 147 killed + 61 equivalent.
+
+Killed by `test_mutmut207c_api_exact`,
+`test_mutmut207c_docs_exact`, `test_mutmut207c_live_exact`
+and `test_mutmut207c_record_exact` (147): 5168, 5170, 5172, 5173, 5183, 5188, 5189, 5190, 5194, 5205, 5207, 5208,
+5209, 5211, 5212, 5213, 5214, 5215, 5216, 5217, 5223, 5240, 5241, 5243,
+5244, 5246, 5250, 5251, 5252, 5253, 5257, 5259, 5262, 5264, 5274, 5275,
+5276, 5277, 5278, 5279, 5280, 5281, 5282, 5286, 5287, 5289, 5294, 5296,
+5297, 5304, 5306, 5374, 5375, 5379, 5381, 5383, 5385, 5440, 5441, 5442,
+5443, 5447, 5448, 5454, 5463, 5464, 5466, 5471, 5477, 5479, 5493,
+5636, 5637, 5639, 5651, 5657, 5668, 5673, 5674, 5677, 5678, 5680, 5682,
+5693, 5694, 5695, 5696, 5699, 5761, 5786, 5787, 5790, 5791, 5793, 5803,
+5819, 5891, 5912, 5913, 5945, 5946, 5983, 5985, 5988, 5995, 5996, 6000,
+6001, 6002, 6005, 6105, 6234, 6235, 6237, 6238, 6253, 6254, 6256, 6257,
+6277, 6284, 6290, 6381, 6390, 6393, 6409, 6414, 6492, 6616, 6622, 6636,
+6637, 6647, 6650, 6666, 6704, 6705, 6709, 6710, 6725, 6731, 6732, 6748,
+6749, 6750, 6757, 6830.
+Each re-applied alone from its checkpoint-cache row
+(line + index) and run against the `test_mutmut207c_*`
+tests fails; the same tests pass unmutated.
+
+Equivalent (61), proven individually against each diff:
+5159, 5165, 5197, 5227, 5378, 5393, 5397, 5413, 5435, 5458, 5480, 5484,
+5510, 5514, 5550, 5524, 5527, 5529, 5530, 5533, 5537, 5608, 5624, 5628, 5641,
+5670, 5770, 5783, 5813, 5832, 5863, 5880, 5884, 5903, 5907, 5924, 5949,
+5952, 5961, 5964, 6185, 6186, 6224, 6268, 6279, 6282, 6296, 6317, 6322,
+6398, 6400, 6449, 6496, 6549, 6558, 6562, 6586, 6652, 6656, 6662, 6669.
+
+- `or ""` -> `or "XXXX"` / default `""` -> `"XXXX"` where
+  `XXXX` satisfies none of the regexes, timestamp parses,
+  lookups or substring checks that consume it, and the value
+  is never printed: 5159, 5165, 5197, 5393, 5397, 5413,
+  5435, 5458, 5484, 5510, 5514, 5524, 5527, 5529, 5530,
+  5533, 5537, 5608, 5624, 5628, 5641, 5670, 5770, 5783,
+  5813, 5832, 5863, 5880, 5884, 5903, 5907, 5924, 5949,
+  5952, 5961, 5964, 6224, 6268, 6279, 6282, 6296, 6317,
+  6322, 6400, 6449, 6496, 6549, 6558, 6562, 6586, 6652,
+  6656, 6662.
+- 5227: `range(1, MAX + 2)`; the loop raises at
+  `attempt == LIVE_API_MAX_ATTEMPTS` on every path that
+  reaches it, so the extra iteration is unreachable.
+- 5378: `rstrip("XX:XX")` strip set {X, :}; no
+  WATCH_BODY_PINS entry ends in X, so the slug is unchanged.
+- 5480, 6669: split maxsplit 1 -> 2, element `[0]`
+  unchanged.
+- 6185, 6186: `ah <= 24` / `ah < 25`; a start at hour 24
+  can never be before an end bounded by `bh < 24`,
+  `bm < 60`, so the conjunction is unchanged.
+- 5550: label name default `"XXXX"`; the comprehension
+  condition `label.get("name")` (no default) already excludes
+  a nameless label before the value expression is read.
+- 6398: `job_started = ""` for None; its only read is
+  `(job_started or started)`, falsy either way.

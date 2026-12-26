@@ -1474,6 +1474,21 @@ are never embedded in the template.
    non-killed rows partition exact: 43 killed (35 by
    `test_mutmut207b_*`, 8 suspicious by first-batch tests),
    75 proven equivalent (docs/mutmut-survivors-207.md).
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure (survivors), exact merge
+   51873195332 rejected merge-missing-shard 3/16/25/30
+   (checkpoint shard-variable clobber, PR #360 root fix), so
+   that run has no exact merge. Its 28 valid checkpoint
+   caches partition visible survivors exact: 334 survived =
+   governance_gate 208, log_agent 61, coverage_gate 39,
+   mutmut_grafana 11, mutmut_merge 7, mutmut_config 4,
+   mutmut_parallel_plan 2, validate_dispatch_inputs 1, plus
+   1 truncated. Governance lane: 208 = 147 killed by
+   `test_mutmut207c_*` exact assertions (each re-applied
+   locally, red by name; green on the original) + 61 proven
+   equivalent (docs/mutmut-survivors-207.md third batch);
+   other files and missing-shard lines remain for parallel
+   lanes and the next fresh run, never triaged away.
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
