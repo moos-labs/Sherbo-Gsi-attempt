@@ -1183,7 +1183,7 @@ are never embedded in the template.
    (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
    Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
    governance gates and the #330 duplicate-test gate since the
-   1dbfcdb8 measurement; AST denominator pin 870), mutmut_parallel_plan 72/72 = 100%,
+   1dbfcdb8 measurement; AST denominator pin 880 (grown by select_chronology_test, #377 multi-lane chronology)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
