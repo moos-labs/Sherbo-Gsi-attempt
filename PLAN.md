@@ -334,7 +334,7 @@ No blind runs; live reading guaranteed before launch, stdout unbuffered tee, ver
 ### REQ-046 Moos browser live log every 5 min himself
 `req~req-046~1`
 Verification: inspection
-Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120) or a generated runner-<slug> workflow (#282); event-triggered gate workflows are not launched runs. Before dispatch a launch passes tools/governance_gate.py prelaunch: Live-Route guaranteed and verified advancing, Watch cron/hook instantiated and fired immediately, Checkpoint/resume designed when expected runtime may exceed the limit, Full-Log read of a failed previous run before redispatch, each rejecting by name (#282). Records of runs started at or after 2026-12-25T16:00:00Z carry Live-Route/Watch/Full-Log/Checkpoint fields and browser=moos-browser q5m evidence per check (named none-reconstructed absence only on a Reconstructed record); record fields are exact (unknown/duplicate/title/workflow/issue/conclusion shapes reject) and rate/eta/cpu_ram values are validated (#282). A record may carry optional Job-Started (earliest job started_at) naming the concurrency queue wait after Started; when present and within Started..Terminal the checkpoint duration is measured job-start-to-terminal excluding that queue wait, absent or invalid (live-log-record-job-started-invalid) the full Started-to-Terminal span is measured, and a job span over 1800s still rejects Checkpoint not-needed (live-log-record-checkpoint-required) — a queued run whose jobs ran under the limit needs no checkpoint and a workflow with no checkpoint mechanism never claims designed (#279, run 51818602469). The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A rerun-attempt record names Started as that attempt run_started_at and names created, prior-attempt and concurrency-queue times in Reconstructed, so the checkpoint shape measures attempt execution, not queue-inflated created-to-terminal wall time (run 51818602469: created 2026-12-25T17:01:16Z, attempt 2 run_started_at 2026-12-25T17:26:06Z, jobs 2026-12-25T17:33:55Z to 2026-12-25T17:43:31Z). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; the word gap alone, or an empty marker, names nothing) or it rejects live-log-record-reconstructed-invalid (#234, #259).
+Moos browser live log every 5 min himself; summaries/truncated comments not reading. Watch mechanism body docs/live-log-watch.md instantiated as a cron/hook watch per launch, fired immediately to verify; instruction without mechanism is absent (#118). Every launched run leaves an auditable record at docs/live-log-records/<run-id>.md (#221), gated by tools/governance_gate.py live-record (fields exact, check gaps at most 5 minutes, rate/ETA/per-core CPU+RAM or explicit no-sampler per check, terminal state named). Launched means a workflow_dispatch experiment workflow (clean-audit, clean-owner, coverage-mutmut, coverage-mutmut-merge, grafana-effective, mutmut-parallel, runner-handoff-120) or a generated runner-<slug> workflow (#282); event-triggered gate workflows are not launched runs. Before dispatch a launch passes tools/governance_gate.py prelaunch: Live-Route guaranteed and verified advancing, Watch cron/hook instantiated and fired immediately, Checkpoint/resume designed when expected runtime may exceed the limit, Full-Log read of a failed previous run before redispatch, each rejecting by name (#282). Records of runs started at or after 2026-12-25T16:00:00Z carry Live-Route/Watch/Full-Log/Checkpoint fields and browser=moos-browser q5m evidence per check (named none-reconstructed absence only on a Reconstructed record); record fields are exact (unknown/duplicate/title/workflow/issue/conclusion shapes reject) and rate/eta/cpu_ram values are validated (#282). A record may carry optional Job-Started (earliest job started_at) naming the concurrency queue wait after Started; when present and within Started..Terminal the checkpoint duration is measured job-start-to-terminal excluding that queue wait, absent or invalid (live-log-record-job-started-invalid) the full Started-to-Terminal span is measured, and a job span over 1800s still rejects Checkpoint not-needed (live-log-record-checkpoint-required) — a queued run whose jobs ran under the limit needs no checkpoint and a workflow with no checkpoint mechanism never claims designed (#279, run 51818602469). The governance workflow enumerates terminal launched runs created since the record rule landed (2026-12-25T08:08:11Z, #221) on every run and rejects live-log-record-missing:<run-id> by name once a run has been terminal 30 minutes (the watcher's grace to commit the record with the work it watched), so a terminal run without its record cannot pass silently (#243). A rerun-attempt record names Started as that attempt run_started_at and names created, prior-attempt and concurrency-queue times in Reconstructed, so the checkpoint shape measures attempt execution, not queue-inflated created-to-terminal wall time (run 51818602469: created 2026-12-25T17:01:16Z, attempt 2 run_started_at 2026-12-25T17:26:06Z, jobs 2026-12-25T17:33:55Z to 2026-12-25T17:43:31Z). A Reconstructed: record must carry its gap shape (reconstructed-at + sources, or watched live + named gap intervals with times; the word gap alone, or an empty marker, names nothing) or it rejects live-log-record-reconstructed-invalid (#234, #259). A Reconstructed record claiming watched-live/every-5-minutes is bound by the same 300s check gap within Started..Terminal: every >300s interval named explicitly (ISO or HH:MM interval) or it rejects live-log-record-check-gap, terminal-read checks after Terminal excluded, and a Surface-Gap-Max-S over 300 rejects live-log-record-surface-gap unless the gap interval is named (#357, #361).
 
 ### REQ-047 Rate/ETA reported as computed
 `req~req-047~1`
@@ -387,18 +387,18 @@ Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
 Verification: demonstration
-Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all nine coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
+Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all ten coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
 
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
 Verification: demonstration
-Live-progress comment before baselines/launch or reject, carrying per-shard restored-vs-fresh and per-core/RAM util (util failure rejects mutmut-util-unavailable, never a silent unavailable line); PATCH 60s bounded tail 2000B CR split in comment and watch-loop echo, cycle sleep bounded to the next due patch/checkpoint/deadline so in-cycle work cannot push either past due; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta hash over mutated code, tests, template and both mutmut workflows, pushed by elapsed checkpoint_interval_s (default 300, sub-60s intervals honoured, never rounded up to the patch cycle) inside run; restore only exact hash with full meta schema validated (missing/invalid meta rejects checkpoint-resume-meta-invalid, mismatch/missing/corrupt reject fresh); 3 checkpoint failures reject; final checkpoint retried 3x with its own rc honoured (#265: a lost final cache rejects checkpoint-lost final, never sleep's rc); short timeout proof save/restore.
+Live-progress comment before baselines/launch or reject, carrying per-shard restored-vs-fresh and per-core/RAM util (util failure rejects mutmut-util-unavailable, never a silent unavailable line); PATCH 60s bounded tail 2000B CR split in comment and watch-loop echo; shipping and checkpointing decoupled (#361): an independent shipper process owns Grafana ship + live PATCH on a fixed 60s cadence (SHIP_INTERVAL_S) from live-comment creation through baselines and mutants, checkpoint_all runs async in its own process and never blocks a ship/PATCH cycle (ship-before-checkpoint in one synchronous loop is not a root fix), every blocking call timeout-bounded (ship 45s, PATCH 30s, checkpoint probe/backup/push 30/60/60s, total Grafana push deadline 40s) with failed ship/PATCH/checkpoint-shard queued for retry next cycle, heartbeat progress every cycle even with zero mutant lines so silence is detectable, cadence contract under checkpoint load and slow control (ship and PATCH concurrent within a cycle, cycle bounded by max timeout not their sum, checkpoint deprioritised renice +10, overrun cycle next ship immediate), named heartbeat silence verdict heartbeat-gap past two cadences and HEARTBEAT-VERDICT hb_max_gap_s at prove (clean-audit heartbeat-gap equivalent), and a surface gap over 300s rejects mutmut-grafana-surface-gap / mutmut-grafana-heartbeat-gap by name in-run and live-log-record-surface-gap in the record gate; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta hash over mutated code, tests, template and both mutmut workflows, pushed by elapsed checkpoint_interval_s (default 300, sub-60s intervals honoured, never rounded up to the patch cycle) inside run; restore only exact hash with full meta schema validated (missing/invalid meta rejects checkpoint-resume-meta-invalid, mismatch/missing/corrupt reject fresh); 3 checkpoint failures reject; final checkpoint retried 3x with its own rc honoured (#265: a lost final cache rejects checkpoint-lost final, never sleep's rc); short timeout proof save/restore. Named silence verdict (#363): every ship cycle emits one heartbeat verdict per group even with zero new mutant lines, shipped on the Grafana surface stream, printed to the run record and reflected in the live comment via heartbeat.status; silence past two 60s cadences (bound 120s, measured from the last committed ship, so a blocked watch loop or failed push grows the age) produces verdict=mutmut-heartbeat-stale with group, age_s and the exact blind_from/blind_to interval on the next ship, never smoothed over; healthy cadence verdict=ok, first cycle verdict=mutmut-heartbeat-start; made-to-fail control test_mutmut_named_silence_verdict (stubbed 571s blocked cycle yields the stale verdict by name, healthy yields none, failed push commits no heartbeat state).
 
 ### REQ-058 Parallel
 `req~req-058~1`
 Verification: test
 Needs: utest
-Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard (missing/empty/0-row cache never pushes, checkpoint-empty-cache logged and skip recorded), merge exact accounting schema/conflict/incomplete/skipped classes with skipped-in-every-shard an honest red (REJECT merge-skipped-all, never a green merge), meta validation full schema + expected run id with missing fields never defaulting to expected, survivors paginated by bytes under the comment limit, honest red; per-shard guard (#160): each shard process under `ulimit -v 3145728` (3 GiB address space; per-process bound only — 8 concurrent shards can still exhaust runner memory in aggregate, so this does not guarantee the job cannot OOM) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so one allocating mutant is bounded inside its shard process and a hanging mutant is detected in 300 s. Baseline visibility (#354): Grafana ship and live-comment PATCH run immediately after live-comment creation and every 60 s during the sequential per-shard baselines, baseline output teed into the shipped per-shard out file, so live lines land within 60 s of shard step start and no designed blind window remains (run 51855107476: 15-19 m stale); a ship/PATCH failure during baselines rejects by name and stops the baseline. Coverage prune (#354): after each shard baseline passes, non-existent filepaths (temp-dir copies of shipped modules measured by --cov and deleted with their temp dirs) are pruned from that shard .coverage before mutmut launch, live paths and contexts intact, pruned count logged, prune failure rejects mutmut-coverage-prune; mutmut check_coverage_data_filepaths otherwise rejects every shard.
+Parallel: sequential tool, shard line ownership mod total, partition proven; namespaced checkpoints per total, legacy 16-shard branches readable via explicit fallback only, empty-cache guard (missing/empty/0-row cache never pushes, checkpoint-empty-cache logged and skip recorded), merge exact accounting schema/conflict/incomplete/skipped classes with skipped-in-every-shard an honest red (REJECT merge-skipped-all, never a green merge), meta validation full schema + expected run id with missing fields never defaulting to expected, survivors paginated by bytes under the comment limit, honest red; per-shard guard (#160): each shard process under `ulimit -v 3145728` (3 GiB address space; per-process bound only — 8 concurrent shards can still exhaust runner memory in aggregate, so this does not guarantee the job cannot OOM) and the test runner under a group-kill wrapper (pytest in its own session, whole process group SIGTERM/SIGKILL on a 300 s cap — `timeout` alone left a pipe-holding grandchild and mutmut waiting for EOF, shard11 run 51618541026), stated in the live-progress comment, so one allocating mutant is bounded inside its shard process and a hanging mutant is detected in 300 s. Baseline visibility (#354, decoupled #361): the independent shipper process runs Grafana ship and live-comment PATCH immediately after live-comment creation and every 60 s during the sequential per-shard baselines and the mutant phase, checkpointing async so it cannot block either, baseline output teed into the shipped per-shard out file, so live lines land within 60 s of shard step start and no designed blind window remains (run 51855107476: 15-19 m stale); a ship/PATCH failure during baselines rejects by name and stops the baseline. Coverage prune (#354): after each shard baseline passes, non-existent filepaths (temp-dir copies of shipped modules measured by --cov and deleted with their temp dirs) are pruned from that shard .coverage before mutmut launch, live paths and contexts intact, pruned count logged, prune failure rejects mutmut-coverage-prune; mutmut check_coverage_data_filepaths otherwise rejects every shard.
 
 ### REQ-059 Survivors named/classified
 `req~req-059~1`
@@ -421,7 +421,7 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 `req~req-062~1`
 Verification: test
 Needs: utest
-Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped (request chunking bounds size; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name over a window covering run start (24h, exact-run selector; a last-30m window read a shard quiet since early in a 350m job as false empty-stream, #286), ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback.
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle with a bounded deep delta per shard per ship (MUTMUT_GRAFANA_DEEP_BUDGET_BYTES, default 262144; the shipped prefix commits exactly and the remainder ships next cycle, no loss and no re-send of the committed prefix), packed multi-stream requests bounded at 1000 values and 524288 bytes with the 4000-char line cap retained, surface chunk first and whole, remaining chunks under bounded concurrency (MUTMUT_GRAFANA_PUSH_CONCURRENCY, default 4) inside the same total push deadline and named reject (#374; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name over a window covering run start (24h, exact-run selector; a last-30m window read a shard quiet since early in a 350m job as false empty-stream, #286), every ship carries a heartbeat surface line even with zero new mutant lines (#361), total push deadline-bounded with retry queue, surface gap over 300s rejects by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback, and every ship carries the #363 heartbeat verdict line on the surface stream even when deep and progress are unchanged, so a silent surface is a judged gap, not a quiet phase.
 
 ## The template file — one file only
 
@@ -1105,18 +1105,18 @@ nobody watched live is recorded only as an explicit
 `Reconstructed:` live-log record naming the gap, never with
 backfilled check times (#233). Open queue:
 
-- #207 Fresh mutmut proof stale after controller changes
+- #207 Fresh mutmut proof stale after controller changes; run 51863358813 coverage_gate/log_agent survivor lane: coverage_gate 39 survived + 1 suspicious and log_agent 61 survived + 14 suspicious classified in docs/mutmut-survivors-207.md (exact kills first in file plus individually proven equivalents), fresh exact proof still owed last
 - #219 Mutmut covers 1 of 9 shipped files
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed; r3 evidence 2026-12-25: 9/9 controls CONTROL-CHECK PASS extra=none on 8989d66fecaf (plant-off 51835458897, heartbeat-stale 51835466851, lossy 51835474615, buffered 51835482254, diag-tail-broken 51835490426, diag-hang 51835498407, plant-source-direct 51835506680, plant-source-lost 51835516608, anomaly 51835526214; attempts Sherbo-Gsi-279r3-<control>), then 900s control=none run 51838335258 attempt Sherbo-Gsi-279r3-none success on 94a146bb0545 (delta 8989d66..94a146b verified docs/test/records only: PLAN.md, clean/test_log_agent.py, tools/test_governance_gate.py, live-log records; no shipped file, shipped identical between proof heads) PROOF PASS identical=true interleaved=true uncovered=0 total=sum=856 compared=526 challenges 3/3 canary=3 seq_max=527 heartbeats=136 hb_max_gap_s=11.317 diag=pass watch_anomalies=0; main then moved shipped files (113dbfb coverage_gate/governance, c3f5371 mutmut_merge) during/after the sequence, so r3 is not the final-head proof and final-head controls + 900s re-run remains owed after the queue settles, sequenced with #207 (DONE-02)
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof; reopened 2026-12-26, strict exact-merge-accounting criterion unmet (no successful fresh re-proof with exact merge after PR #352)
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
-- #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
+- #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them; bound + records 51847677063/51855107476/51754837992 corrected in the #361 fix PR, closes only after merge + governance green on main
 - #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
-- #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
-- #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit
-- #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline
+- #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813; decoupled shipper/checkpoint fix in PR #364, subset smoke then fresh proof across two checkpoint intervals owed, no merge moving the proof head
+- #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit; watchdog verdict in the #361 fix PR, watch-cron relay to GSI chat owed at smoke
+- #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; per-cycle mutmut-heartbeat-stale verdict with blind interval in the #363 fix PR, live smoke/proof owed
 - #373 Watchdog jobs fetch unauthenticated: GitHub 403 poisons jobs cache, stale in_progress jobs fake surface silence; authenticated helper route, cache written only on 200+valid jobs, non-200 is QUERY_FAILED never silence (tools/mutmut_silence_watchdog.py)
 - #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control (tools/mutmut_grafana.py push_streams)
 - #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process fixture paths, 8-parallel made-to-fail control
@@ -1157,7 +1157,8 @@ are never embedded in the template.
    `mutmut_config.py`, `mutmut_merge.py`,
    `tools/governance_gate.py`, `tools/mutmut_parallel_plan.py`,
    `tools/validate_dispatch_inputs.py`, `tools/mutmut_grafana.py`,
-   `tools/mutmut_runner.py` (targets=9, #208) — whole-file; denominator =
+   `tools/mutmut_runner.py`, `tools/mutmut_silence_watchdog.py`
+   (targets=10, #373 watchdog shipped in-repo) — whole-file; denominator =
    distinct lines in its code-object line tables (`co_lines`);
    numerator = `settrace` + `threading.settrace` line events while
    running every `test_*` in every build-time test file
@@ -1177,16 +1178,20 @@ are never embedded in the template.
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
    that stays above 90% still goes red. Measured fresh 2026-12-25
    on main `1dbfcdb8` (#283: ratchets raised to measured minus
-   epsilon, targets=9): log_agent 2192/2194 = 99.91%
+   epsilon, targets=9 then; targets=10 with the #373 watchdog
+   measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
    (ratchet 99.90), coverage_gate 279/284 = 98.24% on the CI runner Python (ratchet 98.23; 282/284 = 99.30% on local 3.12, co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
-   (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
+   (ratchet 98.19, AST denominator pin 147 after the #207
+   equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local
    Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
    governance gates and the #330 duplicate-test gate since the
-   1dbfcdb8 measurement; AST denominator pin 880 (grown by select_chronology_test, #377 multi-lane chronology)), mutmut_parallel_plan 72/72 = 100%,
+   1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
-   mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
+   mutmut_grafana 234/236 = 99.15% (ratchet 99.14; AST denominator pin 211 after the #363 heartbeat verdict),
+   mutmut_runner 25/26 = 96.15% (ratchet 96.14),
+   mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
+   AST denominator pin 146). Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
    co_lines 2174 on Python 3.12 vs 2170 on the CI runner):
@@ -1213,16 +1218,18 @@ are never embedded in the template.
    required args or required env likewise rejects by name with
    exit 1, never a traceback (#217). Independent cross-check (#71, Muhammad's order):
    coverage.py --branch over every shipped python file (#218: all
-   nine targets, not the controller alone), fixtures via every
+   ten targets, not the controller alone), fixtures via every
    build test file's script entrypoint with --append (which
    includes test_seq_lock — four explicit processes released by a
    Barrier, each claiming 10 seqs, because Pool.map can hand all
    claims to one worker under parallel load and fail the
    distinct-pids assert though seq() is correct, proven
    2026-12-24; the pinned gate excludes it, the one named delta
-   between the two measurements). Fresh 2026-12-25 measurement
-   on current main (rebased 2026-12-25): 3143 statements,
-   23 missed, 1614 branches, 42 partial = 98.63% branch coverage over the nine shipped
+   between the two measurements). Fresh measurement with the
+   #373 watchdog target (2026-12-26, prior nine-target figures
+   3143 statements/1614 branches on 2026-12-25 main plus the
+   watchdog measured 143 statements/48 branches): 3286 statements,
+   24 missed, 1662 branches, 44 partial = 98.63% branch coverage over the ten shipped
    files, consistent with the settrace gate table above; the
    missed/partial lines are chiefly the live command exits named
    above. (Earlier controller-only cross-checks: #137 run
@@ -1257,7 +1264,7 @@ are never embedded in the template.
    no measured path there, so --use-coverage skipped every mutant,
    and resume failures were silent) — the sole mutmut runner is
    .github/workflows/mutmut-parallel.yml (#219: --paths-to-mutate
-   names every shipped python file — the nine coverage-gate targets
+   names every shipped python file — the ten coverage-gate targets
    — baseline coverage contexts are measured over all of them from
    every build test file, covering-test selection appends exact
    nodeids from the covering file, survivors re-checked with
@@ -1468,9 +1475,39 @@ are never embedded in the template.
    non-killed rows partition exact: 43 killed (35 by
    `test_mutmut207b_*`, 8 suspicious by first-batch tests),
    75 proven equivalent (docs/mutmut-survivors-207.md).
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure (survivors), exact merge
+   51873195332 rejected merge-missing-shard 3/16/25/30
+   (checkpoint shard-variable clobber, PR #360 root fix), so
+   that run has no exact merge. Its 28 valid checkpoint
+   caches partition visible survivors exact: 334 survived =
+   governance_gate 208, log_agent 61, coverage_gate 39,
+   mutmut_grafana 11, mutmut_merge 7, mutmut_config 4,
+   mutmut_parallel_plan 2, validate_dispatch_inputs 1, plus
+   1 truncated. Governance lane: 208 = 147 killed by
+   `test_mutmut207c_*` exact assertions (each re-applied
+   locally, red by name; green on the original) + 61 proven
+   equivalent (docs/mutmut-survivors-207.md third batch);
+   other files and missing-shard lines remain for parallel
+   lanes and the next fresh run, never triaged away.
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure 2026-12-26T00:46:32Z,
+   visible survived 334 (governance 208, log_agent 61,
+   coverage_gate 39, grafana 11, merge 7, config 4, plan 2,
+   validate 1, truncated 1); exact merge 51873195332
+   rejected merge-missing-shard 3/16/25/30
+   meta-hash-mismatch, so no exact union exists. The 24
+   survivors in mutmut_merge/mutmut_grafana/
+   mutmut_parallel_plan/mutmut_config are classified in
+   docs/mutmut-survivors-207.md third batch: 17 killed by
+   test_mutmut207c_* exact tests, 7 equivalent constructs
+   removed with no equivalent carried forward; live-log
+   records 51863358813/51873195332 landed with that batch.
+   Other files' survivors are parallel lanes; closing
+   still needs the fresh settled-head proof above.
    Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the

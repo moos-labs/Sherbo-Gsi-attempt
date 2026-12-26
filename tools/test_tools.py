@@ -58,6 +58,213 @@ def _merge(caches):
         return _Result(rc, stdout), accounting
 
 
+# [utest->req~req-052~1]
+def test_mutmut207_coverage_gate_survivors_exact():
+    # #207 run 51863358813 coverage_gate survivors/suspicious exact,
+    # first in file so covering-test selection kills the __main__
+    # guard mutant in ms, not after a full-suite rerun. Equivalents
+    # 4575/4724: docs/mutmut-survivors-207.md.
+    import contextlib, io, json as _json, types
+    import urllib.error, urllib.request
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    doc = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    assert "51863358813 coverage_gate/log_agent" in doc, doc[-500:]
+    # runtime_verdict verified defects: full tuple exact, never a
+    # substring (fstring-wrap and dict-key mutants survive those)
+    ev = {"folder-readback": {"run": 42, "head": "abc1234"}}
+    good = {"path": ".github/workflows/clean-audit.yml",
+            "status": "completed", "conclusion": "success",
+            "head_sha": "abc1234" + "0" * 33}
+    def verdict(run=None, ancestors=None, evidence=None):
+        return gate.runtime_verdict(
+            evidence if evidence is not None else ev,
+            verified=({42: run if run is not None else good},
+                      ancestors if ancestors is not None
+                      else {"abc1234"}))
+    line1 = "RUNTIME-COVERAGE 1/20 threshold=90%"
+    assert verdict({**good, "path": ".github/workflows/ci.yml"}) == (
+        line1, "REJECT runtime-evidence-workflow-mismatch "
+        "item=folder-readback run=42 "
+        "path=.github/workflows/ci.yml")
+    assert verdict({**good, "status": "in_progress"}) == (
+        line1, "REJECT runtime-evidence-not-completed "
+        "item=folder-readback run=42 status=in_progress")
+    assert verdict({**good, "conclusion": "failure"}) == (
+        line1, "REJECT runtime-evidence-conclusion-mismatch "
+        "item=folder-readback run=42 conclusion=failure "
+        "want=success")
+    assert verdict({**good, "head_sha": "f" * 40}) == (
+        line1, "REJECT runtime-evidence-head-mismatch "
+        "item=folder-readback run=42 head=abc1234 "
+        "run_head=" + "f" * 40)
+    assert verdict(ancestors=set()) == (
+        line1, "REJECT runtime-evidence-head-not-ancestor "
+        "item=folder-readback head=abc1234")
+    reused = {"control-plant-off": {"run": 42, "head": "abc1234"},
+              "control-lossy": {"run": 42, "head": "abc1234"}}
+    assert verdict({**good, "conclusion": "failure"},
+                   evidence=reused) == (
+        "RUNTIME-COVERAGE 2/20 threshold=90%",
+        "REJECT runtime-evidence-run-reused "
+        "items=control-lossy,control-plant-off run=42")
+    # _api_get: headers/timeout/attempts/sleep exact
+    class Resp:
+        def __init__(self, payload): self._b = _json.dumps(payload).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return self._b
+    saved = (urllib.request.urlopen, gate.time, gate.subprocess,
+             gate.run, gate.ROOT, gate.github_fetchers)
+    saved_env = {k: os.environ.pop(k, None) for k in
+                 ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_SHA")}
+    try:
+        def api(queue, **kw):
+            calls, sleeps = [], []
+            def opener(req, timeout=None):
+                calls.append((req, timeout))
+                item = queue.pop(0)
+                if isinstance(item, int):
+                    raise urllib.error.HTTPError(
+                        req.full_url, item, "e", None, None)
+                return Resp(item)
+            urllib.request.urlopen = opener
+            gate.time = types.SimpleNamespace(sleep=sleeps.append)
+            try:
+                return gate._api_get("/actions/runs/42", "tok207",
+                                     **kw), calls, sleeps
+            except RuntimeError as e:
+                return str(e), calls, sleeps
+        out, calls, sleeps = api([{"id": 42}])
+        assert out == {"id": 42} and sleeps == [], (out, sleeps)
+        req, timeout = calls[0]
+        assert req.full_url == (
+            "https://api.github.com/repos/moos-labs/"
+            "Sherbo-Gsi-attempt/actions/runs/42"), req.full_url
+        assert timeout == 30, timeout
+        assert req.get_header("Authorization") == "Bearer " + "tok207"
+        assert req.get_header("Accept") == \
+            "application/vnd.github+json", req.headers
+        assert req.headers.get("User-agent") == "coverage-gate", \
+            req.headers
+        # default attempts=4 exact: 4 calls, sleeps 5/10/15 only
+        out, calls, sleeps = api([403] * 9)
+        assert out == "api /actions/runs/42 HTTP 403", out
+        assert len(calls) == 4 and sleeps == [5, 10, 15], \
+            (len(calls), sleeps)
+        # attempts=2: one retry only (attempt+1<attempts exact)
+        out, calls, sleeps = api([403] * 9, attempts=2)
+        assert len(calls) == 2 and sleeps == [5], (len(calls), sleeps)
+        # 500 never retries; 429 retries once then succeeds
+        out, calls, sleeps = api([500, {"id": 1}])
+        assert out == "api /actions/runs/42 HTTP 500", out
+        assert len(calls) == 1 and sleeps == [], (len(calls), sleeps)
+        out, calls, sleeps = api([429, {"id": 2}])
+        assert out == {"id": 2} and sleeps == [5], (out, sleeps)
+        # fetch_ancestor: exact compare URL, status mapping exact
+        seen = []
+        def opener2(req, timeout=None):
+            seen.append((req.full_url, timeout))
+            return Resp({"status": "identical"})
+        urllib.request.urlopen = opener2
+        fetch_run, fetch_ancestor = gate.github_fetchers("tok207")
+        assert fetch_ancestor("abc1234", "def5678") is True
+        assert seen == [(
+            "https://api.github.com/repos/moos-labs/"
+            "Sherbo-Gsi-attempt/compare/abc1234...def5678", 30)], seen
+        # _current_head: env absent falls back to git exact, never a
+        # mutated default; env present wins exact
+        git_calls = []
+        gate.subprocess = types.SimpleNamespace(
+            check_output=lambda *a, **k: git_calls.append((a, k))
+            or "c" * 40 + "\n")
+        assert gate._current_head() == "c" * 40
+        assert git_calls == [(
+            (["git", "-C", gate.ROOT, "rev-parse", "HEAD"],),
+            {"text": True})], git_calls
+        os.environ["GITHUB_SHA"] = "d" * 40
+        assert gate._current_head() == "d" * 40
+        del os.environ["GITHUB_SHA"]
+        # main(): empty evidence never enters the verified path;
+        # malformed head never fetches; token env exact both names
+        gate.run = lambda *a, **k: ([], [])
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "docs"))
+            gate.ROOT = td
+            def main_with(evidence, **kw):
+                with open(os.path.join(
+                        td, "docs/runtime-coverage.json"), "w") as f:
+                    _json.dump(evidence, f)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gate.main(**kw)
+                return rc, buf.getvalue()
+            rc, out = main_with({})
+            assert rc == 1 and out == (
+                "RUNTIME-COVERAGE 0/20 = 0.00% threshold=90%\n"
+                "REJECT runtime-coverage-below-90 covered=0 "
+                "denominator=20 pct=0.00 missing="
+                + ",".join(gate.RUNTIME_ITEMS) + "\n"), out
+            def no_fetch(run_id):
+                raise AssertionError("fetch on malformed evidence")
+            rc, out = main_with(
+                {"folder-readback": {"run": 42, "head": 123}},
+                fetch_run=no_fetch,
+                fetch_ancestor=lambda h, c: True,
+                current_head="a" * 40)
+            assert rc == 1 and out == (
+                "RUNTIME-COVERAGE 1/20 threshold=90%\n"
+                "REJECT runtime-coverage-evidence-invalid "
+                "item=folder-readback\n"), out
+            full = {item: {"run": 100 + i, "head": "abc1234"}
+                    for i, item in enumerate(gate.RUNTIME_ITEMS)}
+            by_run = {100 + i: gate.RUNTIME_SPEC[item]
+                      for i, item in enumerate(gate.RUNTIME_ITEMS)}
+            def fetch_ok(run_id):
+                path, conclusion = by_run[run_id]
+                return {"path": path, "status": "completed",
+                        "conclusion": conclusion,
+                        "head_sha": "abc1234" + "0" * 33}
+            for env_name, token in (("GITHUB_TOKEN", "tok-gh"),
+                                    ("GH_TOKEN", "tok-gh2")):
+                os.environ.pop("GH_TOKEN", None)
+                os.environ.pop("GITHUB_TOKEN", None)
+                os.environ[env_name] = token
+                made = []
+                gate.github_fetchers = lambda tok: (
+                    made.append(tok),
+                    (fetch_ok, lambda h, c: True))[1]
+                rc, out = main_with(full, current_head="a" * 40)
+                assert made == [token], (env_name, made)
+                assert rc == 0 and out == (
+                    "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"
+                    "RUNTIME-EVIDENCE verified runs=20 heads=1 "
+                    "current=aaaaaaaa\n"), out
+    finally:
+        (urllib.request.urlopen, gate.time, gate.subprocess,
+         gate.run, gate.ROOT, gate.github_fetchers) = saved
+        for k, v in saved_env.items():
+            if v is not None:
+                os.environ[k] = v
+    # __main__ guard exact both ways, early (4761 suspicious)
+    import builtins, runpy
+    src = open(os.path.join(ROOT, "clean/coverage_gate.py")).read()
+    src = src.replace("sys.exit(main())", "print('GATE-MAIN207')")
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "mod.py")
+        open(path, "w").write(src)
+        for run_name, want in (("mod207", []),
+                               ("__main__", ["GATE-MAIN207"])):
+            got, orig_print = [], builtins.print
+            builtins.print = lambda *a, **k: got.append(a[0])
+            try:
+                runpy.run_path(path, run_name=run_name)
+            finally:
+                builtins.print = orig_print
+            assert got == want, (run_name, got)
+
+
 # [utest->req~req-058~1]
 def test_mutmut_merge_accounting_139():
     # complete union: owner status wins, skipped everywhere is its class
@@ -129,6 +336,7 @@ def test_coverage_scope_137():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_silence_watchdog.py": 99.45,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -386,7 +594,7 @@ def test_mutmut_parallel_guard_160():
         "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
         "tools/mutmut_parallel_plan.py,"
         "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
-        "tools/mutmut_runner.py --tests-dir clean,tools "
+        "tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools "
         '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
@@ -394,7 +602,7 @@ def test_mutmut_parallel_guard_160():
                 if line.strip().startswith("progress_body()")]
     assert len(progress) == 1, ("progress_body line", progress)
     # anchored in the executed sequence: a trailing comment cannot spoof
-    body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
     assert ('echo "guard: per-shard ulimit -v 3145728 (3GiB), '
             'runner group-kill timeout 300s (#160)"' in body
             and "REJECT mutmut-util-unavailable" in body
@@ -560,7 +768,7 @@ def test_mutmut_tools_cli_missing_args_named_reject_217():
 # [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_all_shipped_219():
-    # #219: mutmut mutated clean/log_agent.py only (1 of 9 shipped
+    # #219: mutmut mutated clean/log_agent.py only (1 of 10 shipped
     # files). The parallel workflow must mutate every shipped python
     # file (coverage_gate.TARGETS, derived not hard-coded), baseline
     # coverage contexts must cover all of them from every build test
@@ -576,7 +784,7 @@ def test_mutmut_all_shipped_219():
     import coverage_gate as gate
     shipped = list(gate.TARGETS)
     test_files = list(gate.TEST_FILES)
-    assert len(shipped) == 9, shipped
+    assert len(shipped) == 10, shipped
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     merge_wf = open(os.path.join(
@@ -832,7 +1040,8 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.14),
-        ("tools/mutmut_runner.py", 96.14)]
+        ("tools/mutmut_runner.py", 96.14),
+        ("tools/mutmut_silence_watchdog.py", 99.45)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -1700,9 +1909,13 @@ def test_tpkg_tpkg_mut_03_complete():
     fn = wf[start:wf.index("checkpoint_all() {", start)]
     fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
                    for l in fn.splitlines()).strip()
+    # #377: per-process unique fixture paths; shared /tmp/s9871
+    # + ckpt.err/checkpoint.skips raced across 8 parallel shards
+    # and emptied shards 3/16/25/30 on proof 51863358813
     shard = 9871
-    base = f"/tmp/s{shard}"
-    subprocess.run(["rm", "-rf", base])
+    td377 = tempfile.mkdtemp(prefix=f"empty-cache-{os.getpid()}-")
+    fn = fn.replace("/tmp/", td377 + "/")
+    base = os.path.join(td377, f"s{shard}")
     os.makedirs(base)
     try:
         for setup in ("missing", "empty", "zero-row"):
@@ -1716,7 +1929,9 @@ def test_tpkg_tpkg_mut_03_complete():
                 con.execute("CREATE TABLE Mutant (id INTEGER, "
                             "status TEXT)")
                 con.commit(); con.close()
-            for f in ("/tmp/ckpt.err", "/tmp/checkpoint.skips"):
+            for f in (os.path.join(td377, "ckpt.err"),
+                      os.path.join(td377,
+                                   "checkpoint.skips")):
                 if os.path.exists(f):
                     os.unlink(f)
             p = _bash(
@@ -1726,12 +1941,14 @@ def test_tpkg_tpkg_mut_03_complete():
                 f"checkpoint_shard {shard}; echo rc=$?")
             assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
             assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
-            err = open("/tmp/ckpt.err").read()
+            err = open(os.path.join(td377, "ckpt.err")).read()
             assert "checkpoint-empty-cache" in err, (setup, err)
-            assert open("/tmp/checkpoint.skips").read().strip() == \
+            assert open(os.path.join(
+                td377, "checkpoint.skips")
+            ).read().strip() == \
                 str(shard), setup
     finally:
-        subprocess.run(["rm", "-rf", base])
+        subprocess.run(["rm", "-rf", td377])
 
 
 # [utest->req~req-058~1,req~req-060~1,req~req-062~1]
@@ -1758,24 +1975,21 @@ def test_tpkg_tpkg_mut_01_complete():
         assert needle in wf, needle
     assert "meta_reject" in wf
     assert "checkpoint-resume-meta-invalid" in wf
-    # ship failure in the watch loop kills shard process groups
+    # #361: shipper reject in the watch loop kills shard groups;
+    # checkpoint is async, never synchronous in the loop
     loop = wf[wf.index("while :; do"):wf.index("wait $pids")]
     ship_line = [l for l in loop.splitlines()
-                 if "mutmut_grafana.py ship" in l][0]
+                 if "shipper.reject" in l][0]
     assert "kill -TERM -$p" in ship_line, ship_line
-    # cycle bound: nap to next patch/checkpoint/deadline, max 60,
-    # checkpoint by elapsed interval (30s interval not rounded to 60)
+    assert "checkpoint_async" in loop, loop
+    assert "checkpoint_all;" not in loop.split(
+        "shipper.reject")[0].split("next_ckpt")[0], loop
+    # #361: main loop polls every 5s (checkpoint by elapsed
+    # interval, sub-60s honoured within the poll, never rounded
+    # to the ship cadence); ship cadence is the shipper's own
     assert "ckpt_every" not in wf and "next_ckpt" in wf
-    start = wf.index("nap_for() {")
-    fn = wf[start:wf.index("\n          }", start) + len("\n          }")]
-    fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
-                   for l in fn.splitlines())
-    for args, want in (("100 160 0 0", "60"), ("100 130 0 0", "30"),
-                       ("100 160 120 0", "20"), ("100 160 0 110", "10"),
-                       ("100 90 0 0", "1"), ("100 1000 0 0", "60"),
-                       ("100 160 130 0", "30")):
-        p = _bash(f"{fn}; nap_for {args}")
-        assert p.stdout.strip() == want, (args, p.stdout, p.stderr)
+    assert "nap_for" not in wf, "synchronous nap cycle remains"
+    assert "sleep 5; cycles=$((cycles+1))" in loop, loop
     # grafana ship/ensure/prove behaviour
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import mutmut_grafana as mg
@@ -1872,7 +2086,14 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            assert shipped == ["s2"], shipped
+            # #363: every ship also carries the heartbeat verdict,
+            # on the surface stream specifically
+            surface = [v[1] for b in bodies for st_ in b["streams"]
+                       if st_["stream"]["source"] ==
+                       "runner-0-surface" for v in st_["values"]]
+            assert shipped[0] == "s2" and len(shipped) == 2 and \
+                surface == shipped and shipped[1].startswith(
+                    "heartbeat group=0 verdict=ok age_s="), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -1971,6 +2192,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
             "tools/mutmut_runner.py": 91.29,
+            "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
@@ -2021,7 +2243,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 0, out
     assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
-    assert out.count("COVERAGE-BRANCH ") == 10, out
+    assert out.count("COVERAGE-BRANCH ") == 11, out
     # made-to-fail: each defect reds by its own name
     rc, out = run_gate(cov_obj(pct=95.0), settrace_text)
     assert rc == 1 and "coverage-branch-below-ratchet " \
@@ -2045,8 +2267,8 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-settrace-missing" in out, out
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("3143 statements", "23 missed", "1614 branches",
-                   "42 partial", "98.63%",
+    for needle in ("3286 statements", "24 missed", "1662 branches",
+                   "44 partial", "98.63%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2189,17 +2411,19 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
-        "mutmut_merge.py": 148,
-        "tools/governance_gate.py": 880,
+        "mutmut_merge.py": 147,
+        "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 188,
+        "tools/mutmut_grafana.py": 308,
         "tools/mutmut_runner.py": 20,
+        "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -2812,27 +3036,29 @@ def test_mutmut_baseline_live_ship_and_coverage_prune():
         back.read()
         assert back.measured_files() == {live}
     wf = _wf("mutmut-parallel.yml")
-    # live ship/PATCH exists before the baseline loop and repeats
-    # inside it; baseline output lands in the shipped out file
-    assert "ship_patch()" in wf, "baseline-live-ship-missing"
+    # #361: independent shipper starts before the baseline loop
+    # and owns ship/PATCH cadence through baselines + mutants;
+    # baseline output lands in the shipped out file
+    assert "shipper_loop()" in wf, "baseline-live-ship-missing"
     loop = wf.index("for shard in $SHARDS; do\n            echo \"shard $shard baseline starting")
-    assert wf.index("ship_patch ||") < loop, "baseline-first-ship-late"
+    assert wf.index("shipper_start") < loop, "baseline-first-ship-late"
     baseline = wf[loop:wf.index("cp tools/mutmut_runner.py")]
     assert "tee baseline.out >> out" in baseline, "baseline-out-not-shipped"
-    assert "ship_patch" in baseline, "baseline-ship-not-repeated"
+    assert "shipper.reject" in baseline, "baseline-ship-not-repeated"
     assert "prune_stale_coverage_paths" in baseline, \
         "coverage-prune-missing"
     assert "REJECT mutmut-coverage-prune" in baseline
     # prune happens after baseline rc check, before mutmut launch
     assert baseline.index("mutmut-parallel-baseline") < \
         baseline.index("prune_stale_coverage_paths")
-    # exact cadence + teardown: 60s ship timer inside the poll
-    # loop, baseline in its own session so a ship/PATCH failure
-    # kills the whole baseline process group, not just the shell
-    assert baseline.count("next_ship=$(( $(date +%s) + 60 ))") == 2
+    # exact cadence + teardown: shipper fixed 60s cadence
+    # (SHIP_INTERVAL_S default), baseline in its own session so
+    # a shipper reject kills the whole baseline process group
+    assert "SHIP_INTERVAL_S=${SHIP_INTERVAL_S:-60}" in wf
     assert "sleep 5" in baseline
     assert 'setsid bash -c \'cd "$SHARD_DIR"' in baseline
-    assert "ship_patch || { kill -TERM -$bpid" in baseline
+    assert "kill -TERM -$bpid" in baseline
+    assert "ship_patch" not in baseline, baseline
     ci = _wf("ci.yml")
     assert ci.index('pip install --quiet "coverage==7.6.4"') < \
         ci.index("python3 tools/test_tools.py"), \
@@ -2844,7 +3070,7 @@ def test_mutmut_baseline_live_ship_and_coverage_prune():
 
 
 # [utest->req~req-058~1]
-def test_mutmut_354_progress_shard_isolation():
+def test_mutmut_359_progress_shard_isolation():
     # #354: progress_body runs inside the per-shard baseline loop
     # (ship/PATCH every 60s); its own loop over $SHARDS must not
     # clobber the caller's $shard, or the baseline exit check
@@ -2855,47 +3081,728 @@ def test_mutmut_354_progress_shard_isolation():
     # (shard=$1) and checkpoint_all (for shard in $SHARDS): no
     # caller depends on $shard across them today, but any future
     # in-loop call would silently corrupt the caller's shard.
-    # Executable regression: extract the real functions, run
-    # each with a sentinel caller $shard, assert it survives.
+    # #359 strength: string presence alone false-greens (an added
+    # shard=7 passes it), and the first executable version only
+    # reached checkpoint_shard's empty-cache early return, so a
+    # clobber on the probe/backup/push path still passed. This
+    # version (a) rejects any shard assignment in the extracted
+    # functions, executed or not, (b) runs progress_body inside
+    # a caller for-shard loop, (c) runs checkpoint_shard down
+    # the real-cache path (probe, backup, meta, stubbed git
+    # push) and checkpoint_all over one cached + one empty
+    # shard, and (d) asserts helper variables stay local, so
+    # no caller variable of any of these names is clobbered.
+    # util_rc stays global by design: the final reject reads it.
+    import re as _re
     wf = _wf("mutmut-parallel.yml")
-    body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
     assert "for shard in" not in body, \
         "progress-body-clobbers-shard"
     assert "for progress_shard in $SHARDS" in body, body
     assert "/tmp/s$progress_shard/out" in body, body
     ckpt = wf[wf.index("checkpoint_shard() {"):
               wf.index("# per-shard coverage:")]
-    assert "for shard in" not in ckpt, \
-        "checkpoint-body-clobbers-shard"
     assert "ckpt_shard=$1" in ckpt, "checkpoint-body-clobbers-shard"
     fns = body + ckpt
+    assert not _re.search(
+        r"(?m)(?:^\s*|[;{]\s*|&&\s*|\|\|\s*"
+        r"|\bthen\s+|\bdo\s+|\belse\s+)"
+        r"(?:local\s+|declare\s+|export\s+|readonly\s+)?"
+        r"shard(?:\+)?="
+        r"|for\s+shard\s+in|\(\(\s*shard\s*(?:\+\+|--|[-+*/]=)"
+        r"|\bread\b[^|;]*\bshard\b", fns), \
+        "shard-assignment-in-helper"
     fns = "\n".join(l[10:] if l.startswith(" " * 10) else l
                     for l in fns.splitlines())
     with tempfile.TemporaryDirectory() as td:
         for s in ("0", "1"):
             os.makedirs(os.path.join(td, "s" + s))
             open(os.path.join(td, "s" + s, "out"), "w").write("x\n")
+        # shard 1 carries a real cache so checkpoint_shard takes
+        # the probe/backup/meta/push path, not the early return;
+        # shard 0 stays empty for checkpoint_all's skip branch
+        _cache(os.path.join(td, "s1", ".mutmut-cache"),
+               [(1, "killed", 1)])
+        open(os.path.join(td, "util.py"), "w").write(
+            "print('util: cpu0=1% ram=1%')\n")
+        # #361 checkpoint push runs under `timeout`, which cannot
+        # see a bash git() stub: stub git on PATH instead
+        os.makedirs(os.path.join(td, "bin"))
+        stub = os.path.join(td, "bin", "git")
+        open(stub, "w").write('#!/bin/sh\necho "git-stub:$*"\n')
+        os.chmod(stub, 0o755)
         script = (
             "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
             "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
             "GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            "PATH=" + td + "/bin:$PATH; "
             + fns.replace("/tmp/", td + "/")
-            + "\nshard=0; progress_body; echo progress:$shard"
-            + "; shard=0; checkpoint_shard 1; "
-              "echo checkpoint_shard:$shard"
+            + "\nprogress_shard=keep-p; ckpt_shard=keep-c; "
+              "ckpt_all_shard=keep-a; checkpoint_fails=keep-f; "
+              "probe_rc=keep-r"
+            + "; for shard in 0 1; do progress_body; "
+              "echo progress:$shard:$?; done"
+            + "; shard=99; checkpoint_shard 1; "
+              "echo checkpoint_shard:$shard:$?"
             + "; shard=99; checkpoint_all; "
-              "echo checkpoint_all:$shard")
+              "echo checkpoint_all:$shard:$?"
+            + "; echo helpers:$progress_shard:$ckpt_shard:"
+              "$ckpt_all_shard:$checkpoint_fails:$probe_rc")
         p = _bash(script)
+        lines = (p.stdout + p.stderr).splitlines()
+        assert p.returncode == 0, (p.returncode, lines)
+        markers = [l for l in lines if l.startswith(
+            ("progress:", "checkpoint_shard:", "checkpoint_all:",
+             "helpers:"))]
+        assert markers == [
+            "progress:0:0", "progress:1:0",
+            "checkpoint_shard:99:0", "checkpoint_all:99:0",
+            "helpers:keep-p:keep-c:keep-a:keep-f:keep-r"], markers
+        # the deep path really ran: meta names shard 1, the push
+        # was attempted through the git stub, and the backed-up
+        # checkpoint cache carries the shard-1 row (removing the
+        # sqlite backup must turn this red, not stay green on
+        # metadata alone)
+        meta = json.load(open(os.path.join(
+            td, "ckpt", "mutmut-checkpoint-meta.json")))
+        assert meta["shard"] == 1, meta
+        assert any(l.startswith("git-stub:push")
+                   for l in lines), lines
+        backed = os.path.join(td, "ckpt", ".mutmut-cache")
+        assert os.path.isfile(backed), backed
+        con = sqlite3.connect("file:%s?mode=ro" % backed, uri=True)
+        rows = con.execute(
+            "SELECT id, status, line FROM Mutant").fetchall()
+        con.close()
+        assert rows == [(1, "killed", 1)], rows
+
+
+
+# [utest->req~req-058~1,req~req-062~1]
+def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
+    # #373 made-to-fail: unauthenticated jobs polling (60/h quota at
+    # 30s cadence = 120/h) guarantees a 403; the old curl -o wrote the
+    # 403 body over the last good jobs payload (poisoned cache), and
+    # stale in_progress jobs left behind fake surface silence.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_silence_watchdog",
+        os.path.join(ROOT, "tools", "mutmut_silence_watchdog.py"))
+    wd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wd)
+    stale = {"jobs": [{"name": "mutmut (1, x)", "status": "in_progress",
+                       "started_at": "2026-12-26T00:00:00Z",
+                       "run_attempt": 1}]}
+    fresh = {"jobs": [{"name": "mutmut (1, x)", "status": "completed",
+                       "started_at": "2026-12-26T00:00:00Z",
+                       "run_attempt": 1}]}
+    with tempfile.TemporaryDirectory() as td:
+        cache = os.path.join(td, "jobs.body")
+        with open(cache, "w") as f:
+            json.dump(stale, f)
+        before = open(cache, "rb").read()
+        for status in (403, 429, 500):
+            def fetch(run_id, status=status):
+                return status, {"message": "API rate limit exceeded"}
+            try:
+                wd.github_jobs("51863358813", fetch=fetch,
+                               cache_path=cache)
+            except RuntimeError as e:
+                assert f"http={status}" in str(e), e
+            else:
+                raise AssertionError(
+                    f"status {status} must raise, not serve stale jobs")
+            assert open(cache, "rb").read() == before, status
+        # blind verdict is QUERY_FAILED, never silence from stale jobs
+        out, code = wd.check_or_query_failed(
+            "51863358813", 120, 1_800_000_000.0,
+            fetch=lambda run_id: (403, {"message": "rate limit"}),
+            cache_path=cache)
+        assert out["verdict"] == "QUERY_FAILED", out
+        assert code == 3, code
+        assert open(cache, "rb").read() == before
+        # 200 + valid jobs replaces cache and returns fresh jobs
+        jobs = wd.github_jobs("51863358813",
+                              fetch=lambda run_id: (200, fresh),
+                              cache_path=cache)
+        assert jobs == fresh["jobs"]
+        assert json.load(open(cache)) == fresh
+        # 200 without valid jobs must not poison cache either:
+        # every malformed shape (cubic/sourcery review, PR #376)
+        before = open(cache, "rb").read()
+        for bad in ({"message": "x"}, {"jobs": "x"}, {"jobs": [{}]},
+                    {"jobs": [{"name": 1, "status": "completed"}]},
+                    {"jobs": [{"name": "mutmut (1, x)", "status": ""}]},
+                    {"jobs": [{"name": "mutmut (1, x)",
+                               "status": "in_progress"}]},
+                    {"jobs": [{"name": "mutmut (1, x)",
+                               "status": "in_progress",
+                               "started_at": "not-a-time"}]},
+                    ["not", "a", "dict"]):
+            try:
+                wd.github_jobs("51863358813",
+                               fetch=lambda run_id, bad=bad: (200, bad),
+                               cache_path=cache)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(f"malformed 200 must raise: {bad!r}")
+            assert open(cache, "rb").read() == before, bad
+        assert wd.valid_jobs(fresh) and not wd.valid_jobs(None)
+        # atomic replacement: cache swaps via os.replace(tmp, cache),
+        # never a direct write; a failed replace leaves cache intact
+        replaces = []
+        orig_replace = wd.os.replace
+        wd.os.replace = lambda a, b: (replaces.append((a, b)),
+                                      orig_replace(a, b))[1]
+        try:
+            wd.github_jobs("51863358813",
+                           fetch=lambda run_id: (200, fresh),
+                           cache_path=cache)
+        finally:
+            wd.os.replace = orig_replace
+        assert replaces == [(cache + ".tmp", cache)], replaces
+        before = open(cache, "rb").read()
+        wd.os.replace = lambda a, b: (_ for _ in ()).throw(
+            OSError("replace boom"))
+        try:
+            wd.github_jobs("51863358813",
+                           fetch=lambda run_id: (200, stale),
+                           cache_path=cache)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed replace must raise")
+        finally:
+            wd.os.replace = orig_replace
+        assert open(cache, "rb").read() == before
+        # fetch=None falls back to the authenticated route (wiring)
+        orig_auth = wd.authenticated_jobs_fetch
+        wd.authenticated_jobs_fetch = lambda run_id: (200, fresh)
+        try:
+            assert wd.github_jobs("51863358813", fetch=None,
+                                  cache_path=cache) == fresh["jobs"]
+        finally:
+            wd.authenticated_jobs_fetch = orig_auth
+    # authenticated route only, bound to the default wiring (not a
+    # substring that the helper-path constant satisfies by itself):
+    # github_jobs defaults to authenticated_jobs_fetch, which shells
+    # the custom.github helper; no unauthenticated GitHub API URL
+    assert wd.github_jobs.__defaults__[0] is wd.authenticated_jobs_fetch
+    src = open(os.path.join(ROOT, "tools",
+                            "mutmut_silence_watchdog.py")).read()
+    assert "api.github.com" not in src
+    calls = []
+    class _Out:
+        def __init__(self, rc, out, err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+    orig_run = wd.subprocess.run
+    try:
+        wd.subprocess.run = lambda argv, **kw: (
+            calls.append(argv) or _Out(0, json.dumps(fresh)))
+        assert wd.authenticated_jobs_fetch("42") == (200, fresh)
+        assert calls[0][1:] == [wd.GITHUB_API_HELPER, "get",
+                                "/repos/moos-labs/Sherbo-Gsi-attempt"
+                                "/actions/runs/42/jobs?per_page=100"], calls
+        wd.subprocess.run = lambda argv, **kw: _Out(
+            1, "", "HTTP 403 rate limited")
+        status, _ = wd.authenticated_jobs_fetch("42")
+        assert status == 403, status
+        wd.subprocess.run = lambda argv, **kw: _Out(1, "", "boom")
+        assert wd.authenticated_jobs_fetch("42")[0] == 0
+        # curl_json: success parses, failure/empty raises by name
+        wd.subprocess.run = lambda argv, **kw: _Out(0, '{"a": 1}')
+        assert wd.curl_json(["-G", "x"]) == {"a": 1}
+        for out in (_Out(7, "", "nope"), _Out(0, "  ")):
+            wd.subprocess.run = lambda argv, out=out, **kw: out
+            try:
+                wd.curl_json(["-G", "x"])
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("curl_json failure must raise")
+    finally:
+        wd.subprocess.run = orig_run
+    # Loki selector pinned to the surface stream only (cubic P1):
+    # a still-shipping deep stream must never freshen a stalled
+    # surface; exact selector + newest-stamp/empty/failure verdicts
+    with tempfile.TemporaryDirectory() as td:
+        key = os.path.join(td, "key")
+        open(key, "w").write("tok\n")
+        orig_key, orig_curl = wd.KEY_FILE, wd.curl_json
+        seen = []
+        try:
+            wd.KEY_FILE = key
+            wd.curl_json = lambda args: seen.append(args) or {
+                "status": "success", "data": {"result": [
+                    {"values": [["1800000000000000000", "a"]]},
+                    {"values": [["1800000060000000000", "b"]]}]}}
+            assert wd.newest_line_ts("42-1", "3", 1_800_000_120.0) == \
+                1_800_000_060.0
+            q = [a for a in seen[0] if a.startswith("query=")][0]
+            assert q == ('query={job="mutmut-parallel",'
+                         'attempt="mutmut-parallel",run="42-1",group="3",'
+                         'shard="all",source="runner-3-surface"}'), q
+            assert "Authorization: Bearer tok" in seen[0], seen[0]
+            wd.curl_json = lambda args: {"status": "success",
+                                         "data": {"result": []}}
+            assert wd.newest_line_ts("42-1", "3", 1_800_000_120.0) is None
+            wd.curl_json = lambda args: {"status": "error"}
+            try:
+                wd.newest_line_ts("42-1", "3", 1_800_000_120.0)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("loki error must raise")
+        finally:
+            wd.KEY_FILE, wd.curl_json = orig_key, orig_curl
+        # run id from state file: digit line only, missing file None
+        state = os.path.join(td, "state.md")
+        open(state, "w").write("noise\nRun: 51863358813\n")
+        assert wd.run_id_from_state(state) == "51863358813"
+        open(state, "w").write("Run: not-a-run\n")
+        assert wd.run_id_from_state(state) is None
+        assert wd.run_id_from_state(os.path.join(td, "gone")) is None
+    # check(): group verdicts exact (ok / silence / never / none)
+    now = wd.parse_ts("2026-12-26T01:00:00Z")
+    assert wd.iso(now) == "2026-12-26T01:00:00Z"
+    def jobs_payload(status="in_progress"):
+        return {"jobs": [
+            {"name": "mutmut (2, x)", "status": status,
+             "started_at": "2026-12-26T00:00:00Z", "run_attempt": 1},
+            {"name": "other", "status": "in_progress",
+             "started_at": "2026-12-26T00:00:00Z", "run_attempt": 1}]}
+    orig_newest = wd.newest_line_ts
+    try:
+        wd.newest_line_ts = lambda label, group, n: n - 10
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("OK", 0), out
+        assert out["groups"][0]["age_secs"] == 10, out
+        wd.newest_line_ts = lambda label, group, n: n - 121
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("MUTMUT_SURFACE_SILENCE", 2), out
+        wd.newest_line_ts = lambda label, group, n: None
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("MUTMUT_SURFACE_NEVER", 2), out
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload("completed")))
+        assert (out["verdict"], code) == ("NOT_IN_PROGRESS", 0), out
+    finally:
+        wd.newest_line_ts = orig_newest
+    assert wd.self_test() == 0
+    # main(): self-test, no-run, and dispatched-run paths
+    import contextlib
+    import io
+    orig_argv, orig_check = sys.argv, wd.check_or_query_failed
+    try:
+        sys.argv = ["watchdog", "--self-test"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert wd.main() == 0
+        sys.argv = ["watchdog", "--state", "/nonexistent/state.md"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert wd.main() == 0
+        assert json.loads(buf.getvalue())["verdict"] == "NOT_IN_PROGRESS"
+        wd.check_or_query_failed = lambda run, th, n: (
+            {"verdict": "OK", "run": run}, 0)
+        sys.argv = ["watchdog", "--run", "42"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert wd.main() == 0
+        assert json.loads(buf.getvalue()) == {"verdict": "OK", "run": "42"}
+    finally:
+        sys.argv, wd.check_or_query_failed = orig_argv, orig_check
+# [utest->req~req-058~1,req~req-062~1]
+def test_mutmut_checkpoint_blocks_ship_cadence():
+    # #361 made-to-fail, executable: an injected slow checkpoint
+    # (8x the ship cadence) must not block the independent shipper
+    # process: Grafana ship + live-comment PATCH keep landing on
+    # cadence, heartbeat advances with zero mutant lines, a failed
+    # ship is queued and retried, the checkpoint rc is honoured,
+    # a hung git push is bounded by timeout and queued, and a
+    # surface gap over the bound rejects by name. Cadence/timeouts
+    # are env-scaled (SHIP_INTERVAL_S=1) so the fixture runs in
+    # seconds; production defaults are 60s cadence / 300s gap.
+    # On the synchronous loop this is red by name:
+    # shipper-loop-missing / surface-gap-exceeds-bound.
+    import time as _time
+    wf = _wf("mutmut-parallel.yml")
+    assert "shipper_loop()" in wf and "checkpoint_async()" in wf, \
+        "shipper-loop-missing: ship/PATCH still synchronous with " \
+        "checkpoint_all in one loop (#361)"
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
+    ckpt = wf[wf.index("checkpoint_shard() {"):
+              wf.index("# per-shard coverage:")]
+    fns = "\n".join(
+        l[10:] if l.startswith(" " * 10) else l
+        for l in (body + ckpt).splitlines())
+
+    def fixture(td, ship_body):
+        for s in ("0", "1"):
+            os.makedirs(os.path.join(td, "s" + s))
+            open(os.path.join(td, "s" + s, "out"), "w").close()
+        os.makedirs(os.path.join(td, "tools"))
+        os.makedirs(os.path.join(td, "bin"))
+        open(os.path.join(td, "util.py"), "w").write(
+            "print('util: cpu0=1% ram=1% (0.1/15.0GiB)')\n")
+        open(os.path.join(td, "checkpoint.status"), "w").write(
+            "checkpoint: group 0 fresh\n")
+        open(os.path.join(td, "restore.status"), "w").write(
+            "shard 0 fresh\nshard 1 fresh\n")
+        open(os.path.join(td, "tools", "mutmut_grafana.py"),
+             "w").write(ship_body)
+        gh = os.path.join(td, "bin", "gh")
+        open(gh, "w").write(
+            "#!/bin/sh\n"
+            "sleep ${PATCH_SLEEP_S:-0}\n"
+            f"python3 -c \"import time;open('{td}/patch.ts','a')"
+            ".write(str(time.time())+'\\n')\"\n")
+        os.chmod(gh, 0o755)
+        env = (
+            "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
+            "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
+            "GH_TOKEN=x; ISSUE=207; GITHUB_REPOSITORY=o/r; cid=123; "
+            "SHIP_INTERVAL_S=1; SHIP_TIMEOUT_S=5; "
+            "PATCH_TIMEOUT_S=5; CKPT_PUSH_TIMEOUT_S=2; "
+            f"export PATH={td}/bin:$PATH; cd {td}; ")
+        return env + fns.replace("/tmp/", td + "/")
+
+    ship_ok = (
+        "import os,sys,time\n"
+        "td=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+        "open(td+'/ship.attempts','a').write(str(time.time())+'\\n')\n"
+        "if os.path.exists(td+'/ship.fail-once'):\n"
+        "    os.unlink(td+'/ship.fail-once'); sys.exit(1)\n"
+        "open(td+'/ship.ts','a').write(str(time.time())+'\\n')\n"
+        "hb=[l for l in open(td+'/progress.md')\n"
+        "    if l.startswith('heartbeat:')]\n"
+        "open(td+'/ship.progress','a').write(''.join(hb))\n")
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, ship_ok)
+        open(os.path.join(td, "ship.fail-once"), "w").close()
+        script += (
+            "\nSHARDS='0'"
+            "\ncheckpoint_shard() { "
+            f"python3 -c \"import time;open('{td}/ckpt.ts','a')"
+            ".write(str(time.time())+'\\n')\"; sleep 8; "
+            f"python3 -c \"import time;open('{td}/ckpt.ts','a')"
+            ".write(str(time.time())+'\\n')\"; return 0; }"
+            "\nshipper_start; echo shipper_pid=$shipper_pid"
+            "\ncheckpoint_async; echo ckpt_async_rc=$?"
+            "\nfor i in $(seq 1 60); do "
+            f"[ -f {td}/checkpoint.rc ] && break; sleep 0.5; done"
+            f"\necho checkpoint_rc=$(cat {td}/checkpoint.rc 2>/dev/null)"
+            "\nshipper_stop; echo shipper_stopped")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
         out = p.stdout + p.stderr
-        assert "progress:0" in out, \
-            ("progress-body-clobbers-shard", out)
-        assert "checkpoint_shard:0" in out, \
-            ("checkpoint-body-clobbers-shard", out)
-        assert "checkpoint_all:99" in out, \
-            ("checkpoint-body-clobbers-shard", out)
+        assert "shipper_stopped" in out, out
+        assert "checkpoint_rc=0" in out, \
+            ("checkpoint-rc-not-honoured", out)
+        ck = [float(x) for x in
+              open(os.path.join(td, "ckpt.ts")).read().split()]
+        assert len(ck) == 2 and ck[1] - ck[0] >= 8, ck
+        for name in ("ship.ts", "patch.ts"):
+            ts = [float(x) for x in
+                  open(os.path.join(td, name)).read().split()]
+            during = [t for t in ts if ck[0] <= t <= ck[1]]
+            assert len(during) >= 4, \
+                ("surface-not-advancing-during-checkpoint",
+                 name, ts, ck, out)
+            gaps = [b - a for a, b in zip(ts, ts[1:])]
+            assert gaps and max(gaps) <= 2.5, \
+                ("surface-gap-exceeds-bound", name, gaps, out)
+        attempts = open(os.path.join(
+            td, "ship.attempts")).read().split()
+        ships = open(os.path.join(td, "ship.ts")).read().split()
+        assert len(attempts) == len(ships) + 1, \
+            ("ship-retry-queue-not-retried", attempts, ships)
+        queue = os.path.join(td, "shipper.queue")
+        assert not os.path.exists(queue) or \
+            not open(queue).read().strip(), \
+            ("ship-retry-queue-not-drained", open(queue).read())
+        hb = open(os.path.join(td, "ship.progress")).read()
+        cycles = {l.split("cycle=")[1].split()[0]
+                  for l in hb.splitlines() if "cycle=" in l}
+        assert len(cycles) >= 4, ("heartbeat-not-advancing", hb)
+        assert "surface_gap_max_s=" in hb, hb
+
+    # bounded checkpoint push: hung git push times out by name,
+    # shard is queued for retry, checkpoint_all rc honoured
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, ship_ok)
+        git = os.path.join(td, "bin", "git")
+        open(git, "w").write(
+            "#!/bin/sh\ncase \"$*\" in *push*) sleep 10;; "
+            "*) exec /usr/bin/git \"$@\";; esac\n")
+        os.chmod(git, 0o755)
+        con = sqlite3.connect(os.path.join(td, "s0", ".mutmut-cache"))
+        con.execute("CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.execute("INSERT INTO Mutant VALUES (1, 'ok_killed')")
+        con.commit(); con.close()
+        script += (
+            "\nSHARDS='0'; CKPT_PUSH_TIMEOUT_S=1"
+            "\ncheckpoint_all; echo ckpt_all_rc=$?"
+            f"\necho queue=$(cat {td}/checkpoint.queue 2>/dev/null)")
+        t0 = _time.time()
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        elapsed = _time.time() - t0
+        out = p.stdout + p.stderr
+        assert elapsed < 6, ("checkpoint-push-unbounded", elapsed, out)
+        assert "ckpt_all_rc=1" in out, out
+        assert "queue=0" in out, \
+            ("checkpoint-retry-queue-missing", out)
+
+    # surface-gap gate: ship always failing past the bound
+    # rejects by name instead of silent blindness
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, "import sys; sys.exit(1)\n")
+        script += (
+            "\nSURFACE_GAP_MAX_S=3; SHIP_FAIL_MAX=99; PATCH_FAIL_MAX=99"
+            "\nshipper_start"
+            "\nfor i in $(seq 1 40); do "
+            f"[ -f {td}/shipper.reject ] && break; sleep 0.5; done"
+            f"\ncat {td}/shipper.reject 2>/dev/null; shipper_stop")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        assert "REJECT mutmut-grafana-surface-gap" in out, \
+            ("surface-gap-gate-missing", out)
+
+    # cadence contract under checkpoint load + slow control:
+    # ship and PATCH each sleep 1.5s at a 2s cadence while a
+    # checkpoint sleeps 6s; concurrent ship/PATCH keeps gaps
+    # within cadence+slack (sequential would gap ~3s+), and the
+    # heartbeat verdict stays pass
+    slow_ship = (
+        "import os,time\n"
+        "td=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+        "time.sleep(1.5)\n"
+        "open(td+'/ship.ts','a').write(str(time.time())+'\\n')\n"
+        "hb=[l for l in open(td+'/progress.md')\n"
+        "    if l.startswith('heartbeat:')]\n"
+        "open(td+'/ship.progress','a').write(''.join(hb))\n")
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, slow_ship)
+        script += (
+            "\nSHARDS='0'; SHIP_INTERVAL_S=2; PATCH_SLEEP_S=1.5"
+            "\ncheckpoint_shard() { sleep 6; return 0; }"
+            "\nshipper_start; checkpoint_async"
+            "\nfor i in $(seq 1 40); do "
+            f"[ -f {td}/checkpoint.rc ] && break; sleep 0.5; done"
+            "\nshipper_stop; echo slow-control-done")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        assert "slow-control-done" in out, out
+        for name in ("ship.ts", "patch.ts"):
+            ts = [float(x) for x in
+                  open(os.path.join(td, name)).read().split()]
+            assert len(ts) >= 3, (name, ts, out)
+            gaps = [b - a for a, b in zip(ts, ts[1:])]
+            assert max(gaps) <= 3.0, \
+                ("cadence-contract-slow-control", name, gaps, out)
+        hb = open(os.path.join(td, "ship.progress")).read()
+        assert "verdict=pass" in hb, ("heartbeat-verdict", hb)
+
+
+# [utest->req~req-058~1,req~req-062~1]
+def test_mutmut_named_silence_verdict_shipper_361():
+    # #363 made-to-fail, executable: a blocked/silent shipper
+    # yields the named mutmut-heartbeat-stale verdict by name
+    # (clean-audit heartbeat-stale equivalent); healthy cadence
+    # yields none. Reuses the #361 fixture extraction.
+    wf = _wf("mutmut-parallel.yml")
+    assert "mutmut-heartbeat-stale" in wf, \
+        "named-silence-verdict-missing (#363)"
+    body = wf[wf.index("progress_body() {"):
+              wf.index("checkpoint_shard() {")]
+    ckpt = wf[wf.index("checkpoint_shard() {"):
+              wf.index("# per-shard coverage:")]
+    fns = "\n".join(
+        l[10:] if l.startswith(" " * 10) else l
+        for l in (body + ckpt).splitlines())
+    for ship_body, want in (
+            ("import sys; sys.exit(1)\n", True),
+            ("import os,time\n"
+             "td=os.path.dirname(os.path.dirname("
+             "os.path.abspath(__file__)))\n"
+             "open(td+'/ship.ts','a').write('x\\n')\n", False)):
+        with tempfile.TemporaryDirectory() as td:
+            for shard in ("0", "1"):
+                os.makedirs(os.path.join(td, "s" + shard))
+                open(os.path.join(td, "s" + shard, "out"),
+                     "w").close()
+            os.makedirs(os.path.join(td, "tools"))
+            os.makedirs(os.path.join(td, "bin"))
+            open(os.path.join(td, "util.py"), "w").write(
+                "print('util: cpu0=1% ram=1%')\n")
+            open(os.path.join(td, "checkpoint.status"),
+                 "w").write("checkpoint: fresh\n")
+            open(os.path.join(td, "restore.status"),
+                 "w").write("shard 0 fresh\n")
+            open(os.path.join(td, "tools", "mutmut_grafana.py"),
+                 "w").write(ship_body)
+            gh = os.path.join(td, "bin", "gh")
+            open(gh, "w").write("#!/bin/sh\nexit 0\n")
+            os.chmod(gh, 0o755)
+            script = (
+                "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; "
+                "RESUME=false; GITHUB_RUN_ID=1; GITHUB_SHA=s; "
+                "CODE_HASH=h; GH_TOKEN=x; ISSUE=207; "
+                "GITHUB_REPOSITORY=o/r; cid=123; "
+                "SHIP_INTERVAL_S=1; SHIP_TIMEOUT_S=5; "
+                "PATCH_TIMEOUT_S=5; SURFACE_GAP_MAX_S=99; "
+                "SHIP_FAIL_MAX=99; PATCH_FAIL_MAX=99; "
+                f"export PATH={td}/bin:$PATH; cd {td}; "
+                + fns.replace("/tmp/", td + "/")
+                + "\nshipper_start; sleep 4; shipper_stop; "
+                  "echo verdict-fixture-done")
+            p = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            out = p.stdout + p.stderr
+            assert "verdict-fixture-done" in out, out
+            assert ("mutmut-heartbeat-stale" in out) == want, \
+                ("named-silence-verdict", want, out)
+# [utest->req~req-058~1]
+def test_mutmut207c_merge_config_exact():
+    # #207 run 51863358813 survivors, mutmut_merge.py (4899,
+    # 4903, 4907, 4913, 4923, 4929, 5043) + mutmut_config.py
+    # (4791, 4796, 4831, 4841): exact boundaries/defaults kill
+    # the killable ones; equivalent-by-construction constructs
+    # (split maxsplit [0], redundant n<=0, final cur/parts
+    # condition) are removed, pinned absent so they cannot
+    # regenerate an equivalent mutant.
+    merge = _merge_mod()
+    # 4899: default limit is 60000 exact, not 60001
+    assert [len(p) for p in merge.paginate_survivors("y" * 120001)] == \
+        [60000, 60000, 1]
+    # 4903/4907: cur_bytes starts 0 and a line of exactly limit
+    # bytes is one part, never hard-split or preceded by ""
+    line = "a" * 999 + "\n"
+    assert merge.paginate_survivors(line, 1000) == [line]
+    assert merge.paginate_survivors("a\n", 2) == ["a\n"]
+    # 4913: hard-split chunk fills exactly limit bytes
+    assert merge.paginate_survivors("y" * 2000, 1000) == \
+        ["y" * 1000, "y" * 1000]
+    assert merge.paginate_survivors("y" * 2001, 1000) == \
+        ["y" * 1000, "y" * 1000, "y"]
+    # multibyte hard split stays byte-exact at the boundary
+    assert merge.paginate_survivors("é" * 600, 1000) == \
+        ["é" * 500, "é" * 100]
+    # 4923: cur+line == limit stays in the same part
+    text = "a" * 499 + "\n" + "b" * 499 + "\n"
+    assert merge.paginate_survivors(text, 1000) == [text]
+    assert merge.paginate_survivors(text + "c\n", 1000) == [text, "c\n"]
+    # 4929: final part appended exact, empty text is [""]
+    assert merge.paginate_survivors("", 1000) == [""]
+    assert merge.paginate_survivors("a", 1000) == ["a"]
+    # structural, not spelling: paginate_survivors ends with an
+    # unconditional parts.append(cur) and no If anywhere tests
+    # cur/parts truthiness (any equivalent final condition)
+    import ast
+    tree = ast.parse(open(os.path.join(
+        ROOT, "mutmut_merge.py")).read())
+    fn = next(n for n in tree.body
+              if isinstance(n, ast.FunctionDef)
+              and n.name == "paginate_survivors")
+    assert isinstance(fn.body[-2], ast.Expr) and \
+        ast.unparse(fn.body[-2]) == "parts.append(cur)", \
+        "207c-merge-final-condition-equivalent"
+    # no compound cur/parts condition anywhere, and no If at
+    # function top level after the loop (the removed final
+    # condition in any spelling); the in-loop `if cur:` flush
+    # is a different, killable branch
+    for node in ast.walk(fn):
+        if isinstance(node, ast.If) and isinstance(
+                node.test, ast.BoolOp):
+            names = {n.id for n in ast.walk(node.test)
+                     if isinstance(n, ast.Name)}
+            assert not names & {"cur", "parts"}, \
+                "207c-merge-final-condition-equivalent"
+    loop_at = max(i for i, n in enumerate(fn.body)
+                  if isinstance(n, ast.For))
+    assert not any(isinstance(n, ast.If)
+                   for n in fn.body[loop_at + 1:]), \
+        "207c-merge-final-condition-equivalent"
+    # 5043: ok_/bad_ prefix strip keeps the whole remainder,
+    # underscores included, in other_statuses
+    r, a = _merge([
+        [(1, "ok_a_b", 10), (2, "bad_c_d_e", 11), (3, "ok_killed", 12)],
+        [(1, "skipped", 10), (2, "skipped", 11), (3, "skipped", 12)],
+    ])
+    assert r.returncode == 1, r.stdout
+    assert a["other_statuses"] == {"a_b": 1, "c_d_e": 1}, a
+    assert a["killed"] == 1 and a["complete"] is False, a
+    assert "REJECT merge-unknown-status" in r.stdout, r.stdout
+    # mutmut_config.py exact
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config207c", os.path.join(ROOT, "mutmut_config.py"))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+    src = open(os.path.join(ROOT, "mutmut_config.py")).read()
+    assert 'split("|", 1)' not in src, "207c-config-split-maxsplit"
+    assert "n <= 0" not in src, "207c-config-redundant-n-bound"
+    # 4791: falsy contexts (None/0/"") are skipped by the guard
+    # itself, never reaching the "::" test; valid one selected
+    saved = os.environ.pop("MUTMUT_SHARD", None)
+    try:
+        ctx = type("C", (), {})()
+        ctx.current_line_index = 4
+        ctx.filename = "tools/x.py"
+        ctx.skip = False
+        ctx.config = type("Cfg", (), {
+            "coverage_data": {os.path.abspath("tools/x.py"): {5: [
+                None, 0, "", "no-context",
+                "tools/test_tools.py::test_exact|run|extra"]}},
+            "test_command": "run"})()
+        mc.pre_mutation(ctx)
+        assert ctx.config.test_command == \
+            'run "tools/test_tools.py::test_exact"', \
+            ctx.config.test_command
+    finally:
+        if saved is not None:
+            os.environ["MUTMUT_SHARD"] = saved
+    # 4831: shard bounds exact after redundant-clause removal
+    assert mc.shard_owns(0, "0/1") is True
+    assert mc.shard_owns(2, "2/3") is True
+    assert mc.shard_owns(3, "2/3") is False
+    for bad in ("0/0", "1/0", "0/-1", "-1/-1", "3/3", "-1/3"):
+        try:
+            mc.shard_owns(0, bad)
+            raise AssertionError(f"accepted shard env {bad!r}")
+        except ValueError as e:
+            assert str(e) == ("REJECT mutmut-shard-invalid "
+                              f"MUTMUT_SHARD={bad!r}"), e
+    # 4841: default path is ".coverage" in the cwd exact
+    from coverage import CoverageData
+    with tempfile.TemporaryDirectory() as td:
+        live = os.path.join(td, "live.py")
+        open(live, "w").write("x = 1\n")
+        stale = os.path.join(td, "gone207c.py")
+        data = CoverageData(basename=os.path.join(td, ".coverage"))
+        data.add_lines({live: [1], stale: [1]})
+        data.write()
+        cwd = os.getcwd()
+        os.chdir(td)
+        try:
+            assert mc.prune_stale_coverage_paths() == [stale]
+            assert mc.prune_stale_coverage_paths() == []
+        finally:
+            os.chdir(cwd)
+        back = CoverageData(basename=os.path.join(td, ".coverage"))
+        back.read()
+        assert back.measured_files() == {live}, back.measured_files()
 
 
 if __name__ == "__main__":
+    test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
     test_mutmut_parallel_guard_160()
@@ -2905,6 +3812,7 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361(); test_mutmut207c_merge_config_exact()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
+    test_watchdog_github_403_never_poisons_cache_or_fakes_silence()
     print("tools tests PASS")

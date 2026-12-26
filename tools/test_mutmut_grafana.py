@@ -298,11 +298,12 @@ def test_mutmut219_grafana_exact():
     assert seen["headers"]["authorization"] == "Basic " + \
         base64.b64encode(f"{user}:tok".encode()).decode(), seen
     assert seen["headers"]["content-type"] == "application/json", seen
-    assert seen["bodies"] == [{"streams": [streams[0]]},
-                              {"streams": [streams[1]]}], seen
+    # #374: streams packed into one bounded request, surface first
+    assert seen["bodies"] == [{"streams": streams}], seen
 
     # push chunking: Loki 400 on the 1421-line ship (run 51754837992
-    # group 0) must not recur; <=100 values/request, lines capped
+    # group 0) must not recur; #374 packed <=1000 values and
+    # <=512KiB per request, lines capped (250x4000B => 2 requests)
     chunk_reqs = []
     mg.urllib.request.urlopen = lambda req, timeout=0: (
         chunk_reqs.append(json.loads(req.data)), Resp())[1]
@@ -312,8 +313,8 @@ def test_mutmut219_grafana_exact():
         assert mg.push_streams(big, "tok") == 250
     finally:
         mg.urllib.request.urlopen = orig_urlopen
-    assert [len(r["streams"][0]["values"]) for r in chunk_reqs] == \
-        [100, 100, 50], chunk_reqs
+    assert sorted(len(r["streams"][0]["values"])
+                  for r in chunk_reqs) == [120, 130], chunk_reqs
     assert all(len(v[1]) == 4000 for r in chunk_reqs
                for v in r["streams"][0]["values"])
     # query request exact params and count across result series
@@ -485,23 +486,35 @@ def test_mutmut219_grafana_exact():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "ship"]) == 0
-        assert buf.getvalue() == "GRAFANA-SHIP group=1 lines=2\n", \
+        # #363: ship stdout carries the named heartbeat verdict
+        # (ts varies) before the ship line; lines count it
+        out_lines = buf.getvalue().splitlines()
+        assert len(out_lines) == 2 and out_lines[0].startswith(
+            "heartbeat group=1 verdict=mutmut-heartbeat-start "
+            "age_s=0 bound_s=120 ts="), buf.getvalue()
+        assert out_lines[1] == "GRAFANA-SHIP group=1 lines=3", \
             buf.getvalue()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "prove"]) == 0
-        assert buf.getvalue() == \
-            "GRAFANA-PROVE group=1 surface=2 deep=1 shards=8:1\n", \
+        assert buf.getvalue() == (
+            "GRAFANA-PROVE group=1 surface=3 deep=1 shards=8:1\n"
+            "HEARTBEAT-VERDICT group=1 hb_max_gap_s=0 "
+            "heartbeats=1 bound_s=300 verdict=pass\n"), \
             buf.getvalue()
-        assert shipped[mg.selector("42-1", 1, "all",
-                                   "runner-1-surface")] == \
+        surface_shipped = shipped[mg.selector(
+            "42-1", 1, "all", "runner-1-surface")]
+        assert surface_shipped[:2] == \
             ["grafana-link run=42-1", "surface-219"], shipped
+        assert surface_shipped[2].startswith(
+            "heartbeat group=1 verdict=mutmut-heartbeat-start"), \
+            surface_shipped
         assert shipped[mg.selector("42-1", 1, "8",
                                    "runner-1-deep")] == \
             ["deep-219"], shipped
         assert [m for m, _u in requests_seen] == \
-            ["POST", "POST", "GET", "GET",
-             "POST", "POST", "GET", "GET"], requests_seen
+            ["POST", "GET", "GET",
+             "POST", "GET", "GET", "GET"], requests_seen
     finally:
         mg.urllib.request.urlopen = orig_urlopen
         mg.log_agent.ensure_attempt_folder = orig_ensure
@@ -687,7 +700,7 @@ def test_mutmut207_grafana_exact():
         tail_calls, commit_calls = [], []
         mg.surface_peek = lambda p, s: (
             tail_calls.append((p, s)), (["x"], "digest"))[1]
-        mg.tail_peek = lambda p, s: (
+        mg.tail_peek = lambda p, s, max_bytes=None: (
             tail_calls.append((p, s)), (["x"], 7))[1]
         mg.surface_commit = lambda s, p, d: commit_calls.append((s, p, d))
         mg.tail_commit = lambda s, p, o: commit_calls.append((s, p, o))
@@ -787,8 +800,566 @@ def test_mutmut207_grafana_exact():
             (p.stdout, p.stderr)
 
 
+# [utest->req~req-062~1]
+def test_mutmut_named_silence_verdict():
+    # #363 made-to-fail: a blocked watch cycle (slow checkpoint, no
+    # ship for 571s -- the run 51863358813 blind age) must yield the
+    # named mutmut-heartbeat-stale verdict with group+age+blind
+    # interval on the next ship; healthy 60s cadence yields none;
+    # every ship carries a heartbeat verdict even with zero new
+    # mutant/deep lines and an unchanged progress file.
+    import contextlib, io
+    # boundary exact: age == bound is ok, bound+1 is stale
+    assert "verdict=ok" in mg.heartbeat_verdict(2, 1120.0, 1000.0)
+    stale = mg.heartbeat_verdict(2, 1121.0, 1000.0)
+    assert "verdict=mutmut-heartbeat-stale" in stale, stale
+    assert "group=2" in stale and "age_s=121" in stale, stale
+    # raw elapsed judges the bound: 120.9s is stale, not floored ok
+    assert "mutmut-heartbeat-stale" in \
+        mg.heartbeat_verdict(2, 1120.9, 1000.0)
+    saved_env = dict(os.environ)
+    orig_push, orig_time = mg.push_streams, mg.time.time
+    pushed = []
+    clock = {"now": 1700000000.0}
+    mg.push_streams = lambda s, t: (
+        pushed.extend(l for x in s for _ts, l in x["values"]),
+        sum(len(x["values"]) for x in s))[1]
+    mg.time.time = lambda: clock["now"]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            os.environ.update(GROUP="2", SHARDS="16 17",
+                              MUTMUT_GRAFANA_TMP=td,
+                              LOKI_WRITE_TOKEN="tok")
+            os.makedirs(os.path.join(td, "s16"))
+            os.makedirs(os.path.join(td, "s17"))
+            # zero deep lines, no progress.md: ship still verdicts
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("heartbeat group=2" in l and
+                       "verdict=mutmut-heartbeat-start" in l
+                       for l in pushed), pushed
+            assert "mutmut-heartbeat-stale" not in buf.getvalue()
+            status = open(os.path.join(
+                td, "heartbeat.status")).read()
+            assert "heartbeat group=2" in status, status
+            # healthy cadence: +60s, still zero lines, ok, no stale
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("verdict=ok" in l and "age_s=60" in l
+                       for l in pushed), pushed
+            assert not any("mutmut-heartbeat-stale" in l
+                           for l in pushed), pushed
+            # blocked cycle: checkpoint stalls the loop 571s, no
+            # ship happens; the next ship names the blind interval
+            pushed.clear(); clock["now"] += 571
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            named = [l for l in pushed
+                     if "mutmut-heartbeat-stale" in l]
+            assert len(named) == 1, pushed
+            assert "group=2" in named[0] and "age_s=571" in named[0]
+            import time as _time
+            blind_from = _time.strftime(
+                "%FT%TZ", _time.gmtime(clock["now"] - 571))
+            blind_to = _time.strftime(
+                "%FT%TZ", _time.gmtime(clock["now"]))
+            assert f"blind_from={blind_from}" in named[0], named
+            assert f"blind_to={blind_to}" in named[0], named
+            # run record (stdout) and live-comment status carry it
+            assert "mutmut-heartbeat-stale" in buf.getvalue()
+            status = open(os.path.join(
+                td, "heartbeat.status")).read()
+            assert "mutmut-heartbeat-stale" in status, status
+            # failed push commits nothing: age keeps growing and
+            # the retry names the full silence, never smoothed
+            def boom(s, t):
+                raise SystemExit("REJECT mutmut-grafana-push http=500")
+            mg.push_streams = boom
+            clock["now"] += 200
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mg.main(["x", "ship"])
+                raise AssertionError("failed ship accepted")
+            except SystemExit as e:
+                assert "mutmut-grafana-push" in str(e), e
+            pushed.clear()
+            mg.push_streams = lambda s, t: (
+                pushed.extend(l for x in s
+                              for _ts, l in x["values"]),
+                sum(len(x["values"]) for x in s))[1]
+            clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("mutmut-heartbeat-stale" in l and
+                       "age_s=260" in l for l in pushed), pushed
+    finally:
+        mg.push_streams, mg.time.time = orig_push, orig_time
+        os.environ.clear(); os.environ.update(saved_env)
+    # live comment + terminal record reflect the verdict file
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    wf = open(os.path.join(
+        root, ".github/workflows/mutmut-parallel.yml")).read()
+    assert wf.count("cat /tmp/heartbeat.status") >= 2, \
+        "progress_body + terminal comment must carry the verdict"
+    body_fn = wf.split("progress_body() {", 1)[1].split("nap_for()", 1)[0]
+    assert "cat /tmp/heartbeat.status" in body_fn, body_fn
+    assert "cat /tmp/heartbeat.status" in \
+        wf.split("mutmut-parallel group $GROUP", 1)[1][:600]
+    print("mutmut named silence verdict tests PASS")
+
+
+# [utest->req~req-062~1]
+def test_mutmut_grafana_heartbeat_and_push_deadline_361():
+    # #361: every ship lands a heartbeat surface line even with
+    # zero mutant/deep lines and unchanged progress (silence is
+    # detectable), and the total push is deadline-bounded by name
+    saved_env = dict(os.environ)
+    orig_urlopen = mg.urllib.request.urlopen
+    pushed = []
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    def fake_open(req, timeout=0):
+        pushed.append(json.loads(req.data.decode()))
+        return Resp()
+    mg.urllib.request.urlopen = fake_open
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            os.environ.update(GROUP="0", SHARDS="0",
+                              GITHUB_RUN_ID="361",
+                              LOKI_WRITE_TOKEN="tok",
+                              MUTMUT_GRAFANA_TMP=td)
+            os.makedirs(os.path.join(td, "s0"))
+            open(os.path.join(td, "s0", "out"), "w").close()
+            # no progress.md at all, zero deep lines: still ships
+            assert mg.main(["x", "ship"]) == 0
+            lines = [v[1] for c in pushed
+                     for st in c["streams"] for v in st["values"]]
+            assert len(lines) == 1 and lines[0].startswith(
+                "heartbeat group=0 verdict=mutmut-heartbeat-start "
+                "age_s=0 bound_s=120 ts="), lines
+            assert "deep_lines=0" in lines[0], lines
+            # second ship, still zero new lines: heartbeat again
+            pushed.clear()
+            assert mg.main(["x", "ship"]) == 0
+            lines = [v[1] for c in pushed
+                     for st in c["streams"] for v in st["values"]]
+            assert len(lines) == 1 and \
+                lines[0].startswith("heartbeat group=0"), lines
+        # heartbeat silence verdict: Loki heartbeat gap >300
+        # rejects mutmut-grafana-heartbeat-gap by name
+        import io as _io
+        class HbResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self):
+                vals = [["1000000000000000000",
+                         "heartbeat group=0"],
+                        ["1000000400000000000",
+                         "heartbeat group=0"]]
+                return json.dumps({"data": {"result": [
+                    {"values": vals}]}}).encode()
+        mg.urllib.request.urlopen = lambda req, timeout=0: HbResp()
+        gap, count = mg.heartbeat_max_gap_s("361-1", 0, "tok")
+        assert (gap, count) == (400.0, 2), (gap, count)
+        mg.urllib.request.urlopen = fake_open
+        # total push deadline: second chunk past deadline rejects
+        big = mg.streams_for("7", 0, [0], ["surface"],
+                             {0: [f"m{i}" for i in range(2500)]})
+        try:
+            mg.push_streams(big, "tok", deadline_s=0)
+            raise AssertionError("push deadline not enforced")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-push-timeout" in str(e), e
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        os.environ.clear(); os.environ.update(saved_env)
+
+
+# [utest->req~req-062~1]
+def test_mutmut_watchdog_silence_alarm():
+    # #362 made-to-fail: injected surface silence over 120s
+    # during a simulated in_progress run alarms by name with
+    # group+age, repeats while silent, recovery names the blind
+    # interval; under threshold and terminal runs do not alarm
+    lines, alarming, state = mg.watchdog_verdict(
+        1000.0, {0: 700.0, 1: 990.0}, "in_progress")
+    assert alarming and len(lines) == 1, lines
+    assert "WATCHDOG-ALARM mutmut-surface-silence" in lines[0]
+    assert "group=0" in lines[0] and "age_s=300" in lines[0]
+    assert "verdict=mutmut-heartbeat-stale" in lines[0]
+    # repeat/escalate on the next watchdog pass, same state
+    lines2, alarming2, state = mg.watchdog_verdict(
+        1060.0, {0: 700.0, 1: 1050.0}, "in_progress", state=state)
+    assert alarming2 and "age_s=360" in lines2[0], lines2
+    # recovery announces the blind interval by name
+    lines3, alarming3, state = mg.watchdog_verdict(
+        1120.0, {0: 1110.0, 1: 1110.0}, "in_progress", state=state)
+    assert not alarming3 and state == {}, (lines3, state)
+    assert "WATCHDOG-RECOVERY group=0" in lines3[0], lines3
+    assert "blind_interval_s=420" in lines3[0], lines3
+    # under threshold: no alarm; terminal: no alarm ever
+    assert mg.watchdog_verdict(
+        1000.0, {0: 950.0}, "in_progress") == ([], False, {})
+    assert mg.watchdog_verdict(
+        1000.0, {0: 0}, "completed") == ([], False, {})
+    # missing stream during in_progress alarms, never silent-ok
+    lines4, alarming4, _ = mg.watchdog_verdict(
+        1000.0, {2: 0}, "in_progress")
+    assert alarming4 and "group=2" in lines4[0], lines4
+    # CLI: alarm exit 2 with run id, terminal exit 0, bad env
+    # rejects by name; state file carries the blind interval
+    saved_env = dict(os.environ)
+    orig_latest = mg.surface_latest_ts
+    import contextlib, io
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            os.environ.update(
+                RUNNERS="1", RUN_STATUS="in_progress",
+                GITHUB_RUN_ID="361", LOKI_READ_TOKEN="tok",
+                WATCHDOG_STATE=os.path.join(td, "state"))
+            mg.surface_latest_ts = lambda run, g, tok: 0
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 2
+            assert "WATCHDOG-ALARM mutmut-surface-silence" in \
+                buf.getvalue() and "run=361-1" in buf.getvalue()
+            os.environ["RUN_STATUS"] = "completed"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 0
+            assert "WATCHDOG-OK" in buf.getvalue()
+            os.environ["RUN_STATUS"] = "bogus"
+            try:
+                mg.main(["x", "watchdog"])
+                raise AssertionError("watchdog env accepted")
+            except SystemExit as e:
+                assert "mutmut-watchdog-env-invalid" in str(e), e
+    finally:
+        mg.surface_latest_ts = orig_latest
+        os.environ.clear(); os.environ.update(saved_env)
+
+
+# [utest->req~req-062~1]
+def test_mutmut_shipper_throughput_374():
+    # #374 made-to-fail: bounded delta prefix commit/no-loss,
+    # packed chunks (request count drops), bounded concurrency
+    # with sleeping fake Loki, deadline reject by name
+    import threading, time as _time
+    saved_env = dict(os.environ)
+    orig_urlopen = mg.urllib.request.urlopen
+    calls = {"n": 0, "peak": 0, "cur": 0}
+    lock = threading.Lock()
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    def slow_open(req, timeout=0):
+        with lock:
+            calls["n"] += 1
+            calls["cur"] += 1
+            calls["peak"] = max(calls["peak"], calls["cur"])
+        threading.Event().wait(0.3)
+        with lock:
+            calls["cur"] -= 1
+        return Resp()
+    mg.urllib.request.urlopen = slow_open
+    try:
+        # 2500 deep lines: packed <=1000 values/request => 3
+        # requests (100-line chunks would be 25), concurrency
+        # bounded at 4 and actually parallel, wall << sequential
+        big = mg.streams_for("7", 0, [0], ["surface"],
+                             {0: [f"m{i}" for i in range(4500)]})
+        t0 = _time.time()
+        assert mg.push_streams(big, "tok") == 4501
+        elapsed = _time.time() - t0
+        assert calls["n"] <= 6, calls
+        assert 2 <= calls["peak"] <= 4, calls
+        # settrace coverage run inflates wall time;
+        # peak concurrency above is the parallelism proof
+        assert elapsed < 6.0, elapsed
+        # bounded delta: prefix commits, remainder next ship,
+        # no loss and no re-send of the committed prefix
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "out")
+            st = os.path.join(td, "state")
+            lines = [f"line-{i:04d}-" + "x" * 40
+                     for i in range(100)]
+            open(f, "w").write("\n".join(lines) + "\n")
+            first, off = mg.tail_peek(f, st, max_bytes=1000)
+            assert 0 < len(first) < 100, len(first)
+            mg.tail_commit(st, f, off)
+            second, off2 = mg.tail_peek(f, st, max_bytes=100000)
+            assert first + second == lines, \
+                (len(first), len(second))
+            assert off2 == os.path.getsize(f)
+        # deadline reject by name on slow Loki
+        try:
+            mg.push_streams(big, "tok", deadline_s=0)
+            raise AssertionError("deadline not enforced")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-push-timeout" in str(e), e
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        os.environ.clear(); os.environ.update(saved_env)
+
+
+# [utest->req~req-062~1]
+def test_mutmut_grafana_branch_coverage_361():
+    # every named-reject branch of the #361/#362/#374 shipper:
+    # env-invalid, token-missing, invalid query response,
+    # surface unchanged, concurrent deadline, prove heartbeat
+    # gap reject, surface_latest_ts empty/non-empty
+    saved_env = dict(os.environ)
+    orig_urlopen = mg.urllib.request.urlopen
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return b"not-json"
+    def expect_reject(fn, needle):
+        try:
+            fn()
+        except SystemExit as e:
+            assert needle in str(e), (needle, e)
+        else:
+            raise AssertionError(f"no reject {needle}")
+    try:
+        os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"] = "bogus"
+        one = mg.streams_for("7", 0, [], ["surface"], {})
+        expect_reject(lambda: mg.push_streams(one, "tok"),
+                      "mutmut-grafana-env-invalid")
+        del os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"]
+        os.environ["MUTMUT_GRAFANA_PUSH_CONCURRENCY"] = "bogus"
+        expect_reject(lambda: mg.push_streams(one, "tok"),
+                      "mutmut-grafana-env-invalid")
+        del os.environ["MUTMUT_GRAFANA_PUSH_CONCURRENCY"]
+        expect_reject(
+            lambda: mg.heartbeat_max_gap_s("7", 0, ""),
+            "mutmut-grafana-read-token-missing")
+        expect_reject(lambda: mg.surface_latest_ts("7", 0, ""),
+                      "mutmut-grafana-read-token-missing")
+        mg.urllib.request.urlopen = lambda req, timeout=0: Resp()
+        expect_reject(
+            lambda: mg.heartbeat_max_gap_s("7", 0, "tok"),
+            "mutmut-grafana-query-invalid-response")
+        # surface_latest_ts empty and non-empty
+        import io as _io
+        class QResp(Resp):
+            def __init__(self, payload): self.payload = payload
+            def read(self):
+                return json.dumps(self.payload).encode()
+        mg.urllib.request.urlopen = lambda req, timeout=0: QResp(
+            {"data": {"result": []}})
+        assert mg.surface_latest_ts("7", 0, "tok") == 0
+        mg.urllib.request.urlopen = lambda req, timeout=0: QResp(
+            {"data": {"result": [{"values": [
+                ["2000000000", "x"], ["5000000000", "y"]]}]}})
+        assert mg.surface_latest_ts("7", 0, "tok") == 5.0
+        # surface unchanged since committed hash
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "progress.md")
+            st = os.path.join(td, "state")
+            open(f, "w").write("line\n")
+            lines, digest = mg.surface_peek(f, st)
+            assert lines == ["line"] and digest
+            mg.surface_commit(st, f, digest)
+            assert mg.surface_peek(f, st) == ([], digest)
+        # concurrent chunk deadline reject by name
+        import threading as _th
+        calls = {"n": 0}
+        def slow(req, timeout=0):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                _th.Event().wait(1.0)
+            return Resp()
+        mg.urllib.request.urlopen = slow
+        big = mg.streams_for("7", 0, [0], ["surface"],
+                             {0: [f"m{i}" for i in range(2500)]})
+        expect_reject(
+            lambda: mg.push_streams(big, "tok", deadline_s=0.2),
+            "REJECT mutmut-grafana-push-timeout")
+        # ship env deep-budget invalid + prove heartbeat reject
+        os.environ.update({
+            "RUN_ID": "7", "GROUP": "0", "SHARDS": "0",
+            "LOKI_WRITE_TOKEN": "tok", "LOKI_READ_TOKEN": "tok",
+            "MUTMUT_GRAFANA_DEEP_BUDGET_BYTES": "bogus"})
+        expect_reject(lambda: mg.main(["x", "ship"]),
+                      "mutmut-grafana-env-invalid")
+        del os.environ["MUTMUT_GRAFANA_DEEP_BUDGET_BYTES"]
+        orig_qc = mg.query_count
+        orig_hb = mg.heartbeat_max_gap_s
+        mg.query_count = lambda *a, **k: 1
+        mg.heartbeat_max_gap_s = lambda *a, **k: (571.0, 3)
+        try:
+            expect_reject(lambda: mg.main(["x", "prove"]),
+                          "REJECT mutmut-grafana-heartbeat-gap")
+        finally:
+            mg.query_count = orig_qc
+            mg.heartbeat_max_gap_s = orig_hb
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+
+# [utest->req~req-062~1]
+def test_mutmut207c_grafana_exact():
+    # #207 run 51863358813 survivors 7154-7156, 7162, 7170,
+    # 7171, 7230, 7248, 7274, 7338, 7342 exact.
+    import contextlib, hashlib, io
+    src = open(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "mutmut_grafana.py")).read()
+    # 7248: cmd default "" equivalent removed (None is not a
+    # command, unknown-command reject unchanged)
+    assert "cmd = argv[1] if len(argv) > 1 else None" in src, \
+        "207c-grafana-cmd-default"
+    # 7154-7156 + 7162: surface_peek invalid utf8 replaced,
+    # CR split exact; surface_commit stores the digest exact
+    # so an unchanged surface is not re-shipped
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, "progress.md")
+        st = os.path.join(td, "surface.state")
+        data = b"a\xffb\rc\r\nd\n"
+        open(f, "wb").write(data)
+        lines, digest = mg.surface_peek(f, st)
+        assert lines == ["a\ufffdb", "c", "d"], lines
+        assert digest == hashlib.sha256(data).hexdigest(), digest
+        mg.surface_commit(st, f, digest)
+        assert json.load(open(st)) == {f: digest}
+        assert mg.surface_peek(f, st) == ([], digest)
+        open(f, "wb").write(b"e\rf\n")
+        lines, digest2 = mg.surface_peek(f, st)
+        assert lines == ["e", "f"] and digest2 != digest, lines
+        assert mg.surface_peek(f + ".missing", st) == ([], None)
+        mg.surface_commit(st, f, None)
+        assert json.load(open(st)) == {f: digest}
+    # 7170/7171/7230: _open HTTP/network rejects and query
+    # invalid-response reject, exact texts
+    orig_urlopen = mg.urllib.request.urlopen
+    def http_error(req, timeout=0):
+        raise mg.urllib.error.HTTPError(
+            req.full_url, 503, "unavailable", None, None)
+    mg.urllib.request.urlopen = http_error
+    try:
+        for fn, want in (
+                (lambda: mg.push_streams(
+                    [{"stream": {}, "values": [["1", "x"]]}], "tok"),
+                 "REJECT mutmut-grafana-push http=503"),
+                (lambda: mg.query_count("r", 0, "all", "s", "tok"),
+                 "REJECT mutmut-grafana-query http=503")):
+            try:
+                fn(); raise AssertionError(want)
+            except SystemExit as e:
+                assert str(e) == want, e
+        for exc, want in (
+                (mg.urllib.error.URLError("down"),
+                 "REJECT mutmut-grafana-network detail=URLError"),
+                (OSError("reset"),
+                 "REJECT mutmut-grafana-network detail=OSError")):
+            def boom(req, timeout=0, exc=exc):
+                raise exc
+            mg.urllib.request.urlopen = boom
+            try:
+                mg.query_count("r", 0, "all", "s", "tok")
+                raise AssertionError(want)
+            except SystemExit as e:
+                assert str(e) == want, e
+        class BadResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b"not json"
+        mg.urllib.request.urlopen = lambda req, timeout=0: BadResp()
+        try:
+            mg.query_count("r", 0, "all", "s", "tok")
+            raise AssertionError("invalid response accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-query-invalid-response", e
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    # 7248/7274/7338/7342: main exact — missing command,
+    # ensure REJECT passthrough vs wrap, prove token read
+    # once (default "" exact on every query) and prove line
+    saved_env = dict(os.environ)
+    orig_query = mg.query_count
+    orig_hb = mg.heartbeat_max_gap_s
+    orig_ensure = mg.log_agent.ensure_attempt_folder
+    def reset_env(**kw):
+        for k in ("RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
+                  "GITHUB_RUN_ATTEMPT", "LOKI_WRITE_TOKEN",
+                  "LOKI_READ_TOKEN", "GRAFANA_URL",
+                  "GRAFANA_FOLDER_TOKEN", "MUTMUT_GRAFANA_TMP"):
+            os.environ.pop(k, None)
+        os.environ.update(kw)
+    try:
+        for argv in (["x"], ["x", "bogus"], ["x", ""]):
+            reset_env()
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert str(e) == \
+                    "REJECT mutmut-grafana-unknown-command", e
+        for err, want in (
+                ("REJECT folder-broken count=1",
+                 "REJECT folder-broken count=1"),
+                ("boom", "REJECT mutmut-grafana-ensure boom")):
+            def fail(*a, err=err):
+                raise RuntimeError(err)
+            mg.log_agent.ensure_attempt_folder = fail
+            reset_env(RUNNERS="1")
+            try:
+                mg.main(["x", "ensure"]); raise AssertionError(err)
+            except SystemExit as e:
+                assert str(e) == want, e
+        calls = []
+        def fake_query(run, group, shard, source, token):
+            calls.append((run, group, shard, source, token))
+            # prove main read the token once: changing the env
+            # after the first query must not change later tokens
+            os.environ["LOKI_READ_TOKEN"] = "changed-after-first"
+            return {"all": 2, 8: 1, 9: 2}[shard]
+        mg.query_count = fake_query
+        hb_calls = []
+        def fake_hb(run, group, token):
+            hb_calls.append((run, group, token))
+            return (0.0, 1)
+        mg.heartbeat_max_gap_s = fake_hb
+        reset_env(GROUP="1", SHARDS="8 9")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "prove"]) == 0
+        assert buf.getvalue() == (
+            "GRAFANA-PROVE group=1 surface=2 deep=3 "
+            "shards=8:1,9:2\n"
+            "HEARTBEAT-VERDICT group=1 hb_max_gap_s=0 "
+            "heartbeats=1 bound_s=300 verdict=pass\n"), \
+            buf.getvalue()
+        assert hb_calls == [("local-1", 1, "")], hb_calls
+        assert calls == [
+            ("local-1", 1, "all", "runner-1-surface", ""),
+            ("local-1", 1, 8, "runner-1-deep", ""),
+            ("local-1", 1, 9, "runner-1-deep", "")], calls
+        calls.clear()
+        reset_env(GROUP="1", SHARDS="8", LOKI_READ_TOKEN="rtok")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert mg.main(["x", "prove"]) == 0
+        assert [c[4] for c in calls] == ["rtok", "rtok"], calls
+        assert hb_calls[-1] == ("local-1", 1, "rtok"), hb_calls
+    finally:
+        mg.query_count = orig_query
+        mg.heartbeat_max_gap_s = orig_hb
+        mg.log_agent.ensure_attempt_folder = orig_ensure
+        os.environ.clear(); os.environ.update(saved_env)
+
+
 if __name__ == "__main__":
+    test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact()
+    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()

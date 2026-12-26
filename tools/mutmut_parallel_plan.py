@@ -20,7 +20,7 @@ def parse_template(path):
             f"REJECT mutmut-parallel-plan template-missing path={path}")
     with fh:
      for line in fh:
-        line = line.split("#", 1)[0].strip()
+        line = line.split("#")[0].strip()
         if not line or ":" not in line:
             continue
         k, v = line.split(":", 1)
@@ -39,10 +39,11 @@ def plan(cfg):
     def get(k, env):
         v = os.environ.get(env, "").strip()
         # typed number dispatch inputs default 0 = template value (#135)
-        if v == "0" and k in ("total_shards", "runners",
-                              "parallel_per_runner", "checkpoint_interval_s"):
-            v = ""
-        return v if v else str(cfg.get(k, "")).strip()
+        if v and not (v == "0" and k in (
+                "total_shards", "runners", "parallel_per_runner",
+                "checkpoint_interval_s")):
+            return v
+        return str(cfg.get(k, "")).strip()
     try:
         total = int(get("total_shards", "TOTAL_SHARDS"))
         runners = int(get("runners", "RUNNERS"))
