@@ -1799,6 +1799,226 @@ def test_baseline_fixture_isolation_393():
         "baseline final ship missing (#393)"
 
 
+
+# [utest->req~req-062~1]
+def test_kill207_g3_grafana_push_survivors_exact():
+    # group-3 survivors 7368/7369/7413/7414/7418/7465/7466/7467
+    # (exact diffs via mutmut show vs checkpoint caches): chunk
+    # packing initial counters, deadline env bounds/text, pending
+    # futures timeout text, pool shutdown wait flag
+    import time as _time
+    saved_env = {k: os.environ.get(k) for k in (
+        "MUTMUT_GRAFANA_PUSH_TIMEOUT_S",
+        "MUTMUT_GRAFANA_PUSH_CONCURRENCY")}
+    os.environ.pop("MUTMUT_GRAFANA_PUSH_CONCURRENCY", None)
+    orig_urlopen = mg.urllib.request.urlopen
+    captured = []
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    def fake_open(req, timeout=0):
+        captured.append(json.loads(req.data.decode()))
+        return Resp()
+    def counts(lines):
+        captured.clear()
+        stream = {"stream": {"job": "mutmut-parallel"},
+                  "values": [[str(i), line]
+                             for i, line in enumerate(lines)]}
+        assert mg.push_streams([stream], "tok",
+                               deadline_s=60) == len(lines)
+        return [sum(len(s["values"]) for s in c["streams"])
+                for c in captured]
+    try:
+        mg.urllib.request.urlopen = fake_open
+        # 7368 (cur_values 0->1): exactly 1000 values pack into
+        # ONE chunk; a counter starting at 1 splits 999+1
+        assert counts(["x"] * 1000) == [1000]
+        # 7369 (cur_bytes 0->1): total vbytes exactly 524288
+        # (129 lines of 4042 + one of 2870; vbytes = len+42)
+        # packs into ONE chunk; starting at 1 splits before last
+        lines = ["x" * 4000] * 129 + ["x" * 2828]
+        assert counts(lines) == [130]
+        # 7413 (0<deadline -> 1<deadline): 0.5s is a valid
+        # deadline and the push succeeds
+        os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"] = "0.5"
+        stream = {"stream": {"job": "mutmut-parallel"},
+                  "values": [["1", "x"]]}
+        assert mg.push_streams([stream], "tok") == 1
+        # 7414 (< -> <=) + 7418 (reject text XX-wrapped): 0 and
+        # inf reject with the exact named text
+        for raw in ("0", "inf", "garbage"):
+            os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"] = raw
+            try:
+                mg.push_streams([stream], "tok")
+            except SystemExit as e:
+                assert str(e) == (
+                    "REJECT mutmut-grafana-env-invalid "
+                    "env=MUTMUT_GRAFANA_PUSH_TIMEOUT_S"), (raw, e)
+            else:
+                raise AssertionError(
+                    f"deadline env {raw!r} must reject")
+        os.environ.pop("MUTMUT_GRAFANA_PUSH_TIMEOUT_S", None)
+        # 7465/7466 (timeout text XX-wrapped) + 7467
+        # (shutdown wait=False -> True): second chunk hangs past
+        # the deadline; exact reject text and NO wait for the
+        # hung worker on shutdown
+        calls = [0]
+        import threading
+        def hanging_open(req, timeout=0):
+            calls[0] += 1
+            if calls[0] > 1:
+                # Event.wait, not time.sleep: earlier fixtures
+                # stub time.sleep to a no-op in this process
+                threading.Event().wait(3)
+            return Resp()
+        mg.urllib.request.urlopen = hanging_open
+        stream = {"stream": {"job": "mutmut-parallel"},
+                  "values": [[str(i), "x"] for i in range(1001)]}
+        t0 = _time.monotonic()
+        try:
+            mg.push_streams([stream], "tok", deadline_s=0.3)
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-push-timeout "
+                "chunks_sent=?/2 deadline_s=0.3"), e
+        else:
+            raise AssertionError("pending chunk must time out")
+        assert _time.monotonic() - t0 < 1.5, \
+            "shutdown waited for hung worker (7467)"
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+# [utest->req~req-062~1]
+def test_kill207_g3_grafana_query_survivors_exact():
+    # group-3 survivors 7504/7537-7544/7548/7549/7552/7553/7754:
+    # heartbeat default window, exact query start/end arithmetic
+    # and parameter names/values, WATCHDOG_NOW reject text
+    import urllib.parse
+    # 7504: heartbeat_max_gap_s default minutes=400 exact, with
+    # the full _query_values argument tuple
+    seen = []
+    orig_qv = mg._query_values
+    mg._query_values = lambda *a, **k: (seen.append((a, k)), [])[1]
+    try:
+        assert mg.heartbeat_max_gap_s("42-1", 3, "tok") == (0.0, 0)
+    finally:
+        mg._query_values = orig_qv
+    assert seen == [(("42-1", 3, "all", "runner-3-surface",
+                      "tok", 400, 5000, "forward"),
+                     {"line_filter": ' |~ "^heartbeat"'})], seen
+    # 7537-7544 (start arithmetic) in _query_values and
+    # 7548/7549/7552/7553 (param names/value) in query_latest:
+    # captured request URLs carry exact start/end/limit/direction
+    end_ns = 1_800_000_000_000_000_000
+    urls = []
+    class QResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self):
+            return json.dumps(
+                {"data": {"result": []}}).encode()
+    orig_open = mg._open
+    orig_time_ns = mg.time.time_ns
+    mg._open = lambda req, what, timeout=30: (
+        urls.append(req.full_url), QResp())[1]
+    mg.time.time_ns = lambda: end_ns
+    try:
+        assert mg._query_values("42-1", 3, 25, "runner-3-deep",
+                                "tok", 7, 5, "backward") == []
+        assert mg.query_latest("42-1", 3, "tok") is None
+    finally:
+        mg._open = orig_open
+        mg.time.time_ns = orig_time_ns
+    params = [urllib.parse.parse_qs(
+        urllib.parse.urlparse(u).query) for u in urls]
+    assert params[0] == {
+        "query": [mg.selector("42-1", 3, 25, "runner-3-deep")],
+        "start": [str(end_ns - 7 * 60 * 10**9)],
+        "end": [str(end_ns)], "limit": ["5"],
+        "direction": ["backward"]}, params[0]
+    assert params[1] == {
+        "query": [mg.selector("42-1", 3, "all",
+                              "runner-3-surface")],
+        "start": [str(end_ns - 60 * 60 * 10**9)],
+        "end": [str(end_ns)], "limit": ["1"],
+        "direction": ["backward"]}, params[1]
+    # 7754: WATCHDOG_NOW garbage rejects with exact text
+    saved_env = {k: os.environ.get(k) for k in (
+        "WATCHDOG_STATUS", "RUNNERS", "WATCHDOG_NOW")}
+    os.environ.update(WATCHDOG_STATUS="in_progress", RUNNERS="1",
+                      WATCHDOG_NOW="garbage")
+    try:
+        try:
+            mg.main(["x", "watchdog"])
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-env-invalid "
+                "env=WATCHDOG_NOW"), e
+        else:
+            raise AssertionError("WATCHDOG_NOW garbage must reject")
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+# [utest->req~req-062~1]
+def test_kill207_g3_grafana_ship_backlog_survivors_exact():
+    # group-3 survivors 7682 (backlog += -> =) / 7683 (+= -> -=):
+    # two shards each leave an exact unshipped remainder under a
+    # 5-byte deep budget; backlog_bytes is their SUM
+    import contextlib
+    import io
+    saved_env = {k: os.environ.get(k) for k in (
+        "GROUP", "SHARDS", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+        "LOKI_WRITE_TOKEN", "MUTMUT_GRAFANA_TMP",
+        "MUTMUT_GRAFANA_DEEP_BUDGET_BYTES")}
+    orig_urlopen = mg.urllib.request.urlopen
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    mg.urllib.request.urlopen = lambda req, timeout=0: Resp()
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            for shard, data in ((8, "1234567890"), (9, "1234567")):
+                os.makedirs(os.path.join(td, f"s{shard}"))
+                with open(os.path.join(td, f"s{shard}", "out"),
+                          "w") as fh:
+                    fh.write(data)
+            with open(os.path.join(td, "progress.md"), "w") as fh:
+                fh.write("surface-g3\n")
+            os.environ.update(
+                GROUP="1", SHARDS="8 9", GITHUB_RUN_ID="42",
+                GITHUB_RUN_ATTEMPT="1", LOKI_WRITE_TOKEN="tok",
+                MUTMUT_GRAFANA_TMP=td,
+                MUTMUT_GRAFANA_DEEP_BUDGET_BYTES="5")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            out_lines = buf.getvalue().splitlines()
+            # remainders: s8 10-5=5, s9 7-5=2, sum 7 (mutants
+            # report last-only 2 or negative -7)
+            assert out_lines[1] == (
+                "GRAFANA-SHIP group=1 lines=4 backlog_bytes=7"), \
+                buf.getvalue()
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -1808,3 +2028,6 @@ if __name__ == "__main__":
     test_mutmut_shipper_bounded_async_delta()
     test_heartbeat_gap_query_within_loki_limit()
     test_baseline_fixture_isolation_393()
+    test_kill207_g3_grafana_push_survivors_exact()
+    test_kill207_g3_grafana_query_survivors_exact()
+    test_kill207_g3_grafana_ship_backlog_survivors_exact()
