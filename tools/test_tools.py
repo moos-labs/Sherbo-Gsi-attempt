@@ -1872,7 +1872,10 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            assert shipped == ["s2"], shipped
+            # #363: every ship also carries the heartbeat verdict
+            assert shipped[0] == "s2" and len(shipped) == 2 and \
+                shipped[1].startswith(
+                    "heartbeat group=0 verdict=ok age_s="), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2198,7 +2201,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 870,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 188,
+        "tools/mutmut_grafana.py": 211,
         "tools/mutmut_runner.py": 20,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():

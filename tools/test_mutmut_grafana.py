@@ -454,17 +454,27 @@ def test_mutmut219_grafana_exact():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "ship"]) == 0
-        assert buf.getvalue() == "GRAFANA-SHIP group=1 lines=2\n", \
+        # #363: ship stdout carries the named heartbeat verdict
+        # (ts varies) before the ship line; lines count it
+        out_lines = buf.getvalue().splitlines()
+        assert len(out_lines) == 2 and out_lines[0].startswith(
+            "heartbeat group=1 verdict=mutmut-heartbeat-start "
+            "age_s=0 bound_s=120 ts="), buf.getvalue()
+        assert out_lines[1] == "GRAFANA-SHIP group=1 lines=3", \
             buf.getvalue()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "prove"]) == 0
         assert buf.getvalue() == \
-            "GRAFANA-PROVE group=1 surface=2 deep=1 shards=8:1\n", \
+            "GRAFANA-PROVE group=1 surface=3 deep=1 shards=8:1\n", \
             buf.getvalue()
-        assert shipped[mg.selector("42-1", 1, "all",
-                                   "runner-1-surface")] == \
+        surface_shipped = shipped[mg.selector(
+            "42-1", 1, "all", "runner-1-surface")]
+        assert surface_shipped[:2] == \
             ["grafana-link run=42-1", "surface-219"], shipped
+        assert surface_shipped[2].startswith(
+            "heartbeat group=1 verdict=mutmut-heartbeat-start"), \
+            surface_shipped
         assert shipped[mg.selector("42-1", 1, "8",
                                    "runner-1-deep")] == \
             ["deep-219"], shipped
@@ -756,7 +766,107 @@ def test_mutmut207_grafana_exact():
             (p.stdout, p.stderr)
 
 
+# [utest->req~req-057~1,req~req-062~1]
+def test_mutmut_named_silence_verdict():
+    # #363 made-to-fail: a blocked watch cycle (slow checkpoint, no
+    # ship for 571s -- the run 51863358813 blind age) must yield the
+    # named mutmut-heartbeat-stale verdict with group+age+blind
+    # interval on the next ship; healthy 60s cadence yields none;
+    # every ship carries a heartbeat verdict even with zero new
+    # mutant/deep lines and an unchanged progress file.
+    import contextlib, io
+    # boundary exact: age == bound is ok, bound+1 is stale
+    assert "verdict=ok" in mg.heartbeat_verdict(2, 1120.0, 1000.0)
+    stale = mg.heartbeat_verdict(2, 1121.0, 1000.0)
+    assert "verdict=mutmut-heartbeat-stale" in stale, stale
+    assert "group=2" in stale and "age_s=121" in stale, stale
+    saved_env = dict(os.environ)
+    orig_push, orig_time = mg.push_streams, mg.time.time
+    pushed = []
+    clock = {"now": 1700000000.0}
+    mg.push_streams = lambda s, t: (
+        pushed.extend(l for x in s for _ts, l in x["values"]),
+        sum(len(x["values"]) for x in s))[1]
+    mg.time.time = lambda: clock["now"]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            os.environ.update(GROUP="2", SHARDS="16 17",
+                              MUTMUT_GRAFANA_TMP=td,
+                              LOKI_WRITE_TOKEN="tok")
+            os.makedirs(os.path.join(td, "s16"))
+            os.makedirs(os.path.join(td, "s17"))
+            # zero deep lines, no progress.md: ship still verdicts
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("heartbeat group=2" in l and
+                       "verdict=mutmut-heartbeat-start" in l
+                       for l in pushed), pushed
+            assert "mutmut-heartbeat-stale" not in buf.getvalue()
+            status = open(os.path.join(
+                td, "heartbeat.status")).read()
+            assert "heartbeat group=2" in status, status
+            # healthy cadence: +60s, still zero lines, ok, no stale
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("verdict=ok" in l and "age_s=60" in l
+                       for l in pushed), pushed
+            assert not any("mutmut-heartbeat-stale" in l
+                           for l in pushed), pushed
+            # blocked cycle: checkpoint stalls the loop 571s, no
+            # ship happens; the next ship names the blind interval
+            pushed.clear(); clock["now"] += 571
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            named = [l for l in pushed
+                     if "mutmut-heartbeat-stale" in l]
+            assert len(named) == 1, pushed
+            assert "group=2" in named[0] and "age_s=571" in named[0]
+            assert "blind_from=" in named[0] and \
+                "blind_to=" in named[0], named
+            # run record (stdout) and live-comment status carry it
+            assert "mutmut-heartbeat-stale" in buf.getvalue()
+            status = open(os.path.join(
+                td, "heartbeat.status")).read()
+            assert "mutmut-heartbeat-stale" in status, status
+            # failed push commits nothing: age keeps growing and
+            # the retry names the full silence, never smoothed
+            def boom(s, t):
+                raise SystemExit("REJECT mutmut-grafana-push http=500")
+            mg.push_streams = boom
+            clock["now"] += 200
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mg.main(["x", "ship"])
+                raise AssertionError("failed ship accepted")
+            except SystemExit as e:
+                assert "mutmut-grafana-push" in str(e), e
+            pushed.clear()
+            mg.push_streams = lambda s, t: (
+                pushed.extend(l for x in s
+                              for _ts, l in x["values"]),
+                sum(len(x["values"]) for x in s))[1]
+            clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            assert any("mutmut-heartbeat-stale" in l and
+                       "age_s=260" in l for l in pushed), pushed
+    finally:
+        mg.push_streams, mg.time.time = orig_push, orig_time
+        os.environ.clear(); os.environ.update(saved_env)
+    # live comment + terminal record reflect the verdict file
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    wf = open(os.path.join(
+        root, ".github/workflows/mutmut-parallel.yml")).read()
+    assert wf.count("heartbeat.status") >= 2, \
+        "progress_body + terminal comment must carry the verdict"
+    print("mutmut named silence verdict tests PASS")
+
+
 if __name__ == "__main__":
+    test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()

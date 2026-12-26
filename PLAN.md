@@ -392,7 +392,7 @@ Covering-test selection (coverage contexts are 1-based, mutation line_number 0-b
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
 Verification: demonstration
-Live-progress comment before baselines/launch or reject, carrying per-shard restored-vs-fresh and per-core/RAM util (util failure rejects mutmut-util-unavailable, never a silent unavailable line); PATCH 60s bounded tail 2000B CR split in comment and watch-loop echo, cycle sleep bounded to the next due patch/checkpoint/deadline so in-cycle work cannot push either past due; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta hash over mutated code, tests, template and both mutmut workflows, pushed by elapsed checkpoint_interval_s (default 300, sub-60s intervals honoured, never rounded up to the patch cycle) inside run; restore only exact hash with full meta schema validated (missing/invalid meta rejects checkpoint-resume-meta-invalid, mismatch/missing/corrupt reject fresh); 3 checkpoint failures reject; final checkpoint retried 3x with its own rc honoured (#265: a lost final cache rejects checkpoint-lost final, never sleep's rc); short timeout proof save/restore.
+Live-progress comment before baselines/launch or reject, carrying per-shard restored-vs-fresh and per-core/RAM util (util failure rejects mutmut-util-unavailable, never a silent unavailable line); PATCH 60s bounded tail 2000B CR split in comment and watch-loop echo, cycle sleep bounded to the next due patch/checkpoint/deadline so in-cycle work cannot push either past due; 5 PATCH failures reject after final checkpoint; checkpoint sqlite snapshot+meta hash over mutated code, tests, template and both mutmut workflows, pushed by elapsed checkpoint_interval_s (default 300, sub-60s intervals honoured, never rounded up to the patch cycle) inside run; restore only exact hash with full meta schema validated (missing/invalid meta rejects checkpoint-resume-meta-invalid, mismatch/missing/corrupt reject fresh); 3 checkpoint failures reject; final checkpoint retried 3x with its own rc honoured (#265: a lost final cache rejects checkpoint-lost final, never sleep's rc); short timeout proof save/restore. Named silence verdict (#363): every ship cycle emits one heartbeat verdict per group even with zero new mutant lines, shipped on the Grafana surface stream, printed to the run record and reflected in the live comment via heartbeat.status; silence past two 60s cadences (bound 120s, measured from the last committed ship, so a blocked watch loop or failed push grows the age) produces verdict=mutmut-heartbeat-stale with group, age_s and the exact blind_from/blind_to interval on the next ship, never smoothed over; healthy cadence verdict=ok, first cycle verdict=mutmut-heartbeat-start; made-to-fail control test_mutmut_named_silence_verdict (stubbed 571s blocked cycle yields the stale verdict by name, healthy yields none, failed push commits no heartbeat state).
 
 ### REQ-058 Parallel
 `req~req-058~1`
@@ -421,7 +421,7 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 `req~req-062~1`
 Verification: test
 Needs: utest
-Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped (request chunking bounds size; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback.
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped (request chunking bounds size; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback; every ship carries the #363 heartbeat verdict line on the surface stream even when deep and progress are unchanged, so a silent surface is a judged gap, not a quiet phase.
 
 ## The template file — one file only
 
@@ -1113,6 +1113,7 @@ backfilled check times (#233). Open queue:
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
+- #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; verdict contract landed in the fix PR, subset smoke then fresh proof owed after proof 51863358813 terminal, no merge moving the proof head
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1178,7 +1179,7 @@ are never embedded in the template.
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 870), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
+   mutmut_grafana 234/236 = 99.15% (ratchet 99.14; AST denominator pin 211 after the #363 heartbeat verdict),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
