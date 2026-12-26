@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 357, 359, 361, 362, 363, 373, 374, 377)]
+                        (207, 219, 279, 286, 287, 351, 354, 357, 359, 361, 362, 363, 374, 377)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -761,13 +761,13 @@ def test_known_gaps_live_234():
 # [utest->req~req-051~1]
 def test_known_gaps_377_fold_exact():
     # #377: Known-gaps fold owner test. PLAN carries the exact live
-    # open set including 373/374/377, and both consolidated proof
+    # open set including 374/377, and both consolidated proof
     # records pass the live-record gate with zero errors. Red on
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 357, 359, 361,
-                362, 363, 373, 374, 377]
+                362, 363, 374, 377]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
