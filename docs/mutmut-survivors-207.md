@@ -926,3 +926,94 @@ identically among unknowns.
 No closing keywords; #207 closes only on the fresh exact
 proof. Shards 2-31 survivors, if any, surface only in that
 proof and are not claimed here.
+
+## Run 52009530632 subset smoke survivors (22)
+
+Subset smoke run 52009530632 on main `b7064bd0`, shards 0+1
+of 32, `resume=false`, universe 9354 exact both shards:
+shard 0 killed 297 survived 17 skipped 9040, shard 1
+killed 281 survived 5 skipped 9068, suspicious/timeout 0,
+baselines exit 0 (290 passed each), GRAFANA-PROVE
+surface=5 deep=10, HEARTBEAT-VERDICT hb_max_gap_s=61/64
+verdict=pass, exit 2 survivors only, terminal comment
+8104518537 on #207, full mutmut job log 160808678882 read
+(1006 lines). Exact diffs below are enumerated through
+mutmut 2.5.1 mutation on main `b7064bd0`: local coverage
+enumeration totals 9360 (baseline 290 passed), calibrated
+by the same six local-only mutants as run 51991224147
+(log_agent 338 x2, 813 x2; grafana 79, 1137) to the
+runner-exact universe 9354, grafana ids offset +5 past
+line 79 and log_agent/governance ids offset +4, with
+shard ownership (mutant line_index mod 32) confirming
+every survivor id against its shard. The 13 equivalents
+from run 51969568699 recur exact; equivalents 7519/7566
+from run 51991224147 did not survive. The 9 new survivors
+are all in tools/mutmut_grafana.py diag code (shard 0:
+7431, 7432, 7669, 8232, 8319, 8320; shard 1: 7535, 7686,
+7687). The 22 partition exact:
+
+22 = 8 killed + 14 equivalent
+
+Every row is machine-readable: id, file:line, exact diff,
+individual result and evidence token, exact-matched by
+`test_kill_207_smoke_52009530632_partition_exact` (prose
+after `--` is explanation only, never the proof; a
+prose-only, altered-diff, altered-evidence or
+swapped-result row rejects by name). The gate also binds
+the rows outside this doc: each old-side diff fragment
+must sit on its exact cited source line (a stale row
+rejects when source moves), the shard counts must sum to
+the 9354 universe and 22 survivors, and the live-log
+record docs/live-log-records/52009530632.md must carry
+the same survivor id set with liveness claimed only for
+diag-bearing checks. Run provenance is the terminal
+comment and full job log above, and the
+killed/equivalent evidence is the red-alone and
+differential-probe execution recorded here; the gate
+does not re-run the smoke, and exact
+identity/interleaving/accounting/challenge proof remains
+owed with the fresh exact proof.
+
+### Killed (8)
+
+Killed by `test_kill_207_smoke_52009530632_grafana_survivors_exact`
+(each mutant applied alone red against that test, green
+unmutated; the partition test was red by name on the base
+doc):
+
+- 7431 tools/mutmut_grafana.py:161 diff=`sample.get("clk_tck", 100)`->`sample.get("XXclk_tckXX", 100)` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- sampled clk_tck 50 gives proc CPU 20.0 exact, never the 100 default
+- 7432 tools/mutmut_grafana.py:161 diff=`sample.get("clk_tck", 100)`->`sample.get("clk_tck", 101)` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- missing clk_tck defaults to 100 exact, proc CPU 10.0
+- 7669 tools/mutmut_grafana.py:289 diff=`+ " backlog_bytes=" + rest`->`+ "XX backlog_bytes=XX" + rest` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- line-bound rebuild keeps backlog_bytes token exact
+- 7686 tools/mutmut_grafana.py:322 diff=`busy_ms = max(0, min(250, int(`->`busy_ms = max(1, min(250, int(` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- past-deadline busy_timeout is 0 exact at the issued PRAGMA
+- 7687 tools/mutmut_grafana.py:322 diff=`busy_ms = max(0, min(250, int(`->`busy_ms = max(0, min(251, int(` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- busy_timeout cap is 250 exact at the issued PRAGMA
+- 8232 tools/mutmut_grafana.py:733 diff=`row["worker_age_s"] = (`->`row["worker_age_s"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- worker age sampled exact seconds (assignment spans 733-737, mutant line 737), token alive:111:600
+- 8319 tools/mutmut_grafana.py:801 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["XXbacklog_bytesXX"] = backlog_bytes` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled under its exact key
+- 8320 tools/mutmut_grafana.py:801 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["backlog_bytes"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled numeric exact, never None
+
+### Equivalent (14)
+
+The first 13 recur exact from run 51969568699 with their
+proofs unchanged. 7535 is proven individually against its
+exact diff and differential-probed original vs mutant
+applied alone (identical diag output over procs-missing,
+procs-empty and procs-present fixtures): only our[0..3]
+are ever read, so a fifth copy is unobservable.
+
+- 2468 clean/log_agent.py:1761 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:1761 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:1761 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2082 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2593 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:2690 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
+- 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
+- 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
+- 6025 tools/governance_gate.py:961 diff=`"Red evidence") or ""`->`"Red evidence") or "XXXX"` result=equivalent evidence=differential-probe:identical -- the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way
+- 6298 tools/governance_gate.py:1153 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the verified-advancing fullmatch, returns False identically
+- 6342 tools/governance_gate.py:1185 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the read-full fullmatch, returns False identically
+- 6710 tools/governance_gate.py:1473 diff=`run.get("updated_at") or ""`->`run.get("updated_at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, run skipped identically
+- 7535 tools/mutmut_grafana.py:226 diff=`our = [_diag_unavail(sample, "procs")] * 4`->`our = [_diag_unavail(sample, "procs")] * 5` result=equivalent evidence=differential-probe:identical -- only our[0], [1], [2], [3] are read, the fifth copy is unobservable
+
+No closing keywords; #207 closes only on the fresh exact
+proof. Shards 2-31 survivors, if any, surface only in that
+proof and are not claimed here.

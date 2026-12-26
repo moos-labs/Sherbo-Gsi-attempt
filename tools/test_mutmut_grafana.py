@@ -3056,6 +3056,379 @@ def test_kill_207_smoke_51991224147_partition_exact():
             f"smoke2 partition control {label} accepted (#207)"
 
 
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_52009530632_grafana_survivors_exact():
+    # subset smoke 52009530632 on main b7064bd0, shards 0+1:
+    # 9 new tools/mutmut_grafana.py survivors, exact diffs
+    # enumerated from the runner universe 9354 (local coverage
+    # enumeration 9360, six local-only mutants, grafana offset
+    # +5 past line 79; shard ownership line_index mod 32
+    # confirms every id). 8 killable below; 7535 equivalent
+    # (partition doc).
+    import sqlite3
+    ts = 1700000000.0
+    # 7431: clk_tck key exact; 7432: clk_tck default 100 exact
+    proc = {"ticks": 600, "prev_ticks": 0}
+    sample = {"ts": ts + 60, "prev_ts": ts, "clk_tck": 50}
+    assert mg._diag_proc_cpu(sample, proc) == 20.0, \
+        mg._diag_proc_cpu(sample, proc)
+    sample = {"ts": ts + 60, "prev_ts": ts}
+    assert mg._diag_proc_cpu(sample, proc) == 10.0, \
+        mg._diag_proc_cpu(sample, proc)
+    # 7669: line-bound rebuild keeps backlog_bytes token exact
+    sample = {"group": 0, "ts": ts, "prev_ts": ts - 60,
+              "clk_tck": 100, "unavailable": {},
+              "sampler_failures": [], "procs": [],
+              "backlog_bytes": 123, "backlog_lines": 4,
+              "checkpoint_state": "x" * 4000,
+              "shards": [
+                  {"shard": 0, "done": 1, "total": 1,
+                   "killed": 1, "survived": 0, "suspicious": 0,
+                   "timeout": 0, "skipped": 0, "untested": 0,
+                   "progress_age_s": 0, "prev_done": 1,
+                   "worker": "terminal"}]}
+    line = mg.heartbeat_diag_line(sample)
+    assert ("top_other=unavailable:line-bound "
+            "backlog_bytes=123 backlog_lines=4") in line, line
+    assert "XX" not in line, line
+    # 7686/7687: busy_timeout clamp exact, captured at the
+    # PRAGMA the sampler issues (0 past deadline, 250 cap)
+    saved_env = dict(os.environ)
+    orig_connect = mg.sqlite3.connect
+    orig_mono = mg.time.monotonic
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            cache = os.path.join(td, ".mutmut-cache")
+            open(cache, "w").write("")
+            issued = []
+
+            class FakeCon:
+                def execute(self, sql):
+                    issued.append(sql)
+                    return []
+
+                def set_progress_handler(self, fn, n):
+                    pass
+
+                def close(self):
+                    pass
+
+            mg.sqlite3.connect = lambda *a, **k: FakeCon()
+            mg._diag_shard_counts(
+                cache, deadline=orig_mono() + 10)
+            assert "PRAGMA busy_timeout=250" in issued, issued
+            issued.clear()
+            calls = [0]
+
+            def fake_mono():
+                calls[0] += 1
+                return 999.0 if calls[0] == 1 else 1000.01
+
+            mg.time.monotonic = fake_mono
+            mg._diag_shard_counts(cache, deadline=1000.0)
+            assert "PRAGMA busy_timeout=0" in issued, issued
+            mg.time.monotonic = orig_mono
+            mg.sqlite3.connect = orig_connect
+            # 8232: worker age exact seconds, never None;
+            # 8319/8320: backlog_bytes sampled exact, never
+            # XX-keyed or None
+            proc_root = os.path.join(td, "proc")
+            os.makedirs(proc_root)
+            open(os.path.join(proc_root, "stat"), "w").write(
+                "cpu  1 0 1 8 0 0 0 0 0 0\n"
+                "cpu0 10 20 30 40 50 60 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc_root, "meminfo"), "w").write(
+                "MemTotal:       1000 kB\n"
+                "MemAvailable:   400 kB\n"
+                "SwapTotal:      200 kB\n"
+                "SwapFree:       50 kB\n")
+            open(os.path.join(proc_root, "loadavg"), "w").write(
+                "1.25 2.50 3.75 1/100 999\n")
+            sdir = os.path.join(td, "s0")
+            os.makedirs(sdir)
+            open(os.path.join(sdir, "launched"), "w").write(
+                str(int(ts - 600)))
+            out = os.path.join(sdir, "out")
+            open(out, "w").write("a\nb\nc\n")
+            os.utime(out, (ts, ts))
+            con = sqlite3.connect(
+                os.path.join(sdir, ".mutmut-cache"))
+            con.execute("CREATE TABLE Mutant (id INTEGER, "
+                        "status TEXT)")
+            con.executemany(
+                "INSERT INTO Mutant VALUES (?, ?)",
+                [(0, "ok_killed"), (1, "untested")])
+            con.commit(); con.close()
+            pdir = os.path.join(proc_root, "111")
+            os.makedirs(pdir)
+            parts = ["S"] + ["0"] * 21
+            parts[11] = "6000"
+            parts[19] = "940000"
+            open(os.path.join(pdir, "stat"), "w").write(
+                "111 (mutmut) " + " ".join(parts) + "\n")
+            open(os.path.join(pdir, "status"), "w").write(
+                "VmRSS:\t1000 kB\n")
+            open(os.path.join(pdir, "cmdline"), "wb").write(
+                b"mutmut\0run\0--runner\0"
+                b"python3 /tmp/mutmut_runner.py\0")
+            os.symlink(sdir, os.path.join(pdir, "cwd"))
+            for key in ("MUTMUT_DIAG_BUDGET_MS",
+                        "MUTMUT_DIAG_STALL_S",
+                        "MUTMUT_DIAG_LAUNCH_GRACE_S"):
+                os.environ.pop(key, None)
+            os.environ["MUTMUT_DIAG_PROC_ROOT"] = proc_root
+            line = mg._diag_for_ship(0, [0], td, ts,
+                                     {0: ([], 0)})
+            assert "worker=alive:111:600,state=ok" in line, \
+                line
+            assert "backlog_bytes=6 backlog_lines=3" in line, \
+                line
+            assert "XX" not in line, line
+    finally:
+        mg.sqlite3.connect = orig_connect
+        mg.time.monotonic = orig_mono
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_52009530632_partition_exact():
+    # Machine-readable per-row evidence gate: every row must
+    # carry id, file:line, the exact diff, the individual
+    # result and an evidence token, all exact-matched below;
+    # a prose-only, altered-diff, altered-evidence or
+    # swapped-result row rejects by name (controls at end).
+    # Rows are also bound outside the doc: the old-side diff
+    # fragment must sit on the exact cited source line (a
+    # stale row reds when source moves), shard counts must
+    # sum to the 9354 universe and 22 survivors, and the
+    # live-log record must carry the same survivor id set
+    # with liveness claimed only for diag-bearing checks
+    # (diag_n=0 / Loki-error checks are unobserved). The
+    # smoke itself is not re-executed here; red-alone/probe
+    # evidence and the fresh exact proof stay as recorded.
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    record = open(os.path.join(
+        root, "docs/live-log-records/52009530632.md")).read()
+    sources = {p: open(os.path.join(root, p)).readlines()
+               for p in ("tools/mutmut_grafana.py",
+                         "clean/log_agent.py",
+                         "tools/governance_gate.py")}
+    marker = ("## Run 52009530632 subset smoke survivors (22)")
+    assert marker in text, \
+        "smoke 52009530632 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_smoke_52009530632_"
+               "grafana_survivors_exact:red-alone")
+    probe_ev = "differential-probe:identical"
+    grafana = "tools/mutmut_grafana.py"
+    expected = [
+        (7431, grafana + ":161",
+         'sample.get("clk_tck", 100)',
+         'sample.get("XXclk_tckXX", 100)', "killed", kill_ev),
+        (7432, grafana + ":161",
+         'sample.get("clk_tck", 100)',
+         'sample.get("clk_tck", 101)', "killed", kill_ev),
+        (7669, grafana + ":289", '+ " backlog_bytes=" + rest',
+         '+ "XX backlog_bytes=XX" + rest', "killed", kill_ev),
+        (7686, grafana + ":322", "busy_ms = max(0, min(250, int(",
+         "busy_ms = max(1, min(250, int(", "killed", kill_ev),
+        (7687, grafana + ":322", "busy_ms = max(0, min(250, int(",
+         "busy_ms = max(0, min(251, int(", "killed", kill_ev),
+        (8232, grafana + ":733", 'row["worker_age_s"] = (',
+         'row["worker_age_s"] = None', "killed", kill_ev),
+        (8319, grafana + ":801",
+         'sample["backlog_bytes"] = backlog_bytes',
+         'sample["XXbacklog_bytesXX"] = backlog_bytes',
+         "killed", kill_ev),
+        (8320, grafana + ":801",
+         'sample["backlog_bytes"] = backlog_bytes',
+         'sample["backlog_bytes"] = None', "killed", kill_ev),
+        (2468, "clean/log_agent.py:1761", '"kind"',
+         '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
+        (2469, "clean/log_agent.py:1761", '"heartbeat-gap"',
+         '"XXheartbeat-gapXX"', "equivalent",
+         "proof:unread-dict-value"),
+        (2470, "clean/log_agent.py:1761", '"source"',
+         '"XXsourceXX"', "equivalent",
+         "proof:unread-dict-key"),
+        (3121, "clean/log_agent.py:2082",
+         '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+         "equivalent", probe_ev),
+        (3780, "clean/log_agent.py:2593", "range(13)",
+         "range(14)", "equivalent",
+         "proof:unreachable-iteration"),
+        (4007, "clean/log_agent.py:2690", "hb_stream > 0",
+         "hb_stream >= 0", "equivalent",
+         "proof:clause-already-decides"),
+        (5418, "tools/governance_gate.py:481",
+         'else ""', 'else "XXXX"', "equivalent", probe_ev),
+        (5675, "tools/governance_gate.py:673",
+         'a.get("at") or ""', 'a.get("at") or "XXXX"',
+         "equivalent", probe_ev),
+        (6022, "tools/governance_gate.py:961",
+         'pr.get("body") or ""', 'pr.get("body") or "XXXX"',
+         "equivalent", probe_ev),
+        (6025, "tools/governance_gate.py:961",
+         '"Red evidence") or ""',
+         '"Red evidence") or "XXXX"', "equivalent", probe_ev),
+        (6298, "tools/governance_gate.py:1153",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6342, "tools/governance_gate.py:1185",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6710, "tools/governance_gate.py:1473",
+         'run.get("updated_at") or ""',
+         'run.get("updated_at") or "XXXX"',
+         "equivalent", probe_ev),
+        (7535, grafana + ":226",
+         'our = [_diag_unavail(sample, "procs")] * 4',
+         'our = [_diag_unavail(sample, "procs")] * 5',
+         "equivalent", probe_ev)]
+    def validate(sec, rec=record, src=sources):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 22 or len(rows) != 22:
+            return (f"smoke3 partition machine rows "
+                    f"{len(rows)}/22 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"smoke3 partition row evidence "
+                            f"{got} != {want} (#207)")
+            return "smoke3 partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 22:
+            return "smoke3 partition overlap (#207)"
+        if "22 = 8 killed + 14 equivalent" not in sec:
+            return "smoke3 partition arithmetic absent (#207)"
+        split = (sum(r[4] == "killed" for r in rows),
+                 sum(r[4] == "equivalent" for r in rows))
+        if split != (8, 14):
+            return f"smoke3 partition split {split} (#207)"
+        flat = " ".join(sec.split())
+        for token in ("Subset smoke run 52009530632 on main "
+                      "`b7064bd0`",
+                      "universe 9354 exact both shards",
+                      "terminal comment 8104518537",
+                      "full mutmut job log 160808678882"):
+            if token not in flat:
+                return (f"smoke3 partition provenance "
+                        f"{token!r} absent (#207)")
+        shards = [(int(n), int(k), int(sv), int(sk))
+                  for n, k, sv, sk in re.findall(
+                      r"shard ([01]) killed (\d+) "
+                      r"survived (\d+) skipped (\d+)", flat)]
+        if ([x[0] for x in shards] != [0, 1]
+                or [sum(x[1:]) for x in shards] != [9354, 9354]
+                or sum(x[2] for x in shards) != 22):
+            return f"smoke3 partition shard sums {shards} (#207)"
+        for mid, loc, old_frag, new_frag, _r, _e in rows:
+            path, _, line_no = loc.rpartition(":")
+            line = src[path][int(line_no) - 1]
+            if old_frag not in line or new_frag in line:
+                return (f"smoke3 partition stale source "
+                        f"{mid} {loc} (#207)")
+        for token in ("Run: 52009530632",
+                      "Head: b7064bd05c05129740162f658bce21"
+                      "da39049f08",
+                      "survived17", "survived5"):
+            if token not in rec:
+                return (f"smoke3 partition record {token!r} "
+                        f"absent (#207)")
+        rec_ids = set()
+        for group in re.findall(
+                r"recurring equivalents \(([\d,]+)\)"
+                r"|survivors shard0 ([\d,]+)"
+                r"|shard1 ([\d,]+), equivalents", rec):
+            rec_ids.update(int(x) for g in group if g
+                           for x in g.split(","))
+        if rec_ids != set(ids):
+            return (f"smoke3 partition record survivor set "
+                    f"{sorted(rec_ids)} != {sorted(ids)} (#207)")
+        for phrase in ("throughout the recorded checks",
+                       "at every recorded check",
+                       "worker alive/terminal never dead,"):
+            if phrase in rec:
+                return (f"smoke3 partition record liveness "
+                        f"overstated {phrase!r} (#207)")
+        for token in ("liveness unobserved",
+                      "diag-bearing checks from 21:26:13Z",
+                      "21:20:02Z-21:23:42Z"):
+            if token not in rec:
+                return (f"smoke3 partition record liveness "
+                        f"scope {token!r} absent (#207)")
+        checks = [ln for ln in rec.splitlines()
+                  if ln.startswith("- 2026-")]
+        blind = [ln for ln in checks
+                 if 'diag_n=0"' in ln or "loki_err=" in ln]
+        seen = [ln for ln in checks if "worker=" in ln]
+        if (len(checks) != 15 or len(blind) != 4
+                or any("worker=" in ln for ln in blind)
+                or len(seen) != 10
+                or any(not re.search(r"diag_n=[1-9]\d*", ln)
+                       for ln in seen)):
+            return (f"smoke3 partition record checks "
+                    f"{len(checks)}/{len(blind)}/{len(seen)} "
+                    f"(#207)")
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    # made-to-fail controls: each defect class reds by name
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("prose-only", section.replace(
+                first, "- 7431 tools/mutmut_grafana.py:161: "
+                "trust me, it is killed", 1)),
+            ("altered-diff", section.replace(
+                'diff=`sample.get("clk_tck", 100)`'
+                '->`sample.get("XXclk_tckXX", 100)`',
+                'diff=`sample.get("clk_tck", 100)`'
+                '->`sample.get("XXclk_tckXX", 101)`', 1)),
+            ("altered-evidence", section.replace(
+                "evidence=" + kill_ev,
+                "evidence=prose:trust-me", 1)),
+            ("swapped-result", section.replace(
+                "result=killed", "result=equivalent", 1)),
+            ("altered-provenance", section.replace(
+                "killed 297 survived 17",
+                "killed 298 survived 17", 1))):
+        assert validate(bad) is not None, \
+            f"smoke3 partition control {label} accepted (#207)"
+    stale = {k: list(v) for k, v in sources.items()}
+    stale["tools/mutmut_grafana.py"][160] = "clk = 100\n"
+    assert validate(section, src=stale) is not None, \
+        "smoke3 partition control stale-source accepted (#207)"
+    assert validate(section, rec=record.replace(
+        "shard0 7431,", "shard0 7439,", 1)) is not None, \
+        "smoke3 partition control fabricated-record accepted"
+    assert validate(section.replace(
+        "shard 1\nkilled 281", "shard 0\nkilled 281", 1)
+        ) is not None, \
+        "smoke3 partition control duplicate-shard accepted"
+    assert validate(section, rec=record.replace(
+        "diag_n=20", "diag_n=absent", 1)) is not None, \
+        "smoke3 partition control worker-no-diag accepted"
+    assert validate(section, rec=record.replace(
+        "liveness unobserved",
+        "worker alive/terminal throughout the recorded "
+        "checks", 1)) is not None, \
+        "smoke3 partition control overstated-liveness accepted"
+
 # [utest->req~req-058~1,req~req-062~1]
 def test_heartbeat_diag_409_exact():
     # Diagnostic heartbeat (Muhammad 2026-12-26): one bounded
@@ -4274,5 +4647,7 @@ if __name__ == "__main__":
     test_kill_207_smoke_51969568699_partition_exact()
     test_kill_207_smoke_51991224147_grafana_survivors_exact()
     test_kill_207_smoke_51991224147_partition_exact()
+    test_kill_207_smoke_52009530632_grafana_survivors_exact()
+    test_kill_207_smoke_52009530632_partition_exact()
     test_heartbeat_diag_409_exact()
     test_diag_worker_liveness_409_exact()
