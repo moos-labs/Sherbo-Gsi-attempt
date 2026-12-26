@@ -454,3 +454,72 @@ its test, red by name on the base.
 Batch tests: `test_mutmut207c_merge_config_exact`,
 `test_mutmut207c_plan_exact`,
 `test_mutmut207c_grafana_exact`.
+
+## Run 51921921908 watchdog governance log-agent killed (57)
+
+Proof run 51921921908 groups 0+1 killable survivors outside
+mutmut_grafana.py, killed by test_mutmut207_other_* exact
+tests in clean/test_log_agent.py, tools/test_governance_gate.py
+and tools/test_tools.py; each mutant applied alone red against
+its test, green unmutated (lane K2, 57/57). Triage corrections
+2352/3026/3535 are equivalent, not killed here; mutmut_merge
+5115 was outside that lane scope and is not claimed here.
+Mutant ids and lines are that run's triage rows.
+
+- 3131 clean/log_agent.py:2095`
+- 3182 clean/log_agent.py:2121`
+- 3183 clean/log_agent.py:2121`
+- 5855 tools/governance_gate.py:807
+- 5878 tools/governance_gate.py:833
+- 5939 tools/governance_gate.py:865
+- 6553 tools/governance_gate.py:1319
+- 6554 tools/governance_gate.py:1319
+- 6555 tools/governance_gate.py:1319
+- 6556 tools/governance_gate.py:1319
+- 6559 tools/governance_gate.py:1321`
+- 6560 tools/governance_gate.py:1321`
+- 6563 tools/governance_gate.py:1323`
+- 6564 tools/governance_gate.py:1323`
+- 6571 tools/governance_gate.py:1327`
+- 6597 tools/governance_gate.py:1345
+- 6687 tools/governance_gate.py:1419`
+- 7810 tools/mutmut_silence_watchdog.py:44`
+- 7811 tools/mutmut_silence_watchdog.py:44`
+- 7812 tools/mutmut_silence_watchdog.py:45`
+- 7813 tools/mutmut_silence_watchdog.py:45`
+- 7814 tools/mutmut_silence_watchdog.py:47`
+- 7824 tools/mutmut_silence_watchdog.py:67
+- 7832 tools/mutmut_silence_watchdog.py:76`
+- 7833 tools/mutmut_silence_watchdog.py:77`
+- 7834 tools/mutmut_silence_watchdog.py:77`
+- 7835 tools/mutmut_silence_watchdog.py:77`
+- 7836 tools/mutmut_silence_watchdog.py:77`
+- 7838 tools/mutmut_silence_watchdog.py:78`
+- 7839 tools/mutmut_silence_watchdog.py:78`
+- 7845 tools/mutmut_silence_watchdog.py:80`
+- 7846 tools/mutmut_silence_watchdog.py:80`
+- 7894 tools/mutmut_silence_watchdog.py:132
+- 7896 tools/mutmut_silence_watchdog.py:134
+- 7897 tools/mutmut_silence_watchdog.py:134
+- 7903 tools/mutmut_silence_watchdog.py:142`
+- 7945 tools/mutmut_silence_watchdog.py:163
+- 7991 tools/mutmut_silence_watchdog.py:194
+- 7992 tools/mutmut_silence_watchdog.py:194
+- 7993 tools/mutmut_silence_watchdog.py:195
+- 7997 tools/mutmut_silence_watchdog.py:205`
+- 7998 tools/mutmut_silence_watchdog.py:206`
+- 7999 tools/mutmut_silence_watchdog.py:206`
+- 8000 tools/mutmut_silence_watchdog.py:206`
+- 8051 tools/mutmut_silence_watchdog.py:235`
+- 8052 tools/mutmut_silence_watchdog.py:236`
+- 8053 tools/mutmut_silence_watchdog.py:236`
+- 8054 tools/mutmut_silence_watchdog.py:236`
+- 8055 tools/mutmut_silence_watchdog.py:236`
+- 8062 tools/mutmut_silence_watchdog.py:238`
+- 8065 tools/mutmut_silence_watchdog.py:240`
+- 8066 tools/mutmut_silence_watchdog.py:240`
+- 8085 tools/mutmut_silence_watchdog.py:257
+- 8086 tools/mutmut_silence_watchdog.py:258
+- 8087 tools/mutmut_silence_watchdog.py:258
+- 8088 tools/mutmut_silence_watchdog.py:259
+- 8092 tools/mutmut_silence_watchdog.py:266`

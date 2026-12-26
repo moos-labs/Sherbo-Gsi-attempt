@@ -4209,6 +4209,22 @@ def test_mutmut207_other_watchdog_survivors_exact():
     assert proc.stdout == '{"verdict": "SELF_TEST_PASS", "cases": 8}\n', proc
     assert proc.stderr == "", proc
 
+
+# [utest->req~req-058~1]
+def test_mutmut_207_other_kill_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = "## Run 51921921908 watchdog governance log-agent killed (57)"
+    assert marker in text, "other kill section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    ids = [int(m) for m in
+           re.findall(r"(?m)^- (\d+) ", section)]
+    assert ids == [3131, 3182, 3183, 5855, 5878, 5939, 6553, 6554, 6555, 6556, 6559, 6560, 6563, 6564, 6571, 6597, 6687, 7810, 7811, 7812, 7813, 7814, 7824, 7832, 7833, 7834, 7835, 7836, 7838, 7839, 7845, 7846, 7894, 7896, 7897, 7903, 7945, 7991, 7992, 7993, 7997, 7998, 7999, 8000, 8051, 8052, 8053, 8054, 8055, 8062, 8065, 8066, 8085, 8086, 8087, 8088, 8092], \
+        f"other kill partition ids {ids} (#207)"
+
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
@@ -4226,4 +4242,5 @@ if __name__ == "__main__":
     test_mutmut_287_ckpt_tmp_isolation()
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
     test_silence_verdict_fixture_margin_394()
+    test_mutmut_207_other_kill_partition_exact()
     print("tools tests PASS")
