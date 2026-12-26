@@ -709,6 +709,31 @@ def test_known_gaps_377_fold_exact():
 
 
 # [utest->req~req-051~1]
+def test_chronology_377_multi_lane_exact():
+    # #377 multi-lane: issue names each lane's failing test; each
+    # PR selects its own exact issue-named test, never the first
+    # lane's. No exact match falls back to the issue-token test,
+    # then the issue's first named test (gate rejects by name).
+    body = ("Failing test: test_tpkg_tpkg_mut_03_complete\n"
+            "Failing test: test_known_gaps_377_fold_exact\n")
+    assert gov.select_chronology_test(
+        ["test_known_gaps_377_fold_exact"], body, 377) == \
+        "test_known_gaps_377_fold_exact"
+    assert gov.select_chronology_test(
+        ["test_tpkg_tpkg_mut_03_complete"], body, 377) == \
+        "test_tpkg_tpkg_mut_03_complete"
+    assert gov.select_chronology_test(
+        ["test_other_377_lane"], body, 377) == \
+        "test_other_377_lane"
+    assert gov.select_chronology_test(
+        ["test_unrelated"], body, 377) == \
+        "test_tpkg_tpkg_mut_03_complete"
+    assert gov.select_chronology_test([], "", 377) == ""
+    assert gov.select_chronology_test(
+        ["test_unrelated"], "", 377) == ""
+
+
+# [utest->req~req-051~1]
 def test_mutmut219_survivors_governance_exact():
     # req-051
     import subprocess
@@ -2943,7 +2968,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_chronology_377_multi_lane_exact(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
