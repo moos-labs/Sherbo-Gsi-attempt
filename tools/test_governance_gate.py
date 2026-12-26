@@ -4003,6 +4003,37 @@ def test_kill_207_g3_governance_survivors_exact():
          ("08:28:07", "terminal")])) == [
         "live-log-record-check-gap"]
 
+
+# [utest->req~req-051~1]
+def test_mutmut_207_g3_kill_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 51921921908 group3 killed (38) "
+              "+ equivalent (35)")
+    assert marker in text, "group3 kill section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", section)
+    bullets = re.findall(r"(?m)^- ", section)
+    assert len(bullets) == len(rows), \
+        f"group3 kill partition bullets {len(bullets)} (#207)"
+    got = [(int(i), loc) for i, loc in rows]
+    assert got == [(5327, 'tools/governance_gate.py:383'), (5754, 'tools/governance_gate.py:730'), (6587, 'tools/governance_gate.py:1340'), (6588, 'tools/governance_gate.py:1340'), (6593, 'tools/governance_gate.py:1342'), (7368, 'tools/mutmut_grafana.py:255'), (7369, 'tools/mutmut_grafana.py:255'), (7413, 'tools/mutmut_grafana.py:283'), (7414, 'tools/mutmut_grafana.py:283'), (7418, 'tools/mutmut_grafana.py:287'), (7465, 'tools/mutmut_grafana.py:345'), (7466, 'tools/mutmut_grafana.py:346'), (7467, 'tools/mutmut_grafana.py:350'), (7504, 'tools/mutmut_grafana.py:383'), (7537, 'tools/mutmut_grafana.py:412'), (7538, 'tools/mutmut_grafana.py:412'), (7539, 'tools/mutmut_grafana.py:412'), (7540, 'tools/mutmut_grafana.py:412'), (7541, 'tools/mutmut_grafana.py:412'), (7542, 'tools/mutmut_grafana.py:412'), (7543, 'tools/mutmut_grafana.py:412'), (7544, 'tools/mutmut_grafana.py:412'), (7548, 'tools/mutmut_grafana.py:415'), (7549, 'tools/mutmut_grafana.py:415'), (7552, 'tools/mutmut_grafana.py:415'), (7553, 'tools/mutmut_grafana.py:415'), (7682, 'tools/mutmut_grafana.py:541'), (7683, 'tools/mutmut_grafana.py:541'), (7754, 'tools/mutmut_grafana.py:608'), (7850, 'tools/mutmut_silence_watchdog.py:92'), (7851, 'tools/mutmut_silence_watchdog.py:92'), (7861, 'tools/mutmut_silence_watchdog.py:96'), (7862, 'tools/mutmut_silence_watchdog.py:96'), (7934, 'tools/mutmut_silence_watchdog.py:154'), (7935, 'tools/mutmut_silence_watchdog.py:154'), (7974, 'tools/mutmut_silence_watchdog.py:186'), (7977, 'tools/mutmut_silence_watchdog.py:188'), (8075, 'tools/mutmut_silence_watchdog.py:249')], \
+        f"group3 kill partition rows {got} (#207)"
+    m = re.search(r"(?m)^Equivalent ids \(35\): ([0-9, ]+)$",
+                  section)
+    assert m, "group3 equivalent ids absent (#207)"
+    eq = [int(x) for x in m.group(1).split(", ")]
+    assert eq == [746, 899, 1517, 2415, 2602, 2603, 2604, 3194, 3375, 4579, 4733, 4914, 5164, 5170, 5205, 5440, 5542, 5629, 5633, 5918, 5922, 6259, 6298, 6338, 6525, 6581, 6583, 6585, 6590, 6752, 6759, 7417, 8028, 8029, 8032], \
+        f"group3 equivalent ids {eq} (#207)"
+    assert not set(i for i, _ in got) & set(eq), \
+        "group3 partition overlap (#207)"
+    assert len(got) + len(eq) == 73, \
+        "group3 partition total (#207)"
+
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
@@ -4036,4 +4067,5 @@ if __name__ == "__main__":
 
     test_known_gaps_fold_390()
     test_kill_207_g3_governance_survivors_exact()
+    test_mutmut_207_g3_kill_partition_exact()
     print("governance fixtures ok")
