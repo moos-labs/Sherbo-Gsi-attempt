@@ -351,12 +351,12 @@ def push_streams(streams, token, deadline_s=None):
     return sum(len(s["values"]) for s in streams)
 
 def _query_values(run, group, shard, source, token, minutes,
-                  limit, direction):
+                  limit, direction, line_filter=""):
     if not token:
         raise SystemExit("REJECT mutmut-grafana-read-token-missing")
     end = time.time_ns(); start = end - minutes * 60 * 10**9
     q = urllib.parse.urlencode({
-        "query": selector(run, group, shard, source),
+        "query": selector(run, group, shard, source) + line_filter,
         "start": start, "end": end, "limit": limit,
         "direction": direction})
     req = urllib.request.Request(
@@ -384,9 +384,13 @@ def heartbeat_max_gap_s(run, group, token, minutes=400):
     """#361 clean-audit heartbeat-gap equivalent for mutmut: max
     gap between heartbeat surface lines in Loki, by arrival ts.
     Silence past the bound is a named verdict, never a quiet age."""
+    # #390: Loki max_entries_limit_per_query=5000; limit=10000
+    # made prove http=400. Filter heartbeat lines server-side
+    # so a 400m window (<=400 heartbeats) cannot truncate.
     values = _query_values(run, group, "all",
                            f"runner-{group}-surface", token,
-                           minutes, 10000, "forward")
+                           minutes, 5000, "forward",
+                           line_filter=' |~ "^heartbeat"')
     ts = sorted(int(v[0]) / 1e9 for v in values
                 if v[1].startswith("heartbeat"))
     if len(ts) < 2:

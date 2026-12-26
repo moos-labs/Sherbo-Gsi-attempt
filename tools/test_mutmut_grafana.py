@@ -451,7 +451,13 @@ def test_mutmut219_grafana_exact():
             return MResp()
         params = urllib.parse.parse_qs(
             urllib.parse.urlparse(req.full_url).query)
-        lines = shipped.get(params["query"][0], [])
+        # #390: heartbeat query carries |~ "^heartbeat" filter;
+        # fake Loki applies it like the real server
+        query = params["query"][0]
+        lines = shipped.get(query.split(" |")[0], [])
+        if ' |~ "^heartbeat"' in query:
+            lines = [ln for ln in lines
+                     if ln.startswith("heartbeat")]
         # prove counts surface/deep shipped by ship; ensure marker
         # was pushed by ensure itself under runner-0-surface
         return MResp({"data": {"result": [
@@ -1743,6 +1749,35 @@ def test_mutmut_watchdog_silence_alarm():
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
 
+# [utest->req~req-062~1]
+def test_heartbeat_gap_query_within_loki_limit():
+    # #390: Loki max_entries_limit_per_query=5000; limit=10000
+    # made prove http=400 after both smoke shards completed.
+    # Query must stay within max and filter heartbeat lines so
+    # a 400-minute window cannot truncate at the entry cap.
+    import urllib.parse as _up
+    orig = mg.urllib.request.urlopen
+    seen = {}
+    class Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self):
+            return json.dumps({"data": {"result": []}}).encode()
+    def fake(req, timeout=0):
+        seen["url"] = req.full_url
+        return Resp()
+    mg.urllib.request.urlopen = fake
+    try:
+        mg.heartbeat_max_gap_s("390-1", 0, "tok")
+    finally:
+        mg.urllib.request.urlopen = orig
+    q = _up.parse_qs(_up.urlparse(seen["url"]).query)
+    limit = int(q["limit"][0])
+    assert limit <= 5000, f"limit {limit} exceeds Loki max 5000"
+    assert '|~ "^heartbeat"' in q["query"][0], q["query"][0]
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -1750,3 +1785,4 @@ if __name__ == "__main__":
     test_mutmut_grafana_rejects_224()
     test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()
     test_mutmut_shipper_bounded_async_delta()
+    test_heartbeat_gap_query_within_loki_limit()
