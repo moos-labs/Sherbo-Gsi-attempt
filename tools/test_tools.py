@@ -3418,6 +3418,19 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
         assert json.loads(buf.getvalue()) == {"verdict": "OK", "run": "42"}
     finally:
         sys.argv, wd.check_or_query_failed = orig_argv, orig_check
+    # fold: Known gaps line for #373 removed in the same motion
+    # as the pinned lists (PR #376 merged to main 359676c); base
+    # PLAN still lists it, so this is the base-red fold gate
+    import re
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    req057 = plan.split("### REQ-057", 1)[1].split("\n### ", 1)[0]
+    assert "External silence watchdog jobs fetch (#373):" in req057, \
+        "test_watchdog_github_403_never_poisons_cache_or_fakes_silence" \
+        " terminal record missing from REQ-057"
+    assert not re.search(r"(?m)^-\s+#373(?:\s|$)", gaps), \
+        "test_watchdog_github_403_never_poisons_cache_or_fakes_silence" \
+        " Known gaps still lists #373"
 # [utest->req~req-058~1,req~req-062~1]
 def test_mutmut_checkpoint_blocks_ship_cadence():
     # #361 made-to-fail, executable: an injected slow checkpoint
