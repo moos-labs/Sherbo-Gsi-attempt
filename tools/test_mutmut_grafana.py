@@ -2228,10 +2228,11 @@ def test_mutmut_207_grafana_kill_partition_exact():
     marker = "## Run 51921921908 grafana killed (45)"
     assert marker in text, "grafana kill section absent (#207)"
     section = text.split(marker, 1)[1].split("\n## ", 1)[0]
-    ids = [int(m) for m in
-           re.findall(r"(?m)^- (\d+) ", section)]
-    assert ids == [7195, 7197, 7198, 7199, 7201, 7312, 7313, 7316, 7318, 7319, 7375, 7377, 7382, 7383, 7387, 7388, 7427, 7431, 7446, 7448, 7451, 7452, 7453, 7454, 7455, 7508, 7522, 7561, 7660, 7667, 7668, 7691, 7720, 7721, 7722, 7728, 7729, 7730, 7731, 7736, 7755, 7756, 7762, 7764, 7765], \
-        f"grafana kill partition ids {ids} (#207)"
+    rows = re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", section)
+    got = [(int(i), loc) for i, loc in rows]
+    assert got == [(7195, "tools/mutmut_grafana.py:41"), (7197, "tools/mutmut_grafana.py:43"), (7198, "tools/mutmut_grafana.py:44"), (7199, "tools/mutmut_grafana.py:45"), (7201, "tools/mutmut_grafana.py:47"), (7312, "tools/mutmut_grafana.py:167"), (7313, "tools/mutmut_grafana.py:167"), (7316, "tools/mutmut_grafana.py:168"), (7318, "tools/mutmut_grafana.py:169"), (7319, "tools/mutmut_grafana.py:169"), (7375, "tools/mutmut_grafana.py:259"), (7377, "tools/mutmut_grafana.py:260"), (7382, "tools/mutmut_grafana.py:262"), (7383, "tools/mutmut_grafana.py:262"), (7387, "tools/mutmut_grafana.py:264"), (7388, "tools/mutmut_grafana.py:264"), (7427, "tools/mutmut_grafana.py:300"), (7431, "tools/mutmut_grafana.py:303"), (7446, "tools/mutmut_grafana.py:323"), (7448, "tools/mutmut_grafana.py:327"), (7451, "tools/mutmut_grafana.py:328"), (7452, "tools/mutmut_grafana.py:330"), (7453, "tools/mutmut_grafana.py:331"), (7454, "tools/mutmut_grafana.py:332"), (7455, "tools/mutmut_grafana.py:335"), (7508, "tools/mutmut_grafana.py:392"), (7522, "tools/mutmut_grafana.py:400"), (7561, "tools/mutmut_grafana.py:419"), (7660, "tools/mutmut_grafana.py:519"), (7667, "tools/mutmut_grafana.py:526"), (7668, "tools/mutmut_grafana.py:527"), (7691, "tools/mutmut_grafana.py:550"), (7720, "tools/mutmut_grafana.py:577"), (7721, "tools/mutmut_grafana.py:577"), (7722, "tools/mutmut_grafana.py:577"), (7728, "tools/mutmut_grafana.py:581"), (7729, "tools/mutmut_grafana.py:581"), (7730, "tools/mutmut_grafana.py:583"), (7731, "tools/mutmut_grafana.py:584"), (7736, "tools/mutmut_grafana.py:592"), (7755, "tools/mutmut_grafana.py:611"), (7756, "tools/mutmut_grafana.py:611"), (7762, "tools/mutmut_grafana.py:617"), (7764, "tools/mutmut_grafana.py:619"), (7765, "tools/mutmut_grafana.py:619")], \
+        f"grafana kill partition rows {got} (#207)"
 
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
