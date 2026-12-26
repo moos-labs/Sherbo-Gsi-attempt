@@ -832,6 +832,139 @@ def test_known_gaps_412_fold_exact():
         assert needle in record, needle
     assert gov.check_live_log_record(record) == [], \
         gov.check_live_log_record(record)
+    # cubic P2: shape/timing validation alone lets corrupted
+    # per-check metrics or a shifted check timestamp (hence the
+    # 253-281s gap range) pass. Pin every check of run
+    # 51969568699 exact: timestamp, phase, lines_read metrics,
+    # rate, eta, cpu_ram and browser, plus the exact gap list.
+    import re as _re
+    from datetime import datetime as _dt
+    _check_re = _re.compile(
+        r'^- (\S+) phase=(\S+) lines_read="(.*)" rate=(\S+) '
+        r'eta=(\S+) cpu_ram="(.*)" browser=(\S+)$', _re.M)
+    expected_checks = [('2026-12-26T15:40:33Z',
+  'launch',
+  'subset smoke dispatched head 415438a3 shards 0 1 resume=false issue 207, traceability and plan '
+  'completed success, mutmut job queued, Grafana surface grafana-link run=51969568699-1 '
+  'last_age_s=12',
+  'unknown',
+  'unknown',
+  'no sampler reporting in this check',
+  'none-reconstructed'),
+ ('2026-12-26T15:45:09Z',
+  'baseline',
+  'mutmut job in_progress, shard 0 baseline starting 15:43:16Z, shard 1 baseline queued 15:43:14Z, '
+  'heartbeat group=0 verdict=ok age_s=59 bound_s=120 ts=2026-12-26T15:44:16Z',
+  'unknown',
+  'unknown',
+  'cpu0=12% cpu1=25% cpu2=4% cpu3=3% ram=9% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T15:49:44Z',
+  'mutants',
+  'Grafana lines advancing last_age_s=31, heartbeat group=0 verdict=ok age_s=58 bound_s=120 '
+  'ts=2026-12-26T15:49:16Z, shard 0 and shard 1 Running',
+  'unknown',
+  'unknown',
+  'cpu0=17% cpu1=18% cpu2=15% cpu3=13% ram=9% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T15:54:18Z',
+  'mutants',
+  'shard 0 2468/8176 killed60 survived1 skipped2407, shard 1 2535/8176 killed73 survived0 '
+  'skipped2462, heartbeat cycle=13 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+  'unknown',
+  'unknown',
+  'cpu0=49% cpu1=18% cpu2=8% cpu3=11% ram=13% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T15:58:55Z',
+  'mutants',
+  'Grafana lines advancing last_age_s=43, shard 1 3765/8176 killed116 survived1 skipped3648',
+  'unknown',
+  'unknown',
+  'no sampler reporting in this check',
+  'none-reconstructed'),
+ ('2026-12-26T16:03:08Z',
+  'mutants',
+  'shard 0 4292/8176 killed106 survived4 skipped4182, shard 1 4501/8176 killed130 survived2 '
+  'skipped4369, heartbeat cycle=21 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+  'unknown',
+  'unknown',
+  'cpu0=14% cpu1=13% cpu2=20% cpu3=19% ram=8% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T16:07:46Z',
+  'mutants',
+  'shard 0 5674/8176 killed154 survived5 skipped5515, shard 1 7304/8176 killed224 survived2 '
+  'skipped7078, heartbeat cycle=26 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+  'unknown',
+  'unknown',
+  'cpu0=16% cpu1=14% cpu2=20% cpu3=13% ram=8% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T16:12:27Z',
+  'mutants',
+  'shard 0 6024/8176 killed169 survived7 skipped5848, shard 1 8176/8176 killed245 survived4 '
+  'skipped7927, heartbeat cycle=31 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+  'unknown',
+  'unknown',
+  'cpu0=15% cpu1=6% cpu2=5% cpu3=7% ram=7% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T16:17:07Z',
+  'mutants',
+  'shard 0 6341/8176 killed187 survived9 skipped6145, shard 1 8176/8176 killed245 survived4 '
+  'skipped7927, heartbeat cycle=35 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+  'unknown',
+  'unknown',
+  'cpu0=8% cpu1=11% cpu2=7% cpu3=15% ram=7% (1.0/15.0GiB)',
+  'none-reconstructed'),
+ ('2026-12-26T16:21:46Z',
+  'terminal',
+  'completed failure, mutmut job 160681367766 step 5 failure exit code 2 annotation, baseline step '
+  'success, traceability and plan success, shard 0 8176/8176 killed242 survived12 skipped7922, '
+  'shard 1 8176/8176 killed245 survived4 skipped7927, heartbeat verdict=ok ts=2026-12-26T16:21:33Z '
+  'surface_gap_max_s=64 verdict=pass checkpoint pushed 2026-12-26T16:21:30Z fails=0, subset smoke '
+  'survivors remain, fresh proof not established',
+  'done',
+  '0m',
+  'cpu0=1% cpu1=20% cpu2=21% cpu3=2% ram=6% (0.0/15.0GiB)',
+  'none-reconstructed')]
+    def _assert_checks_exact(text):
+        actual = _check_re.findall(text)
+        assert actual == expected_checks, (
+            "test_known_gaps_412_fold_exact "
+            "check-timestamps-metrics-51969568699: "
+            f"{actual!r} != {expected_checks!r}")
+        times = [_dt.fromisoformat(c[0].replace("Z", "+00:00"))
+                 for c in actual]
+        gaps = [int((b - a).total_seconds())
+                for a, b in zip(times, times[1:])]
+        assert gaps == [276, 275, 274, 277, 253, 278, 281, 280,
+                        279], (
+            "test_known_gaps_412_fold_exact "
+            f"check-gap-range-51969568699: {gaps}")
+        assert (min(gaps), max(gaps)) == (253, 281)
+    _assert_checks_exact(record)
+    # made-to-fail corrupted controls: each corruption still
+    # passes the shape/timing gate, so only the exact pin above
+    # can reject it, and it must reject by name
+    for corrupted in (
+            record.replace("2026-12-26T15:54:18Z",
+                           "2026-12-26T15:54:19Z", 1),
+            record.replace("killed60", "killed61", 1),
+            record.replace("cpu0=49%", "cpu0=48%", 1),
+            record.replace("rate=done eta=0m",
+                           "rate=done eta=1m", 1),
+            record.replace("surface_gap_max_s=64",
+                           "surface_gap_max_s=63", 1)):
+        assert corrupted != record
+        assert gov.check_live_log_record(corrupted) == [], \
+            gov.check_live_log_record(corrupted)
+        try:
+            _assert_checks_exact(corrupted)
+        except AssertionError as exc:
+            assert "test_known_gaps_412_fold_exact" in str(exc), exc
+            assert "51969568699" in str(exc), exc
+        else:
+            raise AssertionError(
+                "test_known_gaps_412_fold_exact corrupted control "
+                "passed exact pin")
 
 # [utest->req~req-051~1]
 def test_chronology_377_multi_lane_exact():
