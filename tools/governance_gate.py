@@ -979,7 +979,7 @@ LIVE_EXACT_EPOCH = "2026-12-25T16:00:00Z"
 # Started-to-Terminal span is measured, so the queue truth must
 # be named to be excluded; a job span over the limit still
 # rejects not-needed.
-LIVE_OPTIONAL_FIELDS = ("Job-Started",)
+LIVE_OPTIONAL_FIELDS = ("Job-Started", "Surface-Gap-Max-S")
 LIVE_CHECK_FIELDS = ("phase", "lines_read", "rate", "eta", "cpu_ram")
 _CHECK_RE = re.compile(
     r'^- (\S+) phase=(\S+) lines_read=("[^"]+"|\S+) rate=(\S+) '
@@ -1201,6 +1201,15 @@ def check_live_log_record(text):
             # valid Job-Started names the queue wait (#279),
             # else the full Started-to-Terminal span
             errors.append("live-log-record-checkpoint-required")
+    # #361: a surface-stream gap over 300s rejects the live-log
+    # claim by name; only a Reconstructed record naming the gap
+    # interval may carry it, never a watched-live claim
+    if fields["Surface-Gap-Max-S"]:
+        if not fields["Surface-Gap-Max-S"].isdigit():
+            errors.append("live-log-record-surface-gap-invalid")
+        elif int(fields["Surface-Gap-Max-S"]) > 300 and not (
+                recon and _gap_interval_ok(recon.group(1))):
+            errors.append("live-log-record-surface-gap")
     checks = []
     for line in (text or "").splitlines():
         m = re.match(r"^- (\S+) (.*)$", line)
@@ -1253,6 +1262,62 @@ def check_live_log_record(text):
         # truthful (actual read time), never backfilled
         if checks != sorted(checks):
             errors.append("live-log-record-check-order")
+        # #357: a Reconstructed record claiming watched-live /
+        # every-5-minutes watching is bound by the same 300s check
+        # gap: every >300s interval must be named explicitly in
+        # the marker, otherwise the claim rejects by name (the
+        # reconstructed exemption never greenwashes a false
+        # every-5-minutes claim)
+        marker = recon.group(1).lower()
+        if re.search(r"watched live|every[- ]5[- ]minutes|"
+                     r"every 5 min\b|q5m watch", marker):
+            named = []
+            for m in re.finditer(
+                    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)-"
+                    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)",
+                    recon.group(1)):
+                named.append((_parse_ts(m.group(1)),
+                              _parse_ts(m.group(2))))
+            named_hm = [(m.group(1), m.group(2)) for m in
+                        re.finditer(
+                            r"(?<![\dT])(\d{2}:\d{2})-"
+                            r"(\d{2}:\d{2})(?![\d:])",
+                            recon.group(1))]
+            def _gap_named(a, b):
+                # explicit naming: ISO interval covering the gap
+                # (minute-level tolerance, or covering at least
+                # half of it as the named blind window), or an
+                # HH:MM-HH:MM interval matching the check times
+                # within a minute (rounded naming)
+                for x, y in named_hm:
+                    def _mins(t):
+                        return int(t[:2]) * 60 + int(t[3:])
+                    if abs(_mins(x) - _mins(
+                            a.strftime("%H:%M"))) <= 1 and \
+                            abs(_mins(y) - _mins(
+                                b.strftime("%H:%M"))) <= 1:
+                        return True
+                span = (b - a).total_seconds()
+                for x, y in named:
+                    if x is None or y is None:
+                        continue
+                    overlap = (min(b, y) - max(a, x)).total_seconds()
+                    if overlap >= span / 2:
+                        return True
+                return False
+            for a, b in zip(sorted(checks), sorted(checks)[1:]):
+                # terminal-read checks after Terminal are not a
+                # watch gap during the run; the bound covers the
+                # Started..Terminal window only
+                if terminal is not None and a >= terminal:
+                    continue
+                if terminal is not None and b > terminal and \
+                        (terminal - a).total_seconds() <= 300:
+                    continue
+                if (b - a).total_seconds() > 300 and \
+                        not _gap_named(a, b):
+                    errors.append("live-log-record-check-gap")
+                    break
     elif started is not None and terminal is not None:
         points = [started] + sorted(checks) + [terminal]
         if checks != sorted(checks) or checks[0] < started \
