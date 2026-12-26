@@ -1703,7 +1703,8 @@ def test_mutmut_watchdog_silence_alarm():
                     "tok-secret")
                 raise AssertionError("guard accepted secret line")
             except SystemExit as e:
-                assert "tok-secret" not in str(e) or True
+                assert "credential-in-line" in str(e), e
+                assert "tok-secret" not in str(e), e
         finally:
             mg.urllib.request.urlopen = orig_urlopen
         # empty-input branches: no streams, missing tail/surface
@@ -1717,6 +1718,27 @@ def test_mutmut_watchdog_silence_alarm():
                 ([], None)
         streams = mg.streams_for("7", 0, [0], [], {"0": ["deep"]})
         assert streams[0]["values"][0][1] == "deep", streams
+        # wiring pin (#362 cubic P1): the per-run watch mechanism
+        # body must keep the exact watchdog invocation and the
+        # GSI-chat relay of its stdout; removing either is red
+        # by this test name, never a silent false-green REQ-046.
+        # Fold pin: PLAN Known gaps no longer lists #362 (red on
+        # base+test-files, where the line is still present).
+        root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        watch = open(os.path.join(
+            root, "docs", "live-log-watch.md")).read()
+        assert ("python3 tools/mutmut_grafana.py watchdog"
+                in watch), "watchdog-invocation-missing"
+        assert ("at most every 60 seconds" in watch), \
+            "watchdog-cadence-missing"
+        assert ("relays every `WATCHDOG-ALARM` and\n"
+                "`WATCHDOG-RECOVERED` line to the GSI chat "
+                "immediately" in watch), "watchdog-relay-missing"
+        plan = open(os.path.join(root, "PLAN.md")).read()
+        gaps = plan.split("## Known gaps", 1)[1].split(
+            "\n## ", 1)[0]
+        assert "- #362 " not in gaps, "known-gaps-362-listed"
     finally:
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
