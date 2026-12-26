@@ -1287,6 +1287,9 @@ def test_mutmut207c_grafana_exact():
         calls = []
         def fake_query(run, group, shard, source, token):
             calls.append((run, group, shard, source, token))
+            # prove main read the token once: changing the env
+            # after the first query must not change later tokens
+            os.environ["LOKI_READ_TOKEN"] = "changed-after-first"
             return {"all": 2, 8: 1, 9: 2}[shard]
         mg.query_count = fake_query
         reset_env(GROUP="1", SHARDS="8 9")

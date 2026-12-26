@@ -3459,8 +3459,33 @@ def test_mutmut207c_merge_config_exact():
     # 4929: final part appended exact, empty text is [""]
     assert merge.paginate_survivors("", 1000) == [""]
     assert merge.paginate_survivors("a", 1000) == ["a"]
-    src = open(os.path.join(ROOT, "mutmut_merge.py")).read()
-    assert "if cur or not parts:" not in src, \
+    # structural, not spelling: paginate_survivors ends with an
+    # unconditional parts.append(cur) and no If anywhere tests
+    # cur/parts truthiness (any equivalent final condition)
+    import ast
+    tree = ast.parse(open(os.path.join(
+        ROOT, "mutmut_merge.py")).read())
+    fn = next(n for n in tree.body
+              if isinstance(n, ast.FunctionDef)
+              and n.name == "paginate_survivors")
+    assert isinstance(fn.body[-2], ast.Expr) and \
+        ast.unparse(fn.body[-2]) == "parts.append(cur)", \
+        "207c-merge-final-condition-equivalent"
+    # no compound cur/parts condition anywhere, and no If at
+    # function top level after the loop (the removed final
+    # condition in any spelling); the in-loop `if cur:` flush
+    # is a different, killable branch
+    for node in ast.walk(fn):
+        if isinstance(node, ast.If) and isinstance(
+                node.test, ast.BoolOp):
+            names = {n.id for n in ast.walk(node.test)
+                     if isinstance(n, ast.Name)}
+            assert not names & {"cur", "parts"}, \
+                "207c-merge-final-condition-equivalent"
+    loop_at = max(i for i, n in enumerate(fn.body)
+                  if isinstance(n, ast.For))
+    assert not any(isinstance(n, ast.If)
+                   for n in fn.body[loop_at + 1:]), \
         "207c-merge-final-condition-equivalent"
     # 5043: ok_/bad_ prefix strip keeps the whole remainder,
     # underscores included, in other_statuses
