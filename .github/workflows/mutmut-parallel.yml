@@ -186,9 +186,13 @@ jobs:
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF2
           progress_body() {
+            local progress_shard
             util_rc=${util_rc:-0}
+            hb_cycle=$(( $(cat /tmp/shipper.cycle 2>/dev/null || echo 0) + 1 )); echo $hb_cycle > /tmp/shipper.cycle
             { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
               echo "updated $(date -u +%FT%TZ)"
+              hb_maxgap=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0); hb_verdict=pass; [ "$hb_maxgap" -gt $((2 * ${SHIP_INTERVAL_S:-60})) ] && hb_verdict=mutmut-heartbeat-stale
+              echo "heartbeat: group=$GROUP cycle=$hb_cycle ts=$(date -u +%FT%TZ) surface_gap_max_s=$hb_maxgap verdict=$hb_verdict checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"
               cat /tmp/checkpoint.status 2>/dev/null
               cat /tmp/heartbeat.status 2>/dev/null
               cat /tmp/restore.status 2>/dev/null
@@ -200,29 +204,83 @@ jobs:
             } > /tmp/progress.md
             [ $util_rc -eq 0 ]
           }
-          nap_for() {
-            # $1 now $2 next_patch $3 next_ckpt(0=none) $4 deadline(0=none):
-            # sleep only to the next due event, bounded 1..60s, so work
-            # inside a cycle cannot push PATCH/checkpoint past due (#286)
-            nap=$(( $2 - $1 ))
-            if [ "$3" -gt 0 ] && [ $(( $3 - $1 )) -lt $nap ]; then nap=$(( $3 - $1 )); fi
-            if [ "$4" -gt 0 ] && [ $(( $4 - $1 )) -lt $nap ]; then nap=$(( $4 - $1 )); fi
-            if [ $nap -gt 60 ]; then nap=60; fi
-            if [ $nap -lt 1 ]; then nap=1; fi
-            echo $nap
-          }
           checkpoint_shard() {
-            ckpt_shard=$1
+            local ckpt_shard=$1 probe_rc
             if [ ! -s "/tmp/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0; fi
-            python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
+            timeout 30 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0;
             elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$ckpt_shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
             rm -rf /tmp/ckpt && mkdir -p /tmp/ckpt
-            python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$ckpt_shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
+            timeout 60 python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$ckpt_shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
             printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$ckpt_shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
-            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>/tmp/ckpt.err
+            ( cd /tmp/ckpt && timeout 30 git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && timeout 30 git add .mutmut-cache mutmut-checkpoint-meta.json && timeout 30 git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && timeout ${CKPT_PUSH_TIMEOUT_S:-60} git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>/tmp/ckpt.err; push_rc=$?
+            if [ $push_rc -ne 0 ]; then echo "checkpoint-push-failed shard=$ckpt_shard rc=$push_rc timeout_s=${CKPT_PUSH_TIMEOUT_S:-60}" >> /tmp/ckpt.err; return 1; fi
           }
-          checkpoint_all() { checkpoint_fails=0; : > /tmp/checkpoint.skips; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || checkpoint_fails=$((checkpoint_fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $checkpoint_fails -eq 0 ]; }
+          checkpoint_all() { local checkpoint_fails=0 ckpt_all_shard; : > /tmp/checkpoint.skips; : > /tmp/checkpoint.queue; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || { checkpoint_fails=$((checkpoint_fails+1)); echo $ckpt_all_shard >> /tmp/checkpoint.queue; }; done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips) queued-retry=$(tr '\n' ',' < /tmp/checkpoint.queue)" > /tmp/checkpoint.status; [ $checkpoint_fails -eq 0 ]; }
+          # #361 root fix: shipping and checkpointing are decoupled.
+          # An independent shipper process owns Grafana ship + live
+          # PATCH on a fixed cadence; checkpoint_all runs async in
+          # its own process and can never block a ship/PATCH cycle
+          # (ship-before-checkpoint in one synchronous loop was not
+          # a root fix: the next cycle still waited on the push).
+          # Every blocking call is timeout-bounded, failures queue
+          # for retry next cycle, heartbeat advances every cycle
+          # even with zero mutant lines, and a surface gap over
+          # SURFACE_GAP_MAX_S rejects by name instead of blindness.
+          SHIP_INTERVAL_S=${SHIP_INTERVAL_S:-60}; SHIP_TIMEOUT_S=${SHIP_TIMEOUT_S:-45}; PATCH_TIMEOUT_S=${PATCH_TIMEOUT_S:-30}; CKPT_PUSH_TIMEOUT_S=${CKPT_PUSH_TIMEOUT_S:-60}; SURFACE_GAP_MAX_S=${SURFACE_GAP_MAX_S:-300}; SHIP_FAIL_MAX=${SHIP_FAIL_MAX:-3}; PATCH_FAIL_MAX=${PATCH_FAIL_MAX:-5}
+          ship_patch() {
+            progress_body || { echo "REJECT mutmut-util-unavailable" > /tmp/shipper.reject; ship_rc=1; patch_rc=1; return 1; }
+            ship_rc=0; patch_rc=0
+            # cadence contract under slow control (#361): ship and
+            # PATCH run concurrently, so cycle time is bounded by
+            # max(ship,patch) timeouts, never their sum; a slow
+            # Grafana or a slow GitHub PATCH alone cannot push the
+            # next cycle past the fixed cadence
+            timeout $SHIP_TIMEOUT_S python3 tools/mutmut_grafana.py ship & ship_pid=$!
+            timeout $PATCH_TIMEOUT_S gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 & patch_pid=$!
+            wait $ship_pid || ship_rc=$?
+            wait $patch_pid || patch_rc=$?
+            if [ $ship_rc -eq 0 ]; then
+              now_s=$(date +%s); last_ship=$(cat /tmp/shipper.last 2>/dev/null || echo $now_s); gap_s=$((now_s-last_ship)); max_gap=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0); [ $gap_s -gt $max_gap ] && max_gap=$gap_s; echo $now_s > /tmp/shipper.last; echo $max_gap > /tmp/shipper.maxgap
+              grep -v '^ship ' /tmp/shipper.queue > /tmp/shipper.queue.tmp 2>/dev/null || true; mv /tmp/shipper.queue.tmp /tmp/shipper.queue 2>/dev/null || : > /tmp/shipper.queue
+            else echo "ship rc=$ship_rc ts=$(date -u +%FT%TZ)" >> /tmp/shipper.queue; echo "ship failed rc=$ship_rc queued for retry"; fi
+            if [ $patch_rc -eq 0 ]; then
+              grep -v '^patch ' /tmp/shipper.queue > /tmp/shipper.queue.tmp 2>/dev/null || true; mv /tmp/shipper.queue.tmp /tmp/shipper.queue 2>/dev/null || : > /tmp/shipper.queue
+            else echo "patch rc=$patch_rc ts=$(date -u +%FT%TZ)" >> /tmp/shipper.queue; echo "live-progress PATCH failed rc=$patch_rc queued for retry"; fi
+            [ $ship_rc -eq 0 ] && [ $patch_rc -eq 0 ]
+          }
+          shipper_loop() {
+            trap 'exit 0' TERM INT
+            ship_fails=0; patch_fails=0; hb_verdict_reported=0
+            echo $(date +%s) > /tmp/shipper.last; echo 0 > /tmp/shipper.maxgap; : > /tmp/shipper.queue; rm -f /tmp/shipper.reject
+            while [ ! -f /tmp/shipper.stop ]; do
+              cycle_start=$(date +%s)
+              if ship_patch; then ship_fails=0; patch_fails=0; else
+                [ ${ship_rc:-0} -ne 0 ] && ship_fails=$((ship_fails+1))
+                [ ${patch_rc:-0} -ne 0 ] && patch_fails=$((patch_fails+1))
+              fi
+              if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; return 1; fi
+              gap_s=$(( $(date +%s) - $(cat /tmp/shipper.last 2>/dev/null || date +%s) ))
+              # named heartbeat silence verdict, clean-audit
+              # heartbeat-gap equivalent (#361): silence past two
+              # cadences is a named verdict, not a quiet age
+              if [ $gap_s -gt $((2 * SHIP_INTERVAL_S)) ] && [ $hb_verdict_reported -eq 0 ]; then echo "mutmut-heartbeat-stale group=$GROUP gap_s=$gap_s bound_s=$((2 * SHIP_INTERVAL_S)) verdict=heartbeat-gap"; hb_verdict_reported=1; fi
+              [ $gap_s -le $((2 * SHIP_INTERVAL_S)) ] && hb_verdict_reported=0
+              if [ $gap_s -gt $SURFACE_GAP_MAX_S ]; then echo "REJECT mutmut-grafana-surface-gap gap_s=$gap_s bound_s=$SURFACE_GAP_MAX_S" > /tmp/shipper.reject; cat /tmp/shipper.reject; return 1; fi
+              if [ $ship_fails -ge $SHIP_FAIL_MAX ]; then echo "REJECT mutmut-grafana-ship-lost fails=$ship_fails" > /tmp/shipper.reject; cat /tmp/shipper.reject; return 1; fi
+              if [ $patch_fails -ge $PATCH_FAIL_MAX ]; then echo "REJECT live-progress-lost fails=$patch_fails" > /tmp/shipper.reject; cat /tmp/shipper.reject; return 1; fi
+              elapsed=$(( $(date +%s) - cycle_start )); nap=$((SHIP_INTERVAL_S-elapsed)); [ $nap -lt 0 ] && nap=0; sleep $nap & wait $!
+            done
+          }
+          shipper_start() { rm -f /tmp/shipper.stop /tmp/shipper.reject; shipper_loop & shipper_pid=$!; echo "shipper started pid=$shipper_pid interval_s=$SHIP_INTERVAL_S surface_gap_max_s=$SURFACE_GAP_MAX_S"; }
+          shipper_stop() { : > /tmp/shipper.stop; if [ -n "${shipper_pid:-}" ]; then kill $shipper_pid 2>/dev/null; stop_wait=0; while kill -0 $shipper_pid 2>/dev/null && [ $stop_wait -lt 90 ]; do sleep 1; stop_wait=$((stop_wait+1)); done; kill -9 $shipper_pid 2>/dev/null; wait $shipper_pid 2>/dev/null; shipper_pid=""; fi; echo "shipper stopped surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0)"; }
+          checkpoint_async() {
+            if [ -f /tmp/checkpoint.running ]; then echo "checkpoint already running, next interval queued"; return 2; fi
+            rm -f /tmp/checkpoint.rc; echo running > /tmp/checkpoint.state; : > /tmp/checkpoint.running
+            ( renice -n 10 -p $BASHPID >/dev/null 2>&1; checkpoint_all; echo $? > /tmp/checkpoint.rc; echo done > /tmp/checkpoint.state; rm -f /tmp/checkpoint.running ) &
+            checkpoint_pid=$!; echo "checkpoint started pid=$checkpoint_pid async"
+          }
+          checkpoint_wait() { wait_s=0; while [ -f /tmp/checkpoint.running ] && [ $wait_s -lt 1800 ]; do sleep 5; wait_s=$((wait_s+5)); done; [ ! -f /tmp/checkpoint.running ]; }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)
@@ -234,41 +292,31 @@ jobs:
           progress_body || { echo "REJECT mutmut-util-unavailable"; exit 1; }
           cid=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -F body=@/tmp/progress.md --jq .id) || { echo "REJECT live-progress-unavailable"; exit 1; }
           echo "live progress comment $cid group $GROUP shards [$SHARDS]"
-          # #354: ship/PATCH immediately and every 60s during the
-          # sequential baselines; before this the first ship waited
-          # for all 8 baselines (15-19m designed blind window, run
-          # 51855107476). Baseline output tees into the shipped
-          # per-shard out, so deep streams carry live baseline lines.
-          ship_patch() {
-            progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
-            python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; return 1; }
-            # #363: refresh so the PATCH carries this cycle's verdict
-            progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; return 1; }
-          }
-          ship_patch || exit 1
+          # #354/#361: the independent shipper ships/PATCHes
+          # immediately and every SHIP_INTERVAL_S during the
+          # sequential baselines and the mutant phase alike;
+          # baseline output tees into the shipped per-shard out,
+          # so deep streams carry live baseline lines. A shipper
+          # reject kills the baseline process group by name.
+          shipper_start
           for shard in $SHARDS; do
             echo "shard $shard baseline starting $(date -u +%FT%TZ)"
             echo "shard $shard/$TOTAL_SHARDS baseline starting $(date -u +%FT%TZ)" >> "/tmp/s$shard/out"
             SHARD_DIR="/tmp/s$shard" setsid bash -c 'cd "$SHARD_DIR" && set -o pipefail && timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee baseline.out >> out; echo $? > baseline.rc' &
             bpid=$!
-            next_ship=$(( $(date +%s) + 60 ))
             while kill -0 $bpid 2>/dev/null; do
               sleep 5
-              if [ "$(date +%s)" -ge $next_ship ]; then
-                next_ship=$(( $(date +%s) + 60 ))
-                ship_patch || { kill -TERM -$bpid 2>/dev/null; kill -TERM $bpid 2>/dev/null; exit 1; }
-              fi
+              if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; kill -TERM -$bpid 2>/dev/null; kill -TERM $bpid 2>/dev/null; shipper_stop; exit 1; fi
             done
             wait $bpid 2>/dev/null || true
-            echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; exit 1; }
+            echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; shipper_stop; exit 1; }
             # #354: temp-dir copies of shipped modules measured by
             # the baseline are deleted with their temp dirs; prune
             # non-existent .coverage filepaths or mutmut rejects
             # every shard (check_coverage_data_filepaths)
-            pruned=$(cd "/tmp/s$shard" && python3 -c "import mutmut_config; print(len(mutmut_config.prune_stale_coverage_paths()))") || { echo "REJECT mutmut-coverage-prune shard=$shard"; exit 1; }
+            pruned=$(cd "/tmp/s$shard" && python3 -c "import mutmut_config; print(len(mutmut_config.prune_stale_coverage_paths()))") || { echo "REJECT mutmut-coverage-prune shard=$shard"; shipper_stop; exit 1; }
             echo "shard $shard coverage-pruned stale=$pruned"
-            ship_patch || exit 1
+            if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; shipper_stop; exit 1; fi
           done
           # #160 runner wrapper: pytest in its own session, whole
           # process group killed on timeout -- `timeout` alone
@@ -288,38 +336,34 @@ jobs:
             ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"
           done
-          cycles=0; patch_fails=0; ckpt_fails=0
+          cycles=0; ckpt_fails=0; ckpt_seen_rc=""
           start_ts=$(date +%s)
-          next_patch=$((start_ts + 60)); next_ckpt=0; deadline=0
+          next_ckpt=0; deadline=0
           if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then next_ckpt=$((start_ts + CHECKPOINT_INTERVAL_S)); fi
           if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then deadline=$((start_ts + MUTMUT_TIMEOUT_S)); fi
           while :; do
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
             [ $alive -eq 0 ] && break
-            sleep $(nap_for $(date +%s) $next_patch $next_ckpt $deadline); cycles=$((cycles+1))
+            sleep 5; cycles=$((cycles+1))
             now=$(date +%s)
-            for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
-            if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
+            if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; fi
+            if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
+            if [ -f /tmp/checkpoint.rc ]; then ckpt_rc_now=$(cat /tmp/checkpoint.rc); if [ "$ckpt_rc_now" != "$ckpt_seen_rc" ]; then ckpt_seen_rc=$ckpt_rc_now; if [ "$ckpt_rc_now" = "0" ]; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); echo "checkpoint failed rc=$ckpt_rc_now fails=$ckpt_fails queued-retry=$(tr '\n' ',' < /tmp/checkpoint.queue 2>/dev/null)"; fi; rm -f /tmp/checkpoint.rc; ckpt_seen_rc=""; fi; fi
+            if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
+            if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
             if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ]; then
-              if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
+              checkpoint_async || true
               next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
-              if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
-            fi
-            if [ $now -ge $next_patch ]; then
-              next_patch=$((next_patch + 60)); [ $next_patch -le $now ] && next_patch=$((now + 60))
-              progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
-              python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
-              progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
-              if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
-              if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi
           done
           wait $pids 2>/dev/null || true
+          shipper_stop; checkpoint_wait
+          if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; exit 1; fi
           # #207: final checkpoint retried and its rc honoured; a
           # single failed push lost shard 16's final cache (run
           # 51786126378 group 2, ram=88% at checkpoint)
           ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all; then ckpt_rc=0; break; fi; sleep 10; done
-          progress_body; gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
+          progress_body; timeout $PATCH_TIMEOUT_S gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
           for shard in $SHARDS; do echo "== shard $shard out tail =="; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -5; ( cd /tmp/s$shard && mutmut results 2>&1 | head -20 ); done
           { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }; cat /tmp/heartbeat.status 2>/dev/null; cat /tmp/restore.status 2>/dev/null; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
@@ -331,8 +375,10 @@ jobs:
           # #207: terminal comment posts before Grafana ship/prove,
           # so a ship/prove failure can never lose the group record
           gh issue comment "$ISSUE" --body-file /tmp/comment.md; crc=$?
-          progress_body; python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; exit 1; }
+          progress_body; timeout $SHIP_TIMEOUT_S python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; exit 1; }
           python3 tools/mutmut_grafana.py prove || { echo "REJECT mutmut-grafana-prove"; exit 1; }
+          surface_gap_max=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0); hb_verdict=pass; [ "$surface_gap_max" -gt $((2 * SHIP_INTERVAL_S)) ] && hb_verdict=mutmut-heartbeat-stale; echo "HEARTBEAT-VERDICT group=$GROUP hb_max_gap_s=$surface_gap_max bound_s=$SURFACE_GAP_MAX_S verdict=$hb_verdict"
+          if [ "$surface_gap_max" -gt $SURFACE_GAP_MAX_S ]; then echo "REJECT mutmut-grafana-surface-gap gap_s=$surface_gap_max bound_s=$SURFACE_GAP_MAX_S"; exit 1; fi
           if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost final"; exit 1; fi
           if [ "${util_rc:-0}" -ne 0 ]; then echo "REJECT mutmut-util-unavailable final"; exit 1; fi
           if [ $rc -ne 0 ]; then exit $rc; fi
