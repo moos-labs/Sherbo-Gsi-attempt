@@ -186,6 +186,7 @@ jobs:
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF2
           progress_body() {
+            local progress_shard
             util_rc=${util_rc:-0}
             { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
               echo "updated $(date -u +%FT%TZ)"
@@ -211,7 +212,7 @@ jobs:
             echo $nap
           }
           checkpoint_shard() {
-            ckpt_shard=$1
+            local ckpt_shard=$1 probe_rc
             if [ ! -s "/tmp/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0; fi
             python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>/tmp/ckpt.err; probe_rc=$?
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> /tmp/ckpt.err; echo "$ckpt_shard" >> /tmp/checkpoint.skips; return 0;
@@ -221,7 +222,7 @@ jobs:
             printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$ckpt_shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
             ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>/tmp/ckpt.err
           }
-          checkpoint_all() { checkpoint_fails=0; : > /tmp/checkpoint.skips; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || checkpoint_fails=$((checkpoint_fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $checkpoint_fails -eq 0 ]; }
+          checkpoint_all() { local checkpoint_fails=0 ckpt_all_shard; : > /tmp/checkpoint.skips; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || checkpoint_fails=$((checkpoint_fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $checkpoint_fails -eq 0 ]; }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)

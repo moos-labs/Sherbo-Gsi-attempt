@@ -2855,44 +2855,84 @@ def test_mutmut_354_progress_shard_isolation():
     # (shard=$1) and checkpoint_all (for shard in $SHARDS): no
     # caller depends on $shard across them today, but any future
     # in-loop call would silently corrupt the caller's shard.
-    # Executable regression: extract the real functions, run
-    # each with a sentinel caller $shard, assert it survives.
+    # #359 strength: string presence alone false-greens (an added
+    # shard=7 passes it), and the first executable version only
+    # reached checkpoint_shard's empty-cache early return, so a
+    # clobber on the probe/backup/push path still passed. This
+    # version (a) rejects any shard assignment in the extracted
+    # functions, executed or not, (b) runs progress_body inside
+    # a caller for-shard loop, (c) runs checkpoint_shard down
+    # the real-cache path (probe, backup, meta, stubbed git
+    # push) and checkpoint_all over one cached + one empty
+    # shard, and (d) asserts helper variables stay local, so
+    # no caller variable of any of these names is clobbered.
+    # util_rc stays global by design: the final reject reads it.
+    import re as _re
     wf = _wf("mutmut-parallel.yml")
     body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
-    assert "for shard in" not in body, \
-        "progress-body-clobbers-shard"
     assert "for progress_shard in $SHARDS" in body, body
     assert "/tmp/s$progress_shard/out" in body, body
     ckpt = wf[wf.index("checkpoint_shard() {"):
               wf.index("# per-shard coverage:")]
-    assert "for shard in" not in ckpt, \
-        "checkpoint-body-clobbers-shard"
     assert "ckpt_shard=$1" in ckpt, "checkpoint-body-clobbers-shard"
     fns = body + ckpt
+    assert not _re.search(
+        r"(?m)(?:^\s*|[;{]\s*|&&\s*|\|\|\s*"
+        r"|\bthen\s+|\bdo\s+|\belse\s+)"
+        r"(?:local\s+|declare\s+|export\s+|readonly\s+)?"
+        r"shard(?:\+)?="
+        r"|for\s+shard\s+in|\(\(\s*shard\s*(?:\+\+|--|[-+*/]=)"
+        r"|\bread\b[^|;]*\bshard\b", fns), \
+        "shard-assignment-in-helper"
     fns = "\n".join(l[10:] if l.startswith(" " * 10) else l
                     for l in fns.splitlines())
     with tempfile.TemporaryDirectory() as td:
         for s in ("0", "1"):
             os.makedirs(os.path.join(td, "s" + s))
             open(os.path.join(td, "s" + s, "out"), "w").write("x\n")
+        # shard 1 carries a real cache so checkpoint_shard takes
+        # the probe/backup/meta/push path, not the early return;
+        # shard 0 stays empty for checkpoint_all's skip branch
+        _cache(os.path.join(td, "s1", ".mutmut-cache"),
+               [(1, "killed", 1)])
+        open(os.path.join(td, "util.py"), "w").write(
+            "print('util: cpu0=1% ram=1%')\n")
         script = (
             "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
             "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
             "GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            "git() { echo \"git-stub:$*\"; }; "
             + fns.replace("/tmp/", td + "/")
-            + "\nshard=0; progress_body; echo progress:$shard"
-            + "; shard=0; checkpoint_shard 1; "
-              "echo checkpoint_shard:$shard"
+            + "\nprogress_shard=keep-p; ckpt_shard=keep-c; "
+              "ckpt_all_shard=keep-a; checkpoint_fails=keep-f; "
+              "probe_rc=keep-r"
+            + "; for shard in 0 1; do progress_body; "
+              "echo progress:$shard:$?; done"
+            + "; shard=99; checkpoint_shard 1; "
+              "echo checkpoint_shard:$shard:$?"
             + "; shard=99; checkpoint_all; "
-              "echo checkpoint_all:$shard")
+              "echo checkpoint_all:$shard:$?"
+            + "; echo helpers:$progress_shard:$ckpt_shard:"
+              "$ckpt_all_shard:$checkpoint_fails:$probe_rc")
         p = _bash(script)
-        out = p.stdout + p.stderr
-        assert "progress:0" in out, \
-            ("progress-body-clobbers-shard", out)
-        assert "checkpoint_shard:0" in out, \
-            ("checkpoint-body-clobbers-shard", out)
-        assert "checkpoint_all:99" in out, \
-            ("checkpoint-body-clobbers-shard", out)
+        lines = (p.stdout + p.stderr).splitlines()
+        for want, name in (
+                ("progress:0:0", "progress-body-clobbers-shard"),
+                ("progress:1:0", "progress-body-clobbers-shard"),
+                ("checkpoint_shard:99:0",
+                 "checkpoint-body-clobbers-shard"),
+                ("checkpoint_all:99:0",
+                 "checkpoint-body-clobbers-shard"),
+                ("helpers:keep-p:keep-c:keep-a:keep-f:keep-r",
+                 "helper-var-clobbers-caller")):
+            assert want in lines, (name, want, lines)
+        # the deep path really ran: meta names shard 1 and the
+        # push was attempted through the git stub
+        meta = json.load(open(os.path.join(
+            td, "ckpt", "mutmut-checkpoint-meta.json")))
+        assert meta["shard"] == 1, meta
+        assert any(l.startswith("git-stub:push")
+                   for l in lines), lines
 
 
 if __name__ == "__main__":
