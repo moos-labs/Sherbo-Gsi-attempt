@@ -139,7 +139,7 @@ jobs:
               echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"
               echo "shard $shard fresh reason=checkpoint-resume-corrupt" >> /tmp/restore.status; continue
             fi
-            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null; then
+            if ! python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null; then
               rm -f "/tmp/s$shard/.mutmut-cache"
               echo "REJECT checkpoint-resume-corrupt shard=$shard starting-fresh"
               echo "shard $shard fresh reason=checkpoint-resume-corrupt" >> /tmp/restore.status; continue
@@ -211,11 +211,11 @@ jobs:
           checkpoint_shard() {
             local ckpt_shard=$1 probe_rc
             if [ ! -s "${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; echo "$ckpt_shard" >> ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips; return 0; fi
-            timeout 30 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; probe_rc=$?
+            timeout 30 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=30000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; probe_rc=$?
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; echo "$ckpt_shard" >> ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips; return 0;
             elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$ckpt_shard rc=$probe_rc" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; return 1; fi
             rm -rf ${MUTMUT_CKPT_TMP:-/tmp}/ckpt && mkdir -p ${MUTMUT_CKPT_TMP:-/tmp}/ckpt
-            timeout 60 python3 -c "import sqlite3; s=sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache'); d=sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err || return 1
+            timeout 60 python3 -c "import sqlite3; s=sqlite3.connect('file:${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); s.execute('PRAGMA busy_timeout=30000'); d=sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err || return 1
             printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$ckpt_shard" > ${MUTMUT_CKPT_TMP:-/tmp}/ckpt/mutmut-checkpoint-meta.json
             ( cd ${MUTMUT_CKPT_TMP:-/tmp}/ckpt && timeout 30 git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && timeout 30 git add .mutmut-cache mutmut-checkpoint-meta.json && timeout 30 git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && timeout ${CKPT_PUSH_TIMEOUT_S:-60} git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; push_rc=$?
             if [ $push_rc -ne 0 ]; then echo "checkpoint-push-failed shard=$ckpt_shard rc=$push_rc timeout_s=${CKPT_PUSH_TIMEOUT_S:-60}" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; return 1; fi
@@ -285,6 +285,46 @@ jobs:
             checkpoint_pid=$!; echo "checkpoint started pid=$checkpoint_pid async"
           }
           checkpoint_wait() { wait_s=0; while [ -f /tmp/checkpoint.running ] && [ $wait_s -lt 1800 ]; do sleep 5; wait_s=$((wait_s+5)); done; [ ! -f /tmp/checkpoint.running ]; }
+          # #398 per-shard liveness: wrapper-pid-alive is not
+          # shard-alive (shard26 worker died database-is-locked,
+          # parent hung, heartbeat ok, hours in_progress). A
+          # shard is dead when it exited with untested/no rows,
+          # its process vanished without rc, or its out file is
+          # silent past SHARD_SILENCE_MAX_S (900s > 300s runner
+          # timeout, so one hanging mutant cannot false-fire;
+          # age from max(out mtime, launch) for startup grace).
+          # Returns 0 alive, 2 terminal (survivors rc included),
+          # 1 dead with REJECT mutmut-shard-dead shard=<n>.
+          # Unfinished rows count status NULL/''/'untested'
+          # (mutmut_merge UNTESTED), never rows alone.
+          SHARD_SILENCE_MAX_S=${SHARD_SILENCE_MAX_S:-900}
+          shard_liveness() {
+            local lv_dir="${SHARD_ROOT:-/tmp}/s$1" lv_rc lv_counts lv_rows lv_untested lv_mtime lv_age
+            if [ -f "$lv_dir/rc" ]; then
+              lv_rc=$(cat "$lv_dir/rc" 2>/dev/null || echo 1)
+              lv_counts=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:$lv_dir/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; r=c.execute('SELECT COUNT(*), COALESCE(SUM(status IS NULL OR status IN (\"\", \"untested\")),0) FROM \"%s\"'%t[0]).fetchone() if t else (0,0); print(r[0], r[1])" 2>/dev/null || echo "-1 -1")
+              lv_rows=${lv_counts% *}; lv_untested=${lv_counts#* }
+              # probe failure (missing/corrupt/locked cache) is
+              # cache-unreadable: counts never established, never
+              # exit-incomplete rows=0 (CodeRabbit #399)
+              if [ "${lv_rows:--1}" -lt 0 ]; then echo "REJECT mutmut-shard-dead shard=$1 reason=cache-unreadable rc=$lv_rc"; return 1; fi
+              if [ "${lv_rows:-0}" -gt 0 ] && [ "${lv_untested:-1}" -eq 0 ]; then return 2; fi
+              echo "REJECT mutmut-shard-dead shard=$1 reason=exit-incomplete rc=$lv_rc rows=${lv_rows:-0} untested=${lv_untested:-?}"
+              return 1
+            fi
+            if ! kill -0 $2 2>/dev/null; then
+              # rc race: shard may write rc and exit between the
+              # rc check above and kill -0; recheck rc and judge
+              # by cache, never false process-exit (CR #399)
+              if [ -f "$lv_dir/rc" ]; then shard_liveness "$1" "$2" "$3" "$4"; return $?; fi
+              echo "REJECT mutmut-shard-dead shard=$1 reason=process-exit"; return 1
+            fi
+            lv_mtime=$(stat -c %Y "$lv_dir/out" 2>/dev/null || echo $4)
+            [ $lv_mtime -lt $4 ] && lv_mtime=$4
+            lv_age=$(( $3 - lv_mtime ))
+            if [ $lv_age -gt $SHARD_SILENCE_MAX_S ]; then echo "REJECT mutmut-shard-dead shard=$1 reason=silence age_s=$lv_age bound_s=$SHARD_SILENCE_MAX_S"; return 1; fi
+            return 0
+          }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)
@@ -327,7 +367,7 @@ jobs:
           # killed pytest but a grandchild held the stdout pipe
           # and mutmut waited for EOF (shard11, run 51618541026)
           cp tools/mutmut_runner.py /tmp/mutmut_runner.py
-          pids=""
+          pids=""; declare -A shard_pid=(); shard_done=""
           for shard in $SHARDS; do
             # own process group per shard: timeout/lost kills reach
             # the mutmut child, not only the wrapper shell
@@ -338,7 +378,7 @@ jobs:
             # process (group0 death, run 51604536279) and a hanging
             # mutant is detected in 300s, not ~33min (shard17)
             ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
-            pids="$pids $!"
+            pids="$pids $!"; shard_pid[$shard]=$!
           done
           cycles=0; ckpt_fails=0; ckpt_seen_rc=""
           start_ts=$(date +%s)
@@ -347,7 +387,9 @@ jobs:
           if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then deadline=$((start_ts + MUTMUT_TIMEOUT_S)); fi
           while :; do
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
-            [ $alive -eq 0 ] && break
+            # no early all-pids-gone break: a shard exiting
+            # between polls must still face the shard_liveness
+            # sweep below before the loop may end (cubic P1)
             sleep 5; cycles=$((cycles+1))
             now=$(date +%s)
             if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; fi
@@ -355,6 +397,17 @@ jobs:
             if [ -f /tmp/checkpoint.rc ]; then ckpt_rc_now=$(cat /tmp/checkpoint.rc); if [ "$ckpt_rc_now" != "$ckpt_seen_rc" ]; then ckpt_seen_rc=$ckpt_rc_now; if [ "$ckpt_rc_now" = "0" ]; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); echo "checkpoint failed rc=$ckpt_rc_now fails=$ckpt_fails queued-retry=$(tr '\n' ',' < "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue" 2>/dev/null)"; fi; rm -f /tmp/checkpoint.rc; ckpt_seen_rc=""; fi; fi
             if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
             if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
+            for shard in $SHARDS; do
+              case " $shard_done " in *" $shard "*) continue;; esac
+              shard_liveness $shard ${shard_pid[$shard]} $now $start_ts; lv_rc=$?
+              if [ $lv_rc -eq 2 ]; then shard_done="$shard_done $shard"; echo "shard $shard terminal rc=$(cat /tmp/s$shard/rc 2>/dev/null)"; continue; fi
+              if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all && ! grep -qx "$shard" "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips" 2>/dev/null; then ckpt_rc=0; break; fi; sleep 10; done; if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3"; echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3" >> "/tmp/s$shard/out"; fi; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
+            done
+            # loop ends only after the sweep above validated
+            # every shard: all pids gone AND every shard marked
+            # terminal in shard_done (exited-incomplete already
+            # rejected by name in the sweep, cubic P1)
+            if [ $alive -eq 0 ]; then all_done=1; for shard in $SHARDS; do case " $shard_done " in *" $shard "*) ;; *) all_done=0;; esac; done; [ $all_done -eq 1 ] && break; fi
             if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ]; then
               checkpoint_async || true
               next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
