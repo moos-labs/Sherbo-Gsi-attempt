@@ -395,7 +395,7 @@ def test_mutmut_parallel_guard_160():
                 if line.strip().startswith("progress_body()")]
     assert len(progress) == 1, ("progress_body line", progress)
     # anchored in the executed sequence: a trailing comment cannot spoof
-    body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
     assert ('echo "guard: per-shard ulimit -v 3145728 (3GiB), '
             'runner group-kill timeout 300s (#160)"' in body
             and "REJECT mutmut-util-unavailable" in body
@@ -1702,9 +1702,13 @@ def test_tpkg_tpkg_mut_03_complete():
     fn = wf[start:wf.index("checkpoint_all() {", start)]
     fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
                    for l in fn.splitlines()).strip()
+    # #377: per-process unique fixture paths; shared /tmp/s9871
+    # + ckpt.err/checkpoint.skips raced across 8 parallel shards
+    # and emptied shards 3/16/25/30 on proof 51863358813
     shard = 9871
-    base = f"/tmp/s{shard}"
-    subprocess.run(["rm", "-rf", base])
+    td377 = tempfile.mkdtemp(prefix=f"empty-cache-{os.getpid()}-")
+    fn = fn.replace("/tmp/", td377 + "/")
+    base = os.path.join(td377, f"s{shard}")
     os.makedirs(base)
     try:
         for setup in ("missing", "empty", "zero-row"):
@@ -1718,7 +1722,9 @@ def test_tpkg_tpkg_mut_03_complete():
                 con.execute("CREATE TABLE Mutant (id INTEGER, "
                             "status TEXT)")
                 con.commit(); con.close()
-            for f in ("/tmp/ckpt.err", "/tmp/checkpoint.skips"):
+            for f in (os.path.join(td377, "ckpt.err"),
+                      os.path.join(td377,
+                                   "checkpoint.skips")):
                 if os.path.exists(f):
                     os.unlink(f)
             p = _bash(
@@ -1728,12 +1734,14 @@ def test_tpkg_tpkg_mut_03_complete():
                 f"checkpoint_shard {shard}; echo rc=$?")
             assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
             assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
-            err = open("/tmp/ckpt.err").read()
+            err = open(os.path.join(td377, "ckpt.err")).read()
             assert "checkpoint-empty-cache" in err, (setup, err)
-            assert open("/tmp/checkpoint.skips").read().strip() == \
+            assert open(os.path.join(
+                td377, "checkpoint.skips")
+            ).read().strip() == \
                 str(shard), setup
     finally:
-        subprocess.run(["rm", "-rf", base])
+        subprocess.run(["rm", "-rf", td377])
 
 
 # [utest->req~req-058~1,req~req-060~1,req~req-062~1]
@@ -1760,24 +1768,21 @@ def test_tpkg_tpkg_mut_01_complete():
         assert needle in wf, needle
     assert "meta_reject" in wf
     assert "checkpoint-resume-meta-invalid" in wf
-    # ship failure in the watch loop kills shard process groups
+    # #361: shipper reject in the watch loop kills shard groups;
+    # checkpoint is async, never synchronous in the loop
     loop = wf[wf.index("while :; do"):wf.index("wait $pids")]
     ship_line = [l for l in loop.splitlines()
-                 if "mutmut_grafana.py ship" in l][0]
+                 if "shipper.reject" in l][0]
     assert "kill -TERM -$p" in ship_line, ship_line
-    # cycle bound: nap to next patch/checkpoint/deadline, max 60,
-    # checkpoint by elapsed interval (30s interval not rounded to 60)
+    assert "checkpoint_async" in loop, loop
+    assert "checkpoint_all;" not in loop.split(
+        "shipper.reject")[0].split("next_ckpt")[0], loop
+    # #361: main loop polls every 5s (checkpoint by elapsed
+    # interval, sub-60s honoured within the poll, never rounded
+    # to the ship cadence); ship cadence is the shipper's own
     assert "ckpt_every" not in wf and "next_ckpt" in wf
-    start = wf.index("nap_for() {")
-    fn = wf[start:wf.index("\n          }", start) + len("\n          }")]
-    fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
-                   for l in fn.splitlines())
-    for args, want in (("100 160 0 0", "60"), ("100 130 0 0", "30"),
-                       ("100 160 120 0", "20"), ("100 160 0 110", "10"),
-                       ("100 90 0 0", "1"), ("100 1000 0 0", "60"),
-                       ("100 160 130 0", "30")):
-        p = _bash(f"{fn}; nap_for {args}")
-        assert p.stdout.strip() == want, (args, p.stdout, p.stderr)
+    assert "nap_for" not in wf, "synchronous nap cycle remains"
+    assert "sleep 5; cycles=$((cycles+1))" in loop, loop
     # grafana ship/ensure/prove behaviour
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import mutmut_grafana as mg
@@ -1874,7 +1879,8 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            assert shipped == ["s2"], shipped
+            assert shipped[0] == "s2" and shipped[1].startswith(
+                "heartbeat group=0"), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2199,10 +2205,10 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 148,
-        "tools/governance_gate.py": 880,
+        "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 188,
+        "tools/mutmut_grafana.py": 285,
         "tools/mutmut_runner.py": 20,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
@@ -2817,27 +2823,29 @@ def test_mutmut_baseline_live_ship_and_coverage_prune():
         back.read()
         assert back.measured_files() == {live}
     wf = _wf("mutmut-parallel.yml")
-    # live ship/PATCH exists before the baseline loop and repeats
-    # inside it; baseline output lands in the shipped out file
-    assert "ship_patch()" in wf, "baseline-live-ship-missing"
+    # #361: independent shipper starts before the baseline loop
+    # and owns ship/PATCH cadence through baselines + mutants;
+    # baseline output lands in the shipped out file
+    assert "shipper_loop()" in wf, "baseline-live-ship-missing"
     loop = wf.index("for shard in $SHARDS; do\n            echo \"shard $shard baseline starting")
-    assert wf.index("ship_patch ||") < loop, "baseline-first-ship-late"
+    assert wf.index("shipper_start") < loop, "baseline-first-ship-late"
     baseline = wf[loop:wf.index("cp tools/mutmut_runner.py")]
     assert "tee baseline.out >> out" in baseline, "baseline-out-not-shipped"
-    assert "ship_patch" in baseline, "baseline-ship-not-repeated"
+    assert "shipper.reject" in baseline, "baseline-ship-not-repeated"
     assert "prune_stale_coverage_paths" in baseline, \
         "coverage-prune-missing"
     assert "REJECT mutmut-coverage-prune" in baseline
     # prune happens after baseline rc check, before mutmut launch
     assert baseline.index("mutmut-parallel-baseline") < \
         baseline.index("prune_stale_coverage_paths")
-    # exact cadence + teardown: 60s ship timer inside the poll
-    # loop, baseline in its own session so a ship/PATCH failure
-    # kills the whole baseline process group, not just the shell
-    assert baseline.count("next_ship=$(( $(date +%s) + 60 ))") == 2
+    # exact cadence + teardown: shipper fixed 60s cadence
+    # (SHIP_INTERVAL_S default), baseline in its own session so
+    # a shipper reject kills the whole baseline process group
+    assert "SHIP_INTERVAL_S=${SHIP_INTERVAL_S:-60}" in wf
     assert "sleep 5" in baseline
     assert 'setsid bash -c \'cd "$SHARD_DIR"' in baseline
-    assert "ship_patch || { kill -TERM -$bpid" in baseline
+    assert "kill -TERM -$bpid" in baseline
+    assert "ship_patch" not in baseline, baseline
     ci = _wf("ci.yml")
     assert ci.index('pip install --quiet "coverage==7.6.4"') < \
         ci.index("python3 tools/test_tools.py"), \
@@ -2863,7 +2871,7 @@ def test_mutmut_354_progress_shard_isolation():
     # Executable regression: extract the real functions, run
     # each with a sentinel caller $shard, assert it survives.
     wf = _wf("mutmut-parallel.yml")
-    body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
     assert "for shard in" not in body, \
         "progress-body-clobbers-shard"
     assert "for progress_shard in $SHARDS" in body, body
@@ -3111,6 +3119,261 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
         assert json.loads(buf.getvalue()) == {"verdict": "OK", "run": "42"}
     finally:
         sys.argv, wd.check_or_query_failed = orig_argv, orig_check
+# [utest->req~req-058~1,req~req-062~1]
+def test_mutmut_checkpoint_blocks_ship_cadence():
+    # #361 made-to-fail, executable: an injected slow checkpoint
+    # (8x the ship cadence) must not block the independent shipper
+    # process: Grafana ship + live-comment PATCH keep landing on
+    # cadence, heartbeat advances with zero mutant lines, a failed
+    # ship is queued and retried, the checkpoint rc is honoured,
+    # a hung git push is bounded by timeout and queued, and a
+    # surface gap over the bound rejects by name. Cadence/timeouts
+    # are env-scaled (SHIP_INTERVAL_S=1) so the fixture runs in
+    # seconds; production defaults are 60s cadence / 300s gap.
+    # On the synchronous loop this is red by name:
+    # shipper-loop-missing / surface-gap-exceeds-bound.
+    import time as _time
+    wf = _wf("mutmut-parallel.yml")
+    assert "shipper_loop()" in wf and "checkpoint_async()" in wf, \
+        "shipper-loop-missing: ship/PATCH still synchronous with " \
+        "checkpoint_all in one loop (#361)"
+    body = wf[wf.index("progress_body() {"):wf.index("checkpoint_shard() {")]
+    ckpt = wf[wf.index("checkpoint_shard() {"):
+              wf.index("# per-shard coverage:")]
+    fns = "\n".join(
+        l[10:] if l.startswith(" " * 10) else l
+        for l in (body + ckpt).splitlines())
+
+    def fixture(td, ship_body):
+        for s in ("0", "1"):
+            os.makedirs(os.path.join(td, "s" + s))
+            open(os.path.join(td, "s" + s, "out"), "w").close()
+        os.makedirs(os.path.join(td, "tools"))
+        os.makedirs(os.path.join(td, "bin"))
+        open(os.path.join(td, "util.py"), "w").write(
+            "print('util: cpu0=1% ram=1% (0.1/15.0GiB)')\n")
+        open(os.path.join(td, "checkpoint.status"), "w").write(
+            "checkpoint: group 0 fresh\n")
+        open(os.path.join(td, "restore.status"), "w").write(
+            "shard 0 fresh\nshard 1 fresh\n")
+        open(os.path.join(td, "tools", "mutmut_grafana.py"),
+             "w").write(ship_body)
+        gh = os.path.join(td, "bin", "gh")
+        open(gh, "w").write(
+            "#!/bin/sh\n"
+            "sleep ${PATCH_SLEEP_S:-0}\n"
+            f"python3 -c \"import time;open('{td}/patch.ts','a')"
+            ".write(str(time.time())+'\\n')\"\n")
+        os.chmod(gh, 0o755)
+        env = (
+            "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
+            "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
+            "GH_TOKEN=x; ISSUE=207; GITHUB_REPOSITORY=o/r; cid=123; "
+            "SHIP_INTERVAL_S=1; SHIP_TIMEOUT_S=5; "
+            "PATCH_TIMEOUT_S=5; CKPT_PUSH_TIMEOUT_S=2; "
+            f"export PATH={td}/bin:$PATH; cd {td}; ")
+        return env + fns.replace("/tmp/", td + "/")
+
+    ship_ok = (
+        "import os,sys,time\n"
+        "td=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+        "open(td+'/ship.attempts','a').write(str(time.time())+'\\n')\n"
+        "if os.path.exists(td+'/ship.fail-once'):\n"
+        "    os.unlink(td+'/ship.fail-once'); sys.exit(1)\n"
+        "open(td+'/ship.ts','a').write(str(time.time())+'\\n')\n"
+        "hb=[l for l in open(td+'/progress.md')\n"
+        "    if l.startswith('heartbeat:')]\n"
+        "open(td+'/ship.progress','a').write(''.join(hb))\n")
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, ship_ok)
+        open(os.path.join(td, "ship.fail-once"), "w").close()
+        script += (
+            "\nSHARDS='0'"
+            "\ncheckpoint_shard() { "
+            f"python3 -c \"import time;open('{td}/ckpt.ts','a')"
+            ".write(str(time.time())+'\\n')\"; sleep 8; "
+            f"python3 -c \"import time;open('{td}/ckpt.ts','a')"
+            ".write(str(time.time())+'\\n')\"; return 0; }"
+            "\nshipper_start; echo shipper_pid=$shipper_pid"
+            "\ncheckpoint_async; echo ckpt_async_rc=$?"
+            "\nfor i in $(seq 1 60); do "
+            f"[ -f {td}/checkpoint.rc ] && break; sleep 0.5; done"
+            f"\necho checkpoint_rc=$(cat {td}/checkpoint.rc 2>/dev/null)"
+            "\nshipper_stop; echo shipper_stopped")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        assert "shipper_stopped" in out, out
+        assert "checkpoint_rc=0" in out, \
+            ("checkpoint-rc-not-honoured", out)
+        ck = [float(x) for x in
+              open(os.path.join(td, "ckpt.ts")).read().split()]
+        assert len(ck) == 2 and ck[1] - ck[0] >= 8, ck
+        for name in ("ship.ts", "patch.ts"):
+            ts = [float(x) for x in
+                  open(os.path.join(td, name)).read().split()]
+            during = [t for t in ts if ck[0] <= t <= ck[1]]
+            assert len(during) >= 4, \
+                ("surface-not-advancing-during-checkpoint",
+                 name, ts, ck, out)
+            gaps = [b - a for a, b in zip(ts, ts[1:])]
+            assert gaps and max(gaps) <= 2.5, \
+                ("surface-gap-exceeds-bound", name, gaps, out)
+        attempts = open(os.path.join(
+            td, "ship.attempts")).read().split()
+        ships = open(os.path.join(td, "ship.ts")).read().split()
+        assert len(attempts) == len(ships) + 1, \
+            ("ship-retry-queue-not-retried", attempts, ships)
+        queue = os.path.join(td, "shipper.queue")
+        assert not os.path.exists(queue) or \
+            not open(queue).read().strip(), \
+            ("ship-retry-queue-not-drained", open(queue).read())
+        hb = open(os.path.join(td, "ship.progress")).read()
+        cycles = {l.split("cycle=")[1].split()[0]
+                  for l in hb.splitlines() if "cycle=" in l}
+        assert len(cycles) >= 4, ("heartbeat-not-advancing", hb)
+        assert "surface_gap_max_s=" in hb, hb
+
+    # bounded checkpoint push: hung git push times out by name,
+    # shard is queued for retry, checkpoint_all rc honoured
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, ship_ok)
+        git = os.path.join(td, "bin", "git")
+        open(git, "w").write(
+            "#!/bin/sh\ncase \"$*\" in *push*) sleep 10;; "
+            "*) exec /usr/bin/git \"$@\";; esac\n")
+        os.chmod(git, 0o755)
+        con = sqlite3.connect(os.path.join(td, "s0", ".mutmut-cache"))
+        con.execute("CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.execute("INSERT INTO Mutant VALUES (1, 'ok_killed')")
+        con.commit(); con.close()
+        script += (
+            "\nSHARDS='0'; CKPT_PUSH_TIMEOUT_S=1"
+            "\ncheckpoint_all; echo ckpt_all_rc=$?"
+            f"\necho queue=$(cat {td}/checkpoint.queue 2>/dev/null)")
+        t0 = _time.time()
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        elapsed = _time.time() - t0
+        out = p.stdout + p.stderr
+        assert elapsed < 6, ("checkpoint-push-unbounded", elapsed, out)
+        assert "ckpt_all_rc=1" in out, out
+        assert "queue=0" in out, \
+            ("checkpoint-retry-queue-missing", out)
+
+    # surface-gap gate: ship always failing past the bound
+    # rejects by name instead of silent blindness
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, "import sys; sys.exit(1)\n")
+        script += (
+            "\nSURFACE_GAP_MAX_S=3; SHIP_FAIL_MAX=99; PATCH_FAIL_MAX=99"
+            "\nshipper_start"
+            "\nfor i in $(seq 1 40); do "
+            f"[ -f {td}/shipper.reject ] && break; sleep 0.5; done"
+            f"\ncat {td}/shipper.reject 2>/dev/null; shipper_stop")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        assert "REJECT mutmut-grafana-surface-gap" in out, \
+            ("surface-gap-gate-missing", out)
+
+    # cadence contract under checkpoint load + slow control:
+    # ship and PATCH each sleep 1.5s at a 2s cadence while a
+    # checkpoint sleeps 6s; concurrent ship/PATCH keeps gaps
+    # within cadence+slack (sequential would gap ~3s+), and the
+    # heartbeat verdict stays pass
+    slow_ship = (
+        "import os,time\n"
+        "td=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+        "time.sleep(1.5)\n"
+        "open(td+'/ship.ts','a').write(str(time.time())+'\\n')\n"
+        "hb=[l for l in open(td+'/progress.md')\n"
+        "    if l.startswith('heartbeat:')]\n"
+        "open(td+'/ship.progress','a').write(''.join(hb))\n")
+    with tempfile.TemporaryDirectory() as td:
+        script = fixture(td, slow_ship)
+        script += (
+            "\nSHARDS='0'; SHIP_INTERVAL_S=2; PATCH_SLEEP_S=1.5"
+            "\ncheckpoint_shard() { sleep 6; return 0; }"
+            "\nshipper_start; checkpoint_async"
+            "\nfor i in $(seq 1 40); do "
+            f"[ -f {td}/checkpoint.rc ] && break; sleep 0.5; done"
+            "\nshipper_stop; echo slow-control-done")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        assert "slow-control-done" in out, out
+        for name in ("ship.ts", "patch.ts"):
+            ts = [float(x) for x in
+                  open(os.path.join(td, name)).read().split()]
+            assert len(ts) >= 3, (name, ts, out)
+            gaps = [b - a for a, b in zip(ts, ts[1:])]
+            assert max(gaps) <= 3.0, \
+                ("cadence-contract-slow-control", name, gaps, out)
+        hb = open(os.path.join(td, "ship.progress")).read()
+        assert "verdict=pass" in hb, ("heartbeat-verdict", hb)
+
+
+# [utest->req~req-058~1,req~req-062~1]
+def test_mutmut_named_silence_verdict():
+    # #363 made-to-fail, executable: a blocked/silent shipper
+    # yields the named mutmut-heartbeat-stale verdict by name
+    # (clean-audit heartbeat-stale equivalent); healthy cadence
+    # yields none. Reuses the #361 fixture extraction.
+    wf = _wf("mutmut-parallel.yml")
+    assert "mutmut-heartbeat-stale" in wf, \
+        "named-silence-verdict-missing (#363)"
+    body = wf[wf.index("progress_body() {"):
+              wf.index("checkpoint_shard() {")]
+    ckpt = wf[wf.index("checkpoint_shard() {"):
+              wf.index("# per-shard coverage:")]
+    fns = "\n".join(
+        l[10:] if l.startswith(" " * 10) else l
+        for l in (body + ckpt).splitlines())
+    for ship_body, want in (
+            ("import sys; sys.exit(1)\n", True),
+            ("import os,time\n"
+             "td=os.path.dirname(os.path.dirname("
+             "os.path.abspath(__file__)))\n"
+             "open(td+'/ship.ts','a').write('x\\n')\n", False)):
+        with tempfile.TemporaryDirectory() as td:
+            for shard in ("0", "1"):
+                os.makedirs(os.path.join(td, "s" + shard))
+                open(os.path.join(td, "s" + shard, "out"),
+                     "w").close()
+            os.makedirs(os.path.join(td, "tools"))
+            os.makedirs(os.path.join(td, "bin"))
+            open(os.path.join(td, "util.py"), "w").write(
+                "print('util: cpu0=1% ram=1%')\n")
+            open(os.path.join(td, "checkpoint.status"),
+                 "w").write("checkpoint: fresh\n")
+            open(os.path.join(td, "restore.status"),
+                 "w").write("shard 0 fresh\n")
+            open(os.path.join(td, "tools", "mutmut_grafana.py"),
+                 "w").write(ship_body)
+            gh = os.path.join(td, "bin", "gh")
+            open(gh, "w").write("#!/bin/sh\nexit 0\n")
+            os.chmod(gh, 0o755)
+            script = (
+                "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; "
+                "RESUME=false; GITHUB_RUN_ID=1; GITHUB_SHA=s; "
+                "CODE_HASH=h; GH_TOKEN=x; ISSUE=207; "
+                "GITHUB_REPOSITORY=o/r; cid=123; "
+                "SHIP_INTERVAL_S=1; SHIP_TIMEOUT_S=5; "
+                "PATCH_TIMEOUT_S=5; SURFACE_GAP_MAX_S=99; "
+                "SHIP_FAIL_MAX=99; PATCH_FAIL_MAX=99; "
+                f"export PATH={td}/bin:$PATH; cd {td}; "
+                + fns.replace("/tmp/", td + "/")
+                + "\nshipper_start; sleep 4; shipper_stop; "
+                  "echo verdict-fixture-done")
+            p = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            out = p.stdout + p.stderr
+            assert "verdict-fixture-done" in out, out
+            assert ("mutmut-heartbeat-stale" in out) == want, \
+                ("named-silence-verdict", want, out)
+
 
 if __name__ == "__main__":
     test_mutmut_tools_cli_missing_args_named_reject_217()
@@ -3122,7 +3385,7 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence()
     print("tools tests PASS")

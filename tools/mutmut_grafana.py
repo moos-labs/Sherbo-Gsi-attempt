@@ -41,7 +41,7 @@ def streams_for(run, group, shards, surface, deep):
             out.append(stream(f"runner-{group}-deep", shard, lines))
     return out
 
-def tail_peek(path, state_path):
+def tail_peek(path, state_path, max_bytes=None):
     """New lines since last committed ship WITHOUT advancing state
     (#286: state commits only after the push succeeds, so a failed
     ship re-sends instead of losing lines). CR progress lines split;
@@ -60,7 +60,15 @@ def tail_peek(path, state_path):
         off = 0
     with open(path, "rb") as fh:
         fh.seek(off)
-        data = fh.read()
+        # #374 bounded delta: at most max_bytes per ship, cut at
+        # the last line boundary inside the budget so the tail
+        # state commits exactly the shipped prefix and the
+        # remainder ships next cycle, no loss, no re-send
+        data = fh.read() if max_bytes is None else fh.read(max_bytes)
+        if max_bytes is not None and len(data) == max_bytes:
+            cut = max(data.rfind(b"\n"), data.rfind(b"\r"))
+            if cut > 0:
+                data = data[:cut + 1]
     text = data.decode("utf-8", "replace").replace("\r", "\n")
     return [l for l in text.split("\n") if l.strip()], off + len(data)
 
@@ -123,7 +131,7 @@ def _open(req, what):
         raise SystemExit(
             f"REJECT mutmut-grafana-network detail={type(e).__name__}")
 
-def push_streams(streams, token):
+def push_streams(streams, token, deadline_s=None):
     if not streams:
         return 0
     if not token:
@@ -134,34 +142,102 @@ def push_streams(streams, token):
                 log_agent.guard(line, token)
             except RuntimeError as e:
                 raise SystemExit(str(e))
-    # Loki rejects oversized pushes (HTTP 400 killed group 0 of run
-    # 51754837992 at 1421 lines): chunk to <=100 values per request
-    # and cap each line, so ship size is bounded by construction
+    # Loki rejects oversized pushes (HTTP 400 killed group 0 of
+    # run 51754837992 at 1421 lines): pack multiple streams into
+    # requests bounded by named value/byte limits (#374: 1000
+    # values / 512KiB per request, not 100 values sequential at
+    # ~100 lines/s), each line capped, surface stream first
     chunks = []
+    cur, cur_values, cur_bytes = [], 0, 0
     for s in streams:
-        values = [[ts, line[:4000]] for ts, line in s["values"]]
-        for i in range(0, len(values), 100):
-            chunks.append({"stream": s["stream"],
-                           "values": values[i:i + 100]})
-    for chunk in chunks:
-        body = json.dumps({"streams": [chunk]}).encode()
+        for ts, line in s["values"]:
+            value = [ts, line[:4000]]
+            vbytes = len(value[1]) + 24
+            if cur and (cur_values >= 1000 or
+                        cur_bytes + vbytes > 524288):
+                chunks.append({"streams": cur})
+                cur, cur_values, cur_bytes = [], 0, 0
+            if cur and cur[-1]["stream"] is s["stream"]:
+                cur[-1]["values"].append(value)
+            else:
+                cur.append({"stream": s["stream"],
+                            "values": [value]})
+            cur_values += 1
+            cur_bytes += vbytes
+    if cur:
+        chunks.append({"streams": cur})
+    # #361: total push deadline, not only per-request timeout:
+    # a huge deep backlog must not stretch one ship past the
+    # shipper cadence. Surface chunk ships first (streams_for
+    # order), state commits only on full success, so a deadline
+    # reject queues a retry that re-sends (duplicates over loss).
+    if deadline_s is None:
+        try:
+            deadline_s = float(os.environ.get(
+                "MUTMUT_GRAFANA_PUSH_TIMEOUT_S", "40"))
+        except ValueError:
+            raise SystemExit(
+                "REJECT mutmut-grafana-env-invalid "
+                "env=MUTMUT_GRAFANA_PUSH_TIMEOUT_S")
+    push_start = time.monotonic()
+    def _send(chunk):
+        body = json.dumps(chunk).encode()
         req = urllib.request.Request(
-            log_agent.GRAFANA_HOME["push_url"], data=body, method="POST",
+            log_agent.GRAFANA_HOME["push_url"], data=body,
+            method="POST",
             headers={"Authorization": _auth(token),
                      "Content-Type": "application/json"})
         with _open(req, "push") as r:
             if r.status not in (200, 204):
                 raise SystemExit(
                     f"REJECT mutmut-grafana-push http={r.status}")
+    # surface chunk first/whole, then bounded-concurrency deep
+    # chunks (#374): named concurrency, first failure rejects by
+    # name with no state commit, deadline bounds the whole ship
+    try:
+        concurrency = int(os.environ.get(
+            "MUTMUT_GRAFANA_PUSH_CONCURRENCY", "4"))
+    except ValueError:
+        raise SystemExit(
+            "REJECT mutmut-grafana-env-invalid "
+            "env=MUTMUT_GRAFANA_PUSH_CONCURRENCY")
+    if chunks:
+        _send(chunks[0])
+    if len(chunks) > 1:
+        if time.monotonic() - push_start > deadline_s:
+            raise SystemExit(
+                "REJECT mutmut-grafana-push-timeout "
+                f"chunks_sent=1/{len(chunks)} "
+                f"deadline_s={deadline_s}")
+        import concurrent.futures
+        pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, concurrency))
+        try:
+            futures = [pool.submit(_send, c) for c in chunks[1:]]
+            remaining = deadline_s - (
+                time.monotonic() - push_start)
+            _done, pending = concurrent.futures.wait(
+                futures, timeout=max(0.0, remaining))
+            if pending:
+                raise SystemExit(
+                    "REJECT mutmut-grafana-push-timeout "
+                    f"chunks_sent=?/{len(chunks)} "
+                    f"deadline_s={deadline_s}")
+            for fut in futures:
+                fut.result()
+        finally:
+            pool.shutdown(wait=False)
     return sum(len(s["values"]) for s in streams)
 
-def query_count(run, group, shard, source, token, minutes=30):
+def _query_values(run, group, shard, source, token, minutes,
+                  limit, direction):
     if not token:
         raise SystemExit("REJECT mutmut-grafana-read-token-missing")
     end = time.time_ns(); start = end - minutes * 60 * 10**9
     q = urllib.parse.urlencode({
         "query": selector(run, group, shard, source),
-        "start": start, "end": end, "limit": 5, "direction": "backward"})
+        "start": start, "end": end, "limit": limit,
+        "direction": direction})
     req = urllib.request.Request(
         log_agent.GRAFANA_HOME["query_url"] + "?" + q,
         headers={"Authorization": _auth(token)})
@@ -171,8 +247,65 @@ def query_count(run, group, shard, source, token, minutes=30):
         except ValueError:
             raise SystemExit(
                 "REJECT mutmut-grafana-query-invalid-response")
-    return sum(len(s.get("values", []))
-               for s in data.get("data", {}).get("result", []))
+    return [v for stream in data.get("data", {}).get("result", [])
+            for v in stream.get("values", [])]
+
+def query_count(run, group, shard, source, token, minutes=30):
+    return len(_query_values(run, group, shard, source, token,
+                             minutes, 5, "backward"))
+
+def heartbeat_max_gap_s(run, group, token, minutes=400):
+    """#361 clean-audit heartbeat-gap equivalent for mutmut: max
+    gap between heartbeat surface lines in Loki, by arrival ts.
+    Silence past the bound is a named verdict, never a quiet age."""
+    values = _query_values(run, group, "all",
+                           f"runner-{group}-surface", token,
+                           minutes, 10000, "forward")
+    ts = sorted(int(v[0]) / 1e9 for v in values
+                if v[1].startswith("heartbeat"))
+    if len(ts) < 2:
+        return 0.0, len(ts)
+    return max(b - a for a, b in zip(ts, ts[1:])), len(ts)
+
+def watchdog_verdict(now_s, latest_by_group, status,
+                     bound_s=120, state=None):
+    """#362 watchdog alarm: surface-stream silence over bound_s
+    for any group while the run is in_progress raises an
+    immediate named alarm (run/group/age), repeats on each
+    watchdog pass until streams advance or the run is terminal,
+    and recovery announces the blind interval by name. Pure
+    verdict over fixture timestamps; CLI supplies live ages.
+    Returns (lines, alarming, new_state)."""
+    state = dict(state or {})
+    lines = []
+    if status != "in_progress":
+        return lines, False, {}
+    alarming = False
+    for group in sorted(latest_by_group, key=lambda g: int(g)):
+        latest = latest_by_group[group]
+        age = now_s - latest if latest else bound_s + 1
+        key = str(group)
+        if age > bound_s:
+            alarming = True
+            state.setdefault(key, latest or now_s - age)
+            lines.append(
+                f"WATCHDOG-ALARM mutmut-surface-silence "
+                f"group={group} age_s={age:.0f} "
+                f"bound_s={bound_s} verdict=mutmut-heartbeat-stale")
+        elif key in state:
+            start = state.pop(key)
+            lines.append(
+                f"WATCHDOG-RECOVERY group={group} "
+                f"blind_interval_s={now_s - start:.0f} "
+                f"age_s={age:.0f} verdict=recovered")
+    return lines, alarming, state
+
+def surface_latest_ts(run, group, token, minutes=400):
+    values = _query_values(run, group, "all",
+                           f"runner-{group}-surface", token,
+                           minutes, 1, "backward")
+    ts = [int(v[0]) / 1e9 for v in values]
+    return max(ts) if ts else 0
 
 def _env_int(name):
     """#217: required env missing/invalid rejects by name, never a
@@ -244,11 +377,27 @@ def main(argv):
         surface_path = os.path.join(base, "progress.md")
         surface_state = os.path.join(base, "grafana-surface.state")
         surface, digest = surface_peek(surface_path, surface_state)
+        try:
+            deep_budget = int(os.environ.get(
+                "MUTMUT_GRAFANA_DEEP_BUDGET_BYTES", "262144"))
+        except ValueError:
+            raise SystemExit(
+                "REJECT mutmut-grafana-env-invalid "
+                "env=MUTMUT_GRAFANA_DEEP_BUDGET_BYTES")
         peeks = {s: tail_peek(os.path.join(base, f"s{s}", "out"),
                               os.path.join(base,
-                                           f"grafana-deep-{s}.state"))
+                                           f"grafana-deep-{s}.state"),
+                              max_bytes=deep_budget)
                  for s in shards}
         deep = {s: lines for s, (lines, _off) in peeks.items()}
+        # #361: heartbeat surface line every ship, even with zero
+        # new mutant/deep lines and an unchanged progress file, so
+        # silence is always detectable as a surface gap
+        surface = surface + [
+            f"heartbeat group={group} "
+            f"ts={time.strftime('%FT%TZ', time.gmtime())} "
+            f"deep_lines={sum(len(v) for v in deep.values())} "
+            f"surface_lines={len(surface)}"]
         n = push_streams(streams_for(run, group, shards, surface, deep),
                          os.environ.get("LOKI_WRITE_TOKEN", ""))
         # #286: commit tail/surface state only after push succeeds;
@@ -279,7 +428,46 @@ def main(argv):
             if not per_shard[s]:
                 raise SystemExit("REJECT mutmut-grafana-prove "
                                  f"empty-stream shard={s}")
+        hb_gap, hb_count = heartbeat_max_gap_s(
+            run, group, os.environ.get("LOKI_READ_TOKEN", ""))
+        hb_verdict = ("mutmut-heartbeat-stale" if hb_gap > 300 else "pass")
+        print(f"HEARTBEAT-VERDICT group={group} "
+              f"hb_max_gap_s={hb_gap:.0f} heartbeats={hb_count} "
+              f"bound_s=300 verdict={hb_verdict}")
+        if hb_gap > 300:
+            raise SystemExit(
+                "REJECT mutmut-grafana-heartbeat-gap "
+                f"hb_max_gap_s={hb_gap:.0f} bound_s=300")
         return 0
+    if cmd == "watchdog":
+        # #362: run every minute by the watch mechanism while a
+        # mutmut run is in_progress; alarm lines relay to the
+        # GSI chat immediately, exit 2 while alarming so the
+        # caller repeats/escalates on its bounded cadence
+        runners = _env_int("RUNNERS")
+        status = os.environ.get("RUN_STATUS", "")
+        if status not in ("in_progress", "completed"):
+            raise SystemExit(
+                "REJECT mutmut-watchdog-env-invalid env=RUN_STATUS")
+        state_path = os.environ.get(
+            "WATCHDOG_STATE", "/tmp/mutmut-watchdog.state")
+        try:
+            state = json.load(open(state_path))
+        except Exception:
+            state = {}
+        latest = {g: surface_latest_ts(
+            run, g, os.environ.get("LOKI_READ_TOKEN", ""))
+            for g in range(runners)} if status == "in_progress" \
+            else {}
+        lines, alarming, state = watchdog_verdict(
+            time.time(), latest, status, state=state)
+        for line in lines:
+            print(f"{line} run={run}")
+        json.dump(state, open(state_path, "w"))
+        if not lines:
+            print(f"WATCHDOG-OK run={run} status={status} "
+                  f"bound_s=120")
+        return 2 if alarming else 0
     raise SystemExit("REJECT mutmut-grafana-unknown-command")
 
 if __name__ == "__main__":

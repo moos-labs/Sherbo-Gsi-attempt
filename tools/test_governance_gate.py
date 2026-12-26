@@ -573,6 +573,76 @@ def test_mutmut219_governance_exact():
         record.replace("08:05:00", "08:05:01")) == [
         "live-log-record-check-gap"], \
         gov.check_live_log_record(record.replace("08:05:00", "08:05:01"))
+    # #361 surface-gap gate: >300s rejects the live-log claim by
+    # name; 300 passes; reconstructed naming the gap interval may
+    # carry it; malformed rejects invalid
+    gap_record = record.replace(
+        "Concurrency: ran\n",
+        "Concurrency: ran\nSurface-Gap-Max-S: 300\n")
+    assert gov.check_live_log_record(gap_record) == []
+    assert gov.check_live_log_record(gap_record.replace(
+        "Surface-Gap-Max-S: 300", "Surface-Gap-Max-S: 571")) == [
+        "live-log-record-surface-gap"]
+    assert gov.check_live_log_record(gap_record.replace(
+        "Surface-Gap-Max-S: 300", "Surface-Gap-Max-S: x")) == [
+        "live-log-record-surface-gap-invalid"]
+    recon_gap = gap_record.replace(
+        "Surface-Gap-Max-S: 300",
+        "Surface-Gap-Max-S: 571\nReconstructed: watched live; "
+        "gap 2026-12-25T08:01:00Z-2026-12-25T08:09:00Z")
+    assert "live-log-record-surface-gap" not in \
+        gov.check_live_log_record(recon_gap), \
+        gov.check_live_log_record(recon_gap)
+    # #357: Reconstructed claiming every-5-minutes is bound by
+    # the 300s check gap; exact fixtures of records 51847677063
+    # (349s) and 51855107476 (310s/319s) reject unnamed, pass
+    # with each interval named; terminal-read gaps after
+    # Terminal are not watch gaps
+    def recon_record(checks, marker):
+        return ("# Live-log record run 123\nRun: 123\n"
+                "Workflow: mutmut-parallel\nIssue: #207\n"
+                "Head: abc1234\n"
+                "Started: 2026-12-25T21:03:37Z\n"
+                "Terminal: 2026-12-25T21:28:07Z\n"
+                "Conclusion: failure\nRun-Attempt: 1\n"
+                "Concurrency: ran\n"
+                f"Reconstructed: {marker}\nChecks:\n" + "".join(
+                    f"- 2026-12-25T{t}Z phase={ph} "
+                    "lines_read=\"x\" rate=unknown eta=5m "
+                    "cpu_ram=\"no sampler reporting\" "
+                    "browser=none-reconstructed\n"
+                    for t, ph in checks))
+    claim = "watched live every 5 minutes via Grafana API"
+    checks_476 = [("21:06:09", "launch"), ("21:08:21", "baseline"),
+                  ("21:12:10", "baseline"),
+                  ("21:17:59", "baseline"),
+                  ("21:22:53", "shards"), ("21:26:55", "shards"),
+                  ("21:28:07", "terminal")]
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        recon_record(checks_476, claim))
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_476, claim + "; gap "
+            "2026-12-25T21:12:10Z-2026-12-25T21:17:59Z named"))
+    checks_551 = [("21:07:32", "launch"), ("21:12:20", "baseline"),
+                  ("21:17:30", "baseline"),
+                  ("21:22:25", "baseline"),
+                  ("21:27:44", "shards"), ("21:28:07", "terminal")]
+    # naming only one of the two >300s intervals still rejects
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        recon_record(checks_551, claim + "; gap "
+                     "2026-12-25T21:12:20Z-2026-12-25T21:17:30Z"))
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_551, claim + "; gap "
+            "2026-12-25T21:12:20Z-2026-12-25T21:17:30Z, gap "
+            "2026-12-25T21:22:25Z-2026-12-25T21:27:44Z"))
+    # terminal-read check after Terminal: not a watch gap
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_476 + [("21:45:00", "terminal-read")],
+            claim + "; gap "
+            "2026-12-25T21:12:10Z-2026-12-25T21:17:59Z"))
     assert gov.check_live_log_record("") == [
         "live-log-record-field:Run",
         "live-log-record-field:Workflow",
@@ -813,16 +883,17 @@ def test_reconstructed_vague_marker_259():
         errors = gov.check_live_log_record(base.format(marker=marker))
         assert "live-log-record-reconstructed-invalid" in errors, \
             (marker, errors)
-    # watched live with named gap intervals (times) still passes,
-    # in both HH:MM-HH:MM and full-ISO range shapes
-    for marker in (
-            "Reconstructed: watched live via Grafana Loki; gaps "
-            "over 5 minutes occurred (08:37-08:43, 08:53-09:01) "
-            "and are named here\n",
-            "Reconstructed: watched live; gap "
-            "2026-12-25T08:05:00Z-2026-12-25T09:00:00Z named\n"):
-        assert gov.check_live_log_record(
-            base.format(marker=marker)) == [], marker
+    # watched live with named gap interval covering the actual
+    # >300s check gap passes (full-ISO shape); named intervals
+    # that do not cover the actual gap reject check-gap (#357)
+    assert gov.check_live_log_record(base.format(
+        marker="Reconstructed: watched live; gap "
+        "2026-12-25T08:05:00Z-2026-12-25T09:00:00Z named\n")) == []
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        base.format(
+            marker="Reconstructed: watched live via Grafana Loki; "
+            "gaps over 5 minutes occurred (08:37-08:43, "
+            "08:53-09:01) and are named here\n"))
 
 
 # [utest->req~req-051~1]
