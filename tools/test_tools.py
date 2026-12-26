@@ -2084,8 +2084,14 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            assert shipped[0] == "s2" and shipped[1].startswith(
-                "heartbeat group=0"), shipped
+            # #363: every ship also carries the heartbeat verdict,
+            # on the surface stream specifically
+            surface = [v[1] for b in bodies for st_ in b["streams"]
+                       if st_["stream"]["source"] ==
+                       "runner-0-surface" for v in st_["values"]]
+            assert shipped[0] == "s2" and len(shipped) == 2 and \
+                surface == shipped and shipped[1].startswith(
+                    "heartbeat group=0 verdict=ok age_s="), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2411,7 +2417,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 285,
+        "tools/mutmut_grafana.py": 307,
         "tools/mutmut_runner.py": 20,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -3362,7 +3368,7 @@ def test_mutmut_checkpoint_blocks_ship_cadence():
 
 
 # [utest->req~req-058~1,req~req-062~1]
-def test_mutmut_named_silence_verdict():
+def test_mutmut_named_silence_verdict_shipper_361():
     # #363 made-to-fail, executable: a blocked/silent shipper
     # yields the named mutmut-heartbeat-stale verdict by name
     # (clean-audit heartbeat-stale equivalent); healthy cadence
@@ -3433,6 +3439,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")
