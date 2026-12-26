@@ -2857,12 +2857,48 @@ def test_mutmut_354_progress_shard_isolation():
     # reads the last shard's baseline.rc/out and rejects the
     # first baseline (run 51861157148: shard 0 baseline, then
     # REJECT mutmut-parallel-baseline shard=7, all 4 groups).
+    # Same global-variable fragility in checkpoint_shard
+    # (shard=$1) and checkpoint_all (for shard in $SHARDS): no
+    # caller depends on $shard across them today, but any future
+    # in-loop call would silently corrupt the caller's shard.
+    # Executable regression: extract the real functions, run
+    # each with a sentinel caller $shard, assert it survives.
     wf = _wf("mutmut-parallel.yml")
     body = wf[wf.index("progress_body() {"):wf.index("nap_for() {")]
     assert "for shard in" not in body, \
         "progress-body-clobbers-shard"
     assert "for progress_shard in $SHARDS" in body, body
     assert "/tmp/s$progress_shard/out" in body, body
+    ckpt = wf[wf.index("checkpoint_shard() {"):
+              wf.index("# per-shard coverage:")]
+    assert "for shard in" not in ckpt, \
+        "checkpoint-body-clobbers-shard"
+    assert "ckpt_shard=$1" in ckpt, "checkpoint-body-clobbers-shard"
+    fns = body + ckpt
+    fns = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                    for l in fns.splitlines())
+    with tempfile.TemporaryDirectory() as td:
+        for s in ("0", "1"):
+            os.makedirs(os.path.join(td, "s" + s))
+            open(os.path.join(td, "s" + s, "out"), "w").write("x\n")
+        script = (
+            "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
+            "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
+            "GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            + fns.replace("/tmp/", td + "/")
+            + "\nshard=0; progress_body; echo progress:$shard"
+            + "; shard=0; checkpoint_shard 1; "
+              "echo checkpoint_shard:$shard"
+            + "; shard=99; checkpoint_all; "
+              "echo checkpoint_all:$shard")
+        p = _bash(script)
+        out = p.stdout + p.stderr
+        assert "progress:0" in out, \
+            ("progress-body-clobbers-shard", out)
+        assert "checkpoint_shard:0" in out, \
+            ("checkpoint-body-clobbers-shard", out)
+        assert "checkpoint_all:99" in out, \
+            ("checkpoint-body-clobbers-shard", out)
 
 
 def _watchdog():
