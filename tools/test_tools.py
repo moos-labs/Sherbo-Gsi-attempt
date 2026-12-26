@@ -215,7 +215,7 @@ def test_mutmut207_coverage_gate_survivors_exact():
                 current_head="a" * 40)
             assert rc == 1 and out == (
                 "RUNTIME-COVERAGE 1/20 threshold=90%\n"
-                "REJECT runtime-evidence-evidence-invalid "
+                "REJECT runtime-coverage-evidence-invalid "
                 "item=folder-readback\n"), out
             full = {item: {"run": 100 + i, "head": "abc1234"}
                     for i, item in enumerate(gate.RUNTIME_ITEMS)}
