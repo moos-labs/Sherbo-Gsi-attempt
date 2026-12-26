@@ -1786,9 +1786,34 @@ def test_heartbeat_gap_query_within_loki_limit():
 def test_baseline_fixture_isolation_393():
     # #393: baseline suite must not write live /tmp heartbeat
     # state; baseline failure REJECT must ship before stop
+    # Region-scoped guard lives in mutmut_grafana (non-test
+    # module): a whole-file assert in this test self-matches
+    # its own literal and stays green if fixture isolation is
+    # removed (audit 2026-12-26, false-green class).
     src = open(__file__).read()
-    assert "MUTMUT_GRAFANA_TMP=tmp207" in src, \
+    assert mg.baseline_isolation_guard(src), \
         "baseline fixture not isolated (#393)"
+    # made-to-fail controls: de-isolating the fixture region
+    # reds the guard even with the literal present elsewhere
+    # in the file; each isolation literal is required in-region
+    fixture = ("def test_mutmut207_grafana_exact():\n"
+               "    tmp207 = tempfile.mkdtemp()\n"
+               "    reset_env(MUTMUT_GRAFANA_TMP=tmp207)\n"
+               "\ndef test_other():\n    pass\n")
+    assert mg.baseline_isolation_guard(fixture)
+    assert mg.baseline_isolation_guard(
+        fixture[:fixture.index("\ndef test_other")])
+    deisolated = fixture.replace(
+        "MUTMUT_GRAFANA_TMP=tmp207", "MUTMUT_GRAFANA_TMP='/tmp'")
+    assert not mg.baseline_isolation_guard(
+        deisolated + "\n# MUTMUT_GRAFANA_TMP=tmp207\n"), \
+        "literal outside fixture region satisfied guard (#393)"
+    assert not mg.baseline_isolation_guard(fixture.replace(
+        "tmp207 = tempfile.mkdtemp()", "tmp207 = '/tmp'")), \
+        "missing temp base satisfied guard (#393)"
+    assert not mg.baseline_isolation_guard(
+        "# MUTMUT_GRAFANA_TMP=tmp207\n"), \
+        "missing fixture region satisfied guard (#393)"
     wf = open(os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/mutmut-parallel.yml")).read()
     assert ('echo "REJECT mutmut-parallel-baseline shard=$shard" '
