@@ -3732,6 +3732,22 @@ def test_known_gaps_fold_390():
     assert "- #390 " not in gaps, "390 still in Known gaps"
 
 
+
+# [utest->req~req-051~1]
+def test_mutmut_207_equivalents_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = "## Run 51921921908 equivalents not previously documented (65)"
+    assert marker in text, "equivalents section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    ids = [int(m) for m in
+           re.findall(r"(?m)^- (\d+) ", section)]
+    assert ids == [899, 1517, 2352, 2420, 2602, 2603, 2604, 3535, 4733, 4914, 5164, 5232, 5418, 5509, 5515, 5519, 5542, 5555, 5613, 5629, 5633, 5646, 5675, 5718, 5775, 5818, 5837, 5852, 5883, 5895, 5899, 5918, 5922, 5955, 5967, 6240, 6259, 6298, 6312, 6338, 6416, 6525, 6581, 6583, 6585, 6590, 6638, 6651, 6675, 6759, 7052, 7417, 7600, 7768, 8028, 8036, 8038, 8039, 8040, 8041, 8042, 8044, 8045, 8046, 8047], \
+        f"equivalents partition ids {ids} (#207)"
+
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
@@ -3764,4 +3780,5 @@ if __name__ == "__main__":
 
 
     test_known_gaps_fold_390()
+    test_mutmut_207_equivalents_partition_exact()
     print("governance fixtures ok")

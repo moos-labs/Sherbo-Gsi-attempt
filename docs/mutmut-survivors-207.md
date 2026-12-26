@@ -454,3 +454,83 @@ its test, red by name on the base.
 Batch tests: `test_mutmut207c_merge_config_exact`,
 `test_mutmut207c_plan_exact`,
 `test_mutmut207c_grafana_exact`.
+
+## Run 51921921908 equivalents not previously documented (65)
+
+Proof run 51921921908 triage equivalents: group0 39 +
+group1 28 + group3 30 = 97. Of those, 34 ids already appear
+in the earlier sections above and are not repeated here
+(dedupe by mutant id against the file on main). The 63
+remaining triage equivalents are listed below with exact
+file:line and the triage proof sketch, plus 2 corrected
+equivalents from lane K2 (2352, 3535; the third correction,
+3026, is already documented equivalent above). Group3
+needs-decision mutants and shard26 untested mutants are
+not claimed equivalent here. No closing keywords; the
+issue stays open until the fresh exact proof.
+
+- 899 clean/log_agent.py:639: preserved else False to True; next clause not-isinstance(back, dict) rejects either way
+- 1517 clean/log_agent.py:1018: range(3) to range(4); a==2 raises on both except paths, extra iteration unreachable
+- 2352 clean/log_agent.py:1669: triage sketched killable, corrected equivalent in lane K2: filter split unchanged, defect contents unobserved
+- 2420 clean/log_agent.py:1732: report() return value ignored by every caller (structural/watch paths, log_agent.py:1772,1790,1816); suppressed counter/anomalies/push identical. Dead return — prefer removing return values over documenting.
+- 2602 clean/log_agent.py:1849: seen_run/in_echo/in_env/post/action_step False to None; truth-tested only
+- 2603 clean/log_agent.py:1850: echo_n 0 to None; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
+- 2604 clean/log_agent.py:1850: echo_n 0 to 1; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
+- 3535 clean/log_agent.py:2403: triage sketched killable, corrected equivalent in lane K2: pages_state default unreachable, always set before verdict line
+- 4733 clean/coverage_gate.py:352: evidence None to empty string; both not-a-dict, same verdict
+- 4914 mutmut_merge.py:91: line_bytes > limit to >=; at equality both paths yield identical parts (cur empty hard-split, cur non-empty append-then-line)
+- 5164 tools/governance_gate.py:188: or-empty to or-XXXX under closing-keyword finditer; XXXX satisfies none of the consuming regex and is never printed
+- 5232 tools/governance_gate.py:267: Extra iteration unreachable: attempt==LIVE_API_MAX_ATTEMPTS(5) returns on success and raises LiveApiError on HTTP/network failure; attempt6 never executes. Construct-removal: `itertools.count(1)` + internal bound, or document
+- 5418 tools/governance_gate.py:481: else ""->"XXXX": entry compared to expected policy UUID; "" and "XXXX" both != UUID -> same governance-token-registry-missing; keys unchanged so unexpected-set identical.
+- 5509 tools/governance_gate.py:548: readme or "XXXX": README_PINS needles are phrases/paths, none is substring of "xxxx" after _norm; missing README yields same 6 governance-readme-clean-path-missing errors.
+- 5515 tools/governance_gate.py:553: `or ""`→`or "XXXX"` fires only on falsy value; no REVIEWER_PINS needle is a substring of `XXXX` — same `governance-reviewer-config:<slug>` errors
+- 5519 tools/governance_gate.py:557: `or ""`→`or "XXXX"` fires only on falsy value; event-types regex `^ <kind>:\n types: [...]` cannot match `XXXX` — same event-types errors
+- 5542 tools/governance_gate.py:574: or-XXXX under _field search; XXXX satisfies none of the consuming regex
+- 5555 tools/governance_gate.py:583: label.get("name","XXXX") filtered by `if label.get("name")` in same comprehension: default value can never be returned.
+- 5613 tools/governance_gate.py:621: `or ""`→`or "XXXX"` fires only on falsy value; `XXXX: no issue-ref match, `_tdd_errors` all-missing, `_closing_keywords` empty — identical error list
+- 5629 tools/governance_gate.py:633: or-XXXX; _tdd_errors fields all missing either way
+- 5633 tools/governance_gate.py:640: or-XXXX; XXXX satisfies none of the consuming regex/parse/lookup
+- 5646 tools/governance_gate.py:654: `or ""`→`or "XXXX"` fires only on falsy value; text=`xxxx: no notice phrase, no `pr reviewer guide`/`summary by sourcery` — same notice/review verdict for every author/is_review
+- 5675 tools/governance_gate.py:673: _parse_ts(a.get("at") or "XXXX"): _parse_ts("") and _parse_ts("XXXX") both ValueError->None; same acting-reviewer exclusion.
+- 5718 tools/governance_gate.py:708: break->continue in fetch loop: continue rechecks `len(_acting_reviewers)>=2` at loop top before any get() call, so no extra fetch; acts/errors identical, only extra pure rechecks.
+- 5775 tools/governance_gate.py:752: `or ""`→`or "XXXX"` fires only on falsy value; `_parse_ts("XXXX")`→None as `""` — `fetched is None`, acting set empty identically
+- 5818 tools/governance_gate.py:771: author or-XXXX under ins/instinct author regex; empty and XXXX both no-match
+- 5837 tools/governance_gate.py:781: or-empty to or-XXXX; neither acceptance marker nor PR/run/main evidence pattern matches XXXX, same close-evidence error
+- 5852 tools/governance_gate.py:806: issue_body or "XXXX" under Failing-test regex: no match in either, issue_tests identical.
+- 5883 tools/governance_gate.py:842: `or ""`→`or "XXXX"` fires only on falsy value; `(?im)^Packages?:.*TPKG-` does not match `XXXX` — `package_issue=False` identically
+- 5895 tools/governance_gate.py:847: `or ""`→`or "XXXX"` fires only on falsy value; if `failing` is valid `test_\w+` it is not in `XXXX`; if invalid/empty the first clause already appends mismatch / empty-in-string is False both ways — identical
+- 5899 tools/governance_gate.py:848: `or ""`→`or "XXXX"` fires only on falsy value; same argument as 5895 for issue body — identical mismatch error
+- 5918 tools/governance_gate.py:858: or-XXXX; XXXX satisfies none of the consuming regex/parse/lookup
+- 5922 tools/governance_gate.py:859: or-XXXX under _parse_ts; both parse to None
+- 5955 tools/governance_gate.py:874: `or ""`→`or "XXXX"` fires only on falsy value; `_parse_ts("XXXX")` ValueError→None, same as `_parse_ts("")` — same commit-before-issue error
+- 5967 tools/governance_gate.py:877: red or-XXXX only when field absent; evidence regex never matches XXXX, error appended either way
+- 6240 tools/governance_gate.py:1069: `or ""`→`or "XXXX"` fires only on falsy value; `[\w-]+ verified-advancing \S+` fullmatch fails on `XXXX` as `""` — returns False identically
+- 6259 tools/governance_gate.py:1085: or-XXXX under watch fullmatch; XXXX cannot satisfy it
+- 6298 tools/governance_gate.py:1115: or-XXXX under cpu/ram regexes; XXXX cannot satisfy them
+- 6312 tools/governance_gate.py:1136: `or ""`→`or "XXXX"` fires only on falsy value; field regex `^<name>:[ \t]*(.*)$` finds nothing in `XXXX` as `""` — all fields empty identically
+- 6338 tools/governance_gate.py:1151: or-XXXX; first line != title either way
+- 6416 tools/governance_gate.py:1191: text or "XXXX" under ^Reconstructed: regex: no match either way, recon None identical.
+- 6525 tools/governance_gate.py:1279: or-XXXX; phase findall empty either way
+- 6581 tools/governance_gate.py:1337: a >= terminal to a > terminal; at a==terminal the next clause continues anyway
+- 6583 tools/governance_gate.py:1338: continue to break; checks sorted, once a>=terminal every later pair also continues
+- 6585 tools/governance_gate.py:1339: b > terminal to b >= terminal; at b==terminal the gap clause cannot fire either way
+- 6590 tools/governance_gate.py:1341: continue to break; after b>terminal every later pair continues at the first clause
+- 6638 tools/governance_gate.py:1385: `or ""`→`or "XXXX"` fires only on falsy value; `_RUNNER_RE.fullmatch("XXXX")` is None (needs `runner-` prefix) — run skipped identically
+- 6651 tools/governance_gate.py:1389: `or ""`→`or "XXXX"` fires only on falsy value; `_parse_ts("XXXX")`→None as `""` — run skipped identically
+- 6675 tools/governance_gate.py:1414: text or "XXXX" under ^Field: regexes in check_prelaunch: no field matches "XXXX", fields all "" identical.
+- 6759 tools/governance_gate.py:1471: second split maxsplit 0 to 1; element [0] unchanged
+- 7052 tools/validate_dispatch_inputs.py:9: `or ""`→`or "XXXX"` fires only on falsy value; `re.fullmatch(r"\d+","XXXX")` fails exactly as `""`, short-circuit `or` never reaches `int(v)` — same REJECT
+- 7417 tools/mutmut_grafana.py:284: ValueError message text; caught, SystemExit text fixed, message never surfaces
+- 7600 tools/mutmut_grafana.py:454: range(4)->range(5) ensure loop: attempt_no==3 always breaks (success) or raises SystemExit (folder-duplicate guard 463); 5th iteration unreachable.
+- 7768 tools/mutmut_grafana.py:621: `_run` leaking into `groups` is inert: `watchdog_verdict` only looks up group keys, and dump is `{"_run":run_id,**groups}` where groups["_run"]==run_id (state reset/match guarantees it) — identical lines/state/exit
+- 8028 tools/mutmut_silence_watchdog.py:217: self-test case now-60 to now-61; still inside threshold=120 startup grace, verdict OK either way
+- 8036 tools/mutmut_silence_watchdog.py:226: self_test stale-cache fixture: fetch returns 403, github_jobs raises before reading cache; stale content/filename only compared byte-identical before/after at same path. Any stale value (even None, 8047) identical outcome. Equivalent-by-construction — prefer moving fixture/assertions to tools/test_tools.py (already duplicated there) or excluding self_test from mutation scope over carrying 10 equivalents.
+- 8038 tools/mutmut_silence_watchdog.py:227: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8039 tools/mutmut_silence_watchdog.py:227: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8040 tools/mutmut_silence_watchdog.py:227: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8041 tools/mutmut_silence_watchdog.py:228: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8042 tools/mutmut_silence_watchdog.py:228: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8044 tools/mutmut_silence_watchdog.py:229: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8045 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8046 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+- 8047 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
