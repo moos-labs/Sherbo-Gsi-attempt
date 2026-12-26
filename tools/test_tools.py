@@ -129,6 +129,7 @@ def test_coverage_scope_137():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_watchdog.py": 98.71,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -386,7 +387,8 @@ def test_mutmut_parallel_guard_160():
         "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
         "tools/mutmut_parallel_plan.py,"
         "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
-        "tools/mutmut_runner.py --tests-dir clean,tools "
+        "tools/mutmut_runner.py,tools/mutmut_watchdog.py "
+        "--tests-dir clean,tools "
         '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
@@ -560,7 +562,7 @@ def test_mutmut_tools_cli_missing_args_named_reject_217():
 # [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_all_shipped_219():
-    # #219: mutmut mutated clean/log_agent.py only (1 of 9 shipped
+    # #219: mutmut mutated clean/log_agent.py only (1 of the shipped
     # files). The parallel workflow must mutate every shipped python
     # file (coverage_gate.TARGETS, derived not hard-coded), baseline
     # coverage contexts must cover all of them from every build test
@@ -576,7 +578,7 @@ def test_mutmut_all_shipped_219():
     import coverage_gate as gate
     shipped = list(gate.TARGETS)
     test_files = list(gate.TEST_FILES)
-    assert len(shipped) == 9, shipped
+    assert len(shipped) == 10, shipped
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     merge_wf = open(os.path.join(
@@ -832,7 +834,8 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.14),
-        ("tools/mutmut_runner.py", 96.14)]
+        ("tools/mutmut_runner.py", 96.14),
+        ("tools/mutmut_watchdog.py", 98.71)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -1971,6 +1974,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
             "tools/mutmut_runner.py": 91.29,
+            "tools/mutmut_watchdog.py": 97.69,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
@@ -2021,7 +2025,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 0, out
     assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
-    assert out.count("COVERAGE-BRANCH ") == 10, out
+    assert out.count("COVERAGE-BRANCH ") == 11, out
     # made-to-fail: each defect reds by its own name
     rc, out = run_gate(cov_obj(pct=95.0), settrace_text)
     assert rc == 1 and "coverage-branch-below-ratchet " \
@@ -2189,6 +2193,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_watchdog.py": 98.71,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
@@ -2200,6 +2205,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 188,
         "tools/mutmut_runner.py": 20,
+        "tools/mutmut_watchdog.py": 69,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -2875,21 +2881,73 @@ def test_mutmut_watchdog_silence_alarm():
     # and terminal runs do not; repeats bounded, recovery names
     # the blind interval.
     wd = _watchdog()
-    alarm = wd.silence_alarm("51863358813", 1, "in_progress", 1000, 1316)
-    assert alarm and "MUTMUT_SURFACE_SILENCE" in alarm, alarm
-    assert "run=51863358813" in alarm and "group=1" in alarm, alarm
-    assert "age_s=316" in alarm, alarm
+    assert wd.SILENCE_THRESHOLD_S == 120
+    assert wd.HEARTBEAT_BOUND_S == 120
+    assert wd.silence_alarm("51863358813", 1, "in_progress",
+                            1000, 1316) == (
+        "MUTMUT_SURFACE_SILENCE run=51863358813 group=1 "
+        "age_s=316 threshold_s=120")
+    # boundary exact: age == threshold is not silence, +1 is
     assert wd.silence_alarm("r", 0, "in_progress", 1000, 1120) is None
+    assert wd.silence_alarm("r", 0, "in_progress", 1000, 1121) == (
+        "MUTMUT_SURFACE_SILENCE run=r group=0 age_s=121 "
+        "threshold_s=120")
     assert wd.silence_alarm("r", 0, "completed", 1000, 9999) is None
+    assert wd.silence_alarm("r", 0, "queued", 1000, 9999) is None
+    # future newest stamp clamps age at 0, never negative silence
+    assert wd.silence_alarm("r", 0, "in_progress", 2000, 1000) is None
+    assert wd.silence_alarm("r", 3, "in_progress", 1000, 1031,
+                            threshold_s=30) == (
+        "MUTMUT_SURFACE_SILENCE run=r group=3 age_s=31 "
+        "threshold_s=30")
     state = wd.WatchdogState(repeat_s=120)
-    first = state.observe("r", 2, "in_progress", 1000, 1200)
-    assert first and "MUTMUT_SURFACE_SILENCE" in first, first
-    assert state.observe("r", 2, "in_progress", 1000, 1250) is None
-    repeat = state.observe("r", 2, "in_progress", 1000, 1330)
-    assert repeat and "MUTMUT_SURFACE_SILENCE" in repeat, repeat
-    recovery = state.observe("r", 2, "in_progress", 1400, 1410)
-    assert recovery and "MUTMUT_SURFACE_RECOVERED" in recovery, recovery
-    assert "blind_s=400" in recovery, recovery
+    assert state.threshold_s == 120 and state.repeat_s == 120
+    assert state.observe("r", 2, "in_progress", 1000, 1200) == (
+        "MUTMUT_SURFACE_SILENCE run=r group=2 age_s=200 "
+        "threshold_s=120")
+    # bounded repeat: suppressed inside the cadence, due exactly at it
+    assert state.observe("r", 2, "in_progress", 1000, 1319) is None
+    assert state.observe("r", 2, "in_progress", 1000, 1320) == (
+        "MUTMUT_SURFACE_SILENCE run=r group=2 age_s=320 "
+        "threshold_s=120")
+    assert state.observe("r", 2, "in_progress", 1400, 1410) == (
+        "MUTMUT_SURFACE_RECOVERED run=r group=2 blind_s=400")
+    # recovery clears state: healthy stays quiet, next silence is a
+    # fresh first alarm, not a suppressed repeat
+    assert state.observe("r", 2, "in_progress", 1400, 1420) is None
+    assert state.observe("r", 2, "in_progress", 1400, 1600) == (
+        "MUTMUT_SURFACE_SILENCE run=r group=2 age_s=200 "
+        "threshold_s=120")
+    # terminal while alarming clears silently (no recovery claim),
+    # and a later healthy in_progress observation is not a recovery
+    assert state.observe("r", 2, "completed", 1400, 1700) is None
+    assert state.observe("r", 2, "in_progress", 1700, 1710) is None
+    # CLI exact (in-process so the coverage gate traces main):
+    # heartbeat rc 0, alarm rc 1, no-alarm rc 0 with no output
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = wd.main(["heartbeat", "--group", "1", "--cycle", "7",
+                      "--last-ship", "1000", "--now", "1571"])
+    assert rc == 0 and buf.getvalue() == (
+        "MUTMUT-HEARTBEAT group=1 cycle=7 age_s=571 bound_s=120 "
+        "verdict=mutmut-heartbeat-stale\n"), (rc, buf.getvalue())
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = wd.main(["alarm", "--run-id", "51863358813",
+                      "--group", "1", "--status", "in_progress",
+                      "--newest-ts", "1000", "--now", "1316"])
+    assert rc == 1 and buf.getvalue() == (
+        "MUTMUT_SURFACE_SILENCE run=51863358813 group=1 "
+        "age_s=316 threshold_s=120\n"), (rc, buf.getvalue())
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = wd.main(["alarm", "--run-id", "r", "--group", "0",
+                      "--status", "in_progress",
+                      "--newest-ts", "1000", "--now", "1120",
+                      "--threshold-s", "120"])
+    assert rc == 0 and buf.getvalue() == "", (rc, buf.getvalue())
 
 
 # [utest->req~req-060~1]
@@ -2899,12 +2957,26 @@ def test_mutmut_named_silence_verdict():
     # cadence yields ok; every cycle emits a heartbeat line even
     # with zero new mutant lines.
     wd = _watchdog()
-    stale = wd.heartbeat_line(0, 7, last_ship_ts=1000, now=1571)
-    assert "MUTMUT-HEARTBEAT" in stale, stale
-    assert "verdict=mutmut-heartbeat-stale" in stale, stale
-    assert "group=0" in stale and "age_s=571" in stale, stale
-    ok = wd.heartbeat_line(0, 8, last_ship_ts=1000, now=1060)
-    assert "verdict=ok" in ok, ok
+    assert wd.heartbeat_line(0, 7, last_ship_ts=1000, now=1571) == (
+        "MUTMUT-HEARTBEAT group=0 cycle=7 age_s=571 bound_s=120 "
+        "verdict=mutmut-heartbeat-stale")
+    assert wd.heartbeat_line(0, 8, last_ship_ts=1000, now=1060) == (
+        "MUTMUT-HEARTBEAT group=0 cycle=8 age_s=60 bound_s=120 "
+        "verdict=ok")
+    # boundary exact: age == bound is ok, bound + 1 is stale;
+    # a future last-ship stamp clamps age at 0
+    assert wd.heartbeat_line(2, 9, 1000, 1120) == (
+        "MUTMUT-HEARTBEAT group=2 cycle=9 age_s=120 bound_s=120 "
+        "verdict=ok")
+    assert wd.heartbeat_line(2, 10, 1000, 1121) == (
+        "MUTMUT-HEARTBEAT group=2 cycle=10 age_s=121 bound_s=120 "
+        "verdict=mutmut-heartbeat-stale")
+    assert wd.heartbeat_line(2, 11, 2000, 1000) == (
+        "MUTMUT-HEARTBEAT group=2 cycle=11 age_s=0 bound_s=120 "
+        "verdict=ok")
+    assert wd.heartbeat_line(3, 12, 1000, 1031, bound_s=30) == (
+        "MUTMUT-HEARTBEAT group=3 cycle=12 age_s=31 bound_s=30 "
+        "verdict=mutmut-heartbeat-stale")
     wf = _wf("mutmut-parallel.yml")
     assert "mutmut_watchdog.py heartbeat" in wf, "watchdog-not-wired"
     assert "heartbeat.status" in wf, "heartbeat-not-in-progress-body"

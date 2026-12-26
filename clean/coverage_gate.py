@@ -41,6 +41,7 @@ TARGETS = {
     "tools/validate_dispatch_inputs.py": 100.0,
     "tools/mutmut_grafana.py": 99.14,
     "tools/mutmut_runner.py": 96.14,
+    "tools/mutmut_watchdog.py": 98.71,  # 77/78 = 98.72%
 }
 # #283 denominator pin per target: deleting code to buy coverage
 # shrinks the denominator and reds coverage-denominator-drift;
@@ -61,6 +62,7 @@ DENOMINATORS = {
     "tools/validate_dispatch_inputs.py": 37,
     "tools/mutmut_grafana.py": 188,
     "tools/mutmut_runner.py": 20,
+    "tools/mutmut_watchdog.py": 69,
 }
 TEST_FILES = (
     "clean/test_log_agent.py",

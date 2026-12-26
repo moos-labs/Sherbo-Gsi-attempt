@@ -8505,16 +8505,18 @@ def test_traceability_depth_224():
 # [utest->req~req-052~1]
 def test_plan_current_numbers_208():
     # #208: PLAN folds the current measured numbers in place: the
-    # 9-file settrace gate table and the terminal #188 mutmut
+    # 10-file settrace gate table and the terminal #188 mutmut
     # accounting, not the stale 7-file / #121-era figures as current.
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     plan = open(os.path.join(root, "PLAN.md")).read()
     flat = " ".join(plan.split())
     for needle in (
             "2192/2194 = 99.91%",
-            "targets=9",
+            "targets=10",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
+            "tools/mutmut_watchdog.py",
+            "77/78 = 98.72%",
             "total 3723 = killed 3675 + survived 48",
             "suspicious 0",
             "51681323692",
