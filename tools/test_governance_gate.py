@@ -931,6 +931,20 @@ def test_chronology_base_fork_point_406():
         [commit(merge, [fork, tip]),
          commit(merge2, [other, tip]), commit(c1, [merge]),
          commit(c2, [merge2])], tip) == tip
+    # two disconnected single-parent chain roots naming distinct
+    # forks: no unique fork exists, so fall back to the base tip
+    # instead of selecting whichever root is listed first; the
+    # same holds with descendants on each root, in either order.
+    # Two roots naming the same fork are one distinct candidate.
+    assert gov.chronology_base_sha(
+        [commit(c1, [fork]), commit(c2, [other])], tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(c2, [other]), commit(c1, [fork])], tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(c1, [fork]), commit(merge, [c1]),
+         commit(c2, [other]), commit(after, [c2])], tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(c1, [fork]), commit(c2, [fork])], tip) == fork
     # workflow data flow, executed not source-text only: extract
     # the chronology step's embedded Python, evaluate the
     # base_sha assignment with a stub selector returning a

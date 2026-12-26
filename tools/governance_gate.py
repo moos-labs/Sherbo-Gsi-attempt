@@ -828,8 +828,11 @@ def chronology_base_sha(raw_commits, base_sha):
 
     The fork is the parent of the oldest non-merge PR commit: the
     chain root among the listed commits, i.e. the single-parent
-    commit whose parent is not itself listed. Merge commits
-    (update-branch) and commits after them never move it. When
+    commit whose parent is not itself listed, and only when every
+    such root names the same parent -- two disconnected roots
+    naming distinct forks have no unique fork and fall back.
+    Merge commits (update-branch) and commits after them never
+    move it. When
     the first commit after the fork is itself an update-branch
     merge (parents [fork, base tip], own commits on top) there
     is no non-merge chain root, so the fork is recovered from
@@ -865,9 +868,10 @@ def chronology_base_sha(raw_commits, base_sha):
                 return base_sha
             parent_shas.append(parent["sha"])
         parents_of[sha] = parent_shas
-    for sha, parent_shas in parents_of.items():
-        if len(parent_shas) == 1 and parent_shas[0] not in parents_of:
-            return parent_shas[0]
+    candidates = {ps[0] for ps in parents_of.values()
+                  if len(ps) == 1 and ps[0] not in parents_of}
+    if candidates:
+        return candidates.pop() if len(candidates) == 1 else base_sha
     root_merges = [(sha, ps) for sha, ps in parents_of.items()
                    if len(ps) > 1 and ps[0] not in parents_of]
     if not root_merges or any(
