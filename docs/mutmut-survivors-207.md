@@ -744,3 +744,74 @@ to the fresh proof, not claimed here.
 
 - 5115 mutmut_merge.py:240
 - 7314 tools/mutmut_grafana.py:167
+
+## Run 51969568699 subset smoke survivors (16)
+
+Subset smoke run 51969568699 on main `415438a3`, shards 0+1
+of 32, `resume=false`, universe 8176 (prior proof universe
+8092; code added since shifted mutant ids, so ids below are
+this run's, mapped by exact diff enumeration against the
+terminal comment 8097652692 on #207 and the Grafana record):
+shard 0 killed 242 survived 12, shard 1 killed 245 survived
+4, guards PASS (heartbeat verdict pass, surface gap max 64s,
+checkpoint fails 0). The 16 survivors partition exact:
+
+16 = 3 killed + 13 equivalent
+
+Every row is machine-readable: id, file:line, exact diff,
+individual result and evidence token, exact-matched by
+`test_kill_207_smoke_51969568699_partition_exact` (prose
+after `--` is explanation only, never the proof; a
+prose-only, altered-diff, altered-evidence or
+swapped-result row rejects by name).
+
+### Killed (3)
+
+Killed by `test_kill_207_smoke_51969568699_grafana_survivors_exact`
+(each mutant applied alone red against that test, green
+unmutated; the partition test was red by name on the base
+doc):
+
+- 8411 tools/mutmut_grafana.py:865 diff=`continue`->`break` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- watchdog repeat-suppression skipped later groups' first alarm
+- 8617 tools/mutmut_grafana.py:1088 diff=`>= deadline_s`->`> deadline_s` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- push-deadline re-raised the original reject at exactly the deadline
+- 8641 tools/mutmut_grafana.py:1121 diff=`remaining = deadline_s - (`->`remaining = deadline_s + (` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- pending-futures wait stretched past the deadline
+
+### Equivalent (13)
+
+Proven individually against each exact diff; governance
+rows additionally differential-probed original vs mutant
+applied alone (identical output, incl. a no-owner-id fixture
+for 5418), 3121 differential-probed through `gh_get`.
+
+- 2468 clean/log_agent.py:1761 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:1761 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:1761 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2082 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2593 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:2690 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
+- 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
+- 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
+- 6025 tools/governance_gate.py:961 diff=`"Red evidence") or ""`->`"Red evidence") or "XXXX"` result=equivalent evidence=differential-probe:identical -- the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way
+- 6298 tools/governance_gate.py:1153 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the verified-advancing fullmatch, returns False identically
+- 6342 tools/governance_gate.py:1185 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the read-full fullmatch, returns False identically
+- 6710 tools/governance_gate.py:1473 diff=`run.get("updated_at") or ""`->`run.get("updated_at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, run skipped identically
+
+Re-enumerated after merging main `a2f9f157` (stronger diag
+PR #414): rows above carry the new-head ids. Local
+coverage enumeration (mutmut 2.5.1, runner-identical
+baseline, 287 passed) totals 9302; calibrated against the
+smoke run (local 8181 vs runner 8176, the same 5 local-only
+mutants in unchanged files, offset +4 preserved for every
+row), the fresh-proof universe is 9297 (9201 + 96 new
+covered grafana mutants from the stronger diag; every other
+file's mutant count identical, so the 13 equivalent ids
+are unchanged). Killed ids move 8315 -> 8411,
+8521 -> 8617, 8545 -> 8641, lines 758 -> 865,
+981 -> 1088, 1014 -> 1121, exact diffs re-verified against
+mutmut's own mutation and each mutant applied alone red
+against the kill test on the merged head.
+
+No closing keywords; #207 closes only on the fresh exact
+proof. Shards 2-31 survivors, if any, surface only in that
+proof and are not claimed here.

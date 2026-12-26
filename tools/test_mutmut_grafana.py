@@ -2497,6 +2497,198 @@ def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
             else:
                 os.environ[k] = v
 
+# [utest->req~req-062~1]
+def test_kill_207_smoke_51969568699_grafana_survivors_exact():
+    # subset smoke 51969568699 survivors, re-enumerated
+    # on merged main a2f9f157 as 8411/8617/8641 (exact
+    # diffs enumerated vs main 415438a3 coverage): watchdog
+    # repeat-suppression continue, push deadline >= boundary,
+    # pending-futures remaining arithmetic
+    import threading
+    import time as _time
+    # 8411 (continue -> break; smoke 7305): group 0 silent but inside the
+    # repeat window must not stop group 1's first alarm
+    lines, state, alarming = mg.watchdog_verdict(
+        "42", "in_progress", 1000, {0: 0, 1: 0},
+        state={"0": {"alarms": 1, "last_alarm_at": 990,
+                     "blind_since": 0}})
+    assert lines == [
+        "WATCHDOG-ALARM mutmut-surface-silence run=42 group=1 "
+        "stream_age_s=1000.0 threshold_s=120 "
+        "status=in_progress alarm=1"], lines
+    assert state == {
+        "0": {"alarms": 1, "last_alarm_at": 990,
+              "blind_since": 0},
+        "1": {"alarms": 1, "last_alarm_at": 1000,
+              "blind_since": 0}}, state
+    assert alarming is True
+    stream = {"stream": {"job": "mutmut-parallel"},
+              "values": [["1", "x"]]}
+    # 8617 (>= -> >; smoke 7511): elapsed exactly deadline_s when _open
+    # rejects converts to the named push-timeout reject; the
+    # mutant re-raises the original SystemExit text
+    orig_open, orig_mono = mg._open, mg.time.monotonic
+    times = iter([100.0, 100.0, 110.0])
+    def rejecting_open(req, what, timeout=30):
+        raise SystemExit("REJECT original-open")
+    mg._open = rejecting_open
+    mg.time.monotonic = lambda: next(times)
+    try:
+        try:
+            mg.push_streams([stream], "tok", deadline_s=10)
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-push-timeout "
+                "chunks_sent=?/1 deadline_s=10"), e
+        else:
+            raise AssertionError(
+                "exact-deadline push must reject by name")
+    finally:
+        mg._open, mg.time.monotonic = orig_open, orig_mono
+    # 8641 (remaining = deadline - elapsed -> deadline +
+    # elapsed): first chunk takes 0.3s of a 0.4s deadline, the
+    # second hangs; the wait must expire at the deadline
+    # (~0.4s total), not deadline+elapsed later (~1.0s)
+    orig_urlopen = mg.urllib.request.urlopen
+    calls = [0]
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    def slow_then_hang(req, timeout=0):
+        calls[0] += 1
+        threading.Event().wait(0.3 if calls[0] == 1 else 3)
+        return Resp()
+    mg.urllib.request.urlopen = slow_then_hang
+    try:
+        big = {"stream": {"job": "mutmut-parallel"},
+               "values": [[str(i), "x"] for i in range(1001)]}
+        t0 = _time.monotonic()
+        try:
+            mg.push_streams([big], "tok", deadline_s=0.4)
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-push-timeout "
+                "chunks_sent=?/2 deadline_s=0.4"), e
+        else:
+            raise AssertionError("pending chunk must time out")
+        assert _time.monotonic() - t0 < 0.7, \
+            "wait used deadline+elapsed remaining (8641)"
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_51969568699_partition_exact():
+    # Machine-readable per-row evidence gate (cubic P2 on
+    # #411): every row must carry id, file:line, the exact
+    # diff, the individual result and an evidence token, all
+    # exact-matched below; arbitrary prose is not proof and
+    # a prose-only, altered-diff, altered-evidence or
+    # swapped-result row rejects by name (controls at end).
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 51969568699 subset smoke survivors (16)")
+    assert marker in text, \
+        "smoke 51969568699 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_smoke_51969568699_"
+               "grafana_survivors_exact:red-alone")
+    probe_ev = "differential-probe:identical"
+    expected = [
+        (8411, "tools/mutmut_grafana.py:865", "continue",
+         "break", "killed", kill_ev),
+        (8617, "tools/mutmut_grafana.py:1088",
+         ">= deadline_s", "> deadline_s", "killed", kill_ev),
+        (8641, "tools/mutmut_grafana.py:1121",
+         "remaining = deadline_s - (",
+         "remaining = deadline_s + (", "killed", kill_ev),
+        (2468, "clean/log_agent.py:1761", '"kind"',
+         '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
+        (2469, "clean/log_agent.py:1761", '"heartbeat-gap"',
+         '"XXheartbeat-gapXX"', "equivalent",
+         "proof:unread-dict-value"),
+        (2470, "clean/log_agent.py:1761", '"source"',
+         '"XXsourceXX"', "equivalent",
+         "proof:unread-dict-key"),
+        (3121, "clean/log_agent.py:2082",
+         '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+         "equivalent", probe_ev),
+        (3780, "clean/log_agent.py:2593", "range(13)",
+         "range(14)", "equivalent",
+         "proof:unreachable-iteration"),
+        (4007, "clean/log_agent.py:2690", "hb_stream > 0",
+         "hb_stream >= 0", "equivalent",
+         "proof:clause-already-decides"),
+        (5418, "tools/governance_gate.py:481",
+         'else ""', 'else "XXXX"', "equivalent", probe_ev),
+        (5675, "tools/governance_gate.py:673",
+         'a.get("at") or ""', 'a.get("at") or "XXXX"',
+         "equivalent", probe_ev),
+        (6022, "tools/governance_gate.py:961",
+         'pr.get("body") or ""', 'pr.get("body") or "XXXX"',
+         "equivalent", probe_ev),
+        (6025, "tools/governance_gate.py:961",
+         '"Red evidence") or ""',
+         '"Red evidence") or "XXXX"', "equivalent", probe_ev),
+        (6298, "tools/governance_gate.py:1153",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6342, "tools/governance_gate.py:1185",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6710, "tools/governance_gate.py:1473",
+         'run.get("updated_at") or ""',
+         'run.get("updated_at") or "XXXX"',
+         "equivalent", probe_ev)]
+    def validate(sec):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 16 or len(rows) != 16:
+            return (f"smoke partition machine rows "
+                    f"{len(rows)}/16 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"smoke partition row evidence "
+                            f"{got} != {want} (#207)")
+            return "smoke partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 16:
+            return "smoke partition overlap (#207)"
+        if "16 = 3 killed + 13 equivalent" not in sec:
+            return "smoke partition arithmetic absent (#207)"
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    # made-to-fail controls: each defect class reds by name
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("prose-only", section.replace(
+                first, "- 8411 tools/mutmut_grafana.py:865: "
+                "trust me, it is killed", 1)),
+            ("altered-diff", section.replace(
+                "diff=`continue`->`break`",
+                "diff=`continue`->`pass`", 1)),
+            ("altered-evidence", section.replace(
+                "evidence=" + kill_ev,
+                "evidence=prose:trust-me", 1)),
+            ("swapped-result", section.replace(
+                "result=killed", "result=equivalent", 1))):
+        assert validate(bad) is not None, \
+            f"smoke partition control {label} accepted (#207)"
+
+
 # [utest->req~req-058~1,req~req-062~1]
 def test_heartbeat_diag_409_exact():
     # Diagnostic heartbeat (Muhammad 2026-12-26): one bounded
@@ -3497,4 +3689,6 @@ if __name__ == "__main__":
     test_kill_207_g3_grafana_push_survivors_exact()
     test_kill_207_g3_grafana_query_survivors_exact()
     test_kill_207_g3_grafana_ship_backlog_survivors_exact()
+    test_kill_207_smoke_51969568699_grafana_survivors_exact()
+    test_kill_207_smoke_51969568699_partition_exact()
     test_heartbeat_diag_409_exact()
