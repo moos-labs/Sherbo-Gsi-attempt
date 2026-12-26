@@ -146,7 +146,7 @@ def test_mutmut207_coverage_gate_survivors_exact():
         assert req.get_header("Authorization") == "Bearer " + "tok207"
         assert req.get_header("Accept") == \
             "application/vnd.github+json", req.headers
-        assert req.get_header("User-Agent") == "coverage-gate", \
+        assert req.headers.get("User-agent") == "coverage-gate", \
             req.headers
         # default attempts=4 exact: 4 calls, sleeps 5/10/15 only
         out, calls, sleeps = api([403] * 9)
