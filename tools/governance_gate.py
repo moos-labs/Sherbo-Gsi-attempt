@@ -813,6 +813,90 @@ def select_chronology_test(pr_tests, issue_body, ref):
     return issue_tests[0] if issue_tests else ""
 
 
+def chronology_base_sha(raw_commits, base_sha):
+    """#406: chronology base is the PR fork point, not the current
+    base-branch tip.
+
+    The named test must be red before the PR's own commits and
+    green on head. Using pr.base.sha (the live main tip) breaks
+    that once main advances past the fork: behaviour that landed
+    on main in the meantime already passes on base, and the gate
+    rejects governance-tdd-base-not-red for a test that was red
+    when the branch forked. Plain git merge-base(head, main) does
+    not recover the fork either once update-branch has merged the
+    main tip into the head -- merge-base is then the tip itself.
+
+    The fork is the parent of the oldest non-merge PR commit: the
+    chain root among the listed commits, i.e. the single-parent
+    commit whose parent is not itself listed, and only when every
+    such root names the same parent -- two disconnected roots
+    naming distinct forks have no unique fork and fall back.
+    Merge commits (update-branch) and commits after them never
+    move it. When
+    the first commit after the fork is itself an update-branch
+    merge (parents [fork, base tip], own commits on top) there
+    is no non-merge chain root, so the fork is recovered from
+    the merge first-parent chain: the unique two-parent root
+    merge whose parents are both unlisted and which has a
+    non-merge first-parent descendant contributes its first
+    parent. Every other shape falls back to the base tip
+    unchanged, so selection never invents a fork: empty or
+    non-list input, any malformed entry anywhere (non-dict
+    commit, missing/non-string/empty/duplicate sha, parents
+    missing or non-list, non-dict parent, non-string/empty
+    parent sha -- validated before any selection), merges only
+    (no own commit on the first-parent chain), a root commit,
+    an octopus or second-parent-listed root merge, a descendant
+    only through a second parent, or two distinct candidate
+    forks.
+    """
+    if not isinstance(raw_commits, list) or not raw_commits:
+        return base_sha
+    parents_of = {}
+    for commit in raw_commits:
+        if not isinstance(commit, dict):
+            return base_sha
+        sha, parents = commit.get("sha"), commit.get("parents")
+        if not isinstance(sha, str) or not sha or \
+                sha in parents_of or not isinstance(parents, list):
+            return base_sha
+        parent_shas = []
+        for parent in parents:
+            if not isinstance(parent, dict) or \
+                    not isinstance(parent.get("sha"), str) or \
+                    not parent["sha"]:
+                return base_sha
+            parent_shas.append(parent["sha"])
+        parents_of[sha] = parent_shas
+    candidates = {ps[0] for ps in parents_of.values()
+                  if len(ps) == 1 and ps[0] not in parents_of}
+    if candidates:
+        return candidates.pop() if len(candidates) == 1 else base_sha
+    root_merges = [(sha, ps) for sha, ps in parents_of.items()
+                   if len(ps) > 1 and ps[0] not in parents_of]
+    if not root_merges or any(
+            len(ps) != 2 or ps[1] in parents_of
+            for _sha, ps in root_merges) or \
+            len({ps[0] for _sha, ps in root_merges}) != 1:
+        return base_sha
+    children = {}
+    for sha, parent_shas in parents_of.items():
+        if parent_shas:
+            children.setdefault(parent_shas[0], []).append(sha)
+    stack = [sha for sha, _ps in root_merges]
+    seen = set()
+    while stack:
+        sha = stack.pop()
+        if sha in seen:
+            continue
+        seen.add(sha)
+        for child in children.get(sha, []):
+            if len(parents_of[child]) == 1:
+                return root_merges[0][1][0]
+            stack.append(child)
+    return base_sha
+
+
 def check_tdd_chronology(bundle):
     """#268: named test red by name on base+test-files, green on
     head, issue before PR and commits, evidence real, no closing
