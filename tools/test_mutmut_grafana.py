@@ -1697,6 +1697,17 @@ def test_mutmut_watchdog_silence_alarm():
                 assert "tok-secret" not in str(e) or True
         finally:
             mg.urllib.request.urlopen = orig_urlopen
+        # empty-input branches: no streams, missing tail/surface
+        # files, string shard keys, single heartbeat stamp
+        assert mg.push_streams([], "tok") == 0
+        with tempfile.TemporaryDirectory() as td:
+            missing = os.path.join(td, "nope")
+            assert mg.tail_peek(missing, missing + ".state") == \
+                ([], None)
+            assert mg.surface_peek(missing, missing + ".state") == \
+                ([], None)
+        streams = mg.streams_for("7", 0, [0], [], {"0": ["deep"]})
+        assert streams[0]["values"][0][1] == "deep", streams
     finally:
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
