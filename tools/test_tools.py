@@ -2893,6 +2893,12 @@ def test_mutmut_354_progress_shard_isolation():
             ("checkpoint-body-clobbers-shard", out)
         assert "checkpoint_all:99" in out, \
             ("checkpoint-body-clobbers-shard", out)
+    # Closure fold (#354): once the live evidence completes, the
+    # Known gaps line is removed and folded into REQ-058 in place;
+    # this assertion is red while the line is still listed.
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #354 " not in gaps, "known-gaps-354-still-listed"
 
 
 if __name__ == "__main__":
