@@ -2346,7 +2346,8 @@ def test_tdd_chronology_partial_pr_token():
     # test_chronology_377_multi_lane_exact)
     wf = open(os.path.join(
         ROOT, ".github/workflows/governance.yml")).read()
-    for needle in ("pr_tests", "select_chronology_test"):
+    for needle in ("pr_tests = re.findall(",
+                   "gov.select_chronology_test("):
         assert needle in wf, needle
 
 
