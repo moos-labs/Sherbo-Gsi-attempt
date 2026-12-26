@@ -1701,7 +1701,22 @@ def test_tpkg_tpkg_mut_03_complete():
     fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
                    for l in fn.splitlines()).strip()
     shard = 9871
-    base = f"/tmp/s{shard}"
+    # #377: 8 parallel shards run this fixture on one runner; shared
+    # /tmp/s9871 + /tmp/ckpt.err + /tmp/checkpoint.skips raced
+    # (FileExistsError) and emptied shards 3/16/25/30 of run
+    # 51863358813. Every path is per-process unique, and the live
+    # checkpoint.skips is never touched by the fixture.
+    uniq = (os.environ.get("MUTMUT_SHARD", "0").replace("/", "-")
+            + f"-{os.getpid()}")
+    base = f"/tmp/s{shard}-{uniq}"
+    err_path = f"/tmp/ckpt-{uniq}.err"
+    skips_path = f"/tmp/checkpoint-{uniq}.skips"
+    fn = (fn.replace("/tmp/s$ckpt_shard", base)
+            .replace("/tmp/ckpt.err", err_path)
+            .replace("/tmp/checkpoint.skips", skips_path)
+            .replace("/tmp/ckpt/", f"/tmp/ckpt-{uniq}/")
+            .replace("/tmp/ckpt ", f"/tmp/ckpt-{uniq} ")
+            .replace("/tmp/ckpt &&", f"/tmp/ckpt-{uniq} &&"))
     subprocess.run(["rm", "-rf", base])
     os.makedirs(base)
     try:
@@ -1716,7 +1731,7 @@ def test_tpkg_tpkg_mut_03_complete():
                 con.execute("CREATE TABLE Mutant (id INTEGER, "
                             "status TEXT)")
                 con.commit(); con.close()
-            for f in ("/tmp/ckpt.err", "/tmp/checkpoint.skips"):
+            for f in (err_path, skips_path):
                 if os.path.exists(f):
                     os.unlink(f)
             p = _bash(
@@ -1726,12 +1741,13 @@ def test_tpkg_tpkg_mut_03_complete():
                 f"checkpoint_shard {shard}; echo rc=$?")
             assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
             assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
-            err = open("/tmp/ckpt.err").read()
+            err = open(err_path).read()
             assert "checkpoint-empty-cache" in err, (setup, err)
-            assert open("/tmp/checkpoint.skips").read().strip() == \
+            assert open(skips_path).read().strip() == \
                 str(shard), setup
     finally:
-        subprocess.run(["rm", "-rf", base])
+        subprocess.run(["rm", "-rf", base, err_path, skips_path,
+                        f"/tmp/ckpt-{uniq}"])
 
 
 # [utest->req~req-058~1,req~req-060~1,req~req-062~1]
