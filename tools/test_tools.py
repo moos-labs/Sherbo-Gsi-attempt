@@ -2209,9 +2209,11 @@ def test_tpkg_tpkg_mut_01_complete():
             surface = [v[1] for b in bodies for st_ in b["streams"]
                        if st_["stream"]["source"] ==
                        "runner-0-surface" for v in st_["values"]]
-            assert shipped[0] == "s2" and len(shipped) == 2 and \
+            assert shipped[0] == "s2" and len(shipped) == 3 and \
                 surface == shipped and shipped[1].startswith(
-                    "heartbeat group=0 verdict=ok age_s="), shipped
+                    "heartbeat group=0 verdict=ok age_s=") and \
+                shipped[2].startswith(
+                    "diag=heartbeat group=0 "), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2539,7 +2541,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 363,
+        "tools/mutmut_grafana.py": 743,
         "tools/mutmut_runner.py": 38,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
