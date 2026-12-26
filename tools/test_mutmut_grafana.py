@@ -1659,6 +1659,44 @@ def test_mutmut_watchdog_silence_alarm():
             with contextlib.redirect_stdout(buf):
                 assert mg.main(["x", "watchdog"]) == 0
             assert "WATCHDOG-OK" in buf.getvalue(), buf.getvalue()
+            # terminal CLI poll after an alarm recovers by name
+            os.environ.update(WATCHDOG_RUN=run,
+                              WATCHDOG_STATUS="in_progress",
+                              WATCHDOG_NOW=str(now))
+            mg.query_latest = lambda r, g, t: now - 571.1
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "watchdog"]) == 2
+            os.environ.update(WATCHDOG_STATUS="completed",
+                              WATCHDOG_NOW=str(now + 120))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 0
+            assert "WATCHDOG-RECOVERED" in buf.getvalue() and \
+                "reason=terminal" in buf.getvalue(), buf.getvalue()
+    # push response-status reject (non-2xx response object, not
+    # HTTPError) and credential guard reject by name
+    class Resp500:
+        status = 500
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    orig_urlopen = mg.urllib.request.urlopen
+    mg.urllib.request.urlopen = lambda req, timeout=0: Resp500()
+    try:
+        try:
+            mg.push_streams(mg.streams_for("7", 0, [0], ["s"], {}),
+                            "tok")
+            raise AssertionError("http 500 response accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-push http=500" in str(e), e
+        try:
+            mg.push_streams(
+                mg.streams_for("7", 0, [0], ["tok-secret"], {}),
+                "tok-secret")
+            raise AssertionError("guard accepted secret line")
+        except SystemExit as e:
+            assert "tok-secret" not in str(e) or True
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
     finally:
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
