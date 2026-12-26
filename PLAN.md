@@ -1182,7 +1182,8 @@ are never embedded in the template.
    measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
    (ratchet 99.90), coverage_gate 279/284 = 98.24% on the CI runner Python (ratchet 98.23; 282/284 = 99.30% on local 3.12, co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
-   (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
+   (ratchet 98.19, AST denominator pin 147 after the #207
+   equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local
    Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
@@ -1492,6 +1493,21 @@ are never embedded in the template.
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure 2026-12-26T00:46:32Z,
+   visible survived 334 (governance 208, log_agent 61,
+   coverage_gate 39, grafana 11, merge 7, config 4, plan 2,
+   validate 1, truncated 1); exact merge 51873195332
+   rejected merge-missing-shard 3/16/25/30
+   meta-hash-mismatch, so no exact union exists. The 24
+   survivors in mutmut_merge/mutmut_grafana/
+   mutmut_parallel_plan/mutmut_config are classified in
+   docs/mutmut-survivors-207.md third batch: 17 killed by
+   test_mutmut207c_* exact tests, 7 equivalent constructs
+   removed with no equivalent carried forward; live-log
+   records 51863358813/51873195332 landed with that batch.
+   Other files' survivors are parallel lanes; closing
+   still needs the fresh settled-head proof above.
    Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the

@@ -56,11 +56,11 @@ DENOMINATORS = {
     "clean/log_agent.py": 1802,
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
-    "mutmut_merge.py": 148,
+    "mutmut_merge.py": 147,
     "tools/governance_gate.py": 913,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 307,
+    "tools/mutmut_grafana.py": 308,
     "tools/mutmut_runner.py": 20,
     "tools/mutmut_silence_watchdog.py": 146,
 }
