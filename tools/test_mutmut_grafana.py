@@ -3329,13 +3329,13 @@ def test_kill_207_smoke_52009530632_partition_exact():
             if token not in flat:
                 return (f"smoke3 partition provenance "
                         f"{token!r} absent (#207)")
-        shards = [(int(k), int(sv), int(sk)) for k, sv, sk in
-                  re.findall(r"shard [01] killed (\d+) "
-                             r"survived (\d+) skipped (\d+)",
-                             flat)]
-        if (len(shards) != 2
-                or [sum(x) for x in shards] != [9354, 9354]
-                or sum(x[1] for x in shards) != 22):
+        shards = [(int(n), int(k), int(sv), int(sk))
+                  for n, k, sv, sk in re.findall(
+                      r"shard ([01]) killed (\d+) "
+                      r"survived (\d+) skipped (\d+)", flat)]
+        if ([x[0] for x in shards] != [0, 1]
+                or [sum(x[1:]) for x in shards] != [9354, 9354]
+                or sum(x[2] for x in shards) != 22):
             return f"smoke3 partition shard sums {shards} (#207)"
         for mid, loc, old_frag, new_frag, _r, _e in rows:
             path, _, line_no = loc.rpartition(":")
@@ -3379,7 +3379,9 @@ def test_kill_207_smoke_52009530632_partition_exact():
         seen = [ln for ln in checks if "worker=" in ln]
         if (len(checks) != 15 or len(blind) != 4
                 or any("worker=" in ln for ln in blind)
-                or len(seen) != 10):
+                or len(seen) != 10
+                or any(not re.search(r"diag_n=[1-9]\d*", ln)
+                       for ln in seen)):
             return (f"smoke3 partition record checks "
                     f"{len(checks)}/{len(blind)}/{len(seen)} "
                     f"(#207)")
@@ -3414,6 +3416,13 @@ def test_kill_207_smoke_52009530632_partition_exact():
     assert validate(section, rec=record.replace(
         "shard0 7431,", "shard0 7439,", 1)) is not None, \
         "smoke3 partition control fabricated-record accepted"
+    assert validate(section.replace(
+        "shard 1\nkilled 281", "shard 0\nkilled 281", 1)
+        ) is not None, \
+        "smoke3 partition control duplicate-shard accepted"
+    assert validate(section, rec=record.replace(
+        "diag_n=20", "diag_n=absent", 1)) is not None, \
+        "smoke3 partition control worker-no-diag accepted"
     assert validate(section, rec=record.replace(
         "liveness unobserved",
         "worker alive/terminal throughout the recorded "
