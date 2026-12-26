@@ -2500,13 +2500,13 @@ def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
 # [utest->req~req-062~1]
 def test_kill_207_smoke_51969568699_grafana_survivors_exact():
     # subset smoke 51969568699 survivors, re-enumerated
-    # on merged main 533f7c35 as 8315/8521/8545 (exact
+    # on merged main a2f9f157 as 8411/8617/8641 (exact
     # diffs enumerated vs main 415438a3 coverage): watchdog
     # repeat-suppression continue, push deadline >= boundary,
     # pending-futures remaining arithmetic
     import threading
     import time as _time
-    # 8315 (continue -> break; smoke 7305): group 0 silent but inside the
+    # 8411 (continue -> break; smoke 7305): group 0 silent but inside the
     # repeat window must not stop group 1's first alarm
     lines, state, alarming = mg.watchdog_verdict(
         "42", "in_progress", 1000, {0: 0, 1: 0},
@@ -2524,7 +2524,7 @@ def test_kill_207_smoke_51969568699_grafana_survivors_exact():
     assert alarming is True
     stream = {"stream": {"job": "mutmut-parallel"},
               "values": [["1", "x"]]}
-    # 8521 (>= -> >; smoke 7511): elapsed exactly deadline_s when _open
+    # 8617 (>= -> >; smoke 7511): elapsed exactly deadline_s when _open
     # rejects converts to the named push-timeout reject; the
     # mutant re-raises the original SystemExit text
     orig_open, orig_mono = mg._open, mg.time.monotonic
@@ -2545,7 +2545,7 @@ def test_kill_207_smoke_51969568699_grafana_survivors_exact():
                 "exact-deadline push must reject by name")
     finally:
         mg._open, mg.time.monotonic = orig_open, orig_mono
-    # 8545 (remaining = deadline - elapsed -> deadline +
+    # 8641 (remaining = deadline - elapsed -> deadline +
     # elapsed): first chunk takes 0.3s of a 0.4s deadline, the
     # second hangs; the wait must expire at the deadline
     # (~0.4s total), not deadline+elapsed later (~1.0s)
@@ -2573,7 +2573,7 @@ def test_kill_207_smoke_51969568699_grafana_survivors_exact():
         else:
             raise AssertionError("pending chunk must time out")
         assert _time.monotonic() - t0 < 0.7, \
-            "wait used deadline+elapsed remaining (8545)"
+            "wait used deadline+elapsed remaining (8641)"
     finally:
         mg.urllib.request.urlopen = orig_urlopen
 
@@ -2603,11 +2603,11 @@ def test_kill_207_smoke_51969568699_partition_exact():
                "grafana_survivors_exact:red-alone")
     probe_ev = "differential-probe:identical"
     expected = [
-        (8315, "tools/mutmut_grafana.py:758", "continue",
+        (8411, "tools/mutmut_grafana.py:865", "continue",
          "break", "killed", kill_ev),
-        (8521, "tools/mutmut_grafana.py:981",
+        (8617, "tools/mutmut_grafana.py:1088",
          ">= deadline_s", "> deadline_s", "killed", kill_ev),
-        (8545, "tools/mutmut_grafana.py:1014",
+        (8641, "tools/mutmut_grafana.py:1121",
          "remaining = deadline_s - (",
          "remaining = deadline_s + (", "killed", kill_ev),
         (2468, "clean/log_agent.py:1761", '"kind"',
@@ -2675,7 +2675,7 @@ def test_kill_207_smoke_51969568699_partition_exact():
     first = row_re.search(section).group(0)
     for label, bad in (
             ("prose-only", section.replace(
-                first, "- 8315 tools/mutmut_grafana.py:758: "
+                first, "- 8411 tools/mutmut_grafana.py:865: "
                 "trust me, it is killed", 1)),
             ("altered-diff", section.replace(
                 "diff=`continue`->`break`",

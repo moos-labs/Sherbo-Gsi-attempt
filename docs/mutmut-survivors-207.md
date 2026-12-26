@@ -772,9 +772,9 @@ Killed by `test_kill_207_smoke_51969568699_grafana_survivors_exact`
 unmutated; the partition test was red by name on the base
 doc):
 
-- 8315 tools/mutmut_grafana.py:758 diff=`continue`->`break` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- watchdog repeat-suppression skipped later groups' first alarm
-- 8521 tools/mutmut_grafana.py:981 diff=`>= deadline_s`->`> deadline_s` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- push-deadline re-raised the original reject at exactly the deadline
-- 8545 tools/mutmut_grafana.py:1014 diff=`remaining = deadline_s - (`->`remaining = deadline_s + (` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- pending-futures wait stretched past the deadline
+- 8411 tools/mutmut_grafana.py:865 diff=`continue`->`break` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- watchdog repeat-suppression skipped later groups' first alarm
+- 8617 tools/mutmut_grafana.py:1088 diff=`>= deadline_s`->`> deadline_s` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- push-deadline re-raised the original reject at exactly the deadline
+- 8641 tools/mutmut_grafana.py:1121 diff=`remaining = deadline_s - (`->`remaining = deadline_s + (` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- pending-futures wait stretched past the deadline
 
 ### Equivalent (13)
 
@@ -797,17 +797,18 @@ for 5418), 3121 differential-probed through `gh_get`.
 - 6342 tools/governance_gate.py:1185 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the read-full fullmatch, returns False identically
 - 6710 tools/governance_gate.py:1473 diff=`run.get("updated_at") or ""`->`run.get("updated_at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, run skipped identically
 
-Re-enumerated after merging main `533f7c35` (heartbeat
-PR #410): rows above carry the new-head ids. Local
+Re-enumerated after merging main `a2f9f157` (stronger diag
+PR #414): rows above carry the new-head ids. Local
 coverage enumeration (mutmut 2.5.1, runner-identical
-baseline) totals 9206; calibrated against the smoke run
-(local 8181 vs runner 8176, the same 5 local-only mutants
-in unchanged files), the fresh-proof universe is 9201
-(8176 + 1025 new covered grafana mutants; every other
+baseline, 287 passed) totals 9302; calibrated against the
+smoke run (local 8181 vs runner 8176, the same 5 local-only
+mutants in unchanged files, offset +4 preserved for every
+row), the fresh-proof universe is 9297 (9201 + 96 new
+covered grafana mutants from the stronger diag; every other
 file's mutant count identical, so the 13 equivalent ids
-are unchanged). Killed ids move 7305 -> 8315,
-7511 -> 8521, 7535 -> 8545, lines +660 (98 -> 758,
-321 -> 981, 354 -> 1014), exact diffs re-verified against
+are unchanged). Killed ids move 8315 -> 8411,
+8521 -> 8617, 8545 -> 8641, lines 758 -> 865,
+981 -> 1088, 1014 -> 1121, exact diffs re-verified against
 mutmut's own mutation and each mutant applied alone red
 against the kill test on the merged head.
 
