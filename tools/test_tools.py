@@ -3721,7 +3721,7 @@ def test_mutmut_named_silence_verdict_shipper_361():
                 f"export PATH={td}/bin:$PATH; cd {td}; "
                 + f"MUTMUT_CKPT_TMP={td}; "
                 + fns.replace("/tmp/", td + "/")
-                + "\nshipper_start; sleep 4; shipper_stop; "
+                + "\nshipper_start; sleep 7; shipper_stop; "
                   "echo verdict-fixture-done")
             p = subprocess.run(["bash", "-c", script],
                                capture_output=True, text=True,
@@ -3930,6 +3930,18 @@ def test_mutmut_287_ckpt_tmp_isolation():
         assert meta["shard"] == 9871 and \
             meta["code_hash"] == "h", meta
 
+# [utest->req~req-058~1]
+def test_silence_verdict_fixture_margin_394():
+    # #394: sleep 4 raced under load (3 failing cycles, gap
+    # never >2 cadences) and killed proof group 2 baseline;
+    # fixture window must carry deterministic margin
+    src = open(__file__).read()
+    assert "shipper_start; sleep 7; shipper_stop" in src, \
+        "silence-verdict fixture margin missing (#394)"
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "- #394 " in plan, "394 gap line missing"
+
+
 if __name__ == "__main__":
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
@@ -3945,4 +3957,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     test_mutmut_287_ckpt_tmp_isolation()
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
+    test_silence_verdict_fixture_margin_394()
     print("tools tests PASS")

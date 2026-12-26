@@ -1117,6 +1117,10 @@ backfilled check times (#233). Open queue:
 - #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control; bounded-delta/async fix PR parallel to the #361 fix, subset smoke then fresh proof owed after proof 51863358813 is terminal, no merge moving the proof head
 - #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process checkpoint root in PR #378 (supersedes PR #379 fixture-only route), 8-parallel made-to-fail control; subset smoke then fresh 4x8 exact merge owed
 
+- #393 Mutmut baseline suite pollutes live heartbeat state (group=1 fixture lines in other groups surface streams) and baseline-failure REJECT never ships to Grafana; audit 2026-12-26 on proof 51921921908, fix lane owed before fresh proof counts as live-log clean
+
+- #394 Shipper silence-verdict fixture timing race: sleep 4 window yields only 3 failing cycles under load, gap never exceeds 2 cadences, proof 51921921908 group 2 shard 22 baseline red; deterministic sleep 7 margin, subset smoke then fresh proof owed
+
 ## Tests — two types, both necessary, 90% coverage
 
 Test packages (Muhammad, 2026-12-25): every functionality in
