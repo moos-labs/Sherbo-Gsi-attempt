@@ -2980,6 +2980,33 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
                 raise AssertionError(f"malformed 200 must raise: {bad!r}")
             assert open(cache, "rb").read() == before, bad
         assert wd.valid_jobs(fresh) and not wd.valid_jobs(None)
+        # atomic replacement: cache swaps via os.replace(tmp, cache),
+        # never a direct write; a failed replace leaves cache intact
+        replaces = []
+        orig_replace = wd.os.replace
+        wd.os.replace = lambda a, b: (replaces.append((a, b)),
+                                      orig_replace(a, b))[1]
+        try:
+            wd.github_jobs("51863358813",
+                           fetch=lambda run_id: (200, fresh),
+                           cache_path=cache)
+        finally:
+            wd.os.replace = orig_replace
+        assert replaces == [(cache + ".tmp", cache)], replaces
+        before = open(cache, "rb").read()
+        wd.os.replace = lambda a, b: (_ for _ in ()).throw(
+            OSError("replace boom"))
+        try:
+            wd.github_jobs("51863358813",
+                           fetch=lambda run_id: (200, stale),
+                           cache_path=cache)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed replace must raise")
+        finally:
+            wd.os.replace = orig_replace
+        assert open(cache, "rb").read() == before
         # fetch=None falls back to the authenticated route (wiring)
         orig_auth = wd.authenticated_jobs_fetch
         wd.authenticated_jobs_fetch = lambda run_id: (200, fresh)
