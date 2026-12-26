@@ -132,7 +132,7 @@ def github_jobs(run_id, fetch=authenticated_jobs_fetch, cache_path=None):
         raise RuntimeError(f"github jobs http={status}")
     if not valid_jobs(payload):
         raise RuntimeError(f"github jobs: {str(payload)[:200]}")
-    tmp = cache_path + ".tmp"
+    tmp = cache_path + f".tmp{os.getpid()}"  # #388: unique per process, parallel shards share cache path
     with open(tmp, "w") as f:
         json.dump(payload, f)
     os.replace(tmp, cache_path)
