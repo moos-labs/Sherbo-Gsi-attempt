@@ -3607,8 +3607,18 @@ def test_mutmut207c_partition_exact():
     assert "## Third batch — run 51863358813" in doc
     section = doc.split("## Third batch — run 51863358813", 1)[1]
     assert "208 = 147 killed + 61 equivalent" in section
-    for mid in (5168, 5306, 5550, 6105, 6830, 5159, 6669):
-        assert str(mid) in section, mid
+    import re
+    killed = [int(n) for n in re.findall(
+        r"\b\d{4}\b",
+        section.split("(147):", 1)[1].split("Each re-applied", 1)[0])]
+    equivalent = [int(n) for n in re.findall(
+        r"\b\d{4}\b",
+        section.split("Equivalent (61), proven individually "
+                      "against each diff:", 1)[1].split("- `or", 1)[0])]
+    assert len(killed) == 147, len(killed)
+    assert len(equivalent) == 61, len(equivalent)
+    assert len(set(killed + equivalent)) == 208
+    assert not set(killed) & set(equivalent)
 
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
