@@ -3973,12 +3973,12 @@ def test_silence_verdict_fixture_margin_394():
     # one source alone (window, cadence, multiplier, record)
     # reds this guard instead of silently re-pinning itself
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
-    gap = [line for line in plan.splitlines()
-           if line.startswith("- #394 ")]
-    assert gap, "394 gap line missing"
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert not re.search(r"(?m)^-\s+#394(?:\s|$)", gaps), \
+        "test_silence_verdict_fixture_margin_394 #394 still listed"
     recorded = re.search(
         r"margin guard derives bound_s=(\d+) window_s=(\d+) "
-        r"interval_s=(\d+) multiplier=(\d+)", gap[0])
+        r"interval_s=(\d+) multiplier=(\d+)", plan)
     assert recorded, \
         "silence-verdict margin derivation missing (#394)"
     assert tuple(int(g) for g in recorded.groups()) == \
