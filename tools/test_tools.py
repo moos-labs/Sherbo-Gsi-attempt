@@ -4016,7 +4016,201 @@ def test_silence_verdict_fixture_margin_394():
          % (window, bound, interval, failures[:5]))
 
 
+# [utest->req~req-058~1]
+def test_mutmut207_other_watchdog_survivors_exact():
+    # #207 proof 51921921908 survivors (watchdog): exact dicts/texts
+    # for 7824, 7810-7814, 7832-7836, 7838, 7839, 7845, 7846, 7894,
+    # 7896, 7897, 7903, 7945, 7991-7993, 7997-8000, 8051-8055, 8062,
+    # 8065, 8066, 8085-8088, 8092.
+    import contextlib
+    import importlib.util
+    import io
+    import re
+    path = os.path.join(ROOT, "tools", "mutmut_silence_watchdog.py")
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_silence_watchdog_k2", path)
+    wd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wd)
+    assert wd.STATE_DEFAULT == os.path.expanduser(
+        "~/workspace/gsi-mutmut-race-watch-state.md")
+    assert wd.KEY_FILE == os.path.expanduser(
+        "~/.secrets/grafana-stack-gsi-query.key")
+    saved_env = os.environ.get("GITHUB_API_HELPER")
+    os.environ["GITHUB_API_HELPER"] = "/tmp/helper-k2.py"
+    try:
+        spec2 = importlib.util.spec_from_file_location(
+            "mutmut_silence_watchdog_k2_env", path)
+        wd2 = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(wd2)
+        assert wd2.GITHUB_API_HELPER == "/tmp/helper-k2.py"
+    finally:
+        if saved_env is None:
+            os.environ.pop("GITHUB_API_HELPER", None)
+        else:
+            os.environ["GITHUB_API_HELPER"] = saved_env
+    # startup-grace boundary is strict > threshold
+    assert wd.verdict_for_group(1000.0, 120, 880.0, None) == ("OK", None)
+    assert wd.verdict_for_group(1000.0, 120, 879.0, None) == (
+        "MUTMUT_SURFACE_NEVER", None)
+    with tempfile.TemporaryDirectory() as td:
+        state = os.path.join(td, "state.md")
+        open(state, "w").write("Run: 123:456\n")
+        assert wd.run_id_from_state(state) is None
+        open(state, "w").write("Run: 123\n")
+        assert wd.run_id_from_state(state) == "123"
+        # github_jobs error texts exact
+        for fetch, want in (
+                (lambda r: (403, {"message": "rate limit"}),
+                 "github jobs http=403"),
+                (lambda r: (200, {"x": 1}),
+                 "github jobs: {'x': 1}")):
+            try:
+                wd.github_jobs("42", fetch=fetch,
+                               cache_path=os.path.join(td, "c.body"))
+            except RuntimeError as e:
+                assert str(e) == want, (str(e), want)
+            else:
+                raise AssertionError(f"github_jobs must raise: {want}")
+        payload = {"x": "y" * 300}
+        try:
+            wd.github_jobs("42", fetch=lambda r: (200, payload),
+                           cache_path=os.path.join(td, "c.body"))
+        except RuntimeError as e:
+            assert str(e) == "github jobs: " + str(payload)[:200], e
+            assert len(str(e)) == len("github jobs: ") + 200, e
+        else:
+            raise AssertionError("github_jobs long payload must raise")
+        # newest_line_ts default window exact (start = now-7200)
+        key = os.path.join(td, "key")
+        open(key, "w").write("tok\n")
+        orig_key, orig_curl = wd.KEY_FILE, wd.curl_json
+        seen = []
+        try:
+            wd.KEY_FILE = key
+            wd.curl_json = lambda args: seen.append(args) or {
+                "status": "success", "data": {"result": []}}
+            assert wd.newest_line_ts("42-1", "3", 1_800_000_000.0) is None
+            assert f"start={(1_800_000_000 - 7200) * 10**9}" in seen[0], seen
+            assert f"end={1_800_000_000 * 10**9}" in seen[0], seen
+        finally:
+            wd.KEY_FILE, wd.curl_json = orig_key, orig_curl
+        # check() returned dict exact, keys and values
+        now = wd.parse_ts("2026-12-26T01:00:00Z")
+        jobs = {"jobs": [{"name": "mutmut (1, x)",
+                          "status": "in_progress",
+                          "started_at": "2026-12-26T00:00:00Z",
+                          "run_attempt": 1}]}
+        orig_newest = wd.newest_line_ts
+        try:
+            wd.newest_line_ts = lambda label, group, n: n - 10
+            out, code = wd.check(
+                "42", 120, now, fetch=lambda r: (200, jobs),
+                cache_path=os.path.join(td, "jobs.body"))
+        finally:
+            wd.newest_line_ts = orig_newest
+        assert code == 0, out
+        assert out == {
+            "verdict": "OK", "run": "42", "threshold_secs": 120,
+            "at": "2026-12-26T01:00:00Z",
+            "groups": [{"group": "1", "verdict": "OK",
+                        "newest_line": "2026-12-26T00:59:50Z",
+                        "age_secs": 10,
+                        "job_started": "2026-12-26T00:00:00Z"}]}, out
+        # QUERY_FAILED dict exact, incl. 300-char error truncation
+        def boom(run_id):
+            raise RuntimeError("boom")
+        out, code = wd.check_or_query_failed("42", 120, now, fetch=boom)
+        assert (out, code) == ({
+            "verdict": "QUERY_FAILED", "run": "42", "error": "boom",
+            "at": "2026-12-26T01:00:00Z"}, 3), out
+        def boom_long(run_id):
+            raise RuntimeError("x" * 400)
+        out, code = wd.check_or_query_failed(
+            "42", 120, now, fetch=boom_long)
+        assert (out, code) == ({
+            "verdict": "QUERY_FAILED", "run": "42",
+            "error": "x" * 300, "at": "2026-12-26T01:00:00Z"}, 3), out
+        # main() no-run JSON exact keys/reason
+        open(state, "w").write("noise only\n")
+        orig_argv = sys.argv
+        buf = io.StringIO()
+        try:
+            sys.argv = ["watchdog", "--state", state]
+            with contextlib.redirect_stdout(buf):
+                assert wd.main() == 0
+        finally:
+            sys.argv = orig_argv
+        parsed = json.loads(buf.getvalue())
+        assert set(parsed) == {"verdict", "run", "reason", "at"}, parsed
+        assert parsed["verdict"] == "NOT_IN_PROGRESS", parsed
+        assert parsed["run"] is None, parsed
+        assert parsed["reason"] == "no dispatched run in state file", parsed
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+                            parsed["at"]), parsed
+    # curl_json argv/kwargs and error text exact
+    class _Out:
+        def __init__(self, rc, out, err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+    calls = []
+    orig_run = wd.subprocess.run
+    try:
+        wd.subprocess.run = lambda argv, **kw: (
+            calls.append((argv, kw)) or _Out(0, '{"a": 1}'))
+        assert wd.curl_json(["-G", "x"]) == {"a": 1}
+        assert calls == [(
+            ["curl", "--http1.1", "-s", "-m", "20", "-G", "x"],
+            {"capture_output": True, "text": True})], calls
+        wd.subprocess.run = lambda argv, **kw: _Out(7, "", "y" * 300)
+        try:
+            wd.curl_json(["-G", "x"])
+        except RuntimeError as e:
+            assert str(e) == "curl rc=7 " + "y" * 200, e
+        else:
+            raise AssertionError("curl_json failure must raise")
+    finally:
+        wd.subprocess.run = orig_run
+    # self_test internals: fixture args exact, verdict+code both
+    # required, stdout exact
+    orig_check = wd.check_or_query_failed
+    recorded = []
+    try:
+        def fake(run_id, th, now, fetch=None, cache_path=None):
+            recorded.append((run_id, th, now, fetch, cache_path))
+            return {"verdict": "QUERY_FAILED"}, 3
+        wd.check_or_query_failed = fake
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert wd.self_test() == 0
+        assert buf.getvalue() == (
+            '{"verdict": "SELF_TEST_PASS", "cases": 8}\n'), buf.getvalue()
+        assert len(recorded) == 1, recorded
+        run_id, th, now, fetch, cache_path = recorded[0]
+        assert (run_id, th, now) == ("51863358813", 120, 1_800_000_000.0)
+        assert fetch is not None
+        assert fetch("anything") == (403, {"message": "rate limit"})
+        assert cache_path.endswith("jobs.body"), cache_path
+        wd.check_or_query_failed = lambda *a, **k: (
+            {"verdict": "QUERY_FAILED"}, 0)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                wd.self_test()
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(
+                "self_test must reject QUERY_FAILED with code 0")
+    finally:
+        wd.check_or_query_failed = orig_check
+    # module main guard fires as a script
+    proc = subprocess.run([sys.executable, path, "--self-test"],
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc
+    assert proc.stdout == '{"verdict": "SELF_TEST_PASS", "cases": 8}\n', proc
+    assert proc.stderr == "", proc
+
 if __name__ == "__main__":
+    test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()

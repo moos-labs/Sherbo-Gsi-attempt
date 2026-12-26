@@ -19085,7 +19085,70 @@ def test_tpkg_tpkg_gov_10_complete():
 
 
 
+# [utest->req~req-021~1]
+def test_mutmut207_other_log_agent_survivors_exact():
+    # #207 proof 51921921908 survivors (log_agent gh_get): 3131,
+    # 3182, 3183. Mixed HTTP+transport waited accumulation exact.
+    import io, json, types
+    import urllib.error
+    import log_agent
+    orig_open, orig_time = log_agent.urllib.request.urlopen, log_agent.time
+
+    class Resp:
+        def __init__(self, payload):
+            self._b = json.dumps(payload).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return self._b
+
+    def err(code, headers=None):
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", code, "e",
+            headers or {}, io.BytesIO(b"{}"))
+
+    def gh(queue):
+        calls, sleeps = [], []
+        def opener(req, timeout=30):
+            calls.append(req)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return Resp(item)
+        log_agent.urllib.request.urlopen = opener
+        log_agent.time = types.SimpleNamespace(
+            sleep=sleeps.append, time=lambda: 1000000.0,
+            monotonic=lambda: 1000000.0)
+        try:
+            return log_agent.gh_get("/x", "ght"), calls, sleeps
+        except RuntimeError as e:
+            return str(e), calls, sleeps
+
+    try:
+        # 403 headerless waits 60, then transport waits 10/20;
+        # waited=90, next transport wait 40 would exceed 120, so
+        # reject at attempt 4 (3182/3183: waited=wait / waited-=wait
+        # in the transport branch would sleep 40 and reject later)
+        out, calls, sleeps = gh(
+            [err(403)] + [urllib.error.URLError("down")] * 4)
+        assert out == ("REJECT reason=github-api-transport "
+                       "path=/x attempts=4"), out
+        assert sleeps == [60, 10, 20], sleeps
+        assert len(calls) == 4, len(calls)
+        # 429 with unparseable Retry-After waits 60 (3131: code
+        # tuple (403, 430) would fall back to backoff 5)
+        out, calls, sleeps = gh(
+            [err(429, {"Retry-After": "garbage"}), {"ok": 1}])
+        assert out == {"ok": 1} and sleeps == [60], (out, sleeps)
+        assert len(calls) == 2, len(calls)
+    finally:
+        log_agent.urllib.request.urlopen = orig_open
+        log_agent.time = orig_time
+
 if __name__ == "__main__":
+    test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
     test_template_missing_fields_reject_216()

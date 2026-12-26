@@ -3732,7 +3732,117 @@ def test_known_gaps_fold_390():
     assert "- #390 " not in gaps, "390 still in Known gaps"
 
 
+# [utest->req~req-051~1]
+def test_mutmut207_other_governance_survivors_exact():
+    # #207 proof 51921921908 survivors (governance): 5855, 5878,
+    # 5939, 6553-6556, 6559, 6560, 6563, 6564, 6571, 6597, 6687.
+    # multi-lane selection: exact issue-named match wins over first
+    assert gov.select_chronology_test(
+        ["test_b"], "Failing test: test_a\nFailing test: test_b\n",
+        999) == "test_b"
+    body = ("Issue: #207\n"
+            "Failing test: test_mutmut207_other_governance_survivors_exact\n"
+            "Red evidence: test_mutmut207_other_governance_"
+            "survivors_exact RED failure\n"
+            "Acceptance: exact\n"
+            "Live evidence: governance run 123 PASS\n")
+    good = {
+        "issue": {"number": 207,
+                  "created_at": "2026-12-25T14:00:00Z",
+                  "body": body.split("\n", 1)[1],
+                  "labels": [{"name": "test-improvement"}]},
+        "pr": {"number": 300, "created_at": "2026-12-25T15:00:00Z",
+               "title": "test: survivors", "body": body},
+        "failing_test": "test_mutmut207_other_governance_survivors_exact",
+        "test_defined_in": ["tools/test_governance_gate.py"],
+        "changed_files": ["tools/test_governance_gate.py"],
+        "base_result": {"exit_code": 1,
+                        "output": "FAIL test_mutmut207_other_"
+                                  "governance_survivors_exact"},
+        "head_result": {"exit_code": 0, "output": "ok"},
+        "commits": [{"sha": "b" * 40, "message": "test: survivors",
+                     "author_date": "2026-12-25T15:30:00Z"}]}
+    assert gov.check_tdd_chronology(copy.deepcopy(good)) == []
+    # missing failing_test: "" is in the red evidence, so no
+    # red-evidence-unreal error (5878: or "XXXX" would add it)
+    bundle = copy.deepcopy(good)
+    del bundle["failing_test"]
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-red-evidence-unreal" not in errors, errors
+    # base output missing: "X" is not in "", unnamed red (5939:
+    # or "XXXX" would contain "X" and suppress it)
+    bundle = copy.deepcopy(good)
+    bundle["failing_test"] = "X"
+    bundle["base_result"] = {"exit_code": 1}
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-base-red-unnamed" in errors, errors
+
+    def recon(checks, marker, terminal="12:00:00"):
+        return ("# Live-log record run 123\nRun: 123\n"
+                "Workflow: mutmut-parallel\nIssue: #207\n"
+                "Head: abc1234\n"
+                "Started: 2026-12-25T10:00:00Z\n"
+                f"Terminal: 2026-12-25T{terminal}Z\n"
+                "Conclusion: failure\nRun-Attempt: 1\n"
+                "Concurrency: ran\n"
+                f"Reconstructed: {marker}\nChecks:\n" + "".join(
+                    f"- 2026-12-25T{t}Z phase={ph} "
+                    "lines_read=\"x\" rate=unknown eta=5m "
+                    "cpu_ram=\"no sampler reporting\" "
+                    "browser=none-reconstructed\n"
+                    for t, ph in checks))
+
+    def gap_count(checks, marker, terminal="12:00:00"):
+        return gov.check_live_log_record(
+            recon(checks, marker, terminal)).count(
+                "live-log-record-check-gap")
+
+    claim = "watched live every 5 minutes via Grafana API; gap "
+    # two unnamed >300s gaps count once: break, not continue (6597)
+    assert gap_count(
+        [("10:00:00", "launch"), ("10:10:00", "baseline"),
+         ("10:20:00", "baseline"), ("10:25:00", "terminal")],
+        claim + "09:00-09:10 named", terminal="10:25:00") == 1
+    checks = [("10:59:00", "launch"), ("11:15:00", "baseline"),
+              ("11:20:00", "terminal")]
+    # named start 1min off across the hour boundary passes: pins
+    # _mins arithmetic (6553-6556) and start tolerance <=1 (6559)
+    assert gap_count(checks, claim + "11:00-11:15 named",
+                     terminal="11:20:00") == 0
+    # named start 2min off rejects (6560: <=2 would accept)
+    assert gap_count(checks, claim + "11:01-11:15 named",
+                     terminal="11:20:00") == 1
+    # named end 1min off passes (6563: <1 would reject)
+    assert gap_count(checks, claim + "10:59-11:16 named",
+                     terminal="11:20:00") == 0
+    # named end 2min off rejects (6564: <=2 would accept)
+    assert gap_count(checks, claim + "10:59-11:17 named",
+                     terminal="11:20:00") == 1
+    # ISO interval with one invalid side names nothing, no crash
+    # (6571: `and` would TypeError on the None side)
+    assert gap_count(
+        checks,
+        claim + "09:00-09:10 named; gap "
+        "2026-13-25T10:59:00Z-2026-12-25T11:15:00Z",
+        terminal="11:20:00") == 1
+    # placeholder field value rejects by name (6687: `and` would
+    # suppress the field error for a non-empty placeholder)
+    prelaunch = ("Workflow: mutmut-parallel\n"
+                 "Issue: #282\n"
+                 "Live-Route: grafana-loki verified-advancing "
+                 "2026-12-25T16:59:00Z\n"
+                 "Watch: cron:live-watch-282 fired "
+                 "2026-12-25T16:59:30Z\n"
+                 "Checkpoint: designed mutmut-checkpoint-cache\n"
+                 "Expected-Minutes: todo\n"
+                 "Previous-Conclusion: failure\n"
+                 "Full-Log: read-full 2026-12-25T16:58:00Z "
+                 "step=mutmut-shards\n")
+    errors = gov.check_prelaunch(prelaunch)
+    assert "prelaunch-field:Expected-Minutes" in errors, errors
+
 if __name__ == "__main__":
+    test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
     test_governance_316_reviewer_scan_retry_bounded()
