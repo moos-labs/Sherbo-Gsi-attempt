@@ -1116,7 +1116,8 @@ backfilled check times (#233). Open queue:
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; per-cycle mutmut-heartbeat-stale verdict with blind interval in the #363 fix PR, live smoke/proof owed
 - #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control; bounded-delta/async fix PR parallel to the #361 fix, subset smoke then fresh proof owed after proof 51863358813 is terminal, no merge moving the proof head
 - #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process checkpoint root in PR #378 (supersedes PR #379 fixture-only route), 8-parallel made-to-fail control; subset smoke then fresh 4x8 exact merge owed
-- #388 Watchdog jobs cache tmp path shared across parallel shard processes: subset smoke 51900542526 shard 1 baseline FileNotFoundError on os.replace; tmp unique per process fix in flight, smoke re-run green on fix head before fresh full proof
+- #388 Watchdog jobs cache tmp path shared across parallel shard processes: subset smoke 51900542526 shard 1 baseline FileNotFoundError on os.replace; tmp unique per process merged PR #389 main 36791f3d, smoke2 51905321129 shard 1 baseline passed and both shards rows=8090, smoke green on merged head still owed after #390 prove fix
+- #390 Mutmut prove heartbeat query limit 10000 exceeds Loki max_entries_limit_per_query 5000: http=400 REJECT mutmut-grafana-prove ended smoke2 51905321129 after both shards complete; limit 5000 plus server-side heartbeat line filter, subset smoke green on merged head before fresh full proof
 
 ## Tests — two types, both necessary, 90% coverage
 
