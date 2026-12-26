@@ -1114,6 +1114,7 @@ backfilled check times (#233). Open queue:
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
 - #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
+- #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
 
 ## Tests — two types, both necessary, 90% coverage
 
