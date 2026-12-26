@@ -1786,8 +1786,16 @@ def test_heartbeat_gap_query_within_loki_limit():
 def test_baseline_fixture_isolation_393():
     # #393: baseline suite must not write live /tmp heartbeat
     # state; baseline failure REJECT must ship before stop
+    # Region-scoped to the fixture under guard, excluding this
+    # guard's own body: a whole-file assert self-matches the
+    # literal below and stays green if isolation is removed
+    # (audit 2026-12-26, false-green class).
     src = open(__file__).read()
-    assert "MUTMUT_GRAFANA_TMP=tmp207" in src, \
+    fixture = src[src.index("def test_mutmut207_grafana_exact():"):]
+    fixture = fixture[:fixture.index("\ndef test_", 1)]
+    assert "tmp207 = tempfile.mkdtemp()" in fixture, \
+        "baseline fixture temp base missing (#393)"
+    assert "MUTMUT_GRAFANA_TMP=tmp207" in fixture, \
         "baseline fixture not isolated (#393)"
     wf = open(os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/mutmut-parallel.yml")).read()
