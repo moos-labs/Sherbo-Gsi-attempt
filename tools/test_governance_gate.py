@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 412)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409]
+                363, 374, 377, 398, 406, 409, 412]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409]
+                374, 377, 398, 406, 409, 412]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -809,6 +809,29 @@ def test_known_gaps_357_359_fold_exact():
         assert gov.check_live_log_record(record) == [], \
             (run, gov.check_live_log_record(record))
 
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_412_fold_exact():
+    # #412: Known-gaps fold owner test. PLAN carries the exact live
+    # open set including 412, and the terminal subset smoke
+    # 51969568699 record exists and passes the live-record gate.
+    # Red on base+test: PLAN there lacks 412 and the record does
+    # not exist, so this asserts by name before the fold lands.
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 412]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    record = open(os.path.join(
+        ROOT, "docs", "live-log-records", "51969568699.md")).read()
+    for needle in ("Terminal: 2026-12-26T16:21:44Z",
+                   "Conclusion: failure",
+                   "Surface-Gap-Max-S: 64",
+                   "browser=none-reconstructed"):
+        assert needle in record, needle
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
 
 # [utest->req~req-051~1]
 def test_chronology_377_multi_lane_exact():
@@ -4179,7 +4202,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_known_gaps_412_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
