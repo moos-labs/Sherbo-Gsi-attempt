@@ -4016,6 +4016,113 @@ def test_silence_verdict_fixture_margin_394():
          % (window, bound, interval, failures[:5]))
 
 
+# [utest->req~req-058~1]
+def test_mutmut_shard_death_watchdog_exact():
+    # #398: proof 51921921908 group3 shard26 worker died
+    # 09:41:13Z sqlite database-is-locked at 7428/8092, parent
+    # hung, heartbeat ok, job in_progress hours, no named
+    # reject. The wait loop only counted wrapper pids, so a
+    # hung parent looked alive forever and an exited shard was
+    # never checked for terminal rows. Executable guard: the
+    # extracted shard_liveness function must reject by name on
+    # silence past bound, exit with untested rows, and process
+    # exit without rc; terminal survivors rc and fresh output
+    # must not reject.
+    import time
+    wf = _wf("mutmut-parallel.yml")
+    assert "shard_liveness() {" in wf, \
+        "test_mutmut_shard_death_watchdog_exact: no per-shard " \
+        "liveness watchdog in mutmut-parallel.yml (#398)"
+    assert "SHARD_SILENCE_MAX_S=${SHARD_SILENCE_MAX_S:-900}" in wf, \
+        "shard silence bound 900s missing (#398)"
+    assert "REJECT mutmut-shard-dead shard=$1" in wf
+    # checkpoint backup must not open the live per-shard cache
+    # read-write (sqlite lock contention with the mutmut writer)
+    assert "mode=ro" in wf and "busy_timeout" in wf, \
+        "checkpoint cache probe/backup not read-only (#398)"
+    assert "sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard" not in wf and "sqlite3.connect('/tmp/s$shard" not in wf, \
+        "checkpoint backup still opens live cache RW (#398)"
+    # caller: dead shard kills group, final ship after
+    # shipper_stop (PR #396 pattern), never concurrent
+    dead = wf[wf.index("shard_liveness $shard"):]
+    dead = dead[:dead.index("checkpoint_async")]
+    for needle in ("kill -TERM -$p", "checkpoint_all",
+                   "shipper_stop", "progress_body", "ship_patch",
+                   "exit 1"):
+        assert needle in dead, (needle, dead)
+    assert dead.index("shipper_stop") < dead.index("ship_patch")
+    # extract and execute the real function
+    lines = wf.splitlines()
+    start = next(i for i, l in enumerate(lines)
+                 if "shard_liveness() {" in l)
+    end = next(i for i in range(start + 1, len(lines))
+               if lines[i].strip() == "}")
+    func = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                     for l in lines[start:end + 1])
+    now = int(time.time())
+    def run_case(setup, pid_expr, start_ts):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s26"))
+            setup(td)
+            script = (
+                "SHARD_ROOT=%s SHARD_SILENCE_MAX_S=900\n%s\n"
+                "sleep 30 & alive=$!\n"
+                "shard_liveness 26 %s %d %d; echo rc=$?\n"
+                "kill $alive 2>/dev/null\n"
+                % (td, func, pid_expr, now, start_ts))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            return r.stdout + r.stderr
+    def out_at(mtime):
+        def setup(td):
+            f = os.path.join(td, "s26", "out")
+            open(f, "w").write("7428/8092\n")
+            os.utime(f, (mtime, mtime))
+        return setup
+    def cache_case(rc, statuses):
+        def setup(td):
+            out_at(now)(td)
+            open(os.path.join(td, "s26", "rc"), "w").write(str(rc))
+            con = sqlite3.connect(
+                os.path.join(td, "s26", ".mutmut-cache"))
+            con.execute("CREATE TABLE Mutant "
+                        "(id INTEGER, status TEXT)")
+            con.executemany("INSERT INTO Mutant VALUES (?, ?)",
+                            list(enumerate(statuses)))
+            con.commit(); con.close()
+        return setup
+    # hung parent: pid alive, out silent past bound
+    got = run_case(out_at(now - 2000), "$alive", now - 3000)
+    assert "REJECT mutmut-shard-dead shard=26" in got and \
+        "reason=silence" in got and "rc=1" in got, got
+    # fresh output, alive: no reject
+    got = run_case(out_at(now), "$alive", now - 3000)
+    assert "REJECT" not in got and "rc=0" in got, got
+    # startup grace: old out but launched inside bound
+    got = run_case(out_at(now - 2000), "$alive", now - 60)
+    assert "REJECT" not in got and "rc=0" in got, got
+    # exited with untested owned rows (shard26: 16 untested)
+    got = run_case(cache_case(1, ["killed", "untested"]),
+                   "$alive", now - 3000)
+    assert "REJECT mutmut-shard-dead shard=26" in got and \
+        "reason=exit-incomplete" in got and "rc=1" in got, got
+    # exited terminal, survivors rc=2 is completion not death
+    got = run_case(cache_case(2, ["killed", "survived",
+                                  "skipped"]),
+                   "$alive", now - 3000)
+    assert "REJECT" not in got and "rc=2" in got, got
+    # exited rc=0 but no terminal rows
+    got = run_case(cache_case(0, []), "$alive", now - 3000)
+    assert "reason=exit-incomplete" in got and "rc=1" in got, got
+    # process gone without rc
+    got = run_case(out_at(now), "999999", now - 3000)
+    assert "REJECT mutmut-shard-dead shard=26" in got and \
+        "reason=process-exit" in got and "rc=1" in got, got
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "- #398 " in plan, "398 gap line missing from PLAN"
+
+
 if __name__ == "__main__":
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
@@ -4032,4 +4139,5 @@ if __name__ == "__main__":
     test_mutmut_287_ckpt_tmp_isolation()
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
     test_silence_verdict_fixture_margin_394()
+    test_mutmut_shard_death_watchdog_exact()
     print("tools tests PASS")

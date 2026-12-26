@@ -1121,6 +1121,8 @@ backfilled check times (#233). Open queue:
 
 - #394 Shipper silence-verdict fixture timing race: sleep 4 window yields only 3 failing cycles under load, gap never exceeds 2 cadences, proof 51921921908 group 2 shard 22 baseline red; deterministic sleep 7 margin, subset smoke then fresh proof owed; margin guard derives bound_s=2 window_s=7 interval_s=1 multiplier=2 from fixture+workflow and simulates integer-second verdict checks over loaded cycle durations/phases (sleep 4 fails that simulation)
 
+- #398 Mutmut shard worker death (sqlite database-is-locked) hangs parent group job with no per-shard silence kill: proof 51921921908 group3 shard26 died 2026-12-26T09:41:13Z at 7428/8092, parent hung, heartbeat ok, job in_progress hours; per-shard liveness watchdog in mutmut-parallel (exit with untested/no rows, process exit without rc, or out-file silence past 900s rejects REJECT mutmut-shard-dead shard=<n>, group killed, final checkpoint + ship after shipper_stop), checkpoint cache probe/backup read-only with busy_timeout (live cache per-shard /tmp/s<n>, RW backup contended with mutmut writer); subset smoke then fresh proof owed
+
 ## Tests — two types, both necessary, 90% coverage
 
 Test packages (Muhammad, 2026-12-25): every functionality in
