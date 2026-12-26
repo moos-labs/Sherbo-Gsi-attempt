@@ -3060,7 +3060,10 @@ def test_mutmut_baseline_live_ship_and_coverage_prune():
     assert "sleep 5" in baseline
     assert 'setsid bash -c \'cd "$SHARD_DIR"' in baseline
     assert "kill -TERM -$bpid" in baseline
-    assert "ship_patch" not in baseline, baseline
+    # #393: exactly one ship_patch in baseline block, only in
+    # the failure branch final cycle before shipper_stop
+    assert baseline.count("ship_patch") == 1, baseline
+    assert "for attempt in 1 2 3; do ship_patch && break" in baseline
     ci = _wf("ci.yml")
     assert ci.index('pip install --quiet "coverage==7.6.4"') < \
         ci.index("python3 tools/test_tools.py"), \
