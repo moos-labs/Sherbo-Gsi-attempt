@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 357, 359, 361, 362, 363, 374, 377)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -766,14 +766,46 @@ def test_known_gaps_377_fold_exact():
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 279, 286, 287, 351, 354, 357, 359, 361,
-                362, 363, 374, 377]
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
         path = os.path.join(ROOT, "docs", "live-log-records",
                             run + ".md")
         record = open(path).read()
+        assert gov.check_live_log_record(record) == [], \
+            (run, gov.check_live_log_record(record))
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_357_359_fold_exact():
+    # #357/#359 removal fold: both fixes are on main (PR #364 merge
+    # c7189c71, PR #371 merge 6ea48c99) with governance green after
+    # each, and neither acceptance gates on subset smoke/fresh
+    # proof, so their Known gaps lines leave in this motion and the
+    # pinned lists carry the exact remaining open set. Red on
+    # base+test: base PLAN still lists #357/#359, so the exact-set
+    # check rejects by name before the fold lands.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (357, 359):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_357_359_fold_exact #{n} still listed"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
+                374, 377]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    # terminal evidence stays in the records the fixes corrected
+    for run, needle in (
+            ("51847677063", "2026-12-25T21:12:10Z-2026-12-25T21:17:59Z"),
+            ("51855107476", "2026-12-25T22:22:25Z-2026-12-25T22:27:44Z"),
+            ("51861157148", "160336428879"),
+            ("51861234251", "Terminal: 2026-12-25T23:02:14Z")):
+        record = open(os.path.join(
+            ROOT, "docs", "live-log-records", run + ".md")).read()
+        assert needle in record, (run, needle)
         assert gov.check_live_log_record(record) == [], \
             (run, gov.check_live_log_record(record))
 
@@ -3704,7 +3736,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_chronology_377_multi_lane_exact(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_chronology_377_multi_lane_exact(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()

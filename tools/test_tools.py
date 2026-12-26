@@ -3178,8 +3178,16 @@ def test_mutmut_359_progress_shard_isolation():
             "SELECT id, status, line FROM Mutant").fetchall()
         con.close()
         assert rows == [(1, "killed", 1)], rows
-
-
+    # fold: Known gaps line for #359 removed in the same motion
+    # as the pinned lists (fix PR #371 merged to main 6ea48c99,
+    # records substantiated, no smoke gate in acceptance); base
+    # PLAN still lists it, so this is the base-red fold gate
+    import re
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert not re.search(r"(?m)^-\s+#359(?:\s|$)", gaps), \
+        "test_mutmut_359_progress_shard_isolation" \
+        " Known gaps still lists #359"
 
 # [utest->req~req-058~1,req~req-062~1]
 def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
