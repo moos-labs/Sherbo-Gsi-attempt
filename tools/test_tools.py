@@ -4037,8 +4037,14 @@ def test_mutmut_shard_death_watchdog_exact():
         "shard silence bound 900s missing (#398)"
     assert "REJECT mutmut-shard-dead shard=$1" in wf
     # checkpoint backup must not open the live per-shard cache
-    # read-write (sqlite lock contention with the mutmut writer)
-    assert "mode=ro" in wf and "busy_timeout" in wf, \
+    # read-write (sqlite lock contention with the mutmut writer);
+    # scoped to checkpoint_shard() itself (probe + backup, both
+    # mode=ro with busy_timeout=30000) so unrelated watchdog
+    # code cannot satisfy this assertion (cubic P2)
+    checkpoint = wf[wf.index("checkpoint_shard() {"):]
+    checkpoint = checkpoint[:checkpoint.index("checkpoint_all() {")]
+    assert checkpoint.count("mode=ro") >= 2 and \
+        checkpoint.count("busy_timeout=30000") >= 2, \
         "checkpoint cache probe/backup not read-only (#398)"
     assert "sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard" not in wf and "sqlite3.connect('/tmp/s$shard" not in wf, \
         "checkpoint backup still opens live cache RW (#398)"
@@ -4115,10 +4121,36 @@ def test_mutmut_shard_death_watchdog_exact():
     # exited rc=0 but no terminal rows
     got = run_case(cache_case(0, []), "$alive", now - 3000)
     assert "reason=exit-incomplete" in got and "rc=1" in got, got
+    # exited rc=0 with blank/NULL statuses: mutmut treats both
+    # as unfinished (mutmut_merge UNTESTED={"untested","",None}),
+    # so blank rows are exit-incomplete, never terminal (cubic P1)
+    for statuses in (["killed", ""], ["killed", None],
+                     ["", None]):
+        got = run_case(cache_case(0, statuses),
+                       "$alive", now - 3000)
+        assert "REJECT mutmut-shard-dead shard=26" in got and \
+            "reason=exit-incomplete" in got and \
+            "rc=1" in got, (statuses, got)
     # process gone without rc
     got = run_case(out_at(now), "999999", now - 3000)
     assert "REJECT mutmut-shard-dead shard=26" in got and \
         "reason=process-exit" in got and "rc=1" in got, got
+    # wait-loop order (cubic P1): a shard exiting between polls
+    # must still face the final per-shard liveness sweep; the
+    # all-wrapper-pids-gone break may only fire after that sweep
+    # and only when every shard is marked terminal (shard_done),
+    # never as an early break before shard_liveness runs
+    wait = wf[wf.index("cycles=0; ckpt_fails=0"):]
+    wait = wait[:wait.index("wait $pids")]
+    assert wait.index("shard_liveness $shard") < \
+        wait.index("[ $alive -eq 0 ]"), \
+        "test_mutmut_shard_death_watchdog_exact: wait loop " \
+        "breaks on all-pids-gone before final shard_liveness " \
+        "sweep, exited-incomplete shards bypass reject (#398)"
+    final = wait[wait.index("[ $alive -eq 0 ]"):]
+    assert "shard_done" in final[:final.index("break")], \
+        "all-pids-gone break not guarded by every shard " \
+        "terminal in shard_done (#398)"
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     assert "- #398 " in plan, "398 gap line missing from PLAN"
 

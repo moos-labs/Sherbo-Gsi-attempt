@@ -295,12 +295,14 @@ jobs:
           # age from max(out mtime, launch) for startup grace).
           # Returns 0 alive, 2 terminal (survivors rc included),
           # 1 dead with REJECT mutmut-shard-dead shard=<n>.
+          # Unfinished rows count status NULL/''/'untested'
+          # (mutmut_merge UNTESTED), never rows alone.
           SHARD_SILENCE_MAX_S=${SHARD_SILENCE_MAX_S:-900}
           shard_liveness() {
             local lv_dir="${SHARD_ROOT:-/tmp}/s$1" lv_rc lv_counts lv_rows lv_untested lv_mtime lv_age
             if [ -f "$lv_dir/rc" ]; then
               lv_rc=$(cat "$lv_dir/rc" 2>/dev/null || echo 1)
-              lv_counts=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:$lv_dir/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; r=c.execute('SELECT COUNT(*), COALESCE(SUM(status=\"untested\"),0) FROM \"%s\"'%t[0]).fetchone() if t else (0,0); print(r[0], r[1])" 2>/dev/null || echo "0 0")
+              lv_counts=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:$lv_dir/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; r=c.execute('SELECT COUNT(*), COALESCE(SUM(status IS NULL OR status IN (\"\", \"untested\")),0) FROM \"%s\"'%t[0]).fetchone() if t else (0,0); print(r[0], r[1])" 2>/dev/null || echo "0 0")
               lv_rows=${lv_counts% *}; lv_untested=${lv_counts#* }
               if [ "${lv_rows:-0}" -gt 0 ] && [ "${lv_untested:-1}" -eq 0 ]; then return 2; fi
               echo "REJECT mutmut-shard-dead shard=$1 reason=exit-incomplete rc=$lv_rc rows=${lv_rows:-0} untested=${lv_untested:-?}"
@@ -375,7 +377,9 @@ jobs:
           if [ "${MUTMUT_TIMEOUT_S:-0}" -gt 0 ] 2>/dev/null; then deadline=$((start_ts + MUTMUT_TIMEOUT_S)); fi
           while :; do
             alive=0; for p in $pids; do kill -0 $p 2>/dev/null && alive=$((alive+1)); done
-            [ $alive -eq 0 ] && break
+            # no early all-pids-gone break: a shard exiting
+            # between polls must still face the shard_liveness
+            # sweep below before the loop may end (cubic P1)
             sleep 5; cycles=$((cycles+1))
             now=$(date +%s)
             if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; fi
@@ -389,6 +393,11 @@ jobs:
               if [ $lv_rc -eq 2 ]; then shard_done="$shard_done $shard"; echo "shard $shard terminal rc=$(cat /tmp/s$shard/rc 2>/dev/null)"; continue; fi
               if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; checkpoint_all; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
             done
+            # loop ends only after the sweep above validated
+            # every shard: all pids gone AND every shard marked
+            # terminal in shard_done (exited-incomplete already
+            # rejected by name in the sweep, cubic P1)
+            if [ $alive -eq 0 ]; then all_done=1; for shard in $SHARDS; do case " $shard_done " in *" $shard "*) ;; *) all_done=0;; esac; done; [ $all_done -eq 1 ] && break; fi
             if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ]; then
               checkpoint_async || true
               next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
