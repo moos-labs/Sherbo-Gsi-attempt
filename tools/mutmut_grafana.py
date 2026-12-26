@@ -155,7 +155,12 @@ def push_streams(streams, token):
                     f"REJECT mutmut-grafana-push http={r.status}")
     return sum(len(s["values"]) for s in streams)
 
-def query_count(run, group, shard, source, token, minutes=30):
+def query_count(run, group, shard, source, token, minutes=24 * 60):
+    # window covers run start, not just the last 30m (#286):
+    # prove runs at the end of a job allowed 350m, so a shard
+    # quiet since early in the run read as false empty-stream;
+    # selector pins the exact run, so 24h cannot borrow lines
+    # from another run, and limit=5 bounds the response
     if not token:
         raise SystemExit("REJECT mutmut-grafana-read-token-missing")
     end = time.time_ns(); start = end - minutes * 60 * 10**9

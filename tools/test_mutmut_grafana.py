@@ -341,11 +341,42 @@ def test_mutmut219_grafana_exact():
     assert parts.path == "/loki/api/v1/query_range", seen
     assert params["query"] == [mg.selector("42-1", 1, 8,
                                            "runner-1-deep")], params
+    # default window covers run start, not just last 30m: prove
+    # runs at end of a job allowed 350m, and a shard quiet since
+    # early in the run must not read as false empty-stream; the
+    # selector pins the exact run, so widening cannot borrow
+    # another run's lines
     assert params["start"] == [str(1_700_000_000_000_000_000
-                                   - 30 * 60 * 10 ** 9)]
+                                   - 24 * 60 * 60 * 10 ** 9)], \
+        f"prove window start={params['start']} misses run start"
     assert params["end"] == ["1700000000000000000"]
     assert params["limit"] == ["5"] and seen["timeout"] == 30, seen
     assert params["direction"] == ["backward"], params
+    # fake Loki honouring start/end: only line is from run start,
+    # 5h before prove; default query_count must still find it
+    run_start = 1_700_000_000_000_000_000 - 5 * 60 * 60 * 10 ** 9
+    def windowed(req, timeout=0):
+        q = urllib.parse.parse_qs(
+            urllib.parse.urlparse(req.full_url).query)
+        inside = int(q["start"][0]) <= run_start <= int(q["end"][0])
+        body = {"data": {"result": [{"values": [[str(run_start),
+                                                 "early"]]}]
+                         if inside else []}}
+        class WResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return json.dumps(body).encode()
+        return WResp()
+    mg.time.time_ns = lambda: 1_700_000_000_000_000_000
+    mg.urllib.request.urlopen = windowed
+    try:
+        assert mg.query_count("42-1", 1, 8, "runner-1-deep",
+                              "rtok") == 1, \
+            "run-start line outside prove window: false empty-stream"
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        mg.time.time_ns = orig_time
     # env parsing exact
     saved = {k: os.environ.get(k) for k in ("X219", "SHARDS")}
     try:
