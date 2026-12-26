@@ -3732,6 +3732,88 @@ def test_known_gaps_fold_390():
     assert "- #390 " not in gaps, "390 still in Known gaps"
 
 
+
+# [utest->req~req-051~1]
+def test_kill207_g3_governance_survivors_exact():
+    # group-3 survivors 5327/5754/6587/6588/6593 (exact diffs via
+    # mutmut show vs checkpoint caches): default root, comment
+    # is_review flag, live-record 300s boundary operators
+    import datetime
+    # 5327: check_duplicate_tests() default root="." scans cwd
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, "test_a.py"), "w") as fh:
+            fh.write("def test_dup_g3():\n    pass\n")
+        with open(os.path.join(td, "test_b.py"), "w") as fh:
+            fh.write("def test_dup_g3():\n    pass\n")
+        os.chdir(td)
+        try:
+            assert gov.check_duplicate_tests() == [
+                "governance-duplicate-test:test_b.py:test_dup_g3"]
+        finally:
+            os.chdir(cwd)
+    # 5754: a reviewer-bot COMMENT with no review marker is a
+    # notice, never a review (is_review=False at the call site);
+    # acting stays cubic-only so all 3 bounded attempts run
+    at = "2026-12-25T19:00:00Z"
+    def get(path):
+        if path.startswith("/pulls?state=all"):
+            return [{"number": 7}]
+        if "/reviews" in path:
+            return [{"user": {"login": "cubic-dev-ai[bot]"},
+                     "submitted_at": at, "body": "findings"}]
+        if "/comments" in path:
+            return [{"user": {"login": "sourcery-ai[bot]"},
+                     "created_at": at, "body": "hello findings"}]
+        raise AssertionError(path)
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(
+        get, [{"number": 7}], sleep=sleeps.append,
+        now=datetime.datetime(2026, 12, 25, 19, 30,
+                              tzinfo=datetime.timezone.utc))
+    assert acts == [
+        {"author": "cubic-dev-ai[bot]", "at": at, "pr": 7,
+         "kind": "review"},
+        {"author": "sourcery-ai[bot]", "at": at, "pr": 7,
+         "kind": "notice"}], acts
+    assert sleeps == [5, 15], sleeps
+    # 6587/6588/6593: reconstructed watched-live record, terminal
+    # 08:28:07; exact 300s boundaries on both gap clauses
+    def recon(checks):
+        return ("# Live-log record run 123\nRun: 123\n"
+                "Workflow: mutmut-parallel\nIssue: #207\n"
+                "Head: abc1234\n"
+                "Started: 2026-12-25T08:03:37Z\n"
+                "Terminal: 2026-12-25T08:28:07Z\n"
+                "Conclusion: failure\nRun-Attempt: 1\n"
+                "Concurrency: ran\n"
+                "Reconstructed: reconstructed "
+                "2026-12-25T09:00:00Z from grafana; watched "
+                "live every 5 minutes via Grafana API\n"
+                "Checks:\n" + "".join(
+                    f"- 2026-12-25T{t}Z phase={ph} "
+                    "lines_read=\"x\" rate=unknown eta=5m "
+                    "cpu_ram=\"no sampler reporting\" "
+                    "browser=none-reconstructed\n"
+                    for t, ph in checks))
+    # 6587 (<=300 -> <300): terminal-a == 300 exactly, b past
+    # terminal: the terminal-read exemption applies, no gap error
+    assert gov.check_live_log_record(recon(
+        [("08:23:07", "shards"),
+         ("08:38:07", "terminal")])) == []
+    # 6588 (<=300 -> <=301): terminal-a == 301, b past terminal,
+    # unnamed: gap error exact (mutant exempts it)
+    assert gov.check_live_log_record(recon(
+        [("08:23:06", "shards"),
+         ("08:38:06", "terminal")])) == [
+        "live-log-record-check-gap"]
+    # 6593 (>300 -> >301): checks exactly 301s apart before
+    # terminal, unnamed: gap error exact (mutant passes it)
+    assert gov.check_live_log_record(recon(
+        [("08:20:00", "shards"), ("08:25:01", "shards"),
+         ("08:28:07", "terminal")])) == [
+        "live-log-record-check-gap"]
+
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
@@ -3765,3 +3847,4 @@ if __name__ == "__main__":
 
     test_known_gaps_fold_390()
     print("governance fixtures ok")
+    test_kill207_g3_governance_survivors_exact()

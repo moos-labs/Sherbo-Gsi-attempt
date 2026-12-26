@@ -4016,6 +4016,102 @@ def test_silence_verdict_fixture_margin_394():
          % (window, bound, interval, failures[:5]))
 
 
+
+# [utest->req~req-058~1]
+def test_kill207_g3_watchdog_survivors_exact():
+    # group-3 survivors 7850/7851/7861/7862/7934/7935/7974/7977/
+    # 8075 (exact diffs via mutmut show vs checkpoint caches):
+    # helper subprocess kwargs, error dict key/truncation, loki
+    # error text, results dict keys, --threshold default
+    import contextlib
+    import importlib.util
+    import io
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_silence_watchdog",
+        os.path.join(ROOT, "tools", "mutmut_silence_watchdog.py"))
+    wd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wd)
+    # 7850/7851 (capture_output/text True->False) + 7861
+    # ("message" key XX-wrapped) + 7862 ([:200] -> [:201]):
+    # exact argv/kwargs and exact truncated error dict
+    seen = []
+    class Out:
+        returncode = 1
+        stdout = ""
+        stderr = "  HTTP 403 " + "x" * 250 + "  "
+    orig_run = wd.subprocess.run
+    wd.subprocess.run = lambda *a, **k: (seen.append((a, k)), Out())[1]
+    try:
+        status, payload = wd.authenticated_jobs_fetch("123")
+    finally:
+        wd.subprocess.run = orig_run
+    assert seen == [(([sys.executable, wd.GITHUB_API_HELPER, "get",
+                       "/repos/moos-labs/Sherbo-Gsi-attempt"
+                       "/actions/runs/123/jobs?per_page=100"],),
+                     {"capture_output": True, "text": True,
+                      "timeout": 60})], seen
+    assert (status, payload) == (
+        403, {"message": ("HTTP 403 " + "x" * 250)[:200]}), \
+        (status, payload)
+    # 7934 ([:200] -> [:201]) + 7935 (loki text XX-wrapped):
+    # non-success Loki payload raises the exact truncated text
+    payload = {"status": "error", "error": "y" * 300}
+    orig_curl = wd.curl_json
+    orig_key = wd.KEY_FILE
+    with tempfile.TemporaryDirectory() as td:
+        key = os.path.join(td, "key")
+        with open(key, "w") as fh:
+            fh.write("k\n")
+        wd.KEY_FILE = key
+        wd.curl_json = lambda args, timeout=20: payload
+        try:
+            wd.newest_line_ts("123-1", "1", 1_800_000_000.0)
+        except RuntimeError as e:
+            assert str(e) == f"loki: {str(payload)[:200]}", e
+        else:
+            raise AssertionError("loki error payload must raise")
+        finally:
+            wd.curl_json = orig_curl
+            wd.KEY_FILE = orig_key
+    # 7974 ("newest_line" key XX-wrapped) + 7977 ("job_started"
+    # key XX-wrapped): exact results dict, newest_line None in
+    # startup grace
+    started = "2026-12-26T00:00:00Z"
+    jobs = {"jobs": [{"name": "mutmut (1, x)",
+                      "status": "in_progress",
+                      "started_at": started, "run_attempt": 1}]}
+    orig_newest = wd.newest_line_ts
+    wd.newest_line_ts = lambda label, group, now: None
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            now = wd.parse_ts(started) + 60
+            out, code = wd.check(
+                "123", 120, now,
+                fetch=lambda run_id: (200, jobs),
+                cache_path=os.path.join(td, "jobs.body"))
+    finally:
+        wd.newest_line_ts = orig_newest
+    assert (out, code) == ({
+        "verdict": "OK", "run": "123", "threshold_secs": 120,
+        "at": wd.iso(now),
+        "groups": [{"group": "1", "verdict": "OK",
+                    "newest_line": None, "age_secs": None,
+                    "job_started": started}]}, 0), (out, code)
+    # 8075: --threshold default is exactly 120
+    seen = []
+    orig_check = wd.check_or_query_failed
+    orig_argv = sys.argv
+    wd.check_or_query_failed = lambda run_id, threshold, now: (
+        seen.append((run_id, threshold)), ({"verdict": "OK"}, 0))[1]
+    sys.argv = ["mutmut_silence_watchdog.py", "--run", "123"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert wd.main() == 0
+    finally:
+        wd.check_or_query_failed = orig_check
+        sys.argv = orig_argv
+    assert seen == [("123", 120)], seen
+
 if __name__ == "__main__":
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
@@ -4033,3 +4129,4 @@ if __name__ == "__main__":
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
     test_silence_verdict_fixture_margin_394()
     print("tools tests PASS")
+    test_kill207_g3_watchdog_survivors_exact()
