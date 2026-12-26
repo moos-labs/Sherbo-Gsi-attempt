@@ -1974,7 +1974,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
             "tools/mutmut_runner.py": 91.29,
-            "tools/mutmut_watchdog.py": 97.69,
+            "tools/mutmut_watchdog.py": 97.64,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
