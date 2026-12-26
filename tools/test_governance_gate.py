@@ -573,6 +573,76 @@ def test_mutmut219_governance_exact():
         record.replace("08:05:00", "08:05:01")) == [
         "live-log-record-check-gap"], \
         gov.check_live_log_record(record.replace("08:05:00", "08:05:01"))
+    # #361 surface-gap gate: >300s rejects the live-log claim by
+    # name; 300 passes; reconstructed naming the gap interval may
+    # carry it; malformed rejects invalid
+    gap_record = record.replace(
+        "Concurrency: ran\n",
+        "Concurrency: ran\nSurface-Gap-Max-S: 300\n")
+    assert gov.check_live_log_record(gap_record) == []
+    assert gov.check_live_log_record(gap_record.replace(
+        "Surface-Gap-Max-S: 300", "Surface-Gap-Max-S: 571")) == [
+        "live-log-record-surface-gap"]
+    assert gov.check_live_log_record(gap_record.replace(
+        "Surface-Gap-Max-S: 300", "Surface-Gap-Max-S: x")) == [
+        "live-log-record-surface-gap-invalid"]
+    recon_gap = gap_record.replace(
+        "Surface-Gap-Max-S: 300",
+        "Surface-Gap-Max-S: 571\nReconstructed: watched live; "
+        "gap 2026-12-25T08:01:00Z-2026-12-25T08:09:00Z")
+    assert "live-log-record-surface-gap" not in \
+        gov.check_live_log_record(recon_gap), \
+        gov.check_live_log_record(recon_gap)
+    # #357: Reconstructed claiming every-5-minutes is bound by
+    # the 300s check gap; exact fixtures of records 51847677063
+    # (349s) and 51855107476 (310s/319s) reject unnamed, pass
+    # with each interval named; terminal-read gaps after
+    # Terminal are not watch gaps
+    def recon_record(checks, marker):
+        return ("# Live-log record run 123\nRun: 123\n"
+                "Workflow: mutmut-parallel\nIssue: #207\n"
+                "Head: abc1234\n"
+                "Started: 2026-12-25T21:03:37Z\n"
+                "Terminal: 2026-12-25T21:28:07Z\n"
+                "Conclusion: failure\nRun-Attempt: 1\n"
+                "Concurrency: ran\n"
+                f"Reconstructed: {marker}\nChecks:\n" + "".join(
+                    f"- 2026-12-25T{t}Z phase={ph} "
+                    "lines_read=\"x\" rate=unknown eta=5m "
+                    "cpu_ram=\"no sampler reporting\" "
+                    "browser=none-reconstructed\n"
+                    for t, ph in checks))
+    claim = "watched live every 5 minutes via Grafana API"
+    checks_476 = [("21:06:09", "launch"), ("21:08:21", "baseline"),
+                  ("21:12:10", "baseline"),
+                  ("21:17:59", "baseline"),
+                  ("21:22:53", "shards"), ("21:26:55", "shards"),
+                  ("21:28:07", "terminal")]
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        recon_record(checks_476, claim))
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_476, claim + "; gap "
+            "2026-12-25T21:12:10Z-2026-12-25T21:17:59Z named"))
+    checks_551 = [("21:07:32", "launch"), ("21:12:20", "baseline"),
+                  ("21:17:30", "baseline"),
+                  ("21:22:25", "baseline"),
+                  ("21:27:44", "shards"), ("21:28:07", "terminal")]
+    # naming only one of the two >300s intervals still rejects
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        recon_record(checks_551, claim + "; gap "
+                     "2026-12-25T21:12:20Z-2026-12-25T21:17:30Z"))
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_551, claim + "; gap "
+            "2026-12-25T21:12:20Z-2026-12-25T21:17:30Z, gap "
+            "2026-12-25T21:22:25Z-2026-12-25T21:27:44Z"))
+    # terminal-read check after Terminal: not a watch gap
+    assert "live-log-record-check-gap" not in \
+        gov.check_live_log_record(recon_record(
+            checks_476 + [("21:45:00", "terminal-read")],
+            claim + "; gap "
+            "2026-12-25T21:12:10Z-2026-12-25T21:17:59Z"))
     assert gov.check_live_log_record("") == [
         "live-log-record-field:Run",
         "live-log-record-field:Workflow",
@@ -660,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 357, 359, 361, 362, 363, 373, 374, 377)]
+                        (207, 219, 279, 286, 287, 351, 354, 357, 359, 361, 362, 363, 374, 377)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -691,13 +761,13 @@ def test_known_gaps_live_234():
 # [utest->req~req-051~1]
 def test_known_gaps_377_fold_exact():
     # #377: Known-gaps fold owner test. PLAN carries the exact live
-    # open set including 373/374/377, and both consolidated proof
+    # open set including 374/377, and both consolidated proof
     # records pass the live-record gate with zero errors. Red on
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 357, 359, 361,
-                362, 363, 373, 374, 377]
+                362, 363, 374, 377]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -813,16 +883,17 @@ def test_reconstructed_vague_marker_259():
         errors = gov.check_live_log_record(base.format(marker=marker))
         assert "live-log-record-reconstructed-invalid" in errors, \
             (marker, errors)
-    # watched live with named gap intervals (times) still passes,
-    # in both HH:MM-HH:MM and full-ISO range shapes
-    for marker in (
-            "Reconstructed: watched live via Grafana Loki; gaps "
-            "over 5 minutes occurred (08:37-08:43, 08:53-09:01) "
-            "and are named here\n",
-            "Reconstructed: watched live; gap "
-            "2026-12-25T08:05:00Z-2026-12-25T09:00:00Z named\n"):
-        assert gov.check_live_log_record(
-            base.format(marker=marker)) == [], marker
+    # watched live with named gap interval covering the actual
+    # >300s check gap passes (full-ISO shape); named intervals
+    # that do not cover the actual gap reject check-gap (#357)
+    assert gov.check_live_log_record(base.format(
+        marker="Reconstructed: watched live; gap "
+        "2026-12-25T08:05:00Z-2026-12-25T09:00:00Z named\n")) == []
+    assert "live-log-record-check-gap" in gov.check_live_log_record(
+        base.format(
+            marker="Reconstructed: watched live via Grafana Loki; "
+            "gaps over 5 minutes occurred (08:37-08:43, "
+            "08:53-09:01) and are named here\n"))
 
 
 # [utest->req~req-051~1]
@@ -2958,6 +3029,668 @@ def test_no_duplicate_test_function_names():
         in funcs
 
 
+# [utest->req~req-051~1]
+def test_mutmut207c_api_exact():
+    # #207 third batch, run 51863358813: governance_gate survivors
+    import io, json as _json, urllib.error
+    assert gov.LIVE_API_MAX_ATTEMPTS == 5
+    assert gov.LIVE_API_MAX_WAIT_S == 120
+    assert gov.LIVE_API_CALL_BUDGET == 150
+    assert str(gov.LiveApiError("x")) == ""
+    assert gov.LiveApiError("x", "d").name == "x"
+    wait = gov._retry_wait_s
+    # floor formula exact (retry-after 0 forces the floor)
+    assert wait(403, {"retry-after": "0"}, 1, 1000) == 5
+    assert wait(403, {"retry-after": "0"}, 2, 1000) == 10
+    assert wait(403, {"retry-after": "0"}, 5, 1000) == 40
+    # reset branch needs remaining==0 AND a digit reset
+    assert wait(500, {"x-ratelimit-remaining": "9",
+                      "x-ratelimit-reset": "2000"}, 1, 1000) == 5
+    assert wait(403, {"x-ratelimit-remaining": "0",
+                      "x-ratelimit-reset": "2000"}, 1, 1000) == 1000
+    # headerless 403/429 wait 60, other codes back off
+    assert wait(403, {}, 1, 1000) == 60
+    assert wait(429, {}, 1, 1000) == 60
+    assert wait(500, {}, 1, 1000) == 5
+    assert wait(500, {}, 2, 1000) == 10
+    assert wait(500, {}, 4, 1000) == 40
+    assert wait(500, {}, 5, 1000) == 40
+
+    class Resp:
+        def __init__(self, payload):
+            self._b = _json.dumps(payload).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return self._b
+
+    def err(code, headers, body):
+        if isinstance(body, str):
+            body = body.encode()
+        exc = urllib.error.HTTPError(
+            "https://api.github.com/x", code, "e", headers,
+            io.BytesIO(body) if body is not None else None)
+        if body is None:
+            exc.fp = None
+        return exc
+
+    def opener_of(queue, calls):
+        def opener(req, timeout=None):
+            calls.append((req, timeout))
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return Resp(item)
+        return opener
+
+    def get(queue, sleeps=None):
+        calls = []
+        try:
+            out = gov.api_get(
+                "https://api.github.com/repos/o/r", "tok",
+                opener=opener_of(queue, calls),
+                sleep=(sleeps.append if sleeps is not None
+                       else lambda s: None),
+                now=lambda: 1000.0)
+            return out, calls
+        except gov.LiveApiError as exc:
+            return exc, calls
+
+    # request headers + timeout exact
+    out, calls = get([{"ok": 1}])
+    req, timeout = calls[0]
+    assert timeout == 30, timeout
+    assert req.get_header("Accept") == \
+        "application/vnd.github+json", req.headers
+    assert req.get_header("X-github-api-version") == \
+        "2022-11-28", req.headers
+    # waited starts at 0 and the cap is strict >: a first wait of
+    # exactly LIVE_API_MAX_WAIT_S is slept, not rejected
+    sleeps = []
+    out, calls = get([err(403, {"Retry-After": "120"}, "x"),
+                      {"ok": 2}], sleeps)
+    assert out == {"ok": 2} and sleeps == [120], (out, sleeps)
+    # retry print exact, flush=True
+    printed = []
+    gov.print = lambda *a, **k: printed.append((a, k))
+    try:
+        out, calls = get([err(503, {}, "x"), {"ok": 3}])
+    finally:
+        del gov.print
+    assert printed == [(("live-api retry attempt=1 status=503 "
+                         "wait=5s url=https://api.github.com/"
+                         "repos/o/r",), {"flush": True})], printed
+    # named excepthook flush=True exact
+    printed = []
+    gov.print = lambda *a, **k: printed.append((a, k))
+    try:
+        gov.named_api_excepthook(
+            gov.LiveApiError, gov.LiveApiError("n", "d"), None)
+    finally:
+        del gov.print
+    assert printed == [(("REJECT n d",), {"flush": True})], printed
+    # transient codes 500/502/504 each retry then succeed
+    for code in (500, 502, 504):
+        out, calls = get([err(code, {}, "x"), {"ok": code}])
+        assert out == {"ok": code} and len(calls) == 2, (code, out)
+    # rate classification exact: remaining header, body text, 429
+    exc, _ = get([err(404, {"x-ratelimit-remaining": "0"}, "x")])
+    assert exc.name == "governance-live-api-404:rate-limited", exc.name
+    exc, _ = get([err(404, {}, "Rate Limit exceeded")])
+    assert exc.name == "governance-live-api-404:rate-limited", exc.name
+    exc, _ = get([err(429, {}, "x")] * 9)
+    assert exc.name == "governance-live-api-429:rate-limited", exc.name
+    # detail exact: url/attempt/remaining/reset/retry-after/body,
+    # body truncated to exactly 200 chars, invalid utf-8 replaced
+    exc, _ = get([err(404, {"x-ratelimit-remaining": "7",
+                            "x-ratelimit-reset": "2000",
+                            "retry-after": "3"}, "x" * 250)])
+    assert str(exc) == (
+        "url=https://api.github.com/repos/o/r attempt=1 "
+        "remaining=7 reset=2000 retry-after=3 "
+        f"body={'x' * 200!r}"), str(exc)
+    exc, _ = get([err(404, {}, b"\xffrate limit")])
+    assert exc.name == "governance-live-api-404:rate-limited", exc.name
+    assert "body='\ufffdrate limit'" in str(exc), str(exc)
+    exc, _ = get([err(404, {}, None)])
+    assert str(exc).endswith("body=''"), str(exc)
+    # make_api_get URL exact
+    calls = []
+    get2 = gov.make_api_get(
+        "o/r", "tok", opener=opener_of([{"a": 1}], calls),
+        sleep=lambda s: None, now=lambda: 1000.0)
+    assert get2("/issues") == {"a": 1}
+    assert calls[0][0].full_url == \
+        "https://api.github.com/repos/o/r/issues", calls[0][0].full_url
+
+# [utest->req~req-051~1]
+def test_mutmut207c_docs_exact():
+    # #207 third batch: check_docs / _check_docs_governance exact
+    import tempfile
+    # watch-body pins read from docs/live-log-watch.md, slug exact
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "docs"))
+        open(os.path.join(td, "docs/live-log-watch.md"), "w").write("")
+        errors = gov.check_docs(td)
+        for slug in ("live-route", "watch", "browser-moos-browser",
+                     "full-log", "checkpoint", "runner-slug",
+                     "prelaunch", "job-started"):
+            assert ("live-log-watch-missing:docs/live-log-watch.md:"
+                    + slug) in errors, (slug, errors)
+
+    def docs_gov(plan="", agents="", files=None):
+        with tempfile.TemporaryDirectory() as td:
+            open(os.path.join(td, "PLAN.md"), "w").write(plan)
+            open(os.path.join(td, "AGENTS.md"), "w").write(agents)
+            for rel in (files or []):
+                path = os.path.join(td, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").write("x")
+            return gov._check_docs_governance(td, "")
+
+    # plan non-gap length exact at the floor: gap lines excluded
+    # with their newline, neither more nor less
+    gap_line = "- #1 gap"
+    body = "x" * (gov.PLAN_MIN_NON_GAP_CHARS - 1)
+    plan = body + "\n" + gap_line + "\n"
+    # non_gap = len(plan) - (len(gap_line) + 1) = MIN - 1 + 1 = MIN
+    assert "governance-plan-shortened" not in docs_gov(plan), plan[:10]
+    plan = "x" * (gov.PLAN_MIN_NON_GAP_CHARS - 3) + "\n" + gap_line + "\n"
+    assert "governance-plan-shortened" in docs_gov(plan)
+    # a plan of gap lines only is shortened, however long it is
+    plan = ("- #1 " + "x" * 100 + "\n") * 1000
+    assert "governance-plan-shortened" in docs_gov(plan)
+    # duplicate plan source: .git excluded, other dirs walked,
+    # and a PLAN.md sibling does not stop the walk
+    errors = docs_gov(files=["plan-copy.md", ".git/plan-copy.md",
+                             "sub/plan-copy.md"])
+    dups = [e for e in errors
+            if e.startswith("governance-plan-source-duplicate:")]
+    assert dups == ["governance-plan-source-duplicate:plan-copy.md",
+                    "governance-plan-source-duplicate:"
+                    "sub/plan-copy.md"], dups
+    # AGENTS english ratio exact: ord 127 is ascii, 128 is not,
+    # exactly 2% is allowed, above is not
+    assert "governance-agents-not-english" not in \
+        docs_gov(agents="a" * 9 + "\x7f")
+    assert "governance-agents-not-english" in \
+        docs_gov(agents="a" * 9 + "\x80")
+    assert "governance-agents-not-english" not in \
+        docs_gov(agents="a" * 98 + "\xe9\xe9")
+    assert "governance-agents-not-english" in \
+        docs_gov(agents="a" * 97 + "\xe9\xe9\xe9")
+    # known-gaps pointer visible across a removed comment
+    agents = ("plan.md known gaps is the single source "
+              "<!-- x --> for the open queue")
+    assert ("governance-agents-known-gaps-pointer-missing"
+            not in docs_gov(agents=agents))
+    # listed gap ids: second Known gaps heading still listed,
+    # ids after the next section are not
+    plan = ("## Known gaps\n- #111 a ## Known gaps\n"
+            "- #222 b\n- #333 c\n")
+    errors = docs_gov(plan=plan, agents="#111 #222 #333")
+    assert "governance-agents-known-gaps-duplicated:#111" in errors, \
+        errors
+    plan = ("## Known gaps\n- #111 a\n- #222 b\n"
+            "\n## Other\n- #444 d\n")
+    errors = docs_gov(plan=plan, agents="#111 #222 #444")
+    assert not [e for e in errors
+                if "known-gaps-duplicated" in e], errors
+    # one ref to a listed gap is not a copied queue
+    plan = "## Known gaps\n- #111 a\n- #222 b\n- #333 c\n"
+    errors = docs_gov(plan=plan, agents="see #111")
+    assert not [e for e in errors
+                if "known-gaps-duplicated" in e], errors
+    # a label without a name is not a real label
+    assert gov._real_labels({"labels": [{}]}) == []
+    assert gov._real_labels(
+        {"labels": [{"name": "audit"}, {}]}) == ["audit"]
+
+# [utest->req~req-051~1]
+def test_mutmut207c_live_exact():
+    # #207 third batch: fresh/reviewer/live/tdd/settings exact
+    import datetime
+    # _fresh boundaries: -300 and max_age inclusive, outside not
+    bundle = {"fetched_at": "2026-12-26T00:00:00Z"}
+    assert gov._fresh(bundle, "2026-12-25T23:55:00Z", 3600, "e") == []
+    assert gov._fresh(bundle, "2026-12-25T23:54:59Z", 3600, "e") == ["e"]
+    assert gov._fresh(bundle, "2026-12-26T01:00:00Z", 3600, "e") == []
+    assert gov._fresh(bundle, "2026-12-26T01:00:01Z", 3600, "e") == ["e"]
+    # reviewer notice vs review exact
+    assert gov.reviewer_act_kind(
+        "github-actions[bot]", "plain", False) == "notice"
+    assert gov.reviewer_act_kind(
+        "someone", "pr reviewer guide", False) == "notice"
+    assert gov.reviewer_act_kind(
+        "sourcery-ai[bot]", "plain", False) == "notice"
+    assert gov.reviewer_act_kind(
+        "someone", "summary by sourcery", False) == "notice"
+    assert gov.reviewer_act_kind(
+        "github-actions[bot]", "pr reviewer guide", False) == "review"
+    # acting window exact: at moment and 30d ago count, older not,
+    # github-actions never counts
+    moment = gov._parse_ts("2026-12-26T00:00:00Z")
+    def act(author, at):
+        return {"author": author, "kind": "review", "at": at}
+    acts = [act("coderabbitai[bot]", "2026-12-26T00:00:00Z"),
+            act("cubic-dev-ai[bot]", "2026-11-26T00:00:00Z"),
+            act("sourcery-ai[bot]", "2026-11-25T23:59:59Z"),
+            act("github-actions[bot]", "2026-12-26T00:00:00Z")]
+    assert gov._acting_reviewers(acts, moment) == {
+        "coderabbitai[bot]", "cubic-dev-ai[bot]"}
+    # fetch scan: passed now governs the window, retry print and
+    # cache-bust path exact
+    calls, sleeps, printed = [], [], []
+    def get(path):
+        calls.append(path)
+        if path.startswith("/pulls?"):
+            return [{"number": 1}]
+        if "/reviews" in path:
+            return [{"user": {"login": "coderabbitai[bot]"},
+                     "submitted_at": "2020-01-15T00:00:00Z",
+                     "body": "ok"},
+                    {"user": {"login": "cubic-dev-ai[bot]"},
+                     "submitted_at": "2020-01-15T00:00:00Z",
+                     "body": "ok"}]
+        return []
+    gov.print = lambda *a, **k: printed.append((a, k))
+    try:
+        acts = gov.fetch_reviewer_acts(
+            get, [{"number": 1}], sleep=sleeps.append,
+            now=gov._parse_ts("2020-01-31T00:00:00Z"))
+    finally:
+        del gov.print
+    assert len(acts) == 2 and sleeps == [] and printed == [], \
+        (acts, sleeps, printed)
+    # no acting reviewers: bounded re-scans, exact retry lines
+    calls, sleeps, printed = [], [], []
+    def get_none(path):
+        calls.append(path)
+        return [{"number": 1}] if path.startswith("/pulls?") else []
+    gov.print = lambda *a, **k: printed.append((a, k))
+    try:
+        acts = gov.fetch_reviewer_acts(
+            get_none, [{"number": 1}], sleep=sleeps.append,
+            now=moment)
+    finally:
+        del gov.print
+    assert acts == [] and sleeps == [5, 15], (acts, sleeps)
+    assert printed == [
+        (("reviewer-scan retry attempt=2 wait=5s acting=[]",),
+         {"flush": True}),
+        (("reviewer-scan retry attempt=3 wait=15s acting=[]",),
+         {"flush": True})], printed
+    assert "/pulls?state=all&per_page=30&sort=updated" \
+        "&direction=desc&gov_attempt=2" in calls, calls
+    assert "/pulls?state=all&per_page=30&sort=updated" \
+        "&direction=desc&gov_attempt=3" in calls, calls
+
+    def live_bundle(**over):
+        bundle = {
+            "fetched_at": "2026-12-26T00:00:00Z",
+            "open_issues": [{"number": 1,
+                             "labels": [{"name": "audit"}]}],
+            "reviewer_acts": [
+                act("coderabbitai[bot]", "2026-12-26T00:00:00Z"),
+                act("cubic-dev-ai[bot]", "2026-11-26T00:00:00Z")],
+            "merged_prs": [{"number": 2, "merged_by": "moos-sherbo",
+                            "author": "moos-sherbo"}],
+            "closed_issues": [{
+                "number": 3, "state_reason": "completed",
+                "closing_comment": {
+                    "author": "moos-sherbo",
+                    "body": "Acceptance verified PR #2"}}]}
+        bundle.update(over)
+        return bundle
+    assert gov.check_live_governance(
+        live_bundle(), "2026-12-26T00:00:00Z") == []
+    # live evidence stale boundary 3600 exact
+    errors = gov.check_live_governance(
+        live_bundle(), "2026-12-26T01:00:01Z")
+    assert "governance-live-evidence-stale" in errors, errors
+    # acting window in live bundle: 30d+1s acts do not count
+    old = [act("coderabbitai[bot]", "2026-11-25T23:59:59Z"),
+           act("cubic-dev-ai[bot]", "2026-11-25T23:59:59Z")]
+    errors = gov.check_live_governance(
+        live_bundle(reviewer_acts=old), "2026-12-26T00:00:00Z")
+    assert "governance-live-reviewers-not-acting" in errors, errors
+    # merged/closed missing exact names
+    errors = gov.check_live_governance(
+        live_bundle(merged_prs=[], closed_issues=[]),
+        "2026-12-26T00:00:00Z")
+    assert "governance-live-merged-missing" in errors, errors
+    assert "governance-live-closed-missing" in errors, errors
+
+    def tdd_bundle(**over):
+        body = ("Failing test: test_x_207\n"
+                "Red evidence: test_x_207 RED AssertionError\n"
+                "Acceptance: a\nLive evidence: governance PASS")
+        bundle = {
+            "issue": {"number": 207, "body": body,
+                      "labels": [{"name": "audit"}],
+                      "created_at": "2026-12-26T00:00:00Z"},
+            "pr": {"body": body,
+                   "created_at": "2026-12-26T00:00:00Z"},
+            "failing_test": "test_x_207",
+            "test_defined_in": ["tools/test_governance_gate.py"],
+            "changed_files": ["tools/test_governance_gate.py"],
+            "base_result": {"exit_code": 1,
+                            "output": "test_x_207 FAILED"},
+            "head_result": {"exit_code": 0},
+            "commits": [{"message": "test(#207): x",
+                         "author_date": "2026-12-26T00:00:00Z"}]}
+        bundle.update(over)
+        return bundle
+    # issue == PR time and commit == issue time are in order
+    assert gov.check_tdd_chronology(tdd_bundle()) == []
+    # missing issue time rejects by name, never crashes
+    bundle = tdd_bundle()
+    bundle["issue"] = {**bundle["issue"], "created_at": None}
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-issue-after-pr" in errors, errors
+    assert "governance-tdd-commit-before-issue" in errors, errors
+    # unlabelled exact name
+    bundle = tdd_bundle()
+    bundle["issue"] = {**bundle["issue"], "labels": []}
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-issue-unlabelled" in errors, errors
+    # plan fold exact: defaults and equality
+    assert gov.check_tdd_chronology(tdd_bundle(
+        plan_chars={"head": 10, "base": 10})) == []
+    errors = gov.check_tdd_chronology(tdd_bundle(
+        plan_chars={"base": 0}, gaps_removed=1))
+    assert "governance-tdd-gap-not-folded" in errors, errors
+    assert gov.check_tdd_chronology(tdd_bundle(
+        plan_chars={"head": 1}, gaps_removed=1)) == []
+
+    def settings_bundle(**over):
+        bundle = {
+            "fetched_at": "2026-12-26T00:00:00Z",
+            "repo": {
+                "full_name": "moos-labs/Sherbo-Gsi-attempt",
+                "private": False, "visibility": "public",
+                "default_branch": "main",
+                "delete_branch_on_merge": True,
+                "security_and_analysis": {
+                    "secret_scanning": {"status": "enabled"},
+                    "secret_scanning_push_protection":
+                        {"status": "enabled"}},
+                "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+                "squash_merge_commit_message": "COMMIT_MESSAGES",
+                "merge_commit_title": "MERGE_MESSAGE",
+                "merge_commit_message": "PR_TITLE"},
+            "actions_permissions": {"enabled": True,
+                                    "sha_pinning_required": True},
+            "rulesets": [{
+                "enforcement": "active", "target": "branch",
+                "bypass_actors": [], "current_user_can_bypass": "never",
+                "conditions": {"ref_name": {
+                    "include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": [
+                    {"type": "deletion"},
+                    {"type": "non_fast_forward"},
+                    {"type": "pull_request", "parameters": {
+                        "required_approving_review_count": 0,
+                        "allowed_merge_methods":
+                            ["merge", "rebase", "squash"]}},
+                    {"type": "required_status_checks", "parameters": {
+                        "required_status_checks": [
+                            {"context": "fixtures"},
+                            {"context": "governance"}]}}]}]}
+        bundle.update(over)
+        return bundle
+    now = "2026-12-26T00:00:00Z"
+    assert gov.check_repo_settings(settings_bundle(), now) == []
+    # evidence freshness: 30d exact for committed evidence,
+    # 3600 exact for the live bundle when evidence is separate
+    errors = gov.check_repo_settings(settings_bundle(
+        evidence_fetched_at="2026-11-25T23:59:59Z"), now)
+    assert "governance-settings-evidence-stale" in errors, errors
+    assert gov.check_repo_settings(settings_bundle(
+        evidence_fetched_at="2026-11-26T00:00:00Z"), now) == []
+    errors = gov.check_repo_settings(settings_bundle(
+        fetched_at="2026-12-25T22:59:59Z",
+        evidence_fetched_at="2026-12-26T00:00:00Z"), now)
+    assert "governance-settings-live-stale" in errors, errors
+    # ruleset exclude must be empty exact
+    bundle = settings_bundle()
+    bundle["rulesets"][0]["conditions"]["ref_name"]["exclude"] = ["x"]
+    errors = gov.check_repo_settings(bundle, now)
+    assert "governance-settings-ruleset-target" in errors, errors
+
+# [utest->req~req-051~1]
+def test_mutmut207c_record_exact():
+    # #207 third batch: live-route/watch/checkpoint/record/main
+    import contextlib, datetime, io, json, tempfile
+    started = gov._parse_ts("2026-12-26T00:00:00Z")
+    def ts(delta_s):
+        return (started + datetime.timedelta(
+            seconds=delta_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # live-route window -3600..300 inclusive exact
+    for delta, ok in ((-3601, False), (-3600, True),
+                      (300, True), (301, False)):
+        assert gov._live_route_ok(
+            f"grafana verified-advancing {ts(delta)}",
+            started, False) is ok, delta
+    # watch window -300..300 inclusive exact
+    for delta, ok in ((-301, False), (-300, True),
+                      (300, True), (301, False)):
+        assert gov._watch_ok(
+            f"cron:watch fired {ts(delta)}", started, False) is ok, \
+            delta
+    assert gov._checkpoint_state("designed ckpt") == "designed"
+    assert gov._checkpoint_state("not-needed short") == "not-needed"
+    # cpu_ram: both cpu and ram required; X is not a quote
+    assert gov._cpu_ram_ok('"cpu0=1% ram=2%"') is True
+    assert gov._cpu_ram_ok("cpu0=1%") is False
+    assert gov._cpu_ram_ok("ram=2%") is False
+    assert gov._cpu_ram_ok("Xno sampler reportingX") is False
+    assert gov._cpu_ram_ok('"no sampler reporting"') is True
+
+    def record(**over):
+        fields = {
+            "Run": "111", "Workflow": "mutmut-parallel",
+            "Issue": "#207", "Head": "abcdef1",
+            "Started": "2026-12-26T00:00:00Z",
+            "Terminal": "2026-12-26T00:00:00Z",
+            "Conclusion": "success", "Run-Attempt": "1",
+            "Concurrency": "x",
+            "Live-Route": "grafana verified-advancing "
+                          "2026-12-26T00:00:00Z",
+            "Watch": "cron:watch fired 2026-12-26T00:00:00Z",
+            "Full-Log": "not-applicable",
+            "Checkpoint": "not-needed short"}
+        fields.update(over)
+        lines = ["# Live-log record run 111"]
+        lines += [f"{k}: {v}" for k, v in fields.items()
+                  if v is not None]
+        lines += ["Checks:",
+                  "- 2026-12-26T00:00:00Z phase=terminal "
+                  "lines_read=1 rate=done eta=unknown "
+                  'cpu_ram="cpu0=1% ram=2%" browser=moos-browser']
+        return "\n".join(lines) + "\n"
+    assert gov.check_live_log_record(record()) == []
+    # terminal == started is in order
+    assert "live-log-record-terminal-before-started" not in \
+        gov.check_live_log_record(record())
+    # Job-Started at either bound is valid
+    for job in ("2026-12-26T00:00:00Z",):
+        errors = gov.check_live_log_record(
+            record(**{"Job-Started": job}))
+        assert "live-log-record-job-started-invalid" not in errors, \
+            errors
+    errors = gov.check_live_log_record(record(
+        Terminal="2026-12-26T01:00:00Z",
+        **{"Job-Started": "2026-12-26T01:00:00Z"}))
+    assert "live-log-record-job-started-invalid" not in errors, errors
+    # exact fields required from the epoch itself, placeholder
+    # values do not satisfy them
+    errors = gov.check_live_log_record(record(
+        Started=gov.LIVE_EXACT_EPOCH,
+        Terminal=gov.LIVE_EXACT_EPOCH,
+        **{"Live-Route": None, "Watch": None, "Full-Log": None,
+           "Checkpoint": None}))
+    assert "live-log-record-field:Live-Route" in errors, errors
+    errors = gov.check_live_log_record(
+        record(**{"Live-Route": "todo"}))
+    assert "live-log-record-field:Live-Route" in errors, errors
+    # browser none-reconstructed needs a Reconstructed marker
+    text = record().replace("browser=moos-browser",
+                            "browser=none-reconstructed")
+    errors = gov.check_live_log_record(text)
+    assert "live-log-record-browser-invalid" in errors, errors
+
+    def prelaunch(**over):
+        fields = {
+            "Workflow": "mutmut-parallel", "Issue": "#207",
+            "Live-Route": "grafana verified-advancing "
+                          "2026-12-26T00:00:00Z",
+            "Watch": "cron:watch fired 2026-12-26T00:00:00Z",
+            "Checkpoint": "not-needed short",
+            "Expected-Minutes": "55",
+            "Full-Log": "not-applicable",
+            "Previous-Conclusion": "success"}
+        fields.update(over)
+        return "\n".join(f"{k}: {v}" for k, v in fields.items()) + "\n"
+    assert gov.check_prelaunch(prelaunch()) == []
+    # none-reconstructed / not-read-reconstructed never satisfy
+    # a pre-launch gate
+    errors = gov.check_prelaunch(
+        prelaunch(**{"Live-Route": "none-reconstructed"}))
+    assert "prelaunch-live-route-invalid" in errors, errors
+    errors = gov.check_prelaunch(
+        prelaunch(Watch="none-reconstructed"))
+    assert "prelaunch-watch-invalid" in errors, errors
+    errors = gov.check_prelaunch(prelaunch(
+        **{"Full-Log": "not-read-reconstructed",
+           "Previous-Conclusion": "failure"}))
+    assert "prelaunch-full-log-required" in errors, errors
+    # checkpoint boundary: 55 not-needed ok, 56 required
+    assert gov.check_prelaunch(
+        prelaunch(**{"Expected-Minutes": "55"})) == []
+    errors = gov.check_prelaunch(
+        prelaunch(**{"Expected-Minutes": "56"}))
+    assert "prelaunch-checkpoint-required" in errors, errors
+    # previous success + unreadable shape is invalid, not required
+    errors = gov.check_prelaunch(prelaunch(**{"Full-Log": "junk"}))
+    assert errors == ["prelaunch-full-log-invalid"], errors
+    # known gaps: ids after a second heading are listed
+    plan = "## Known gaps\n- #111 a ## Known gaps\n- #222 b\n"
+    assert gov.check_known_gaps(plan, [111, 222]) == []
+
+    def run_main(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        # unreadable + PASS lines exact, now argv honoured
+        rc, out = run_main(["x", "repo-settings",
+                            os.path.join(td, "missing.json")])
+        assert rc == 1 and out.startswith(
+            "REJECT governance-repo-settings-unreadable: "), out
+        settings = os.path.join(td, "settings.json")
+        bundle = {"fetched_at": "2026-12-26T00:00:00Z",
+                  "evidence_fetched_at": "2026-12-26T00:00:00Z"}
+        json.dump(bundle, open(settings, "w"))
+        rc, out = run_main(["x", "repo-settings", settings,
+                            "2026-12-26T00:00:00Z"])
+        assert "governance-settings-evidence-stale" not in out, out
+        rc, out = run_main(["x", "repo-settings", settings,
+                            "2027-02-01T00:00:00Z"])
+        assert rc == 1 and \
+            "REJECT governance-settings-evidence-stale\n" in out, out
+        live = os.path.join(td, "live.json")
+        json.dump({
+            "fetched_at": "2026-12-26T00:00:00Z",
+            "open_issues": [{"number": 1,
+                             "labels": [{"name": "audit"}]}],
+            "reviewer_acts": [
+                {"author": "coderabbitai[bot]", "kind": "review",
+                 "at": "2026-12-26T00:00:00Z"},
+                {"author": "cubic-dev-ai[bot]", "kind": "review",
+                 "at": "2026-12-26T00:00:00Z"}],
+            "merged_prs": [{"number": 2,
+                            "merged_by": "moos-sherbo",
+                            "author": "moos-sherbo"}],
+            "closed_issues": [{
+                "number": 3, "state_reason": "completed",
+                "closing_comment": {
+                    "author": "moos-sherbo",
+                    "body": "Acceptance verified PR #2"}}]},
+            open(live, "w"))
+        assert run_main(["x", "live-governance", live,
+                         "2026-12-26T00:00:00Z"]) == \
+            (0, "governance live-governance PASS\n")
+        # prelaunch REJECT/PASS exact
+        pre = os.path.join(td, "pre.md")
+        open(pre, "w").write(prelaunch())
+        assert run_main(["x", "prelaunch", pre]) == \
+            (0, "prelaunch PASS\n")
+        open(pre, "w").write(prelaunch(
+            **{"Expected-Minutes": "56"}))
+        assert run_main(["x", "prelaunch", pre]) == \
+            (1, "REJECT prelaunch-checkpoint-required\n")
+        # live-records: now argv honoured, unknown file exact,
+        # default now is a real formatted timestamp
+        runs = os.path.join(td, "runs.json")
+        recdir = os.path.join(td, "records")
+        os.makedirs(recdir)
+        run = {"event": "workflow_dispatch",
+               "name": "mutmut-parallel", "status": "completed",
+               "created_at": "2026-12-25T09:00:00Z",
+               "updated_at": "2026-12-25T10:00:00Z", "id": 111}
+        json.dump([run], open(runs, "w"))
+        assert run_main(["x", "live-records", runs, recdir,
+                         "2026-12-25T10:10:00Z"]) == \
+            (0, "live-records PASS\n")
+        open(os.path.join(recdir, "notes.txt"), "w").write("x")
+        rc, out = run_main(["x", "live-records", runs, recdir,
+                            "2026-12-25T10:10:00Z"])
+        assert rc == 1 and out == \
+            "REJECT live-log-record-file-unknown:notes.txt\n", out
+        os.remove(os.path.join(recdir, "notes.txt"))
+        future = (datetime.datetime.now(datetime.timezone.utc)
+                  + datetime.timedelta(hours=1))
+        run["updated_at"] = future.strftime("%Y-%m-%dT%H:%M:%SZ")
+        run["created_at"] = future.strftime("%Y-%m-%dT%H:%M:%SZ")
+        json.dump([run], open(runs, "w"))
+        assert run_main(["x", "live-records", runs, recdir]) == \
+            (0, "live-records PASS\n")
+    # event default path exact when env is unset
+    saved = os.environ.pop("GITHUB_EVENT_PATH", None)
+    try:
+        rc, out = run_main(["x", "event"])
+    finally:
+        if saved is not None:
+            os.environ["GITHUB_EVENT_PATH"] = saved
+    assert rc == 1 and out.rstrip().endswith(": ''"), out
+
+# [utest->req~req-051~1]
+def test_mutmut207c_partition_exact():
+    # #207 third batch partition: 208 visible governance_gate
+    # survivors of run 51863358813 = 147 killed + 61 equivalent,
+    # every id named in the survivors doc third batch
+    doc = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    assert "## Third batch — run 51863358813" in doc
+    section = doc.split("## Third batch — run 51863358813", 1)[1]
+    assert "208 = 147 killed + 61 equivalent" in section
+    import re
+    killed = [int(n) for n in re.findall(
+        r"\b\d{4}\b",
+        section.split("(147):", 1)[1].split("Each re-applied", 1)[0])]
+    equivalent = [int(n) for n in re.findall(
+        r"\b\d{4}\b",
+        section.split("Equivalent (61), proven individually "
+                      "against each diff:", 1)[1].split("- `or", 1)[0])]
+    assert len(killed) == 147, len(killed)
+    assert len(equivalent) == 61, len(equivalent)
+    assert len(set(killed + equivalent)) == 208
+    assert not set(killed) & set(equivalent)
+
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
@@ -2984,4 +3717,7 @@ if __name__ == "__main__":
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
     test_mutmut207_merge_live_log_record_file_51808700259()
+    test_mutmut207c_api_exact(); test_mutmut207c_docs_exact()
+    test_mutmut207c_live_exact(); test_mutmut207c_record_exact()
+    test_mutmut207c_partition_exact()
     print("governance fixtures ok")

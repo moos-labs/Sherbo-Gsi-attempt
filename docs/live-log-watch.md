@@ -76,7 +76,11 @@ queue wait, absent or invalid
 Started-to-Terminal span is measured, and a job span over
 1800s still rejects `Checkpoint: not-needed`
 (`live-log-record-checkpoint-required`). The
-governance workflow additionally enumerates terminal launched runs
+A mutmut-parallel record may carry optional `Surface-Gap-Max-S:`
+(the shipper's measured max surface-stream gap, #361); over 300 it
+rejects `live-log-record-surface-gap` unless a Reconstructed record
+names the gap interval — a watched-live claim over a blind surface
+window is never accepted. The governance workflow additionally enumerates terminal launched runs
 (workflow_dispatch experiment workflows and generated
 runner-<slug> workflows, since the record rule
 landed 2026-12-25T08:08:11Z) against this directory on every run
