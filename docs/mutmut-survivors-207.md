@@ -403,3 +403,54 @@ Equivalent, proven individually:
 No closing keywords; #207 closes only on the fresh exact
 proof. Shards 3/16/25/30 survivors, if any, surface only in
 that proof and are not claimed here.
+## Third batch — run 51863358813, four files
+
+Fresh 4x8 `resume=false` on main `eaeeefed`, universe 7373,
+terminal failure 2026-12-26T00:46:32Z; exact merge run
+51873195332 rejected `merge-missing-shard` 3/16/25/30
+meta-hash-mismatch (stale checkpoint meta), so no exact
+union accounting exists for this run. Visible survived
+334 by file (comment 8080797987, corrected counts):
+governance_gate 208, log_agent 61, coverage_gate 39,
+mutmut_grafana 11, mutmut_merge 7, mutmut_config 4,
+mutmut_parallel_plan 2, validate_dispatch_inputs 1, plus
+1 in a truncated tally. This batch covers the 24 in
+mutmut_merge.py, tools/mutmut_grafana.py,
+tools/mutmut_parallel_plan.py and mutmut_config.py only;
+the other files are parallel lanes. Live-log records:
+docs/live-log-records/51863358813.md and
+docs/live-log-records/51873195332.md.
+
+24 = 17 killed by exact tests + 7 equivalent constructs
+removed (no equivalent carried forward from these files).
+
+Killed: mutmut_config 4791 (ctx guard `or` -> `and`:
+falsy None/0 contexts pinned skipped by the guard itself),
+4841 (prune default path `.coverage` exact in cwd);
+mutmut_merge 4899 (default limit 60000 exact), 4903
+(cur_bytes starts 0), 4907/4913/4923 (`>` -> `>=` at
+line/chunk/cur+line == limit boundaries), 5043 (ok_/bad_
+strip keeps whole remainder `a_b`/`c_d_e`);
+mutmut_grafana 7154-7156 (surface decode `replace` and
+CR/LF exact on invalid utf8), 7162 (surface_commit digest
+stored exact, unchanged surface not re-shipped), 7170/
+7171 (HTTP/network reject texts exact), 7230 (query
+invalid-response exact), 7274 (ensure REJECT passthrough
+vs wrap exact), 7342 (prove line `shards=8:1,9:2` exact).
+
+Removed equivalents: mutmut_config 4796
+(`split("|", 1)[0]` -> `split("|")[0]`), 4831 (redundant
+`n <= 0` clause, range clause rejects the same);
+mutmut_merge 4929 (final `if cur or not parts:` — cur is
+always non-empty for non-empty text, append unconditional);
+mutmut_parallel_plan 6850 (`split("#", 1)[0]` ->
+`split("#")[0]`), 6875 (`v = ""` assign-None, get()
+restructured); mutmut_grafana 7248 (cmd default `""` ->
+None, unknown-command reject unchanged), 7338 (prove
+deep-query token default, token read once and pinned
+exact on every query). Each removal is pinned absent by
+its test, red by name on the base.
+
+Batch tests: `test_mutmut207c_merge_config_exact`,
+`test_mutmut207c_plan_exact`,
+`test_mutmut207c_grafana_exact`.

@@ -387,7 +387,7 @@ Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
 Verification: demonstration
-Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all nine coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
+Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all ten coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
 
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
@@ -1157,7 +1157,8 @@ are never embedded in the template.
    `mutmut_config.py`, `mutmut_merge.py`,
    `tools/governance_gate.py`, `tools/mutmut_parallel_plan.py`,
    `tools/validate_dispatch_inputs.py`, `tools/mutmut_grafana.py`,
-   `tools/mutmut_runner.py` (targets=9, #208) — whole-file; denominator =
+   `tools/mutmut_runner.py`, `tools/mutmut_silence_watchdog.py`
+   (targets=10, #373 watchdog shipped in-repo) — whole-file; denominator =
    distinct lines in its code-object line tables (`co_lines`);
    numerator = `settrace` + `threading.settrace` line events while
    running every `test_*` in every build-time test file
@@ -1177,16 +1178,21 @@ are never embedded in the template.
    each file's ratchet (`REJECT coverage-ratchet-drop`) — a drop
    that stays above 90% still goes red. Measured fresh 2026-12-25
    on main `1dbfcdb8` (#283: ratchets raised to measured minus
-   epsilon, targets=9): log_agent 2192/2194 = 99.91%
+   epsilon, targets=9 then; targets=10 with the #373 watchdog
+   measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
    (ratchet 99.90), coverage_gate 279/284 = 98.24% on the CI runner Python (ratchet 98.23; 282/284 = 99.30% on local 3.12, co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
-   (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
+   (ratchet 98.19, AST denominator pin 147 after the #207
+   equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local
    Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 432/433 = 99.77% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper, AST denominator pin 323),
-   mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
+   mutmut_grafana 432/433 = 99.77% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper, AST denominator pin 324),
+   mutmut_runner 25/26 = 96.15% (ratchet 96.14),
+   mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
+   AST denominator pin 146). Each target's
+ Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
    co_lines 2174 on Python 3.12 vs 2170 on the CI runner):
@@ -1213,16 +1219,18 @@ are never embedded in the template.
    required args or required env likewise rejects by name with
    exit 1, never a traceback (#217). Independent cross-check (#71, Muhammad's order):
    coverage.py --branch over every shipped python file (#218: all
-   nine targets, not the controller alone), fixtures via every
+   ten targets, not the controller alone), fixtures via every
    build test file's script entrypoint with --append (which
    includes test_seq_lock — four explicit processes released by a
    Barrier, each claiming 10 seqs, because Pool.map can hand all
    claims to one worker under parallel load and fail the
    distinct-pids assert though seq() is correct, proven
    2026-12-24; the pinned gate excludes it, the one named delta
-   between the two measurements). Fresh 2026-12-25 measurement
-   on current main (rebased 2026-12-25): 3143 statements,
-   23 missed, 1614 branches, 42 partial = 98.63% branch coverage over the nine shipped
+   between the two measurements). Fresh measurement with the
+   #373 watchdog target (2026-12-26, prior nine-target figures
+   3143 statements/1614 branches on 2026-12-25 main plus the
+   watchdog measured 143 statements/48 branches): 3286 statements,
+   24 missed, 1662 branches, 44 partial = 98.63% branch coverage over the ten shipped
    files, consistent with the settrace gate table above; the
    missed/partial lines are chiefly the live command exits named
    above. (Earlier controller-only cross-checks: #137 run
@@ -1257,7 +1265,7 @@ are never embedded in the template.
    no measured path there, so --use-coverage skipped every mutant,
    and resume failures were silent) — the sole mutmut runner is
    .github/workflows/mutmut-parallel.yml (#219: --paths-to-mutate
-   names every shipped python file — the nine coverage-gate targets
+   names every shipped python file — the ten coverage-gate targets
    — baseline coverage contexts are measured over all of them from
    every build test file, covering-test selection appends exact
    nodeids from the covering file, survivors re-checked with
@@ -1486,6 +1494,21 @@ are never embedded in the template.
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure 2026-12-26T00:46:32Z,
+   visible survived 334 (governance 208, log_agent 61,
+   coverage_gate 39, grafana 11, merge 7, config 4, plan 2,
+   validate 1, truncated 1); exact merge 51873195332
+   rejected merge-missing-shard 3/16/25/30
+   meta-hash-mismatch, so no exact union exists. The 24
+   survivors in mutmut_merge/mutmut_grafana/
+   mutmut_parallel_plan/mutmut_config are classified in
+   docs/mutmut-survivors-207.md third batch: 17 killed by
+   test_mutmut207c_* exact tests, 7 equivalent constructs
+   removed with no equivalent carried forward; live-log
+   records 51863358813/51873195332 landed with that batch.
+   Other files' survivors are parallel lanes; closing
+   still needs the fresh settled-head proof above.
    Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the

@@ -1373,6 +1373,156 @@ def test_mutmut_grafana_branch_coverage_361():
             mg.heartbeat_max_gap_s = orig_hb
     finally:
         mg.urllib.request.urlopen = orig_urlopen
+
+# [utest->req~req-062~1]
+def test_mutmut207c_grafana_exact():
+    # #207 run 51863358813 survivors 7154-7156, 7162, 7170,
+    # 7171, 7230, 7248, 7274, 7338, 7342 exact.
+    import contextlib, hashlib, io
+    src = open(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "mutmut_grafana.py")).read()
+    # 7248: cmd default "" equivalent removed (None is not a
+    # command, unknown-command reject unchanged)
+    assert "cmd = argv[1] if len(argv) > 1 else None" in src, \
+        "207c-grafana-cmd-default"
+    # 7154-7156 + 7162: surface_peek invalid utf8 replaced,
+    # CR split exact; surface_commit stores the digest exact
+    # so an unchanged surface is not re-shipped
+    with tempfile.TemporaryDirectory() as td:
+        f = os.path.join(td, "progress.md")
+        st = os.path.join(td, "surface.state")
+        data = b"a\xffb\rc\r\nd\n"
+        open(f, "wb").write(data)
+        lines, digest = mg.surface_peek(f, st)
+        assert lines == ["a\ufffdb", "c", "d"], lines
+        assert digest == hashlib.sha256(data).hexdigest(), digest
+        mg.surface_commit(st, f, digest)
+        assert json.load(open(st)) == {f: digest}
+        assert mg.surface_peek(f, st) == ([], digest)
+        open(f, "wb").write(b"e\rf\n")
+        lines, digest2 = mg.surface_peek(f, st)
+        assert lines == ["e", "f"] and digest2 != digest, lines
+        assert mg.surface_peek(f + ".missing", st) == ([], None)
+        mg.surface_commit(st, f, None)
+        assert json.load(open(st)) == {f: digest}
+    # 7170/7171/7230: _open HTTP/network rejects and query
+    # invalid-response reject, exact texts
+    orig_urlopen = mg.urllib.request.urlopen
+    def http_error(req, timeout=0):
+        raise mg.urllib.error.HTTPError(
+            req.full_url, 503, "unavailable", None, None)
+    mg.urllib.request.urlopen = http_error
+    try:
+        for fn, want in (
+                (lambda: mg.push_streams(
+                    [{"stream": {}, "values": [["1", "x"]]}], "tok"),
+                 "REJECT mutmut-grafana-push http=503"),
+                (lambda: mg.query_count("r", 0, "all", "s", "tok"),
+                 "REJECT mutmut-grafana-query http=503")):
+            try:
+                fn(); raise AssertionError(want)
+            except SystemExit as e:
+                assert str(e) == want, e
+        for exc, want in (
+                (mg.urllib.error.URLError("down"),
+                 "REJECT mutmut-grafana-network detail=URLError"),
+                (OSError("reset"),
+                 "REJECT mutmut-grafana-network detail=OSError")):
+            def boom(req, timeout=0, exc=exc):
+                raise exc
+            mg.urllib.request.urlopen = boom
+            try:
+                mg.query_count("r", 0, "all", "s", "tok")
+                raise AssertionError(want)
+            except SystemExit as e:
+                assert str(e) == want, e
+        class BadResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b"not json"
+        mg.urllib.request.urlopen = lambda req, timeout=0: BadResp()
+        try:
+            mg.query_count("r", 0, "all", "s", "tok")
+            raise AssertionError("invalid response accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-query-invalid-response", e
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+    # 7248/7274/7338/7342: main exact — missing command,
+    # ensure REJECT passthrough vs wrap, prove token read
+    # once (default "" exact on every query) and prove line
+    saved_env = dict(os.environ)
+    orig_query = mg.query_count
+    orig_hb = mg.heartbeat_max_gap_s
+    orig_ensure = mg.log_agent.ensure_attempt_folder
+    def reset_env(**kw):
+        for k in ("RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
+                  "GITHUB_RUN_ATTEMPT", "LOKI_WRITE_TOKEN",
+                  "LOKI_READ_TOKEN", "GRAFANA_URL",
+                  "GRAFANA_FOLDER_TOKEN", "MUTMUT_GRAFANA_TMP"):
+            os.environ.pop(k, None)
+        os.environ.update(kw)
+    try:
+        for argv in (["x"], ["x", "bogus"], ["x", ""]):
+            reset_env()
+            try:
+                mg.main(argv); raise AssertionError(argv)
+            except SystemExit as e:
+                assert str(e) == \
+                    "REJECT mutmut-grafana-unknown-command", e
+        for err, want in (
+                ("REJECT folder-broken count=1",
+                 "REJECT folder-broken count=1"),
+                ("boom", "REJECT mutmut-grafana-ensure boom")):
+            def fail(*a, err=err):
+                raise RuntimeError(err)
+            mg.log_agent.ensure_attempt_folder = fail
+            reset_env(RUNNERS="1")
+            try:
+                mg.main(["x", "ensure"]); raise AssertionError(err)
+            except SystemExit as e:
+                assert str(e) == want, e
+        calls = []
+        def fake_query(run, group, shard, source, token):
+            calls.append((run, group, shard, source, token))
+            # prove main read the token once: changing the env
+            # after the first query must not change later tokens
+            os.environ["LOKI_READ_TOKEN"] = "changed-after-first"
+            return {"all": 2, 8: 1, 9: 2}[shard]
+        mg.query_count = fake_query
+        hb_calls = []
+        def fake_hb(run, group, token):
+            hb_calls.append((run, group, token))
+            return (0.0, 1)
+        mg.heartbeat_max_gap_s = fake_hb
+        reset_env(GROUP="1", SHARDS="8 9")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert mg.main(["x", "prove"]) == 0
+        assert buf.getvalue() == (
+            "GRAFANA-PROVE group=1 surface=2 deep=3 "
+            "shards=8:1,9:2\n"
+            "HEARTBEAT-VERDICT group=1 hb_max_gap_s=0 "
+            "heartbeats=1 bound_s=300 verdict=pass\n"), \
+            buf.getvalue()
+        assert hb_calls == [("local-1", 1, "")], hb_calls
+        assert calls == [
+            ("local-1", 1, "all", "runner-1-surface", ""),
+            ("local-1", 1, 8, "runner-1-deep", ""),
+            ("local-1", 1, 9, "runner-1-deep", "")], calls
+        calls.clear()
+        reset_env(GROUP="1", SHARDS="8", LOKI_READ_TOKEN="rtok")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert mg.main(["x", "prove"]) == 0
+        assert [c[4] for c in calls] == ["rtok", "rtok"], calls
+        assert hb_calls[-1] == ("local-1", 1, "rtok"), hb_calls
+    finally:
+        mg.query_count = orig_query
+        mg.heartbeat_max_gap_s = orig_hb
+        mg.log_agent.ensure_attempt_folder = orig_ensure
         os.environ.clear(); os.environ.update(saved_env)
 
 
@@ -1381,5 +1531,5 @@ if __name__ == "__main__":
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361()
+    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()
     test_mutmut_shipper_bounded_async_delta()

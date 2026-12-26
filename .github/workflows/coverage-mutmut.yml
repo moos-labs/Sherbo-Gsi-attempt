@@ -49,7 +49,7 @@ jobs:
           rc=0
           for f in clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py; do
             echo "== coverage branch: $f"
-            python3 -u -m coverage run --branch --append --data-file=/tmp/cov-branch.data --include="clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py" "$f" 2>&1 | tee -a /tmp/cov-branch.out
+            python3 -u -m coverage run --branch --append --data-file=/tmp/cov-branch.data --include="clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py" "$f" 2>&1 | tee -a /tmp/cov-branch.out
             frc=$?
             if [ $frc -ne 0 ]; then rc=$frc; fi
           done
