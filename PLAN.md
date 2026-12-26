@@ -421,7 +421,7 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 `req~req-062~1`
 Verification: test
 Needs: utest
-Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle uncapped (request chunking bounds size; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback.
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle with a bounded delta per shard (524288 bytes of new deep lines per ship, committed offset exactly the shipped prefix, remainder next cycle with backlog_bytes reported, surface whole by content hash; #374: sequential 100-value chunks drained at ~100 lines/s and one unbounded ship broke the 60s cadence on any backlog, 27m gaps measured), push requests bounded by 1000 values and 262144 bytes with lines capped and sent at bounded concurrency 4 under a total push deadline (default 40s, MUTMUT_GRAFANA_PUSH_TIMEOUT_S, REJECT mutmut-grafana-push-timeout, same interface as #361) so cadence control drains instead of livelocking on an uncommitted retry, entry timestamps increasing across streams in ship order so concurrent arrival cannot reorder lines in Loki, one credential guard call over the joined lines (per-line guard rescanned the environment at ~0.5ms/line), tail/surface state commits only after the push succeeds so a failed ship re-sends instead of losing lines, final prove reads back surface plus every shard's deep stream by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback.
 
 ## The template file — one file only
 
@@ -1110,13 +1110,13 @@ backfilled check times (#233). Open queue:
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed; r3 evidence 2026-12-25: 9/9 controls CONTROL-CHECK PASS extra=none on 8989d66fecaf (plant-off 51835458897, heartbeat-stale 51835466851, lossy 51835474615, buffered 51835482254, diag-tail-broken 51835490426, diag-hang 51835498407, plant-source-direct 51835506680, plant-source-lost 51835516608, anomaly 51835526214; attempts Sherbo-Gsi-279r3-<control>), then 900s control=none run 51838335258 attempt Sherbo-Gsi-279r3-none success on 94a146bb0545 (delta 8989d66..94a146b verified docs/test/records only: PLAN.md, clean/test_log_agent.py, tools/test_governance_gate.py, live-log records; no shipped file, shipped identical between proof heads) PROOF PASS identical=true interleaved=true uncovered=0 total=sum=856 compared=526 challenges 3/3 canary=3 seq_max=527 heartbeats=136 hb_max_gap_s=11.317 diag=pass watch_anomalies=0; main then moved shipped files (113dbfb coverage_gate/governance, c3f5371 mutmut_merge) during/after the sequence, so r3 is not the final-head proof and final-head controls + 900s re-run remains owed after the queue settles, sequenced with #207 (DONE-02)
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
-- #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
-- #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
+- #359 PR #358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
 - #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
 - #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline
+- #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control; bounded-delta/async fix PR parallel to the #361 fix, subset smoke then fresh proof owed after proof 51863358813 is terminal, no merge moving the proof head
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1182,7 +1182,7 @@ are never embedded in the template.
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 870), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
+   mutmut_grafana 291/293 = 99.32% (ratchet 99.31, #374 bounded-delta/async shipper, AST denominator pin 229),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent

@@ -39,7 +39,7 @@ TARGETS = {
     "tools/governance_gate.py": 96.53,  # 369/382 = 96.60%
     "tools/mutmut_parallel_plan.py": 100.0,
     "tools/validate_dispatch_inputs.py": 100.0,
-    "tools/mutmut_grafana.py": 99.14,
+    "tools/mutmut_grafana.py": 99.31,
     "tools/mutmut_runner.py": 96.14,
 }
 # #283 denominator pin per target: deleting code to buy coverage
@@ -59,7 +59,7 @@ DENOMINATORS = {
     "tools/governance_gate.py": 870,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 188,
+    "tools/mutmut_grafana.py": 229,
     "tools/mutmut_runner.py": 20,
 }
 TEST_FILES = (

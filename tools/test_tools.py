@@ -127,7 +127,7 @@ def test_coverage_scope_137():
         "tools/governance_gate.py": 96.53,
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 96.14,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
@@ -831,7 +831,7 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/governance_gate.py", 96.53),
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
-        ("tools/mutmut_grafana.py", 99.14),
+        ("tools/mutmut_grafana.py", 99.31),
         ("tools/mutmut_runner.py", 96.14)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
@@ -2187,7 +2187,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 96.53,
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 96.14,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
@@ -2198,7 +2198,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 870,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 188,
+        "tools/mutmut_grafana.py": 229,
         "tools/mutmut_runner.py": 20,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
