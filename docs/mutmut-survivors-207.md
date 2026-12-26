@@ -455,7 +455,7 @@ Batch tests: `test_mutmut207c_merge_config_exact`,
 `test_mutmut207c_plan_exact`,
 `test_mutmut207c_grafana_exact`.
 
-## Run 51921921908 equivalents not previously documented (65)
+## Run 51921921908 equivalents not previously documented (70)
 
 Proof run 51921921908 triage equivalents: group0 39 +
 group1 28 + group3 30 = 97. Of those, 34 ids already appear
@@ -464,19 +464,23 @@ in the earlier sections above and are not repeated here
 remaining triage equivalents are listed below with exact
 file:line and the triage proof sketch, plus 2 corrected
 equivalents from lane K2 (2352, 3535; the third correction,
-3026, is already documented equivalent above). Group3
-needs-decision mutants and shard26 untested mutants are
-not claimed equivalent here. No closing keywords; the
-issue stays open until the fresh exact proof.
+3026, is already documented equivalent above) and 5 group3
+equivalents resolved on exact-diff evidence in lane G3-KILL
+(2415 corrected from killable; needs-decision 4579, 6752,
+8029, 8032). Shard26 untested mutants are not claimed
+equivalent here. No closing keywords; the issue stays open
+until the fresh exact proof.
 
 - 899 clean/log_agent.py:639: preserved else False to True; next clause not-isinstance(back, dict) rejects either way
 - 1517 clean/log_agent.py:1018: range(3) to range(4); a==2 raises on both except paths, extra iteration unreachable
 - 2352 clean/log_agent.py:1669: triage sketched killable, corrected equivalent in lane K2: filter split unchanged, defect contents unobserved
+- 2415 clean/log_agent.py:1728: triage sketched killable, corrected equivalent on exact-diff evidence in lane G3-KILL: report() default cap=20 to 21 never binds, only default-cap caller watch-query-failed bounded to 5 reports per source by query_reports < 5, other callers pass cap=1/5/20 explicitly
 - 2420 clean/log_agent.py:1732: report() return value ignored by every caller (structural/watch paths, log_agent.py:1772,1790,1816); suppressed counter/anomalies/push identical. Dead return — prefer removing return values over documenting.
 - 2602 clean/log_agent.py:1849: seen_run/in_echo/in_env/post/action_step False to None; truth-tested only
 - 2603 clean/log_agent.py:1850: echo_n 0 to None; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
 - 2604 clean/log_agent.py:1850: echo_n 0 to 1; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
 - 3535 clean/log_agent.py:2403: triage sketched killable, corrected equivalent in lane K2: pages_state default unreachable, always set before verdict line
+- 4579 clean/coverage_gate.py:158: needs-decision resolved equivalent on exact-diff evidence in lane G3-KILL: head_sha default empty to XXXX, ev head validated [0-9a-f]{7,40}, neither default startswith it
 - 4733 clean/coverage_gate.py:352: evidence None to empty string; both not-a-dict, same verdict
 - 4914 mutmut_merge.py:91: line_bytes > limit to >=; at equality both paths yield identical parts (cur empty hard-split, cur non-empty append-then-line)
 - 5164 tools/governance_gate.py:188: or-empty to or-XXXX under closing-keyword finditer; XXXX satisfies none of the consuming regex and is never printed
@@ -518,12 +522,15 @@ issue stays open until the fresh exact proof.
 - 6638 tools/governance_gate.py:1385: `or ""`→`or "XXXX"` fires only on falsy value; `_RUNNER_RE.fullmatch("XXXX")` is None (needs `runner-` prefix) — run skipped identically
 - 6651 tools/governance_gate.py:1389: `or ""`→`or "XXXX"` fires only on falsy value; `_parse_ts("XXXX")`→None as `""` — run skipped identically
 - 6675 tools/governance_gate.py:1414: text or "XXXX" under ^Field: regexes in check_prelaunch: no field matches "XXXX", fields all "" identical.
+- 6752 tools/governance_gate.py:1469: needs-decision resolved equivalent on exact-diff evidence in lane G3-KILL: plan_text or-empty to or-XXXX, Known gaps section absent from both
 - 6759 tools/governance_gate.py:1471: second split maxsplit 0 to 1; element [0] unchanged
 - 7052 tools/validate_dispatch_inputs.py:9: `or ""`→`or "XXXX"` fires only on falsy value; `re.fullmatch(r"\d+","XXXX")` fails exactly as `""`, short-circuit `or` never reaches `int(v)` — same REJECT
 - 7417 tools/mutmut_grafana.py:284: ValueError message text; caught, SystemExit text fixed, message never surfaces
 - 7600 tools/mutmut_grafana.py:454: range(4)->range(5) ensure loop: attempt_no==3 always breaks (success) or raises SystemExit (folder-duplicate guard 463); 5th iteration unreachable.
 - 7768 tools/mutmut_grafana.py:621: `_run` leaking into `groups` is inert: `watchdog_verdict` only looks up group keys, and dump is `{"_run":run_id,**groups}` where groups["_run"]==run_id (state reset/match guarantees it) — identical lines/state/exit
 - 8028 tools/mutmut_silence_watchdog.py:217: self-test case now-60 to now-61; still inside threshold=120 startup grace, verdict OK either way
+- 8029 tools/mutmut_silence_watchdog.py:217: needs-decision resolved equivalent on exact-diff evidence in lane G3-KILL: self-test started now-60 to now-61, still inside 120s startup grace, verdict OK either way
+- 8032 tools/mutmut_silence_watchdog.py:218: needs-decision resolved equivalent on exact-diff evidence in lane G3-KILL: self-test started now-121 to now-122, still past threshold, MUTMUT_SURFACE_NEVER either way
 - 8036 tools/mutmut_silence_watchdog.py:226: self_test stale-cache fixture: fetch returns 403, github_jobs raises before reading cache; stale content/filename only compared byte-identical before/after at same path. Any stale value (even None, 8047) identical outcome. Equivalent-by-construction — prefer moving fixture/assertions to tools/test_tools.py (already duplicated there) or excluding self_test from mutation scope over carrying 10 equivalents.
 - 8038 tools/mutmut_silence_watchdog.py:227: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
 - 8039 tools/mutmut_silence_watchdog.py:227: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
