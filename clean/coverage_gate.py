@@ -284,6 +284,9 @@ def run(targets_map, test_files, root=ROOT, denominators=None):
         covered = len(hits[rel] & denom)
         line, reject = verdict(rel, covered, len(denom), ratchet)
         lines.append(line)
+        if rel == "tools/mutmut_grafana.py":
+            lines.append(
+                f"UNCOVERED-GRAFANA {sorted(denom - hits[rel])}")
         if reject:
             rejects.append(reject)
         if denominators is not None and rel in denominators:
