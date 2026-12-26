@@ -756,7 +756,7 @@ def test_mutmut207_grafana_exact():
             (p.stdout, p.stderr)
 
 
-# [utest->req~req-046~1,req~req-062~1]
+# [utest->req~req-062~1]
 def test_mutmut_watchdog_silence_alarm():
     # #362 made-to-fail control first: injected surface-stream
     # silence over 120s during a simulated in_progress run alarms
