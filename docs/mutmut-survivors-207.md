@@ -815,3 +815,114 @@ against the kill test on the merged head.
 No closing keywords; #207 closes only on the fresh exact
 proof. Shards 2-31 survivors, if any, surface only in that
 proof and are not claimed here.
+
+## Run 51991224147 subset smoke survivors (37)
+
+Subset smoke run 51991224147 on main `0a99ebb1`, shards 0+1
+of 32, `resume=false`, universe 9296 exact from the run
+checkpoint caches (`mutmut-checkpoint-32-0/1`, meta run
+51991224147 head `0a99ebb1`): shard 0 killed 275 survived
+21, shard 1 killed 287 survived 16, suspicious/timeout 0,
+baselines exit 0 (287 passed each), GRAFANA-PROVE
+surface=5 deep=10, HEARTBEAT-VERDICT hb_max_gap_s=61/63
+verdict=pass, exit 2 survivors only, terminal comment
+8101639154 on #207. Exact diffs below are enumerated from
+those caches (id, file, line, index) through mutmut 2.5.1
+mutation, not from local enumeration: local coverage
+enumeration totals 9302, six local-only mutants (log_agent
+338 x2, 813 x2; grafana 79, 1137) shift local ids, so the
+earlier universe-9297 calibration is superseded by the
+runner-exact 9296. The 13 equivalents from run 51969568699
+recur exact; the 24 new survivors are all in
+tools/mutmut_grafana.py diag code. The 37 partition exact:
+
+37 = 22 killed + 15 equivalent
+
+Every row is machine-readable: id, file:line, exact diff,
+individual result and evidence token, exact-matched by
+`test_kill_207_smoke_51991224147_partition_exact` (prose
+after `--` is explanation only, never the proof; a
+prose-only, altered-diff, altered-evidence or
+swapped-result row rejects by name). The partition gate
+itself is a static exact-match fixture over these rows; run
+provenance is the terminal comment and checkpoint-cache
+enumeration above, and the killed/equivalent evidence is the
+red-alone and differential-probe execution recorded here,
+not a re-run of the smoke inside the gate. PR #415 (diag
+worker-liveness) merged first (main 24cf0a1f); this branch
+rebased onto that head and rows below carry re-enumerated
+new-head ids/lines (local coverage enumeration 9360 on the
+merged head, baseline 290 passed, calibrated by the same
+six local-only mutants as the smoke run, predicted runner
+universe 9354; exact diffs re-verified against mutmut
+mutation on the merged head, each killed mutant applied
+alone red again). Smoke ids move 7447->7470, 7448->7471,
+7496->7519, 7542->7565, 7543->7566, 7622->7645,
+7623->7646, 7800->7862, 7847->7903, 7848->7904,
+7849->7905, 7850->7906, 7907->7963, 7908->7964,
+7909->7965, 8016->8072, 8019->8075, 8098->8154,
+8178->8236, 8264->8322, 8299->8357; 7261, 7263, 7304 and
+the 13 recurring equivalents are unchanged.
+
+### Killed (22)
+
+Killed by `test_kill_207_smoke_51991224147_grafana_survivors_exact`
+(each mutant applied alone red against that test, green
+unmutated; the partition test was red by name on the base
+doc):
+
+- 7261 tools/mutmut_grafana.py:65 diff=`DIAG_BUDGET_MS = 4000`->`DIAG_BUDGET_MS = 4001` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- named diag budget default exact
+- 7263 tools/mutmut_grafana.py:66 diff=`DIAG_STALL_S = 180`->`DIAG_STALL_S = 181` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- named diag stall bound exact
+- 7304 tools/mutmut_grafana.py:97 diff=`shard.get('state', 'ok')`->`shard.get('state', 'XXokXX')` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- stateless shard token defaults state=ok
+- 7470 tools/mutmut_grafana.py:185 diff=`cleaned[:24]`->`cleaned[:25]` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- safe name truncates at exactly 24
+- 7471 tools/mutmut_grafana.py:185 diff=`or "unknown"`->`or "XXunknownXX"` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- empty safe name is unknown exact
+- 7565 tools/mutmut_grafana.py:249 diff=`else -1`->`else +1` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- unknown-CPU other ranks after known-CPU other
+- 7645 tools/mutmut_grafana.py:280 diff=`reason_key='checkpoint'`->`reason_key='XXcheckpointXX'` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- missing duration names the checkpoint reason
+- 7646 tools/mutmut_grafana.py:280 diff=`default='no-checkpoint-yet'`->`default='XXno-checkpoint-yetXX'` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- missing duration with no reason names no-checkpoint-yet
+- 7862 tools/mutmut_grafana.py:451 diff=`"mutmut" in cmdline`->`"XXmutmutXX" in cmdline` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- mutmut cmdline outside a shard dir is ours
+- 7903 tools/mutmut_grafana.py:481 diff=`values[3] + values[4]`->`values[4] + values[4]` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- cpu idle+iowait exact
+- 7904 tools/mutmut_grafana.py:481 diff=`values[3] + values[4]`->`values[3] - values[4]` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- cpu idle+iowait exact
+- 7905 tools/mutmut_grafana.py:481 diff=`values[3] + values[4]`->`values[3] + values[5]` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- cpu idle+iowait exact
+- 7906 tools/mutmut_grafana.py:481 diff=`cpu[parts[0]] = [sum(values),`->`cpu[parts[0]] = None` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- cpu sample is the total/idle pair, never None
+- 7963 tools/mutmut_grafana.py:514 diff=`sample["load5"] = float(load[1])`->`sample["XXload5XX"] = float(load[1])` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- load5 sampled under its exact key
+- 7964 tools/mutmut_grafana.py:514 diff=`sample["load5"] = float(load[1])`->`sample["load5"] = float(load[2])` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- load5 is the second loadavg value, not load15
+- 7965 tools/mutmut_grafana.py:514 diff=`sample["load5"] = float(load[1])`->`sample["load5"] = None` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- load5 sampled numeric, never None
+- 8072 tools/mutmut_grafana.py:609 diff=`budget_ms / 1000.0`->`budget_ms / 1001.0` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- diag deadline is budget_ms/1000 exact at the boundary
+- 8075 tools/mutmut_grafana.py:610 diff=`os.environ.get("MUTMUT_DIAG_PROC_ROOT", "/proc")`->`os.environ.get("MUTMUT_DIAG_PROC_ROOT", "XX/procXX")` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- default proc root is /proc exact
+- 8154 tools/mutmut_grafana.py:673 diff=`(launched or terminal)`->`(launched and terminal)` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- launched non-terminal missing cache names sampler-unavailable counts
+- 8236 tools/mutmut_grafana.py:739 diff=`age > stall_s`->`age >= stall_s` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- progress age exactly stall_s is not stalled
+- 8322 tools/mutmut_grafana.py:803 diff=`f"{backlog_lines}+"`->`f"XX{backlog_lines}+XX"` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- truncated backlog token is digits-plus exact
+- 8357 tools/mutmut_grafana.py:835 diff=`f"{tmp_bytes}+"`->`f"XX{tmp_bytes}+XX"` result=killed evidence=test_kill_207_smoke_51991224147_grafana_survivors_exact:red-alone -- truncated tmp token is digits-plus exact
+
+### Equivalent (15)
+
+The first 13 recur exact from run 51969568699 with their
+proofs unchanged. 7519 and 7566 are proven individually
+against each exact diff and differential-probed original
+vs mutant applied alone (identical diag output over
+ram-missing and known/unknown-CPU ranking fixtures):
+7519 only ram_text[0..2] are ever read, so a fourth copy
+is unobservable; 7566 known CPU is never negative
+(_diag_proc_cpu returns >= 0 or None), so unknown rank key
+1 vs 2 both sort after every known key <= 0 and tie-break
+identically among unknowns.
+
+- 2468 clean/log_agent.py:1761 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:1761 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:1761 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2082 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2593 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:2690 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
+- 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
+- 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
+- 6025 tools/governance_gate.py:961 diff=`"Red evidence") or ""`->`"Red evidence") or "XXXX"` result=equivalent evidence=differential-probe:identical -- the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way
+- 6298 tools/governance_gate.py:1153 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the verified-advancing fullmatch, returns False identically
+- 6342 tools/governance_gate.py:1185 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the read-full fullmatch, returns False identically
+- 6710 tools/governance_gate.py:1473 diff=`run.get("updated_at") or ""`->`run.get("updated_at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, run skipped identically
+- 7519 tools/mutmut_grafana.py:217 diff=`[_diag_unavail(sample, "ram")] * 3`->`[_diag_unavail(sample, "ram")] * 4` result=equivalent evidence=differential-probe:identical -- only ram_text[0], [1], [2] are read, the fourth copy is unobservable
+- 7566 tools/mutmut_grafana.py:249 diff=`else -1`->`else -2` result=equivalent evidence=differential-probe:identical -- known CPU >= 0 gives rank key <= 0, unknown key 1 or 2 both sort after, unknown tie-break unchanged
+
+No closing keywords; #207 closes only on the fresh exact
+proof. Shards 2-31 survivors, if any, surface only in that
+proof and are not claimed here.
