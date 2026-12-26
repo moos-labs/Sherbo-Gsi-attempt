@@ -8924,9 +8924,10 @@ def test_plan_current_numbers_208():
     flat = " ".join(plan.split())
     for needle in (
             "2192/2194 = 99.91%",
-            "targets=9",
+            "targets=10",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
+            "tools/mutmut_silence_watchdog.py",
             "total 3723 = killed 3675 + survived 48",
             "suspicious 0",
             "51681323692",
@@ -8959,7 +8960,7 @@ def test_coverage_branch_all_shipped_218():
     assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "3143 statements", "1614 branches"):
+                   "3286 statements", "1662 branches"):
         assert needle in plan, needle
 
 

@@ -53,7 +53,7 @@ def pre_mutation(context):
         if not ctx or "::" not in ctx:
             continue
         test_file, _, rest = ctx.partition("::")
-        name = rest.split("|", 1)[0]
+        name = rest.split("|")[0]
         if test_file in TEST_FILES and re.fullmatch(r"test_\w+", name):
             nodeid = test_file + "::" + name
             if nodeid not in nodeids:
@@ -77,7 +77,7 @@ def shard_owns(line_index, shard_env):
         if len(parts) != 2:
             raise ValueError(env)
         i, n = int(parts[0]), int(parts[1])
-        if str(i) != parts[0] or str(n) != parts[1] or n <= 0 \
+        if str(i) != parts[0] or str(n) != parts[1] \
                 or not 0 <= i < n:
             raise ValueError(env)
     except ValueError:

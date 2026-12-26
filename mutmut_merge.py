@@ -107,8 +107,7 @@ def paginate_survivors(text, limit=60000):
         else:
             cur += line
             cur_bytes += line_bytes
-    if cur or not parts:
-        parts.append(cur)
+    parts.append(cur)
     return parts
 
 
