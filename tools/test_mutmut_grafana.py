@@ -1795,6 +1795,11 @@ def test_baseline_fixture_isolation_393():
             '>> "' + "/tmp" + '/s$shard/out"') in wf, \
         "baseline REJECT not shipped (#393)"
     assert 'tail -40 /tmp/s$shard/baseline.out >>' not in wf, "baseline tail duplicated in out (#393)"
+    plan = open(os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #393 " not in "\n" + gaps, \
+        "test_baseline_fixture_isolation_393 #393 still listed"
     assert "shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1" in wf, \
         "baseline final ship missing (#393)"
 
