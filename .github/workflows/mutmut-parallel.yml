@@ -313,7 +313,7 @@ jobs:
               if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; kill -TERM -$bpid 2>/dev/null; kill -TERM $bpid 2>/dev/null; shipper_stop; exit 1; fi
             done
             wait $bpid 2>/dev/null || true
-            echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; shipper_stop; exit 1; }
+            echo "shard $shard baseline exit=$(cat /tmp/s$shard/baseline.rc 2>/dev/null)"; tail -5 /tmp/s$shard/baseline.out; [ "$(cat /tmp/s$shard/baseline.rc 2>/dev/null)" = "0" ] || { echo "REJECT mutmut-parallel-baseline shard=$shard"; tail -40 /tmp/s$shard/baseline.out; echo "REJECT mutmut-parallel-baseline shard=$shard" >> "/tmp/s$shard/out"; tail -40 /tmp/s$shard/baseline.out >> "/tmp/s$shard/out"; progress_body; ship_patch || true; shipper_stop; exit 1; }
             # #354: temp-dir copies of shipped modules measured by
             # the baseline are deleted with their temp dirs; prune
             # non-existent .coverage filepaths or mutmut rejects

@@ -713,10 +713,14 @@ def test_mutmut207_grafana_exact():
         mg.tail_commit = lambda s, p, o: commit_calls.append((s, p, o))
         pushed = []
         mg.push_streams = lambda s, t: (pushed.append((s, t)), 2)[1]
-        reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="w")
+        # #393: isolate under temp base; default /tmp base is the
+        # live shipper state on a runner and must never be written
+        # by the baseline suite
+        tmp207 = tempfile.mkdtemp()
+        reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="w",
+                  MUTMUT_GRAFANA_TMP=tmp207)
         with contextlib.redirect_stdout(io.StringIO()):
             assert mg.main(["x", "ship"]) == 0
-        tmp207 = "/" + "tmp"
         assert tail_calls == [
             (tmp207 + "/progress.md", tmp207 + "/grafana-surface.state"),
             (tmp207 + "/s8/out", tmp207 + "/grafana-deep-8.state",
@@ -1778,6 +1782,22 @@ def test_heartbeat_gap_query_within_loki_limit():
     assert '|~ "^heartbeat"' in q["query"][0], q["query"][0]
 
 
+# [utest->req~req-062~1]
+def test_baseline_fixture_isolation_393():
+    # #393: baseline suite must not write live /tmp heartbeat
+    # state; baseline failure REJECT must ship before stop
+    src = open(__file__).read()
+    assert "MUTMUT_GRAFANA_TMP=tmp207" in src, \
+        "baseline fixture not isolated (#393)"
+    wf = open(os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github/workflows/mutmut-parallel.yml")).read()
+    assert ('echo "REJECT mutmut-parallel-baseline shard=$shard" '
+            '>> "' + "/tmp" + '/s$shard/out"') in wf, \
+        "baseline REJECT not shipped (#393)"
+    assert "progress_body; ship_patch || true; shipper_stop" in wf, \
+        "baseline final ship missing (#393)"
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -1786,3 +1806,4 @@ if __name__ == "__main__":
     test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()
     test_mutmut_shipper_bounded_async_delta()
     test_heartbeat_gap_query_within_loki_limit()
+    test_baseline_fixture_isolation_393()
