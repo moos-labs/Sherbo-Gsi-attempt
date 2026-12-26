@@ -813,6 +813,38 @@ def select_chronology_test(pr_tests, issue_body, ref):
     return issue_tests[0] if issue_tests else ""
 
 
+def chronology_base_sha(raw_commits, base_sha):
+    """#406: chronology base is the PR fork point, not the current
+    base-branch tip.
+
+    The named test must be red before the PR's own commits and
+    green on head. Using pr.base.sha (the live main tip) breaks
+    that once main advances past the fork: behaviour that landed
+    on main in the meantime already passes on base, and the gate
+    rejects governance-tdd-base-not-red for a test that was red
+    when the branch forked. Plain git merge-base(head, main) does
+    not recover the fork either once update-branch has merged the
+    main tip into the head -- merge-base is then the tip itself.
+
+    The fork is the parent of the oldest non-merge PR commit: the
+    chain root among the listed commits, i.e. the single-parent
+    commit whose parent is not itself listed. Merge commits
+    (update-branch) and commits after them never move it. With no
+    such commit (empty list, merges only, root commit, malformed
+    entries) the base tip is returned unchanged, so selection
+    never invents a fork.
+    """
+    commits = [c for c in raw_commits or []
+               if isinstance(c, dict) and c.get("sha")]
+    listed = {c["sha"] for c in commits}
+    for commit in commits:
+        parents = [p.get("sha") for p in commit.get("parents") or []
+                   if isinstance(p, dict) and p.get("sha")]
+        if len(parents) == 1 and parents[0] not in listed:
+            return parents[0]
+    return base_sha
+
+
 def check_tdd_chronology(bundle):
     """#268: named test red by name on base+test-files, green on
     head, issue before PR and commits, evidence real, no closing

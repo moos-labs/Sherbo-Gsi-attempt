@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 393, 394, 398)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 393, 394, 398, 406)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 393, 394, 398]
+                363, 374, 377, 393, 394, 398, 406]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 393, 394, 398]
+                374, 377, 393, 394, 398, 406]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -833,6 +833,52 @@ def test_chronology_377_multi_lane_exact():
     assert gov.select_chronology_test([], "", 377) == ""
     assert gov.select_chronology_test(
         ["test_unrelated"], "", 377) == ""
+
+
+# [utest->req~req-051~1]
+def test_chronology_base_fork_point_406():
+    # #406: chronology base is the PR fork point, never the current
+    # base-branch tip. Simulated history: branch forks at `fork`,
+    # main advances to `tip`, update-branch merges tip into head;
+    # plain merge-base(head, main) and pr.base.sha both give `tip`,
+    # where behaviour that landed on main already passes, so the
+    # fork is recovered as the parent of the oldest non-merge PR
+    # commit. Reverting selection to the base tip reds this test.
+    fork, tip = "a" * 40, "b" * 40
+    c1, c2 = "c" * 40, "d" * 40
+    merge, after = "e" * 40, "f" * 40
+
+    def commit(sha, parents):
+        return {"sha": sha,
+                "parents": [{"sha": p} for p in parents]}
+
+    advanced = [commit(c1, [fork]), commit(c2, [c1]),
+                commit(merge, [c2, tip])]
+    assert gov.chronology_base_sha(advanced, tip) == fork
+    assert gov.chronology_base_sha(advanced, tip) != tip
+    # commits after the update-branch merge do not move the fork
+    assert gov.chronology_base_sha(
+        advanced + [commit(after, [merge])], tip) == fork
+    # advanced tip, no merge yet: fork, not tip
+    assert gov.chronology_base_sha(advanced[:2], tip) == fork
+    # plain fork at the tip: base is the tip itself
+    assert gov.chronology_base_sha([commit(c1, [tip])], tip) == tip
+    # fallbacks keep the base tip, never invent a fork
+    assert gov.chronology_base_sha([], tip) == tip
+    assert gov.chronology_base_sha(None, tip) == tip
+    assert gov.chronology_base_sha([commit(merge, [c1, tip])],
+                                   tip) == tip
+    assert gov.chronology_base_sha([commit(c1, [])], tip) == tip
+    assert gov.chronology_base_sha([None, {}, {"sha": c1}],
+                                   tip) == tip
+    # workflow wiring: base worktree and checks JSON base_sha both
+    # use the selected fork; pr.base.sha appears only as fallback
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/governance.yml")).read()
+    assert "gov.chronology_base_sha(" in wf
+    assert '"/tmp/tdd-base", base_sha]' in wf
+    assert '"base_sha": base_sha' in wf
+    assert wf.count('pr["base"]["sha"]') == 1
 
 
 # [utest->req~req-051~1]
@@ -3745,7 +3791,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_chronology_377_multi_lane_exact(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
