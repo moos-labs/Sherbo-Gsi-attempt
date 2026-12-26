@@ -1112,8 +1112,6 @@ backfilled check times (#233). Open queue:
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
 - #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof; reopened 2026-12-26, strict exact-merge-accounting criterion unmet (no successful fresh re-proof with exact merge after PR #352)
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
-- #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them; bound + records 51847677063/51855107476/51754837992 corrected in the #361 fix PR, closes only after merge + governance green on main
-- #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
 - #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813; decoupled shipper/checkpoint fix in PR #364, subset smoke then fresh proof across two checkpoint intervals owed, no merge moving the proof head
 - #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit; watchdog verdict in the #361 fix PR, watch-cron relay to GSI chat owed at smoke
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; per-cycle mutmut-heartbeat-stale verdict with blind interval in the #363 fix PR, live smoke/proof owed
