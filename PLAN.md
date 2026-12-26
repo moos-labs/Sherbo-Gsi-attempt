@@ -1117,6 +1117,7 @@ backfilled check times (#233). Open queue:
 - #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
 - #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline
+- #373 Watchdog jobs fetch unauthenticated: GitHub 403 poisons jobs cache, stale in_progress jobs fake surface silence; authenticated helper route, cache written only on 200+valid jobs, non-200 is QUERY_FAILED never silence (tools/mutmut_silence_watchdog.py)
 
 ## Tests — two types, both necessary, 90% coverage
 

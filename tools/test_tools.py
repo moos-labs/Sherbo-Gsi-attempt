@@ -2895,6 +2895,74 @@ def test_mutmut_354_progress_shard_isolation():
             ("checkpoint-body-clobbers-shard", out)
 
 
+
+def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
+    # #373 made-to-fail: unauthenticated jobs polling (60/h quota at
+    # 30s cadence = 120/h) guarantees a 403; the old curl -o wrote the
+    # 403 body over the last good jobs payload (poisoned cache), and
+    # stale in_progress jobs left behind fake surface silence.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_silence_watchdog",
+        os.path.join(ROOT, "tools", "mutmut_silence_watchdog.py"))
+    wd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wd)
+    stale = {"jobs": [{"name": "mutmut (1, x)", "status": "in_progress",
+                       "started_at": "2026-12-26T00:00:00Z",
+                       "run_attempt": 1}]}
+    fresh = {"jobs": [{"name": "mutmut (1, x)", "status": "completed",
+                       "started_at": "2026-12-26T00:00:00Z",
+                       "run_attempt": 1}]}
+    with tempfile.TemporaryDirectory() as td:
+        cache = os.path.join(td, "jobs.body")
+        with open(cache, "w") as f:
+            json.dump(stale, f)
+        before = open(cache, "rb").read()
+        for status in (403, 429, 500):
+            def fetch(run_id, status=status):
+                return status, {"message": "API rate limit exceeded"}
+            try:
+                wd.github_jobs("51863358813", fetch=fetch,
+                               cache_path=cache)
+            except RuntimeError as e:
+                assert f"http={status}" in str(e), e
+            else:
+                raise AssertionError(
+                    f"status {status} must raise, not serve stale jobs")
+            assert open(cache, "rb").read() == before, status
+        # blind verdict is QUERY_FAILED, never silence from stale jobs
+        out, code = wd.check_or_query_failed(
+            "51863358813", 120, 1_800_000_000.0,
+            fetch=lambda run_id: (403, {"message": "rate limit"}),
+            cache_path=cache)
+        assert out["verdict"] == "QUERY_FAILED", out
+        assert code == 3, code
+        assert open(cache, "rb").read() == before
+        # 200 + valid jobs replaces cache and returns fresh jobs
+        jobs = wd.github_jobs("51863358813",
+                              fetch=lambda run_id: (200, fresh),
+                              cache_path=cache)
+        assert jobs == fresh["jobs"]
+        assert json.load(open(cache)) == fresh
+        # 200 without jobs must not poison cache either
+        before = open(cache, "rb").read()
+        try:
+            wd.github_jobs("51863358813",
+                           fetch=lambda run_id: (200, {"message": "x"}),
+                           cache_path=cache)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("200 without jobs must raise")
+        assert open(cache, "rb").read() == before
+    # authenticated route only: custom.github helper, no unauth curl
+    src = open(os.path.join(ROOT, "tools",
+                            "mutmut_silence_watchdog.py")).read()
+    assert "github_api.py" in src
+    # no direct (unauthenticated) GitHub API URL: jobs go via helper;
+    # curl remains only for the Bearer-authenticated Grafana query
+    assert "api.github.com" not in src
+
 if __name__ == "__main__":
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
@@ -2907,4 +2975,5 @@ if __name__ == "__main__":
     test_runtime_coverage_denominator_222()
     test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
+    test_watchdog_github_403_never_poisons_cache_or_fakes_silence()
     print("tools tests PASS")
