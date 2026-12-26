@@ -60,7 +60,7 @@ def test_mutmut_grafana():
         mg.log_agent.ensure_attempt_folder = flaky
         mg.time.sleep = lambda s: None
         os.environ.update(RUNNERS="2", GITHUB_RUN_ID="42",
-                          LOKI_WRITE_TOKEN="w", LOKI_READ_TOKEN="r",
+                          LOKI_WRITE_TOKEN="wtok-409", LOKI_READ_TOKEN="r",
                           GRAFANA_FOLDER_TOKEN="f", GROUP="0", SHARDS="0 1")
         assert mg.main(["x", "ensure"]) == 0
         with tempfile.TemporaryDirectory() as td:
@@ -495,17 +495,19 @@ def test_mutmut219_grafana_exact():
         # #363: ship stdout carries the named heartbeat verdict
         # (ts varies) before the ship line; lines count it
         out_lines = buf.getvalue().splitlines()
-        assert len(out_lines) == 2 and out_lines[0].startswith(
+        assert len(out_lines) == 3 and out_lines[0].startswith(
             "heartbeat group=1 verdict=mutmut-heartbeat-start "
             "age_s=0 bound_s=120 ts="), buf.getvalue()
-        assert out_lines[1] == ("GRAFANA-SHIP group=1 lines=3 "
+        assert out_lines[1] == ("GRAFANA-SHIP group=1 lines=4 "
             "backlog_bytes=0"), \
             buf.getvalue()
+        assert out_lines[2].startswith(
+            "diag=heartbeat group=1 "), buf.getvalue()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "prove"]) == 0
         assert buf.getvalue() == (
-            "GRAFANA-PROVE group=1 surface=3 deep=1 shards=8:1\n"
+            "GRAFANA-PROVE group=1 surface=4 deep=1 shards=8:1\n"
             "HEARTBEAT-VERDICT group=1 hb_max_gap_s=0 "
             "heartbeats=1 bound_s=300 verdict=pass\n"), \
             buf.getvalue()
@@ -516,6 +518,8 @@ def test_mutmut219_grafana_exact():
         assert surface_shipped[2].startswith(
             "heartbeat group=1 verdict=mutmut-heartbeat-start"), \
             surface_shipped
+        assert surface_shipped[3].startswith(
+            "diag=heartbeat group=1 "), surface_shipped
         assert shipped[mg.selector("42-1", 1, "8",
                                    "runner-1-deep")] == \
             ["deep-219"], shipped
@@ -646,7 +650,7 @@ def test_mutmut207_grafana_exact():
         # env run/attempt honoured exact
         calls["push"].clear(); calls["query"].clear()
         reset_env(RUNNERS="1", GITHUB_RUN_ID="99",
-                  GITHUB_RUN_ATTEMPT="3", LOKI_WRITE_TOKEN="w",
+                  GITHUB_RUN_ATTEMPT="3", LOKI_WRITE_TOKEN="wtok-409",
                   LOKI_READ_TOKEN="r")
         with contextlib.redirect_stdout(io.StringIO()):
             assert mg.main(["x", "ensure"]) == 0
@@ -663,7 +667,7 @@ def test_mutmut207_grafana_exact():
         mg.log_agent.ensure_attempt_folder = dup
         mg.time.sleep = lambda s: calls["sleep"].append(s)
         calls["sleep"].clear()
-        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="w",
+        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="wtok-409",
                   LOKI_READ_TOKEN="r")
         try:
             mg.main(["x", "ensure"]); raise AssertionError("dup accepted")
@@ -693,7 +697,7 @@ def test_mutmut207_grafana_exact():
             raise AssertionError("missing write token accepted")
         except SystemExit as e:
             assert str(e) == "REJECT mutmut-grafana-token-missing", e
-        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="w")
+        reset_env(RUNNERS="1", LOKI_WRITE_TOKEN="wtok-409")
         mg.push_streams = lambda s, t: 1
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -717,7 +721,7 @@ def test_mutmut207_grafana_exact():
         # live shipper state on a runner and must never be written
         # by the baseline suite
         tmp207 = tempfile.mkdtemp()
-        reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="w",
+        reset_env(GROUP="1", SHARDS="8 9", LOKI_WRITE_TOKEN="wtok-409",
                   MUTMUT_GRAFANA_TMP=tmp207)
         with contextlib.redirect_stdout(io.StringIO()):
             assert mg.main(["x", "ship"]) == 0
@@ -735,7 +739,7 @@ def test_mutmut207_grafana_exact():
              tmp207 + "/s8/out", 7),
             (tmp207 + "/grafana-deep-9.state",
              tmp207 + "/s9/out", 7)], commit_calls
-        assert pushed[0][1] == "w"
+        assert pushed[0][1] == "wtok-409"
         for k in ("tail_peek", "tail_commit", "surface_peek",
                   "surface_commit"):
             setattr(mg, k, orig[k])
@@ -967,7 +971,7 @@ def test_mutmut_shipper_bounded_async_delta():
                 "\n".join(want) + "\n")
             open(os.path.join(td, "progress.md"), "w").write("surface-374\n")
             os.environ.update(GROUP="0", SHARDS="0",
-                              LOKI_WRITE_TOKEN="w",
+                              LOKI_WRITE_TOKEN="wtok-409",
                               MUTMUT_GRAFANA_TMP=td)
             first = None
             import contextlib, io
@@ -988,10 +992,12 @@ def test_mutmut_shipper_bounded_async_delta():
                 if len(seen["bodies"]) == before:
                     break
             assert "backlog_bytes=" in ship_out[0] and \
-                not ship_out[0].rstrip().endswith("backlog_bytes=0"), \
-                ship_out
-            assert ship_out[-1].rstrip().endswith(
+                not ship_out[0].splitlines()[1].endswith(
+                    "backlog_bytes=0"), ship_out
+            assert ship_out[-1].splitlines()[1].endswith(
                 "backlog_bytes=0"), ship_out
+            assert ship_out[-1].splitlines()[2].startswith(
+                "diag=heartbeat group=0 "), ship_out
             got = [l for src, l in shipped_lines()
                    if src == "runner-0-deep"]
             assert got == want, (len(got), len(want))
@@ -999,6 +1005,7 @@ def test_mutmut_shipper_bounded_async_delta():
                        if src == "runner-0-surface"]
             assert surface[0] == "surface-374" and all(
                 l.startswith("heartbeat group=0")
+                or l.startswith("diag=heartbeat group=0")
                 for l in surface[1:]), surface
     finally:
         mg.urllib.request.urlopen = orig_urlopen
@@ -1149,17 +1156,20 @@ def test_mutmut_grafana_heartbeat_and_push_deadline_361():
             assert mg.main(["x", "ship"]) == 0
             lines = [v[1] for c in pushed
                      for st in c["streams"] for v in st["values"]]
-            assert len(lines) == 1 and lines[0].startswith(
+            assert len(lines) == 2 and lines[0].startswith(
                 "heartbeat group=0 verdict=mutmut-heartbeat-start "
                 "age_s=0 bound_s=120 ts="), lines
             assert "deep_lines=0" in lines[0], lines
+            assert lines[1].startswith(
+                "diag=heartbeat group=0 "), lines
             # second ship, still zero new lines: heartbeat again
             pushed.clear()
             assert mg.main(["x", "ship"]) == 0
             lines = [v[1] for c in pushed
                      for st in c["streams"] for v in st["values"]]
-            assert len(lines) == 1 and \
-                lines[0].startswith("heartbeat group=0"), lines
+            assert len(lines) == 2 and \
+                lines[0].startswith("heartbeat group=0") and \
+                lines[1].startswith("diag=heartbeat group=0"), lines
         # heartbeat silence verdict: Loki heartbeat gap >300
         # rejects mutmut-grafana-heartbeat-gap by name
         import io as _io
@@ -2477,7 +2487,7 @@ def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
             # remainders: s8 10-5=5, s9 7-5=2, sum 7 (mutants
             # report last-only 2 or negative -7)
             assert out_lines[1] == (
-                "GRAFANA-SHIP group=1 lines=4 backlog_bytes=7"), \
+                "GRAFANA-SHIP group=1 lines=5 backlog_bytes=7"), \
                 buf.getvalue()
     finally:
         mg.urllib.request.urlopen = orig_urlopen
@@ -2486,6 +2496,717 @@ def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+# [utest->req~req-058~1,req~req-062~1]
+def test_heartbeat_diag_409_exact():
+    # Diagnostic heartbeat (Muhammad 2026-12-26): one bounded
+    # key=value diag line per ship cycle naming per-shard
+    # progress/age/rate/ETA/worker, cpu/RAM/swap/load, our and
+    # top-other processes, shipper backlog/push, checkpoint,
+    # disk/tmp/cache and elapsed. Made-to-fail controls: a
+    # stalled shard and a dead worker are named in the diag
+    # verdict (never masked by heartbeat verdict=ok), sampler
+    # failure is a named unavailable field, and sampling never
+    # blocks or fails the ship. Red on base: no diag formatter.
+    import copy
+    ts = 1700000000.0
+    sample = {
+        "group": 0, "ts": ts, "elapsed_s": 3600, "sampler_ms": 12,
+        "prev_ts": ts - 60, "clk_tck": 100,
+        "shards": [
+            {"shard": 0, "done": 100, "total": 200, "killed": 90,
+             "survived": 5, "suspicious": 1, "timeout": 4,
+             "skipped": 8000, "untested": 100,
+             "progress_age_s": 30, "prev_done": 40,
+             "worker": "alive", "worker_pid": 111,
+             "worker_age_s": 600, "state": "ok"},
+            {"shard": 1, "done": 200, "total": 200, "killed": 190,
+             "survived": 10, "suspicious": 0, "timeout": 0,
+             "skipped": 8000, "untested": 0,
+             "progress_age_s": 5, "prev_done": 200,
+             "worker": "terminal", "worker_pid": None,
+             "worker_age_s": None, "state": "terminal"}],
+        "cpu": {"cpu0": [1000, 800], "cpu1": [1000, 900]},
+        "cpu_prev": {"cpu0": [0, 0], "cpu1": [0, 500]},
+        "ram_used_bytes": 1073741824,
+        "ram_total_bytes": 16106127360,
+        "swap_used_bytes": 0, "swap_total_bytes": 2147483648,
+        "load1": 1.0, "load5": 0.5, "load15": 0.25,
+        "procs": [
+            {"pid": 111, "name": "mutmut", "state": "S",
+             "rss_bytes": 1000000, "ticks": 6000,
+             "prev_ticks": 0, "ours": True},
+            {"pid": 112, "name": "pytest", "state": "R",
+             "rss_bytes": 2000000, "ticks": 3000,
+             "prev_ticks": 0, "ours": True},
+            {"pid": 201, "name": "chrome", "state": "R",
+             "rss_bytes": 5000000, "ticks": 12000,
+             "prev_ticks": 0, "ours": False},
+            {"pid": 202, "name": "systemd", "state": "S",
+             "rss_bytes": 100000, "ticks": 600,
+             "prev_ticks": 0, "ours": False}],
+        "backlog_bytes": 123, "backlog_lines": 4,
+        "last_push_ms": 250, "push_fails": 0,
+        "checkpoint_state": "done", "checkpoint_age_s": 120,
+        "checkpoint_duration_s": 45,
+        "disk_free_bytes": 999, "tmp_bytes": 888,
+        "cache_bytes": 777, "unavailable": {},
+        "sampler_failures": []}
+    want = (
+        "diag=heartbeat group=0 ts=2023-11-14T22:13:20Z "
+        "elapsed_s=3600 verdict=ok "
+        "shards=0:100/200,k=90,surv=5,sus=1,to=4,skip=8000,"
+        "un=100,age_s=30,rate_min=60.0,eta_s=100,"
+        "worker=alive:111:600,state=ok;"
+        "1:200/200,k=190,surv=10,sus=0,to=0,skip=8000,un=0,"
+        "age_s=5,rate_min=0.0,eta_s=0,worker=terminal,"
+        "state=terminal "
+        "cpu=cpu0:20,cpu1:60 ram_used_bytes=1073741824 "
+        "ram_total_bytes=16106127360 ram_pct=7 "
+        "swap_used_bytes=0 swap_total_bytes=2147483648 "
+        "load1=1.00 load5=0.50 load15=0.25 our_count=2 "
+        "our_cpu_pct=150.0 our_rss_bytes=3000000 "
+        "our_states=R:1,S:1,D:0,Z:0 "
+        "top_other=chrome:200.0:5000000,systemd:10.0:100000 "
+        "backlog_bytes=123 backlog_lines=4 last_push_ms=250 "
+        "push_fails=0 checkpoint_state=done "
+        "checkpoint_age_s=120 checkpoint_duration_s=45 "
+        "disk_free_bytes=999 tmp_bytes=888 cache_bytes=777 "
+        "sampler_ms=12")
+    got = mg.heartbeat_diag_line(sample)
+    assert got == want, (got, want)
+    # exact schema: one line, bounded, key order exact
+    keys = [t.split("=", 1)[0] for t in got.split()]
+    assert keys == [
+        "diag", "group", "ts", "elapsed_s", "verdict", "shards",
+        "cpu", "ram_used_bytes", "ram_total_bytes", "ram_pct",
+        "swap_used_bytes", "swap_total_bytes", "load1", "load5",
+        "load15", "our_count", "our_cpu_pct", "our_rss_bytes",
+        "our_states", "top_other", "backlog_bytes",
+        "backlog_lines", "last_push_ms", "push_fails",
+        "checkpoint_state", "checkpoint_age_s",
+        "checkpoint_duration_s", "disk_free_bytes", "tmp_bytes",
+        "cache_bytes", "sampler_ms"], keys
+    assert "\n" not in got and len(got) <= 3500, len(got)
+    # stalled shard named, never verdict=ok
+    stalled = copy.deepcopy(sample)
+    stalled["shards"][0]["progress_age_s"] = 999
+    stalled["shards"][0]["state"] = "stalled"
+    line = mg.heartbeat_diag_line(stalled)
+    assert "verdict=shard-stalled:0" in line, line
+    assert "age_s=999" in line and "state=stalled" in line, line
+    # dead worker named
+    dead = copy.deepcopy(sample)
+    dead["shards"][0].update(worker="dead", worker_pid=None,
+                             worker_age_s=None,
+                             state="dead-worker")
+    line = mg.heartbeat_diag_line(dead)
+    assert "verdict=shard-dead-worker:0" in line, line
+    assert "worker=dead,state=dead-worker" in line, line
+    # sampler failure named unavailable fields + verdict
+    failed = copy.deepcopy(sample)
+    failed["cpu"] = None
+    failed["shards"][1].update(
+        done=None, worker="alive", worker_pid=113,
+        worker_age_s=10, state="unavailable:cache-locked")
+    failed["unavailable"] = {"cpu": "proc-stat-missing",
+                             "shard1-counts": "cache-locked"}
+    failed["sampler_failures"] = ["cpu", "shard1-counts"]
+    line = mg.heartbeat_diag_line(failed)
+    assert "cpu=unavailable:proc-stat-missing" in line, line
+    assert ("1:counts=unavailable:cache-locked,age_s=5,"
+            "rate_min=unavailable:cache-locked,"
+            "eta_s=unavailable:cache-locked,"
+            "worker=alive:113:10,"
+            "state=unavailable:cache-locked") in line, line
+    assert ("verdict=sampler-unavailable:cpu,shard1-counts"
+            in line), line
+    # first cycle: sampling unavailable, verdict still ok;
+    # zero-rate and reset rates named; empty proc sets exact
+    first = copy.deepcopy(sample)
+    first["prev_ts"] = None
+    first["cpu_prev"] = None
+    for shard in first["shards"]:
+        shard["prev_done"] = None
+    for proc in first["procs"]:
+        proc["prev_ticks"] = None
+    line = mg.heartbeat_diag_line(first)
+    assert "verdict=ok" in line, line
+    assert "cpu=unavailable:sampling" in line, line
+    assert "rate_min=unavailable:sampling" in line, line
+    assert "eta_s=unavailable:sampling" in line, line
+    assert "our_cpu_pct=unavailable:sampling" in line, line
+    assert "top_other=chrome:unavailable:sampling:5000000" \
+        in line, line
+    zero = copy.deepcopy(sample)
+    zero["shards"][0]["prev_done"] = 100
+    line = mg.heartbeat_diag_line(zero)
+    assert "rate_min=0.0,eta_s=unavailable:zero-rate" in line, \
+        line
+    reset = copy.deepcopy(sample)
+    reset["shards"][0]["prev_done"] = 150
+    line = mg.heartbeat_diag_line(reset)
+    assert "rate_min=unavailable:reset" in line, line
+    assert "eta_s=unavailable:reset" in line, line
+    empty = copy.deepcopy(sample)
+    empty["procs"] = []
+    line = mg.heartbeat_diag_line(empty)
+    assert "our_count=0 our_cpu_pct=0.0 our_rss_bytes=0" in line
+    assert "our_states=R:0,S:0,D:0,Z:0 top_other=none" in line
+    # unavailable scalar fields keep exact schema positions
+    bare = {"group": 3, "ts": ts, "shards": [],
+            "unavailable": {"elapsed_s": "deadline",
+                            "cpu": "deadline", "ram": "deadline",
+                            "swap": "deadline", "load": "deadline",
+                            "procs": "deadline",
+                            "backlog": "deadline",
+                            "last_push_ms": "no-push-yet",
+                            "checkpoint": "deadline",
+                            "disk": "deadline", "tmp": "deadline",
+                            "cache": "deadline",
+                            "sampler_ms": "deadline"},
+            "sampler_failures": ["deadline"],
+            "checkpoint_state": "idle", "push_fails": 0}
+    line = mg.heartbeat_diag_line(bare)
+    assert "verdict=sampler-unavailable:deadline" in line, line
+    assert "elapsed_s=unavailable:deadline" in line, line
+    assert "shards=none" in line, line
+    assert "ram_used_bytes=unavailable:deadline" in line, line
+    assert "load1=unavailable:deadline" in line, line
+    assert "our_count=unavailable:deadline" in line, line
+    assert "top_other=unavailable:deadline" in line, line
+    assert "backlog_bytes=unavailable:deadline" in line, line
+    assert "last_push_ms=unavailable:no-push-yet" in line, line
+    assert "checkpoint_age_s=unavailable:deadline" in line, line
+    assert "disk_free_bytes=unavailable:deadline" in line, line
+    assert "sampler_ms=unavailable:deadline" in line, line
+    # bound: 8 shards + 32 cpus stays one bounded line
+    wide = copy.deepcopy(sample)
+    wide["shards"] = [dict(sample["shards"][0], shard=n)
+                      for n in range(8)]
+    wide["cpu"] = {f"cpu{n}": [1000, 500] for n in range(32)}
+    wide["cpu_prev"] = {f"cpu{n}": [0, 0] for n in range(32)}
+    line = mg.heartbeat_diag_line(wide)
+    assert len(line) <= 3500 and "\n" not in line, len(line)
+
+    # ship integration: fake /proc + caches, dead shard named,
+    # ship still succeeds; second cycle rate/cpu/push numeric
+    import contextlib, io, sqlite3, subprocess
+    saved_env = dict(os.environ)
+    orig_push, orig_time = mg.push_streams, mg.time.time
+    pushed = []
+    clock = {"now": ts}
+    mg.push_streams = lambda s, t: (
+        pushed.extend(l for x in s for _t, l in x["values"]),
+        sum(len(x["values"]) for x in s))[1]
+    mg.time.time = lambda: clock["now"]
+
+    def fake_proc(root, pid, name, state, rss_kb, ticks, cwd,
+                  cmdline):
+        pdir = os.path.join(root, str(pid))
+        os.makedirs(pdir)
+        parts = [state] + ["0"] * 21
+        parts[11] = str(ticks)
+        parts[12] = "0"
+        parts[19] = str(940000)
+        open(os.path.join(pdir, "stat"), "w").write(
+            f"{pid} ({name}) " + " ".join(parts) + "\n")
+        open(os.path.join(pdir, "status"), "w").write(
+            f"Name:\t{name}\nState:\t{state}\n"
+            f"VmRSS:\t{rss_kb} kB\n")
+        open(os.path.join(pdir, "cmdline"), "wb").write(
+            cmdline.replace(" ", "\0").encode() + b"\0")
+        os.symlink(cwd, os.path.join(pdir, "cwd"))
+
+    def cache(path, statuses):
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE Mutant (id INTEGER, "
+                    "status TEXT)")
+        con.executemany("INSERT INTO Mutant VALUES (?, ?)",
+                        list(enumerate(statuses)))
+        con.commit(); con.close()
+
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            open(os.path.join(proc, "stat"), "w").write(
+                "cpu  1 0 1 8 0 0 0 0 0 0\n"
+                "cpu0 500 0 500 4000 0 0 0 0 0 0\n"
+                "cpu1 500 0 500 4500 0 0 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc, "meminfo"), "w").write(
+                "MemTotal:       15728640 kB\n"
+                "MemAvailable:   14680064 kB\n"
+                "SwapTotal:       2097152 kB\n"
+                "SwapFree:        2097152 kB\n")
+            open(os.path.join(proc, "loadavg"), "w").write(
+                "1.00 0.50 0.25 1/100 999\n")
+            for shard, statuses in (
+                    (0, ["ok_killed"] * 90 + ["bad_survived"] * 5
+                     + ["suspicious"] + ["bad_timeout"] * 4
+                     + ["skipped"] * 10 + ["untested"] * 100),
+                    (1, ["ok_killed"] * 50 + ["untested"] * 50)):
+                sdir = os.path.join(td, f"s{shard}")
+                os.makedirs(sdir)
+                cache(os.path.join(sdir, ".mutmut-cache"),
+                      statuses)
+                open(os.path.join(sdir, "launched"), "w").write(
+                    str(int(ts - 600)))
+                out = os.path.join(sdir, "out")
+                open(out, "w").write("deep-a\n" * 50)
+                os.utime(out, (ts - 999, ts - 999))
+            fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
+                      os.path.join(td, "s0"),
+                      "mutmut run --paths-to-mutate x")
+            fake_proc(proc, 112, "pytest", "R", 2000, 3000,
+                      os.path.join(td, "s0"),
+                      "python3 /tmp/mutmut_runner.py")
+            fake_proc(proc, 201, "chrome", "R", 5000, 12000,
+                      td, "chrome --type=renderer")
+            # malformed / vanished proc entries never fail ship
+            os.makedirs(os.path.join(proc, "999"))
+            open(os.path.join(proc, "999", "stat"), "w").write(
+                "garbage\n")
+            os.makedirs(os.path.join(proc, "notapid"))
+            open(os.path.join(td, "progress.md"), "w").write(
+                "surface-a\n")
+            open(os.path.join(td, "checkpoint.state"),
+                 "w").write("done\n")
+            open(os.path.join(td, "checkpoint.timing"),
+                 "w").write(f"{int(ts - 120)} 45\n")
+            os.environ.update(
+                GROUP="0", SHARDS="0 1",
+                MUTMUT_GRAFANA_TMP=td,
+                MUTMUT_DIAG_PROC_ROOT=proc,
+                MUTMUT_GRAFANA_DEEP_BUDGET_BYTES="10",
+                LOKI_WRITE_TOKEN="tok")
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")]
+            assert len(diag) == 1, pushed
+            # shard0 stalled (age 999, worker alive), shard1
+            # dead worker: both named, heartbeat verdict start
+            assert "verdict=shard-dead-worker:1," \
+                "shard-stalled:0" in diag[0], diag
+            assert "0:100/200,k=90,surv=5,sus=1,to=4,skip=10," \
+                "un=100,age_s=999" in diag[0], diag
+            assert "worker=alive:111:" in diag[0], diag
+            assert "worker=dead,state=dead-worker" in diag[0], \
+                diag
+            assert "cpu=unavailable:sampling" in diag[0], diag
+            assert "ram_pct=" in diag[0], diag
+            assert "load1=1.00" in diag[0], diag
+            assert "our_count=2" in diag[0], diag
+            assert "top_other=chrome:" in diag[0], diag
+            assert "backlog_bytes=" in diag[0] and \
+                "backlog_bytes=0 " not in diag[0], diag
+            assert "last_push_ms=unavailable:no-push-yet" \
+                in diag[0], diag
+            assert "checkpoint_state=done " \
+                "checkpoint_age_s=120 " \
+                "checkpoint_duration_s=45" in diag[0], diag
+            assert "disk_free_bytes=" in diag[0], diag
+            assert "cache_bytes=" in diag[0], diag
+            assert "elapsed_s=0" in diag[0], diag
+            status = open(os.path.join(
+                td, "heartbeat-diag.status")).read()
+            assert status == diag[0] + "\n", status
+            out_lines = buf.getvalue().splitlines()
+            assert out_lines[0].startswith("heartbeat group=0")
+            assert out_lines[1].startswith("GRAFANA-SHIP ")
+            assert out_lines[2] == diag[0], out_lines
+            # second cycle: rate/cpu/push stats numeric
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "cpu=cpu0:" in diag, diag
+            assert "rate_min=0.0" in diag, diag
+            assert "last_push_ms=unavailable" not in diag, diag
+            assert "push_fails=0" in diag, diag
+            assert "elapsed_s=60" in diag, diag
+            # sampler failure: proc root missing, ship succeeds
+            os.environ["MUTMUT_DIAG_PROC_ROOT"] = os.path.join(
+                td, "no-proc")
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "cpu=unavailable:proc-missing" in diag, diag
+            assert "sampler-unavailable:" in diag, diag
+            assert "worker=unavailable:proc-missing" in diag, \
+                diag
+            # bounded timeout: zero budget, named deadline
+            os.environ["MUTMUT_DIAG_PROC_ROOT"] = proc
+            os.environ["MUTMUT_DIAG_BUDGET_MS"] = "0"
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "verdict=sampler-unavailable:deadline" \
+                in diag, diag
+            assert "shards=unavailable:deadline" in diag, diag
+            # invalid budget env named, ship still succeeds
+            os.environ["MUTMUT_DIAG_BUDGET_MS"] = "x"
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "verdict=sampler-unavailable:diag-env" \
+                in diag, diag
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            # push failure recorded, original reject preserved,
+            # next diag names push_fails=1 then resets
+            def boom(s, t):
+                raise SystemExit(
+                    "REJECT mutmut-grafana-push http=500")
+            mg.push_streams = boom
+            clock["now"] += 60
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mg.main(["x", "ship"])
+                raise AssertionError("failed ship accepted")
+            except SystemExit as e:
+                assert "mutmut-grafana-push" in str(e), e
+            mg.push_streams = lambda s, t: (
+                pushed.extend(l for x in s
+                              for _t, l in x["values"]),
+                sum(len(x["values"]) for x in s))[1]
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "push_fails=1" in diag, diag
+            pushed.clear(); clock["now"] += 60
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "push_fails=0" in diag, diag
+        # corrupt/missing cache + missing out + malformed
+        # checkpoint timing named, ship succeeds
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            open(os.path.join(proc, "stat"), "w").write(
+                "cpu0 500 0 500 4000 0 0 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            for shard in (2, 3):
+                sdir = os.path.join(td, f"s{shard}")
+                os.makedirs(sdir)
+                open(os.path.join(sdir, "launched"), "w").write(
+                    str(int(ts - 600)))
+            open(os.path.join(td, "s2", ".mutmut-cache"),
+                 "w").write("not sqlite")
+            open(os.path.join(td, "s2", "out"), "w").write("x\n")
+            open(os.path.join(td, "checkpoint.timing"),
+                 "w").write("garbage\n")
+            os.environ.update(
+                GROUP="0", SHARDS="2 3",
+                MUTMUT_GRAFANA_TMP=td,
+                MUTMUT_DIAG_PROC_ROOT=proc,
+                LOKI_WRITE_TOKEN="tok")
+            os.environ.pop(
+                "MUTMUT_GRAFANA_DEEP_BUDGET_BYTES", None)
+            pushed.clear(); clock["now"] = ts
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+            diag = [l for l in pushed
+                    if l.startswith("diag=heartbeat ")][0]
+            assert "counts=unavailable:cache-unreadable" \
+                in diag, diag
+            assert "counts=unavailable:cache-missing" in diag, \
+                diag
+            assert "age_s=unavailable:out-missing" in diag, diag
+            assert "ram_used_bytes=unavailable:" in diag, diag
+            assert "load1=unavailable:" in diag, diag
+            assert "checkpoint_age_s=unavailable:" \
+                "checkpoint-timing-invalid" in diag, diag
+            assert "sampler-unavailable:" in diag, diag
+    finally:
+        mg.push_streams, mg.time.time = orig_push, orig_time
+        os.environ.clear(); os.environ.update(saved_env)
+    # formatter branch controls: cpu delta invalid/sampling,
+    # ram total zero, line bound, safe-name truncation
+    delta = copy.deepcopy(sample)
+    delta["cpu"] = {"cpu0": [1000, 800], "cpu1": [500, 400]}
+    delta["cpu_prev"] = {"cpu0": [1000, 800],
+                         "cpu1": [1000, 500]}
+    line = mg.heartbeat_diag_line(delta)
+    assert "cpu=cpu0:unavailable:sampling," \
+        "cpu1:unavailable:cpu-delta-invalid" in line, line
+    clamped = copy.deepcopy(sample)
+    clamped["cpu"] = {"cpu0": [1000, 1200], "cpu1": [1000, 0]}
+    clamped["cpu_prev"] = {"cpu0": [0, 0], "cpu1": [0, 500]}
+    clamped["procs"][2]["prev_ticks"] = 99999
+    line = mg.heartbeat_diag_line(clamped)
+    assert "cpu=cpu0:0,cpu1:100" in line, line
+    assert "top_other=systemd:10.0:100000," \
+        "chrome:unavailable:sampling:5000000" in line, line
+    zero_ram = copy.deepcopy(sample)
+    zero_ram["ram_used_bytes"] = 0
+    zero_ram["ram_total_bytes"] = 0
+    line = mg.heartbeat_diag_line(zero_ram)
+    assert "ram_pct=unavailable:ram-total-zero" in line, line
+    long_line = copy.deepcopy(wide)
+    long_line["checkpoint_state"] = "x" * 3000
+    long_line["procs"] = [
+        {"pid": 201, "name": "a b/c" * 20, "state": "R",
+         "rss_bytes": 5, "ticks": 600, "prev_ticks": 0,
+         "ours": False}]
+    line = mg.heartbeat_diag_line(long_line)
+    assert len(line) == 3500, len(line)
+    assert "top_other=unavailable:line-bound" in line, line
+    # sampler branch controls via direct diag calls: negative
+    # budget, mid-sample deadlines, terminal/not-started/alive
+    # corrupt-cache states, unknown status, empty cache table,
+    # proc stat missing, disk/tmp/backlog bounds, state faults
+    saved_env2 = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            for shard in (0, 1, 2, 3):
+                os.makedirs(os.path.join(td, f"s{shard}"))
+                open(os.path.join(td, f"s{shard}", "out"),
+                     "w").write("x\n" * 20)
+            # shard0 terminal, shard1 not-started, shard2 alive
+            # parent + corrupt cache fresh age, shard3 unknown
+            # status counts as untested
+            open(os.path.join(td, "s0", "launched"), "w").write("1")
+            open(os.path.join(td, "s0", "rc"), "w").write("0")
+            cache(os.path.join(td, "s0", ".mutmut-cache"),
+                  ["ok_killed"])
+            open(os.path.join(td, "s2", "launched"), "w").write("1")
+            con = sqlite3.connect(
+                os.path.join(td, "s2", ".mutmut-cache"))
+            con.execute("CREATE TABLE Other (x INTEGER)")
+            con.commit(); con.close()
+            cache(os.path.join(td, "s3", ".mutmut-cache"),
+                  ["weird-status", "ok_killed"])
+            open(os.path.join(td, "s3", "launched"), "w").write("1")
+            fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
+                      os.path.join(td, "s2"), "mutmut run")
+            fake_proc(proc, 113, "mutmut", "D", 1000, 6000,
+                      os.path.join(td, "s3"), "mutmut run")
+            os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            peeks = {s: ([], 0) for s in (0, 1, 2, 3)}
+            line = mg._diag_line_for_ship(0, [0, 1, 2, 3], td,
+                                          ts, peeks)
+            assert "worker=terminal,state=terminal" in line, line
+            assert "worker=not-started,state=not-started" \
+                in line, line
+            assert "counts=unavailable:cache-unreadable" in line
+            assert "state=unavailable:cache-unreadable" in line, \
+                line
+            assert "3:1/2,k=1" in line and "un=1" in line, line
+            assert "worker=alive:111:unavailable:proc-stat" \
+                in line, line
+            assert "cpu=unavailable:proc-stat-missing" in line
+            # cpu-empty stat + garbage meminfo lines named
+            open(os.path.join(proc, "stat"), "w").write(
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc, "meminfo"), "w").write(
+                "garbage-line\nMemTotal: 1024 kB\n")
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "cpu=unavailable:proc-stat-missing" in line
+            assert "ram_used_bytes=unavailable:" \
+                "meminfo-incomplete" in line, line
+            mark = {"unavailable": {}, "sampler_failures": []}
+            mg._diag_mark_unavailable(mark, "deadline", ["cpu"])
+            mg._diag_mark_unavailable(mark, "deadline", ["ram"])
+            assert mark["sampler_failures"] == ["deadline"], mark
+            # negative budget named diag-env
+            os.environ["MUTMUT_DIAG_BUDGET_MS"] = "-1"
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "verdict=sampler-unavailable:diag-env" in line
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            # launch grace: fresh launched marker, no worker yet
+            # is starting, never dead-worker (cubic PR #410);
+            # old marker with no worker stays dead-worker
+            open(os.path.join(td, "s1", "launched"), "w").write(
+                str(int(ts - 5)))
+            line = mg._diag_line_for_ship(0, [1], td, ts,
+                                          {1: ([], 0)})
+            assert "worker=starting,state=starting" in line, line
+            assert "dead-worker" not in line, line
+            open(os.path.join(td, "s1", "launched"), "w").write(
+                str(int(ts - 10000)))
+            line = mg._diag_line_for_ship(0, [1], td, ts,
+                                          {1: ([], 0)})
+            assert "worker=dead,state=dead-worker" in line, line
+            os.remove(os.path.join(td, "s1", "launched"))
+            # cache probe honours an expired deadline by name
+            counts, reason = mg._diag_shard_counts(
+                os.path.join(td, "s0", ".mutmut-cache"),
+                deadline=mg.time.monotonic() - 1)
+            assert counts is None and reason == "deadline", \
+                (counts, reason)
+            # invalid launch grace named diag-env
+            os.environ["MUTMUT_DIAG_LAUNCH_GRACE_S"] = "-1"
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "verdict=sampler-unavailable:diag-env" in line
+            os.environ.pop("MUTMUT_DIAG_LAUNCH_GRACE_S", None)
+            # mid-sample deadlines: after shards, after procs
+            orig_mono = mg.time.monotonic
+            for seq in ([0.0, 0.0, 10.0], [0.0, 0.0, 0.0, 10.0]):
+                ticks = iter(seq)
+                mg.time.monotonic = lambda: next(
+                    ticks, 10.0)
+                try:
+                    line = mg._diag_line_for_ship(
+                        0, [0], td, ts, {0: ([], 0)})
+                finally:
+                    mg.time.monotonic = orig_mono
+                assert "sampler-unavailable:" in line and \
+                    "deadline shards=" in line, line
+                assert "backlog_bytes=unavailable:deadline" \
+                    in line, line
+            # disk failure, tmp cap + broken symlink, backlog
+            # scan truncation named/bounded
+            orig_disk = mg.shutil.disk_usage
+            orig_cap = mg.DIAG_TMP_ENTRY_CAP
+            orig_scan = mg.DIAG_BACKLOG_SCAN_BYTES
+            mg.shutil.disk_usage = lambda p: (_ for _ in ()).throw(
+                OSError("disk gone"))
+            mg.DIAG_TMP_ENTRY_CAP = 1
+            mg.DIAG_BACKLOG_SCAN_BYTES = 5
+            os.symlink(os.path.join(td, "missing-target"),
+                       os.path.join(td, "broken-link"))
+            try:
+                line = mg._diag_line_for_ship(0, [0], td, ts,
+                                              {0: ([], 0)})
+            finally:
+                mg.shutil.disk_usage = orig_disk
+                mg.DIAG_TMP_ENTRY_CAP = orig_cap
+                mg.DIAG_BACKLOG_SCAN_BYTES = orig_scan
+            assert "disk_free_bytes=unavailable:disk-stat" \
+                in line, line
+            assert "tmp_bytes=" in line and "+" in line.split(
+                "tmp_bytes=")[1].split()[0], line
+            assert "backlog_lines=" in line and "+" in \
+                line.split("backlog_lines=")[1].split()[0], line
+            # tmp walk deadline expires mid-traversal over
+            # empty directories: truncated, named with +
+            orig_walk = mg.os.walk
+            calls = [0]
+            def fake_mono():
+                calls[0] += 1
+                return 0.0 if calls[0] <= 7 else 10.0
+            mg.os.walk = lambda base: iter(
+                [(td, [], []), (td, [], [])])
+            mg.time.monotonic = fake_mono
+            try:
+                line = mg._diag_line_for_ship(
+                    0, [0], td, ts, {0: ([], 0)})
+            finally:
+                mg.os.walk = orig_walk
+                mg.time.monotonic = orig_mono
+            assert "tmp_bytes=0+" in line, line
+            # non-dict state + future first_ts/checkpoint clamp
+            open(os.path.join(td, "grafana-diag.state"),
+                 "w").write("[]")
+            open(os.path.join(td, "checkpoint.timing"),
+                 "w").write(f"{int(ts + 999)} 3\n")
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "checkpoint_age_s=0" in line, line
+            # unexpected sampler failure fallback named
+            orig_diag = mg._diag_for_ship
+            mg._diag_for_ship = lambda *a: (_ for _ in ()).throw(
+                RuntimeError("boom"))
+            try:
+                line = mg._diag_line_for_ship(0, [0], td, ts,
+                                              {0: ([], 0)})
+            finally:
+                mg._diag_for_ship = orig_diag
+            assert "verdict=sampler-unavailable:" \
+                "diag-failed-RuntimeError" in line, line
+    finally:
+        os.environ.clear(); os.environ.update(saved_env2)
+    # diag status write failure never fails the ship
+    saved_env3 = dict(os.environ)
+    orig_push3 = mg.push_streams
+    mg.push_streams = lambda s, t: sum(
+        len(x["values"]) for x in s)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s0"))
+            os.makedirs(os.path.join(td, "heartbeat-diag.status"))
+            os.makedirs(os.path.join(td, "grafana-diag.state"))
+            open(os.path.join(td, "s0", "out"), "w").write("x\n")
+            os.environ.update(
+                GROUP="0", SHARDS="0", MUTMUT_GRAFANA_TMP=td,
+                LOKI_WRITE_TOKEN="wtok-409")
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert mg.main(["x", "ship"]) == 0
+    finally:
+        mg.push_streams = orig_push3
+        os.environ.clear(); os.environ.update(saved_env3)
+    # workflow reflection: progress_body + watch heartbeat
+    # carry the diag status line or its named unavailable
+    # form; launch writes the launched marker; checkpoint_all
+    # records timing. Executable progress_body fixture.
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    wf = open(os.path.join(
+        root, ".github/workflows/mutmut-parallel.yml")).read()
+    body = wf[wf.index("progress_body() {"):
+              wf.index("checkpoint_shard() {")]
+    assert "heartbeat-diag.status" in body, body
+    assert "diag=heartbeat verdict=" \
+        "unavailable:diag-status-missing" in body, body
+    assert wf.count("heartbeat-diag.status") >= 3, wf
+    assert "/launched" in wf, "launched marker missing"
+    assert "checkpoint.timing" in wf, "checkpoint timing"
+    fns = "\n".join(
+        l[10:] if l.startswith(" " * 10) else l
+        for l in body.splitlines())
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "s0"))
+        open(os.path.join(td, "s0", "out"), "w").write("x\n")
+        open(os.path.join(td, "util.py"), "w").write(
+            "print('util: cpu0=1% ram=1%')\n")
+        open(os.path.join(td, "checkpoint.status"), "w").write(
+            "checkpoint: fresh\n")
+        open(os.path.join(td, "restore.status"), "w").write(
+            "shard 0 fresh\n")
+        open(os.path.join(td, "heartbeat-diag.status"),
+             "w").write("diag=heartbeat group=0 "
+                        "verdict=shard-stalled:0\n")
+        script = (
+            "GROUP=0; SHARDS='0'; TOTAL_SHARDS=32; "
+            "RESUME=false; GITHUB_RUN_ID=1; GITHUB_SHA=s; "
+            f"MUTMUT_CKPT_TMP={td}; cd {td}; "
+            + fns.replace("/tmp/", td + "/")
+            + "\nprogress_body; cat progress.md")
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True,
+                           timeout=30)
+        assert "diag=heartbeat group=0 " \
+            "verdict=shard-stalled:0" in p.stdout, p.stdout
+        os.unlink(os.path.join(td, "heartbeat-diag.status"))
+        p = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True,
+                           timeout=30)
+        assert "diag=heartbeat verdict=" \
+            "unavailable:diag-status-missing" in p.stdout, \
+            p.stdout
+    print("heartbeat diag tests PASS")
+
 
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
@@ -2508,3 +3229,4 @@ if __name__ == "__main__":
     test_kill_207_g3_grafana_push_survivors_exact()
     test_kill_207_g3_grafana_query_survivors_exact()
     test_kill_207_g3_grafana_ship_backlog_survivors_exact()
+    test_heartbeat_diag_409_exact()

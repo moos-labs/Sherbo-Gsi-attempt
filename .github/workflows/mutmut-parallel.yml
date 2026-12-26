@@ -193,6 +193,7 @@ jobs:
               echo "updated $(date -u +%FT%TZ)"
               hb_maxgap=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0); hb_verdict=pass; [ "$hb_maxgap" -gt $((2 * ${SHIP_INTERVAL_S:-60})) ] && hb_verdict=mutmut-heartbeat-stale
               echo "heartbeat: group=$GROUP cycle=$hb_cycle ts=$(date -u +%FT%TZ) surface_gap_max_s=$hb_maxgap verdict=$hb_verdict checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"
+              cat /tmp/heartbeat-diag.status 2>/dev/null || echo "diag=heartbeat verdict=unavailable:diag-status-missing"
               cat "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status" 2>/dev/null
               cat /tmp/heartbeat.status 2>/dev/null
               cat /tmp/restore.status 2>/dev/null
@@ -220,7 +221,7 @@ jobs:
             ( cd ${MUTMUT_CKPT_TMP:-/tmp}/ckpt && timeout 30 git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && timeout 30 git add .mutmut-cache mutmut-checkpoint-meta.json && timeout 30 git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && timeout ${CKPT_PUSH_TIMEOUT_S:-60} git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; push_rc=$?
             if [ $push_rc -ne 0 ]; then echo "checkpoint-push-failed shard=$ckpt_shard rc=$push_rc timeout_s=${CKPT_PUSH_TIMEOUT_S:-60}" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; return 1; fi
           }
-          checkpoint_all() { local checkpoint_fails=0 ckpt_all_shard; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips"; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || { checkpoint_fails=$((checkpoint_fails+1)); echo $ckpt_all_shard >> "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; }; done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips) queued-retry=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue)" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"; [ $checkpoint_fails -eq 0 ]; }
+          checkpoint_all() { local checkpoint_fails=0 ckpt_all_shard ckpt_start=$(date +%s) ckpt_end; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips"; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || { checkpoint_fails=$((checkpoint_fails+1)); echo $ckpt_all_shard >> "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; }; done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips) queued-retry=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue)" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"; ckpt_end=$(date +%s); echo "$ckpt_end $((ckpt_end-ckpt_start))" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.timing"; [ $checkpoint_fails -eq 0 ]; }
           # #361 root fix: shipping and checkpointing are decoupled.
           # An independent shipper process owns Grafana ship + live
           # PATCH on a fixed cadence; checkpoint_all runs async in
@@ -369,6 +370,7 @@ jobs:
           cp tools/mutmut_runner.py /tmp/mutmut_runner.py
           pids=""; declare -A shard_pid=(); shard_done=""
           for shard in $SHARDS; do
+            echo $(date +%s) > /tmp/s$shard/launched
             # own process group per shard: timeout/lost kills reach
             # the mutmut child, not only the wrapper shell
             # #160 guard: per-shard address-space cap (per-process
@@ -392,7 +394,7 @@ jobs:
             # sweep below before the loop may end (cubic P1)
             sleep 5; cycles=$((cycles+1))
             now=$(date +%s)
-            if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; fi
+            if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; cat /tmp/heartbeat-diag.status 2>/dev/null || echo "diag=heartbeat verdict=unavailable:diag-status-missing"; fi
             if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
             if [ -f /tmp/checkpoint.rc ]; then ckpt_rc_now=$(cat /tmp/checkpoint.rc); if [ "$ckpt_rc_now" != "$ckpt_seen_rc" ]; then ckpt_seen_rc=$ckpt_rc_now; if [ "$ckpt_rc_now" = "0" ]; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); echo "checkpoint failed rc=$ckpt_rc_now fails=$ckpt_fails queued-retry=$(tr '\n' ',' < "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue" 2>/dev/null)"; fi; rm -f /tmp/checkpoint.rc; ckpt_seen_rc=""; fi; fi
             if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
@@ -423,7 +425,7 @@ jobs:
           progress_body; timeout $PATCH_TIMEOUT_S gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; exit 1; }
           rc=0
           for shard in $SHARDS; do echo "== shard $shard out tail =="; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -5; ( cd /tmp/s$shard && mutmut results 2>&1 | head -20 ); done
-          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }; cat /tmp/heartbeat.status 2>/dev/null; cat /tmp/restore.status 2>/dev/null; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
+          { echo "### mutmut-parallel group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID)"; python3 /tmp/util.py 2>/dev/null || { echo "REJECT mutmut-util-unavailable"; util_rc=1; }; cat /tmp/heartbeat.status 2>/dev/null; cat /tmp/heartbeat-diag.status 2>/dev/null || echo "diag=heartbeat verdict=unavailable:diag-status-missing"; cat /tmp/restore.status 2>/dev/null; for shard in $SHARDS; do src=$(cat /tmp/s$shard/rc 2>/dev/null || echo 1); [ "$src" -ne 0 ] && rc=$src; echo "shard $shard/$TOTAL_SHARDS exit=$src"; echo '```'; tail -c 2000 /tmp/s$shard/out | tr '\r' '\n' | tail -4; ( cd /tmp/s$shard && mutmut results 2>&1 | head -30 ); echo '```'; done; } > /tmp/comment.md
           for shard in $SHARDS; do
             rows=$(python3 -c "import sqlite3; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; print(c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0] if t else 0)" 2>/dev/null || echo 0)
             echo "shard $shard mutant rows=$rows"

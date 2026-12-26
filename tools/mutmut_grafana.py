@@ -4,7 +4,7 @@ per runner/shard/source. Surface = progress/util/checkpoint lines;
 deep = each shard's raw mutmut output tail, shipped incrementally.
 Folder/dashboard ensured via clean/log_agent.ensure_attempt_folder.
 Query proof via Loki API with exact label selector."""
-import base64, concurrent.futures, hashlib, json, os, sys, time
+import base64, concurrent.futures, hashlib, json, os, shutil, sqlite3, sys, time
 import urllib.error, urllib.parse, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "clean"))
@@ -45,6 +45,666 @@ def heartbeat_verdict(group, now, last):
                 f"ts={_iso(now)}")
     return (f"heartbeat group={group} verdict=ok age_s={age} "
             f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
+
+# #409 diagnostic heartbeat: one bounded key=value diag line per
+# ship cycle (per-shard progress/age/rate/ETA/worker, cpu/RAM/
+# swap/load, our + top-other processes, shipper backlog/push,
+# checkpoint, disk/tmp/cache, elapsed), because the thin
+# heartbeat verdict masked a stalled/dead shard behind
+# verdict=ok. Sampling is deadline-bounded, every sampler
+# failure is a named unavailable field with a
+# sampler-unavailable verdict, and sampling never blocks or
+# fails the ship. heartbeat_diag_line is the deterministic
+# formatting/aggregation core (FTLC-first preflight experiment
+# 4: C++ counterpart byte-identical over the fixture cases).
+DIAG_BUDGET_MS = 4000
+DIAG_STALL_S = 180
+DIAG_LAUNCH_GRACE_S = 90
+DIAG_TMP_ENTRY_CAP = 20000
+DIAG_BACKLOG_SCAN_BYTES = 262144
+DIAG_LINE_MAX = 3500
+
+def _diag_reason(sample, key, default="missing"):
+    return sample.get("unavailable", {}).get(key, default)
+
+def _diag_unavail(sample, key, default="missing"):
+    return "unavailable:" + _diag_reason(sample, key, default)
+
+def _diag_field(sample, key, fmt="{:d}", reason_key=None,
+                default="missing"):
+    value = sample.get(key)
+    if value is None:
+        return _diag_unavail(sample, reason_key or key, default)
+    return fmt.format(value)
+
+def _diag_shard_token(sample, shard):
+    sid = shard["shard"]
+    age = shard.get("progress_age_s")
+    age_text = (str(age) if age is not None else
+                _diag_unavail(sample, f"shard{sid}-age",
+                              "out-missing"))
+    worker = shard.get("worker", "unavailable:worker-missing")
+    if worker == "alive":
+        wage = shard.get("worker_age_s")
+        worker = (f"alive:{shard.get('worker_pid')}:"
+                  + (str(wage) if wage is not None
+                     else "unavailable:proc-stat"))
+    tail = (f"worker={worker},state={shard.get('state', 'ok')}")
+    if shard.get("done") is None:
+        reason = _diag_reason(sample, f"shard{sid}-counts")
+        return (f"{sid}:counts=unavailable:{reason},"
+                f"age_s={age_text},"
+                f"rate_min=unavailable:{reason},"
+                f"eta_s=unavailable:{reason},{tail}")
+    prev_done = shard.get("prev_done")
+    prev_ts = sample.get("prev_ts")
+    if prev_done is None or prev_ts is None \
+            or sample["ts"] - prev_ts <= 0:
+        rate_text = eta_text = "unavailable:sampling"
+    elif shard["done"] < prev_done:
+        rate_text = eta_text = "unavailable:reset"
+    else:
+        rate = (shard["done"] - prev_done) * 60.0 \
+            / (sample["ts"] - prev_ts)
+        rate_text = f"{rate:.1f}"
+        if shard["total"] <= shard["done"]:
+            eta_text = "0"
+        elif rate == 0:
+            eta_text = "unavailable:zero-rate"
+        else:
+            eta_text = str(int(round(
+                (shard["total"] - shard["done"]) / rate * 60)))
+    return (f"{sid}:{shard['done']}/{shard['total']},"
+            f"k={shard['killed']},surv={shard['survived']},"
+            f"sus={shard['suspicious']},to={shard['timeout']},"
+            f"skip={shard['skipped']},un={shard['untested']},"
+            f"age_s={age_text},rate_min={rate_text},"
+            f"eta_s={eta_text},{tail}")
+
+def _diag_cpu_text(sample):
+    cpu = sample.get("cpu")
+    if cpu is None:
+        return _diag_unavail(sample, "cpu")
+    prev = sample.get("cpu_prev")
+    if prev is None:
+        return "unavailable:sampling"
+    parts = []
+    for name in sorted(cpu, key=lambda n: int(n[3:]))[:32]:
+        cur, old = cpu[name], prev.get(name)
+        if old is None or cur[0] - old[0] < 0:
+            parts.append(f"{name}:unavailable:cpu-delta-invalid")
+        elif cur[0] - old[0] == 0:
+            parts.append(f"{name}:unavailable:sampling")
+        else:
+            pct = min(100.0, max(0.0, 100.0 * (
+                1 - (cur[1] - old[1]) / (cur[0] - old[0]))))
+            parts.append(f"{name}:{pct:.0f}")
+    return ",".join(parts) or "unavailable:cpu-empty"
+
+def _diag_proc_cpu(sample, proc):
+    prev_ts = sample.get("prev_ts")
+    if prev_ts is None or proc.get("prev_ticks") is None \
+            or proc["ticks"] < proc["prev_ticks"] \
+            or sample["ts"] - prev_ts <= 0:
+        return None
+    return ((proc["ticks"] - proc["prev_ticks"])
+            / sample.get("clk_tck", 100)
+            / (sample["ts"] - prev_ts) * 100.0)
+
+def _diag_safe_name(name):
+    cleaned = "".join(c if c.isalnum() or c in "_.-" else "_"
+                      for c in str(name))
+    return cleaned[:24] or "unknown"
+
+def heartbeat_diag_line(sample):
+    """Exact bounded diag schema; see test_heartbeat_diag_409_exact.
+    Aggregation (rate/ETA, per-core CPU, our/top-other CPU) is
+    computed here from sampled raw values so it is deterministic
+    and counterpart-testable; unavailable values keep their
+    schema position as unavailable:<reason>."""
+    shards = sample.get("shards")
+    if shards is None:
+        shards_text = _diag_unavail(sample, "shards")
+        shard_list = []
+    else:
+        shard_list = shards
+        shards_text = ";".join(
+            _diag_shard_token(sample, s)
+            for s in shard_list) or "none"
+    dead = [str(s["shard"]) for s in shard_list
+            if s.get("state") == "dead-worker"]
+    stalled = [str(s["shard"]) for s in shard_list
+               if s.get("state") == "stalled"]
+    verdict_parts = (
+        ([f"shard-dead-worker:{','.join(dead)}"] if dead else [])
+        + ([f"shard-stalled:{','.join(stalled)}"]
+           if stalled else [])
+        + ([f"sampler-unavailable:"
+            f"{','.join(sample.get('sampler_failures', []))}"]
+           if sample.get("sampler_failures") else []))
+    verdict = ",".join(verdict_parts) or "ok"
+    ram_used = sample.get("ram_used_bytes")
+    ram_total = sample.get("ram_total_bytes")
+    if ram_used is None or ram_total is None:
+        ram_text = [_diag_unavail(sample, "ram")] * 3
+    elif ram_total == 0:
+        ram_text = [str(ram_used), str(ram_total),
+                    "unavailable:ram-total-zero"]
+    else:
+        ram_text = [str(ram_used), str(ram_total),
+                    f"{100.0 * ram_used / ram_total:.0f}"]
+    procs = sample.get("procs")
+    if procs is None:
+        our = [_diag_unavail(sample, "procs")] * 4
+        top_text = _diag_unavail(sample, "procs")
+    else:
+        ours = [p for p in procs if p.get("ours")]
+        others = [p for p in procs if not p.get("ours")]
+        our_cpus = [_diag_proc_cpu(sample, p) for p in ours]
+        if not ours:
+            our_cpu = "0.0"
+        elif any(c is None for c in our_cpus):
+            our_cpu = "unavailable:sampling"
+        else:
+            our_cpu = f"{sum(our_cpus):.1f}"
+        states = {s: sum(1 for p in ours
+                         if p.get("state") == s)
+                  for s in "RSDZ"}
+        our = [str(len(ours)), our_cpu,
+               str(sum(p["rss_bytes"] for p in ours)),
+               ",".join(f"{s}:{states[s]}" for s in "RSDZ")]
+        ranked = sorted(
+            others,
+            key=lambda p: (
+                -(_diag_proc_cpu(sample, p)
+                  if _diag_proc_cpu(sample, p) is not None
+                  else -1),
+                -p["rss_bytes"],
+                _diag_safe_name(p["name"])))[:3]
+        top_text = ",".join(
+            f"{_diag_safe_name(p['name'])}:"
+            + (f"{_diag_proc_cpu(sample, p):.1f}"
+               if _diag_proc_cpu(sample, p) is not None
+               else "unavailable:sampling")
+            + f":{p['rss_bytes']}" for p in ranked) or "none"
+    line = (
+        f"diag=heartbeat group={sample['group']} "
+        f"ts={_iso(sample['ts'])} "
+        f"elapsed_s={_diag_field(sample, 'elapsed_s')} "
+        f"verdict={verdict} shards={shards_text} "
+        f"cpu={_diag_cpu_text(sample)} "
+        f"ram_used_bytes={ram_text[0]} "
+        f"ram_total_bytes={ram_text[1]} ram_pct={ram_text[2]} "
+        f"swap_used_bytes={_diag_field(sample, 'swap_used_bytes', reason_key='swap')} "
+        f"swap_total_bytes={_diag_field(sample, 'swap_total_bytes', reason_key='swap')} "
+        f"load1={_diag_field(sample, 'load1', '{:.2f}', 'load')} "
+        f"load5={_diag_field(sample, 'load5', '{:.2f}', 'load')} "
+        f"load15={_diag_field(sample, 'load15', '{:.2f}', 'load')} "
+        f"our_count={our[0]} our_cpu_pct={our[1]} "
+        f"our_rss_bytes={our[2]} our_states={our[3]} "
+        f"top_other={top_text} "
+        f"backlog_bytes={_diag_field(sample, 'backlog_bytes', reason_key='backlog')} "
+        f"backlog_lines={_diag_field(sample, 'backlog_lines', '{}', 'backlog')} "
+        f"last_push_ms={_diag_field(sample, 'last_push_ms', default='no-push-yet')} "
+        f"push_fails={sample.get('push_fails', 0)} "
+        f"checkpoint_state={sample.get('checkpoint_state', 'idle')} "
+        f"checkpoint_age_s={_diag_field(sample, 'checkpoint_age_s', reason_key='checkpoint', default='no-checkpoint-yet')} "
+        f"checkpoint_duration_s={_diag_field(sample, 'checkpoint_duration_s', reason_key='checkpoint', default='no-checkpoint-yet')} "
+        f"disk_free_bytes={_diag_field(sample, 'disk_free_bytes', reason_key='disk')} "
+        f"tmp_bytes={_diag_field(sample, 'tmp_bytes', '{}', 'tmp')} "
+        f"cache_bytes={_diag_field(sample, 'cache_bytes', reason_key='cache')} "
+        f"sampler_ms={_diag_field(sample, 'sampler_ms')}")
+    if len(line) > DIAG_LINE_MAX:
+        head, _sep, tail = line.partition(" top_other=")
+        _top, _sep2, rest = tail.partition(" backlog_bytes=")
+        line = (head + " top_other=unavailable:line-bound"
+                + " backlog_bytes=" + rest)
+    return line[:DIAG_LINE_MAX]
+
+def _diag_read_json(path):
+    try:
+        value = json.load(open(path))
+    except Exception:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+def _diag_write_json(path, value):
+    try:
+        json.dump(value, open(path, "w"))
+    except Exception:
+        pass
+
+def _diag_shard_counts(path, deadline=None):
+    """(counts dict, None) or (None, reason); read-only with a
+    short busy timeout so a locked live cache names itself
+    instead of blocking the shipper cadence."""
+    if deadline is not None and time.monotonic() >= deadline:
+        return None, "deadline"
+    if not os.path.exists(path):
+        return None, "cache-missing"
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            busy_ms = 250 if deadline is None else max(
+                0, min(250, int(
+                    (deadline - time.monotonic()) * 1000)))
+            con.execute(f"PRAGMA busy_timeout={busy_ms}")
+            tables = [r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table'")
+                if {"id", "status"} <= {r[1] for r in con.execute(
+                    'PRAGMA table_info("%s")' % r[0])}]
+            if not tables:
+                return None, "cache-unreadable"
+            rows = con.execute(
+                'SELECT status, COUNT(*) FROM "%s" '
+                "GROUP BY status" % tables[0]).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return None, "cache-unreadable"
+    counts = {"killed": 0, "survived": 0, "suspicious": 0,
+              "timeout": 0, "skipped": 0, "untested": 0}
+    for status, n in rows:
+        name = status or "untested"
+        if name.startswith(("ok_", "bad_")):
+            name = name.split("_", 1)[1]
+        counts[name if name in counts else "untested"] += n
+    counts["done"] = sum(counts[k] for k in
+                         ("killed", "survived", "suspicious",
+                          "timeout"))
+    counts["total"] = counts["done"] + counts["untested"]
+    return counts, None
+
+def _diag_sample_procs(proc_root, base, shards, prev_procs):
+    """(procs, parents, btime, reason). parents maps shard to
+    its mutmut parent proc; malformed/vanished entries skip."""
+    if not os.path.isdir(proc_root):
+        return None, {}, None, "proc-missing"
+    shard_dirs = {os.path.join(base, f"s{s}"): s for s in shards}
+    procs, parents, btime = [], {}, None
+    try:
+        stat_lines = open(os.path.join(proc_root, "stat")).read()
+    except OSError:
+        stat_lines = ""
+    for row in stat_lines.splitlines():
+        if row.startswith("btime "):
+            btime = int(row.split()[1])
+    for entry in sorted(os.listdir(proc_root)):
+        if not entry.isdigit() or int(entry) == os.getpid():
+            continue
+        pdir = os.path.join(proc_root, entry)
+        try:
+            raw_stat = open(os.path.join(pdir, "stat")).read()
+            name = raw_stat[raw_stat.index("(") + 1:
+                            raw_stat.rindex(")")]
+            parts = raw_stat[raw_stat.rindex(")") + 2:].split()
+            state = parts[0]
+            ticks = int(parts[11]) + int(parts[12])
+            start_ticks = int(parts[19])
+            rss_bytes = 0
+            for row in open(os.path.join(pdir, "status")):
+                if row.startswith("VmRSS:"):
+                    rss_bytes = int(row.split()[1]) * 1024
+            cmdline = open(os.path.join(pdir, "cmdline"),
+                           "rb").read().decode(
+                               "utf-8", "replace").replace(
+                                   "\0", " ").strip()
+            try:
+                cwd = os.readlink(os.path.join(pdir, "cwd"))
+            except OSError:
+                cwd = ""
+        except Exception:
+            continue
+        shard = next((s for d, s in shard_dirs.items()
+                      if cwd == d or cwd.startswith(d + "/")),
+                     None)
+        ours = shard is not None or (
+            "mutmut" in cmdline
+            and "mutmut_grafana" not in cmdline)
+        proc = {"pid": int(entry), "name": name, "state": state,
+                "rss_bytes": rss_bytes, "ticks": ticks,
+                "prev_ticks": prev_procs.get(entry),
+                "ours": ours, "shard": shard,
+                "start_ticks": start_ticks}
+        procs.append(proc)
+        if ours and shard is not None and "mutmut" in cmdline \
+                and "mutmut_runner" not in cmdline \
+                and "pytest" not in cmdline \
+                and shard not in parents:
+            parents[shard] = proc
+    return procs, parents, btime, None
+
+def _diag_sample_system(proc_root, sample):
+    """cpu/ram/swap/load into sample; each failure named."""
+    failures = sample["sampler_failures"]
+    try:
+        cpu = {}
+        for row in open(os.path.join(proc_root, "stat")):
+            parts = row.split()
+            if parts and parts[0].startswith("cpu") \
+                    and parts[0] != "cpu":
+                values = list(map(int, parts[1:]))
+                cpu[parts[0]] = [sum(values),
+                                 values[3] + values[4]]
+        if not cpu:
+            raise ValueError("no cpu lines")
+        sample["cpu"] = cpu
+    except Exception:
+        sample["unavailable"]["cpu"] = "proc-stat-missing"
+        failures.append("cpu")
+    try:
+        mem = {}
+        for row in open(os.path.join(proc_root, "meminfo")):
+            key, _sep, rest = row.partition(":")
+            if rest.split():
+                mem[key] = int(rest.split()[0]) * 1024
+        sample["ram_total_bytes"] = mem["MemTotal"]
+        sample["ram_used_bytes"] = (mem["MemTotal"]
+                                    - mem["MemAvailable"])
+        sample["swap_total_bytes"] = mem["SwapTotal"]
+        sample["swap_used_bytes"] = (mem["SwapTotal"]
+                                     - mem["SwapFree"])
+    except Exception:
+        sample["unavailable"]["ram"] = "meminfo-incomplete"
+        sample["unavailable"]["swap"] = "meminfo-incomplete"
+        failures.extend(["ram", "swap"])
+    try:
+        load = open(os.path.join(proc_root, "loadavg")).read(
+            ).split()
+        sample["load1"] = float(load[0])
+        sample["load5"] = float(load[1])
+        sample["load15"] = float(load[2])
+    except Exception:
+        sample["unavailable"]["load"] = "loadavg-missing"
+        failures.append("load")
+
+def _diag_mark_unavailable(sample, reason, keys):
+    for key in keys:
+        sample["unavailable"][key] = reason
+    if reason not in sample["sampler_failures"]:
+        sample["sampler_failures"].append(reason)
+
+def _diag_for_ship(group, shards, base, now, peeks):
+    """Sample + format the diag line for one ship cycle. Never
+    raises: env/deadline/unexpected failures return a schema-
+    exact line naming the unavailable fields."""
+    started = time.monotonic()
+    state_path = os.path.join(base, "grafana-diag.state")
+    state = _diag_read_json(state_path)
+    first_ts = state.get("first_ts", now)
+    sample = {
+        "group": group, "ts": now,
+        "elapsed_s": max(0, int(now - first_ts)),
+        "prev_ts": state.get("prev_ts"),
+        "clk_tck": os.sysconf("SC_CLK_TCK"),
+        "cpu_prev": state.get("cpu"),
+        "last_push_ms": state.get("push_ms"),
+        "push_fails": state.get("push_fails", 0),
+        "checkpoint_state": "idle",
+        "unavailable": {}, "sampler_failures": []}
+    try:
+        sample["checkpoint_state"] = (
+            open(os.path.join(base, "checkpoint.state")).read(
+                ).split() or ["idle"])[0][:32]
+    except OSError:
+        pass
+    try:
+        budget_ms = int(os.environ.get(
+            "MUTMUT_DIAG_BUDGET_MS", str(DIAG_BUDGET_MS)))
+        stall_s = int(os.environ.get(
+            "MUTMUT_DIAG_STALL_S", str(DIAG_STALL_S)))
+        grace_s = int(os.environ.get(
+            "MUTMUT_DIAG_LAUNCH_GRACE_S",
+            str(DIAG_LAUNCH_GRACE_S)))
+        if budget_ms < 0 or stall_s < 0 or grace_s < 0:
+            raise ValueError("negative diag bound")
+    except ValueError:
+        sample["shards"] = None
+        _diag_mark_unavailable(sample, "diag-env", [
+            "shards", "cpu", "ram", "swap", "load", "procs",
+            "backlog", "checkpoint", "disk", "tmp", "cache"])
+        sample["sampler_ms"] = int(
+            (time.monotonic() - started) * 1000)
+        return heartbeat_diag_line(sample)
+    deadline = started + budget_ms / 1000.0
+    proc_root = os.environ.get("MUTMUT_DIAG_PROC_ROOT", "/proc")
+    prev_shards = state.get("shards", {})
+    shard_rows, parents, cache_bytes = [], {}, 0
+    if time.monotonic() >= deadline:
+        sample["shards"] = None
+        _diag_mark_unavailable(sample, "deadline", [
+            "shards", "cpu", "ram", "swap", "load", "procs",
+            "backlog", "checkpoint", "disk", "tmp", "cache"])
+    else:
+        for shard in shards:
+            sdir = os.path.join(base, f"s{shard}")
+            launched_path = os.path.join(sdir, "launched")
+            launched = os.path.exists(launched_path)
+            try:
+                launched_epoch = float(
+                    open(launched_path).read().split()[0])
+            except Exception:
+                launched_epoch = None
+            terminal = os.path.exists(os.path.join(sdir, "rc"))
+            cache_path = os.path.join(sdir, ".mutmut-cache")
+            counts, reason = _diag_shard_counts(
+                cache_path, deadline=deadline)
+            try:
+                cache_bytes += os.path.getsize(cache_path)
+            except OSError:
+                pass
+            row = {"shard": shard, "launched": launched,
+                   "launched_epoch": launched_epoch,
+                   "terminal": terminal,
+                   "prev_done": prev_shards.get(str(shard))}
+            if counts is None:
+                row["done"] = None
+                named = reason if launched or terminal \
+                    else "not-started"
+                sample["unavailable"][
+                    f"shard{shard}-counts"] = named
+                if launched or terminal:
+                    sample["sampler_failures"].append(
+                        f"shard{shard}-counts")
+            else:
+                row.update(counts)
+            try:
+                mtime = os.path.getmtime(
+                    os.path.join(sdir, "out"))
+                row["progress_age_s"] = max(
+                    0, int(now - mtime))
+            except OSError:
+                row["progress_age_s"] = None
+                sample["unavailable"][
+                    f"shard{shard}-age"] = "out-missing"
+                if launched and not terminal:
+                    sample["sampler_failures"].append(
+                        f"shard{shard}-age")
+            shard_rows.append(row)
+        sample["shards"] = shard_rows
+        if time.monotonic() >= deadline:
+            _diag_mark_unavailable(sample, "deadline", [
+                "cpu", "ram", "swap", "load", "procs",
+                "backlog", "checkpoint", "disk", "tmp",
+                "cache"])
+            for row in shard_rows:
+                row.setdefault("worker",
+                               "unavailable:deadline")
+                row.setdefault("state",
+                               "unavailable:deadline")
+        else:
+            procs, parents, btime, proc_reason = \
+                _diag_sample_procs(proc_root, base, shards,
+                                   state.get("procs", {}))
+            if proc_reason is not None:
+                _diag_mark_unavailable(sample, proc_reason, [
+                    "cpu", "ram", "swap", "load", "procs"])
+            else:
+                sample["procs"] = procs
+                _diag_sample_system(proc_root, sample)
+            for row in shard_rows:
+                shard = row["shard"]
+                if row["terminal"]:
+                    row["worker"] = "terminal"
+                    row["state"] = "terminal"
+                elif not row["launched"]:
+                    row["worker"] = "not-started"
+                    row["state"] = "not-started"
+                elif proc_reason is not None:
+                    row["worker"] = \
+                        f"unavailable:{proc_reason}"
+                    row["state"] = f"unavailable:{proc_reason}"
+                elif shard in parents:
+                    parent = parents[shard]
+                    row["worker"] = "alive"
+                    row["worker_pid"] = parent["pid"]
+                    row["worker_age_s"] = (
+                        max(0, int(now - (btime
+                           + parent["start_ticks"]
+                           / sample["clk_tck"])))
+                        if btime is not None else None)
+                    age = row.get("progress_age_s")
+                    if age is not None and age > stall_s and (
+                            row.get("done") is None
+                            or row["done"] < row["total"]):
+                        row["state"] = "stalled"
+                    elif row.get("done") is None:
+                        row["state"] = "unavailable:" + \
+                            sample["unavailable"][
+                                f"shard{shard}-counts"]
+                    else:
+                        row["state"] = "ok"
+                elif row.get("launched_epoch") is not None \
+                        and now - row["launched_epoch"] < grace_s:
+                    row["worker"] = "starting"
+                    row["state"] = "starting"
+                else:
+                    row["worker"] = "dead"
+                    row["state"] = "dead-worker"
+            if time.monotonic() >= deadline:
+                _diag_mark_unavailable(sample, "deadline", [
+                    "backlog", "checkpoint", "disk", "tmp",
+                    "cache"])
+            else:
+                backlog_bytes, backlog_lines = 0, 0
+                scan_left = DIAG_BACKLOG_SCAN_BYTES
+                truncated = False
+                for shard in shards:
+                    _lines, offset = peeks[shard]
+                    path = os.path.join(base, f"s{shard}",
+                                        "out")
+                    if offset is None:
+                        continue
+                    try:
+                        remaining = max(
+                            0, os.path.getsize(path) - offset)
+                    except OSError:
+                        remaining = 0
+                    backlog_bytes += remaining
+                    take = min(remaining, scan_left)
+                    if take < remaining:
+                        truncated = True
+                    if take:
+                        with open(path, "rb") as fh:
+                            fh.seek(offset)
+                            chunk = fh.read(take)
+                        backlog_lines += chunk.count(b"\n") + (
+                            1 if chunk
+                            and not chunk.endswith(b"\n")
+                            and take == remaining else 0)
+                        scan_left -= len(chunk)
+                sample["backlog_bytes"] = backlog_bytes
+                sample["backlog_lines"] = (
+                    f"{backlog_lines}+" if truncated
+                    else backlog_lines)
+                try:
+                    timing = open(os.path.join(
+                        base, "checkpoint.timing")).read(
+                        ).split()
+                    last_ckpt = float(timing[0])
+                    sample["checkpoint_age_s"] = max(
+                        0, int(now - last_ckpt))
+                    sample["checkpoint_duration_s"] = int(
+                        float(timing[1]))
+                except FileNotFoundError:
+                    sample["unavailable"]["checkpoint"] = \
+                        "no-checkpoint-yet"
+                except Exception:
+                    sample["unavailable"]["checkpoint"] = \
+                        "checkpoint-timing-invalid"
+                    sample["sampler_failures"].append(
+                        "checkpoint")
+                try:
+                    sample["disk_free_bytes"] = \
+                        shutil.disk_usage(base).free
+                except Exception:
+                    sample["unavailable"]["disk"] = "disk-stat"
+                    sample["sampler_failures"].append("disk")
+                tmp_bytes, entries, tmp_truncated = 0, 0, False
+                for root, _dirs, files in os.walk(base):
+                    if time.monotonic() >= deadline:
+                        tmp_truncated = True
+                        break
+                    for name in files:
+                        entries += 1
+                        if entries > DIAG_TMP_ENTRY_CAP or \
+                                time.monotonic() >= deadline:
+                            tmp_truncated = True
+                            break
+                        try:
+                            tmp_bytes += os.path.getsize(
+                                os.path.join(root, name))
+                        except OSError:
+                            pass
+                    if tmp_truncated:
+                        break
+                sample["tmp_bytes"] = (
+                    f"{tmp_bytes}+" if tmp_truncated
+                    else tmp_bytes)
+                sample["cache_bytes"] = cache_bytes
+    sample["sampler_ms"] = int(
+        (time.monotonic() - started) * 1000)
+    line = heartbeat_diag_line(sample)
+    _diag_write_json(state_path, {
+        "first_ts": first_ts, "prev_ts": now,
+        "cpu": sample.get("cpu", state.get("cpu")),
+        "procs": ({str(p["pid"]): p["ticks"]
+                   for p in sample["procs"]}
+                  if sample.get("procs") is not None
+                  else state.get("procs", {})),
+        "shards": {str(r["shard"]): r.get("done")
+                   for r in shard_rows} or prev_shards,
+        "push_ms": state.get("push_ms"),
+        "push_fails": state.get("push_fails", 0)})
+    return line
+
+def _diag_record_push(base, push_ms, ok):
+    state_path = os.path.join(base, "grafana-diag.state")
+    state = _diag_read_json(state_path)
+    state["push_ms"] = int(push_ms)
+    state["push_fails"] = 0 if ok else \
+        state.get("push_fails", 0) + 1
+    _diag_write_json(state_path, state)
+
+def _diag_line_for_ship(group, shards, base, now, peeks):
+    try:
+        return _diag_for_ship(group, shards, base, now, peeks)
+    except Exception as e:
+        reason = f"diag-failed-{type(e).__name__}"
+        return heartbeat_diag_line({
+            "group": group, "ts": now, "shards": None,
+            "unavailable": {"shards": reason, "cpu": reason,
+                            "ram": reason, "swap": reason,
+                            "load": reason, "procs": reason,
+                            "backlog": reason,
+                            "checkpoint": reason,
+                            "disk": reason, "tmp": reason,
+                            "cache": reason,
+                            "elapsed_s": reason,
+                            "sampler_ms": reason},
+            "sampler_failures": [reason],
+            "checkpoint_state": "idle", "push_fails": 0})
 
 def baseline_isolation_guard(src):
     """#393 region-scoped baseline isolation guard over test
@@ -541,9 +1201,24 @@ def main(argv):
         verdict = heartbeat_verdict(group, now, last_hb) + (
             f" deep_lines={sum(len(v) for v in deep.values())}"
             f" surface_lines={len(surface)}")
-        surface = surface + [verdict]
-        n = push_streams(streams_for(run, group, shards, surface, deep),
-                         os.environ.get("LOKI_WRITE_TOKEN", ""))
+        # #409: one bounded diag line per ship cycle rides the
+        # surface beside the verdict; sampling never blocks or
+        # fails the ship, push timing/failures are recorded for
+        # the next cycle's diag line, original reject preserved
+        diag = _diag_line_for_ship(group, shards, base, now, peeks)
+        surface = surface + [verdict, diag]
+        push_started = time.monotonic()
+        try:
+            n = push_streams(
+                streams_for(run, group, shards, surface, deep),
+                os.environ.get("LOKI_WRITE_TOKEN", ""))
+        except BaseException:
+            _diag_record_push(
+                base, (time.monotonic() - push_started) * 1000,
+                False)
+            raise
+        _diag_record_push(
+            base, (time.monotonic() - push_started) * 1000, True)
         # #286: commit tail/surface state only after push succeeds;
         # a failed ship re-sends (duplicates over silent loss)
         surface_commit(surface_state, surface_path, digest)
@@ -564,9 +1239,16 @@ def main(argv):
         json.dump({"last_ts": time.time()}, open(hb_state, "w"))
         with open(os.path.join(base, "heartbeat.status"), "w") as fh:
             fh.write(verdict + "\n")
+        try:
+            with open(os.path.join(
+                    base, "heartbeat-diag.status"), "w") as fh:
+                fh.write(diag + "\n")
+        except OSError:
+            pass
         print(verdict)
         print(f"GRAFANA-SHIP group={group} lines={n} "
               f"backlog_bytes={backlog}")
+        print(diag)
         return 0
     if cmd == "prove":
         group = _env_int("GROUP")
