@@ -269,9 +269,18 @@ jobs:
                      for f in paged(f"/pulls/{n}/files")]
           # base worktree + only the PR test files: each linked
           # issue's named test must go red by name before the code
-          # change and green on head (never only the first issue)
+          # change and green on head (never only the first issue).
+          # #406: base is the PR fork point (parent of the oldest
+          # non-merge PR commit), never the current base tip --
+          # after update-branch both pr.base.sha and plain
+          # merge-base(head, main) are the advanced tip, where
+          # behaviour landed on main already passes on base.
+          base_sha = gov.chronology_base_sha(
+              raw_commits, pr["base"]["sha"])
+          print(f"chronology base_sha={base_sha} "
+                f"head_sha={pr['head']['sha']}")
           subprocess.run(["git", "worktree", "add", "--detach",
-                          "/tmp/tdd-base", pr["base"]["sha"]],
+                          "/tmp/tdd-base", base_sha],
                          check=True, capture_output=True, text=True)
           for path in changed:
               if os.path.basename(path).startswith("test_") and \
@@ -346,7 +355,7 @@ jobs:
                          "created_at": pr["created_at"],
                          "title": pr.get("title") or "",
                          "body": body,
-                         "base_sha": pr["base"]["sha"],
+                         "base_sha": base_sha,
                          "head_sha": pr["head"]["sha"]},
                   "failing_test": failing,
                   "test_defined_in": defined,
