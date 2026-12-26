@@ -57,15 +57,27 @@ def main(argv):
     olds = {s: signal.signal(s, _on_term)
             for s in (signal.SIGTERM, signal.SIGINT)}
     try:
-        p = subprocess.Popen(
-            [sys.executable, "-m", "pytest", "-x", "-q",
-             "-p", "no:cacheprovider"]
-            + (list(argv) if argv else list(TEST_FILES)),
-            start_new_session=True)
+        # block delivery across Popen: a SIGTERM landing after
+        # pytest creation but before p assignment would take
+        # the p-is-None branch and orphan the session (cubic)
+        mask = signal.pthread_sigmask(
+            signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+        try:
+            p = subprocess.Popen(
+                [sys.executable, "-m", "pytest", "-x", "-q",
+                 "-p", "no:cacheprovider"]
+                + (list(argv) if argv else list(TEST_FILES)),
+                start_new_session=True,
+                preexec_fn=lambda: signal.pthread_sigmask(
+                    signal.SIG_UNBLOCK,
+                    {signal.SIGTERM, signal.SIGINT}))
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         try:
             rc = p.wait(timeout=300)
         except subprocess.TimeoutExpired:
-            rc = _terminate(p)
+            _terminate(p)
+            rc = 1
     finally:
         for sig, old in olds.items():
             signal.signal(sig, old)
