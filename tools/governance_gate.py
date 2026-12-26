@@ -788,6 +788,31 @@ def check_live_governance(bundle, now=None):
     return errors
 
 
+def select_chronology_test(pr_tests, issue_body, ref):
+    """Multi-lane issue chronology selection.
+
+    An issue with several surviving lanes names each lane's failing
+    test on its own ``Failing test:`` line. The chronology test for
+    a PR is the first PR-named test that the issue also names, so
+    each lane is gated on its own red-by-name test instead of the
+    first lane's test deadlocking every other lane. With no exact
+    issue-named match, the issue-number-token test is next (the
+    package partial-landing rule, #279; the gate still rejects a
+    token test on a non-package issue), then the issue's first
+    named test, so a PR naming no issue test still rejects by name
+    in check_tdd_chronology instead of silently passing.
+    """
+    issue_tests = re.findall(
+        r"(?im)^Failing test:\s*`?(test_\w+)", issue_body or "")
+    for test in pr_tests or []:
+        if test in issue_tests:
+            return test
+    for test in pr_tests or []:
+        if re.search(rf"_{ref}(_|$)", test):
+            return test
+    return issue_tests[0] if issue_tests else ""
+
+
 def check_tdd_chronology(bundle):
     """#268: named test red by name on base+test-files, green on
     head, issue before PR and commits, evidence real, no closing
