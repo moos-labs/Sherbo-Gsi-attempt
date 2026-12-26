@@ -3936,13 +3936,84 @@ def test_mutmut_287_ckpt_tmp_isolation():
 # [utest->req~req-058~1]
 def test_silence_verdict_fixture_margin_394():
     # #394: sleep 4 raced under load (3 failing cycles, gap
-    # never >2 cadences) and killed proof group 2 baseline;
-    # fixture window must carry deterministic margin
+    # never >2 cadences) and killed proof group 2 baseline.
+    # Non-self-matching guard (cubic on PR #395): nothing here
+    # asserts this test's own constants. The window and cadence
+    # are parsed from the fixture, the verdict multiplier from
+    # the workflow shipper loop, and the recorded derivation
+    # from PLAN.md; all three sources must agree, and a
+    # fake-clock simulation of the real verdict check must
+    # fire inside the window for every loaded cycle duration
+    # and integer-second phase. Reverting the fixture window
+    # to sleep 4 fails the simulation by name.
+    import math
+    import re
     src = open(__file__).read()
-    assert "shipper_start; sleep 7; shipper_stop" in src, \
-        "silence-verdict fixture margin missing (#394)"
+    fixture = src[src.index(
+        "def test_mutmut_named_silence_verdict_shipper_361"):]
+    fixture = fixture[:fixture.index("\ndef test_", 1)]
+    interval = int(re.search(
+        r"SHIP_INTERVAL_S=(\d+)", fixture).group(1))
+    window = int(re.search(
+        r"shipper_start; sleep (\d+); shipper_stop",
+        fixture).group(1))
+    wf = _wf("mutmut-parallel.yml")
+    loop = wf[wf.index("shipper_loop() {"):]
+    loop = loop[:loop.index("shipper_start() {")]
+    multiplier = int(re.search(
+        r"gap_s -gt \$\(\((\d+) \* SHIP_INTERVAL_S\)\)",
+        loop).group(1))
+    # verdict is only evaluated at a cycle end, after
+    # ship_patch, and the nap pads short cycles to the cadence
+    assert "nap=$((SHIP_INTERVAL_S-elapsed))" in wf, \
+        "shipper cadence nap missing (#394)"
+    bound = multiplier * interval
+    # PLAN.md records the derivation; it must match the values
+    # recomputed above from fixture + workflow, so editing any
+    # one source alone (window, cadence, multiplier, record)
+    # reds this guard instead of silently re-pinning itself
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
-    assert "- #394 " in plan, "394 gap line missing"
+    gap = [line for line in plan.splitlines()
+           if line.startswith("- #394 ")]
+    assert gap, "394 gap line missing"
+    recorded = re.search(
+        r"margin guard derives bound_s=(\d+) window_s=(\d+) "
+        r"interval_s=(\d+) multiplier=(\d+)", gap[0])
+    assert recorded, \
+        "silence-verdict margin derivation missing (#394)"
+    assert tuple(int(g) for g in recorded.groups()) == \
+        (bound, window, interval, multiplier), \
+        ("silence-verdict margin derivation mismatch (#394)",
+         recorded.groups(), (bound, window, interval,
+                             multiplier))
+    # Fake clock: last_ship is stamped at loop start and never
+    # advances while ship fails, gap_s is integer-second
+    # truncation of (now - last_ship), and the verdict fires
+    # only at a cycle end strictly inside the window (stop
+    # kills the loop at window end). Loaded cycle duration
+    # ranges from the cadence (nap floor) to 3 cadences (the
+    # proof failure ran ~1.33 cadences/cycle; 3x is the load
+    # envelope). Every (duration, phase) pair must fire.
+    failures = []
+    for step in range(0, 401):
+        cycle = interval + step * (2 * interval / 400)
+        for phase_step in range(200):
+            phase = phase_step / 200
+            t = cycle
+            fired = False
+            while t < window:
+                if math.floor(phase + t) - \
+                        math.floor(phase) > bound:
+                    fired = True
+                    break
+                t += cycle
+            if not fired:
+                failures.append((round(cycle, 3), phase))
+    assert not failures, \
+        ("silence-verdict fixture margin simulation (#394): "
+         "window_s=%d bound_s=%d interval_s=%d never fires "
+         "for (cycle_s, phase) %s"
+         % (window, bound, interval, failures[:5]))
 
 
 if __name__ == "__main__":

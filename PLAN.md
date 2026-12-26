@@ -1119,7 +1119,7 @@ backfilled check times (#233). Open queue:
 
 - #393 Mutmut baseline suite pollutes live heartbeat state (group=1 fixture lines in other groups surface streams) and baseline-failure REJECT never ships to Grafana; audit 2026-12-26 on proof 51921921908, fix lane owed before fresh proof counts as live-log clean
 
-- #394 Shipper silence-verdict fixture timing race: sleep 4 window yields only 3 failing cycles under load, gap never exceeds 2 cadences, proof 51921921908 group 2 shard 22 baseline red; deterministic sleep 7 margin, subset smoke then fresh proof owed
+- #394 Shipper silence-verdict fixture timing race: sleep 4 window yields only 3 failing cycles under load, gap never exceeds 2 cadences, proof 51921921908 group 2 shard 22 baseline red; deterministic sleep 7 margin, subset smoke then fresh proof owed; margin guard derives bound_s=2 window_s=7 interval_s=1 multiplier=2 from fixture+workflow and simulates integer-second verdict checks over loaded cycle durations/phases (sleep 4 fails that simulation)
 
 ## Tests — two types, both necessary, 90% coverage
 
