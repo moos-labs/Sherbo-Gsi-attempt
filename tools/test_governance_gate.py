@@ -843,88 +843,101 @@ def test_known_gaps_412_fold_exact():
         r'^- (\S+) phase=(\S+) lines_read="(.*)" rate=(\S+) '
         r'eta=(\S+) cpu_ram="(.*)" browser=(\S+)$', _re.M)
     expected_checks = [('2026-12-26T15:40:33Z',
-  'launch',
-  'subset smoke dispatched head 415438a3 shards 0 1 resume=false issue 207, traceability and plan '
-  'completed success, mutmut job queued, Grafana surface grafana-link run=51969568699-1 '
-  'last_age_s=12',
-  'unknown',
-  'unknown',
-  'no sampler reporting in this check',
-  'none-reconstructed'),
- ('2026-12-26T15:45:09Z',
-  'baseline',
-  'mutmut job in_progress, shard 0 baseline starting 15:43:16Z, shard 1 baseline queued 15:43:14Z, '
-  'heartbeat group=0 verdict=ok age_s=59 bound_s=120 ts=2026-12-26T15:44:16Z',
-  'unknown',
-  'unknown',
-  'cpu0=12% cpu1=25% cpu2=4% cpu3=3% ram=9% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T15:49:44Z',
-  'mutants',
-  'Grafana lines advancing last_age_s=31, heartbeat group=0 verdict=ok age_s=58 bound_s=120 '
-  'ts=2026-12-26T15:49:16Z, shard 0 and shard 1 Running',
-  'unknown',
-  'unknown',
-  'cpu0=17% cpu1=18% cpu2=15% cpu3=13% ram=9% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T15:54:18Z',
-  'mutants',
-  'shard 0 2468/8176 killed60 survived1 skipped2407, shard 1 2535/8176 killed73 survived0 '
-  'skipped2462, heartbeat cycle=13 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
-  'unknown',
-  'unknown',
-  'cpu0=49% cpu1=18% cpu2=8% cpu3=11% ram=13% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T15:58:55Z',
-  'mutants',
-  'Grafana lines advancing last_age_s=43, shard 1 3765/8176 killed116 survived1 skipped3648',
-  'unknown',
-  'unknown',
-  'no sampler reporting in this check',
-  'none-reconstructed'),
- ('2026-12-26T16:03:08Z',
-  'mutants',
-  'shard 0 4292/8176 killed106 survived4 skipped4182, shard 1 4501/8176 killed130 survived2 '
-  'skipped4369, heartbeat cycle=21 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
-  'unknown',
-  'unknown',
-  'cpu0=14% cpu1=13% cpu2=20% cpu3=19% ram=8% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T16:07:46Z',
-  'mutants',
-  'shard 0 5674/8176 killed154 survived5 skipped5515, shard 1 7304/8176 killed224 survived2 '
-  'skipped7078, heartbeat cycle=26 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
-  'unknown',
-  'unknown',
-  'cpu0=16% cpu1=14% cpu2=20% cpu3=13% ram=8% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T16:12:27Z',
-  'mutants',
-  'shard 0 6024/8176 killed169 survived7 skipped5848, shard 1 8176/8176 killed245 survived4 '
-  'skipped7927, heartbeat cycle=31 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
-  'unknown',
-  'unknown',
-  'cpu0=15% cpu1=6% cpu2=5% cpu3=7% ram=7% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T16:17:07Z',
-  'mutants',
-  'shard 0 6341/8176 killed187 survived9 skipped6145, shard 1 8176/8176 killed245 survived4 '
-  'skipped7927, heartbeat cycle=35 surface_gap_max_s=64 verdict=pass checkpoint_state=done',
-  'unknown',
-  'unknown',
-  'cpu0=8% cpu1=11% cpu2=7% cpu3=15% ram=7% (1.0/15.0GiB)',
-  'none-reconstructed'),
- ('2026-12-26T16:21:46Z',
-  'terminal',
-  'completed failure, mutmut job 160681367766 step 5 failure exit code 2 annotation, baseline step '
-  'success, traceability and plan success, shard 0 8176/8176 killed242 survived12 skipped7922, '
-  'shard 1 8176/8176 killed245 survived4 skipped7927, heartbeat verdict=ok ts=2026-12-26T16:21:33Z '
-  'surface_gap_max_s=64 verdict=pass checkpoint pushed 2026-12-26T16:21:30Z fails=0, subset smoke '
-  'survivors remain, fresh proof not established',
-  'done',
-  '0m',
-  'cpu0=1% cpu1=20% cpu2=21% cpu3=2% ram=6% (0.0/15.0GiB)',
-  'none-reconstructed')]
+      'launch',
+      'subset smoke dispatched head 415438a3 group 0 shards 0 1 '
+      'resume=false issue 207, run queued, grafana-link line age 12s',
+      'unknown',
+      '45m',
+      'no sampler reporting in this check',
+      'none-reconstructed'),
+     ('2026-12-26T15:45:09Z',
+      'baseline',
+      'shard 0 baseline starting 2026-12-26T15:43:16Z, shard 1 baseline '
+      'queued, heartbeat group=0 verdict=ok age_s=59 bound_s=120 '
+      'deep_lines=2 surface_lines=13',
+      'unknown',
+      'unknown',
+      'cpu0=12% cpu1=25% cpu2=4% cpu3=3% ram=9% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T15:49:44Z',
+      'mutants',
+      'both shards Running, heartbeat group=0 verdict=ok age_s=58 '
+      'bound_s=120 deep_lines=4 surface_lines=13, grafana last age 31s',
+      'unknown',
+      'unknown',
+      'no sampler reporting in this check',
+      'none-reconstructed'),
+     ('2026-12-26T15:54:18Z',
+      'mutants',
+      'shard 0 2468/8176 killed 60 survived 1 skipped 2407, shard 1 '
+      '2535/8176 killed 73 survived 0 skipped 2462, heartbeat cycle=13 '
+      'surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+      'unknown',
+      'unknown',
+      'cpu0=49% cpu1=18% cpu2=8% cpu3=11% ram=13% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T15:58:55Z',
+      'mutants',
+      'shard 1 3765/8176 killed 116 survived 0 skipped 3648, grafana deep '
+      'fresh last age 43s',
+      'unknown',
+      'unknown',
+      'no sampler reporting in this check',
+      'none-reconstructed'),
+     ('2026-12-26T16:03:08Z',
+      'mutants',
+      'shard 0 4494/8176 killed 112 survived 4 skipped 4378, shard 1 '
+      '4501/8176 killed 130 survived 2 skipped 4369, total 8995/16352, '
+      'heartbeat cycle=21 surface_gap_max_s=64 verdict=pass '
+      'checkpoint_state=done',
+      '452/min',
+      '16m',
+      'cpu0=14% cpu1=13% cpu2=20% cpu3=19% ram=8% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T16:07:46Z',
+      'mutants',
+      'shard 0 5674/8176 killed 154 survived 5 skipped 5515, shard 1 '
+      '7304/8176 killed 224 survived 2 skipped 7078, total 12978/16352, '
+      'heartbeat cycle=26 surface_gap_max_s=64 verdict=pass '
+      'checkpoint_state=done',
+      '859/min',
+      '4m',
+      'cpu0=16% cpu1=14% cpu2=20% cpu3=13% ram=8% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T16:12:27Z',
+      'mutants',
+      'shard 0 6024/8176 killed 169 survived 7 skipped 5848, shard 1 '
+      '8176/8176 killed 245 survived 4 skipped 7927, total 14200/16352, '
+      'heartbeat cycle=31 surface_gap_max_s=64 verdict=pass '
+      'checkpoint_state=done',
+      '261/min',
+      '8m',
+      'cpu0=15% cpu1=6% cpu2=5% cpu3=7% ram=7% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T16:17:07Z',
+      'mutants',
+      'shard 0 6341/8176 killed 187 survived 9 skipped 6145, shard 1 '
+      'complete 8176/8176, total 14517/16352, heartbeat cycle=35 '
+      'surface_gap_max_s=64 verdict=pass checkpoint_state=done',
+      '68/min',
+      '27m',
+      'cpu0=8% cpu1=11% cpu2=7% cpu3=15% ram=7% (1.0/15.0GiB)',
+      'none-reconstructed'),
+     ('2026-12-26T16:21:46Z',
+      'terminal',
+      'completed failure exit2, full job log 160681367766: shard 0 '
+      'baseline exit=0 282 passed, shard 1 baseline exit=0 282 passed, '
+      'shard 0 rows=8176 killed 242 timeout 0 suspicious 0 survived 12 '
+      'skipped 7922 rc=2, shard 1 rows=8176 killed 245 timeout 0 '
+      'suspicious 0 survived 4 skipped 7927, GRAFANA-PROVE group=0 '
+      'surface=5 deep=10 shards=0:5,1:5, HEARTBEAT-VERDICT hb_max_gap_s=61 '
+      'heartbeats=119 verdict=pass and surface hb_max_gap_s=64 '
+      'verdict=pass, checkpoint fails=0, no REJECT guard line in shipped '
+      'output; survivors only, guards-only exact-proof-not-established',
+      'done',
+      '0m',
+      'cpu0=1% cpu1=20% cpu2=21% cpu3=2% ram=6% (0.0/15.0GiB)',
+      'none-reconstructed')]
     def _assert_checks_exact(text):
         actual = _check_re.findall(text)
         assert actual == expected_checks, (
@@ -947,12 +960,12 @@ def test_known_gaps_412_fold_exact():
     for corrupted in (
             record.replace("2026-12-26T15:54:18Z",
                            "2026-12-26T15:54:19Z", 1),
-            record.replace("killed60", "killed61", 1),
+            record.replace("killed 60", "killed 61", 1),
             record.replace("cpu0=49%", "cpu0=48%", 1),
             record.replace("rate=done eta=0m",
                            "rate=done eta=1m", 1),
-            record.replace("surface_gap_max_s=64",
-                           "surface_gap_max_s=63", 1)):
+            record.replace("hb_max_gap_s=61",
+                           "hb_max_gap_s=60", 1)):
         assert corrupted != record
         assert gov.check_live_log_record(corrupted) == [], \
             gov.check_live_log_record(corrupted)
@@ -4321,6 +4334,75 @@ def test_mutmut_207_g3_kill_partition_exact():
         "group3 partition total (#207)"
 
 
+# [utest->req~req-051~1]
+def test_live_log_record_51969568699_412_exact():
+    # #412: terminal subset smoke 51969568699 record exact. Red on
+    # base+test: docs/live-log-records/51969568699.md absent on main
+    # 533f7c35, so this asserts by name before the record lands.
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "51969568699.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_51969568699_412_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    # exact header lines and terminal lines_read evidence:
+    # substring needles would pass with the Grafana/heartbeat
+    # tokens removed from the terminal check and copied into
+    # the reconstruction prose (cubic P2), so headers must be
+    # complete lines and the tokens must sit inside the
+    # terminal check's lines_read field specifically
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in ("Run: 51969568699",
+                       "Head: 415438a3c2f44a0c08a6776af5b3abda9af82dc3",
+                       "Started: 2026-12-26T15:39:51Z",
+                       "Terminal: 2026-12-26T16:21:44Z",
+                       "Conclusion: failure",
+                       "Surface-Gap-Max-S: 64"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 10:
+            return False
+        terminal = checks[-1]
+        if " phase=terminal " not in terminal:
+            return False
+        field = terminal.split('lines_read="', 1)
+        if len(field) != 2:
+            return False
+        lines_read = field[1].split('" rate=', 1)[0]
+        return all(token in lines_read for token in (
+            "GRAFANA-PROVE group=0 surface=5 deep=10",
+            "HEARTBEAT-VERDICT hb_max_gap_s=61",
+            "rows=8176",
+            "guards-only exact-proof-not-established")) \
+            and terminal.endswith(
+                "browser=none-reconstructed")
+    assert record_exact_ok(record), \
+        "test_live_log_record_51969568699_412_exact exact lines"
+    # made-to-fail: evidence only in prose must not pass
+    prose_only = record.replace(
+        "GRAFANA-PROVE group=0 surface=5 deep=10", "GONE").replace(
+        "HEARTBEAT-VERDICT hb_max_gap_s=61", "GONE").replace(
+        "Reconstructed:", "Reconstructed: GRAFANA-PROVE group=0 "
+        "surface=5 deep=10 HEARTBEAT-VERDICT hb_max_gap_s=61", 1)
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_51969568699_412_exact prose control"
+    assert not record_exact_ok(record.replace(
+        "Terminal: 2026-12-26T16:21:44Z",
+        "Terminal: 2026-12-26T16:21:44Z extra", 1)), \
+        "test_live_log_record_51969568699_412_exact header control"
+    # made-to-fail control: dropping Terminal rejects by name
+    broken = record.replace("Terminal: 2026-12-26T16:21:44Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_51969568699_412_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #412 " in "\n" + gaps, "412 known-gaps line absent"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4357,4 +4439,5 @@ if __name__ == "__main__":
     test_mutmut_207_equivalents_partition_exact()
     test_kill_207_g3_governance_survivors_exact()
     test_mutmut_207_g3_kill_partition_exact()
+    test_live_log_record_51969568699_412_exact()
     print("governance fixtures ok")

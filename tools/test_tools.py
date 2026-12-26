@@ -2209,23 +2209,56 @@ def test_tpkg_tpkg_mut_01_complete():
             surface = [v[1] for b in bodies for st_ in b["streams"]
                        if st_["stream"]["source"] ==
                        "runner-0-surface" for v in st_["values"]]
-            diag_keys = [kv.split("=", 1)[0]
-                         for kv in shipped[2].split()]
+            # exact diag schema: key order and length bound,
+            # not only the prefix -- a malformed, reordered,
+            # extended or unbounded suffix must not ship green
+            diag_keys = ["diag", "group", "ts", "elapsed_s",
+                         "verdict", "shards", "cpu",
+                         "ram_used_bytes", "ram_total_bytes",
+                         "ram_pct", "swap_used_bytes",
+                         "swap_total_bytes", "load1", "load5",
+                         "load15", "our_count", "our_cpu_pct",
+                         "our_rss_bytes", "our_states",
+                         "top_other", "backlog_bytes",
+                         "backlog_lines", "last_push_ms",
+                         "push_fails", "checkpoint_state",
+                         "checkpoint_age_s",
+                         "checkpoint_duration_s",
+                         "disk_free_bytes", "tmp_bytes",
+                         "cache_bytes", "sampler_ms"]
+            def diag_schema_ok(line):
+                # every token carries key=value with a non-empty
+                # value: a bare key token (no "=") or empty
+                # value is a formatter regression, never green
+                # (cubic P2; values may contain further "="
+                # e.g. the shards token, so at least one)
+                tokens = line.split()
+                return len(line) <= 3500 and \
+                    len(tokens) == len(diag_keys) and all(
+                        "=" in t and t.split("=", 1)[0] == key
+                        and t.split("=", 1)[1]
+                        for t, key in zip(tokens, diag_keys))
             assert shipped[0] == "s2" and len(shipped) == 3 and \
                 surface == shipped and shipped[1].startswith(
                     "heartbeat group=0 verdict=ok age_s=") and \
-                diag_keys == [
-                    "diag", "group", "ts", "elapsed_s", "verdict",
-                    "shards", "cpu", "ram_used_bytes",
-                    "ram_total_bytes", "ram_pct", "swap_used_bytes",
-                    "swap_total_bytes", "load1", "load5", "load15",
-                    "our_count", "our_cpu_pct", "our_rss_bytes",
-                    "our_states", "top_other", "backlog_bytes",
-                    "backlog_lines", "last_push_ms", "push_fails",
-                    "checkpoint_state", "checkpoint_age_s",
-                    "checkpoint_duration_s", "disk_free_bytes",
-                    "tmp_bytes", "cache_bytes", "sampler_ms"] and \
-                len(shipped[2]) <= 3500, shipped
+                shipped[2].startswith(
+                    "diag=heartbeat group=0 ") and \
+                diag_schema_ok(shipped[2]), shipped
+            assert not diag_schema_ok(
+                shipped[2] + " extra=1"), shipped[2]
+            assert not diag_schema_ok(
+                shipped[2] + " junk"), shipped[2]
+            assert not diag_schema_ok(
+                "diag=heartbeat group=0 " + "x" * 4000)
+            swapped = shipped[2].split()
+            swapped[4], swapped[5] = swapped[5], swapped[4]
+            assert not diag_schema_ok(" ".join(swapped)), swapped
+            bare = shipped[2].split()
+            bare[-2] = "cache_bytes"
+            assert not diag_schema_ok(" ".join(bare)), bare
+            empty = shipped[2].split()
+            empty[-2] = "cache_bytes="
+            assert not diag_schema_ok(" ".join(empty)), empty
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2553,7 +2586,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 758,
+        "tools/mutmut_grafana.py": 804,
         "tools/mutmut_runner.py": 38,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
