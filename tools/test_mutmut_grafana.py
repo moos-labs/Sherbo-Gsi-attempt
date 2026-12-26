@@ -2579,6 +2579,12 @@ def test_kill_207_smoke_51969568699_grafana_survivors_exact():
 
 # [utest->req~req-062~1]
 def test_kill_207_smoke_51969568699_partition_exact():
+    # Machine-readable per-row evidence gate (cubic P2 on
+    # #411): every row must carry id, file:line, the exact
+    # diff, the individual result and an evidence token, all
+    # exact-matched below; arbitrary prose is not proof and
+    # a prose-only, altered-diff, altered-evidence or
+    # swapped-result row rejects by name (controls at end).
     import re
     root = os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))
@@ -2588,46 +2594,100 @@ def test_kill_207_smoke_51969568699_partition_exact():
     assert marker in text, \
         "smoke 51969568699 partition section absent (#207)"
     section = text.split(marker, 1)[1].split("\n## ", 1)[0]
-    killed_part, eq_part = section.split(
-        "### Equivalent (13)", 1)
-    killed = [(int(i), loc) for i, loc in re.findall(
-        r"(?m)^- (\d+) ([^\s:]+:\d+)$", killed_part)]
-    assert killed == [
-        (7305, "tools/mutmut_grafana.py:98"),
-        (7511, "tools/mutmut_grafana.py:321"),
-        (7535, "tools/mutmut_grafana.py:354")], \
-        f"smoke killed rows {killed} (#207)"
-    eq_rows = [(int(i), loc) for i, loc, proof in re.findall(
-        r"(?m)^- (\d+) ([^\s:]+:\d+): (.+)$", eq_part)
-        if proof.strip()]
-    assert eq_rows == [
-        (2468, "clean/log_agent.py:1761"),
-        (2469, "clean/log_agent.py:1761"),
-        (2470, "clean/log_agent.py:1761"),
-        (3121, "clean/log_agent.py:2082"),
-        (3780, "clean/log_agent.py:2593"),
-        (4007, "clean/log_agent.py:2690"),
-        (5418, "tools/governance_gate.py:481"),
-        (5675, "tools/governance_gate.py:673"),
-        (6022, "tools/governance_gate.py:961"),
-        (6025, "tools/governance_gate.py:961"),
-        (6298, "tools/governance_gate.py:1153"),
-        (6342, "tools/governance_gate.py:1185"),
-        (6710, "tools/governance_gate.py:1473")], \
-        f"smoke equivalent rows {eq_rows} (#207)"
-    bullets = re.findall(r"(?m)^- ", section)
-    assert len(bullets) == 16, \
-        f"smoke partition bullets {len(bullets)} (#207)"
-    ids = [i for i, _ in killed + eq_rows]
-    assert sorted(ids) == [2468, 2469, 2470, 3121, 3780,
-                           4007, 5418, 5675, 6022, 6025,
-                           6298, 6342, 6710, 7305, 7511,
-                           7535], f"smoke ids {sorted(ids)}"
-    assert len(set(ids)) == 16 and \
-        not {i for i, _ in killed} & {i for i, _ in eq_rows}, \
-        "smoke partition overlap (#207)"
-    assert "16 = 3 killed + 13 equivalent" in section, \
-        "smoke partition arithmetic absent (#207)"
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_smoke_51969568699_"
+               "grafana_survivors_exact:red-alone")
+    probe_ev = "differential-probe:identical"
+    expected = [
+        (7305, "tools/mutmut_grafana.py:98", "continue",
+         "break", "killed", kill_ev),
+        (7511, "tools/mutmut_grafana.py:321",
+         ">= deadline_s", "> deadline_s", "killed", kill_ev),
+        (7535, "tools/mutmut_grafana.py:354",
+         "remaining = deadline_s - (",
+         "remaining = deadline_s + (", "killed", kill_ev),
+        (2468, "clean/log_agent.py:1761", '"kind"',
+         '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
+        (2469, "clean/log_agent.py:1761", '"heartbeat-gap"',
+         '"XXheartbeat-gapXX"', "equivalent",
+         "proof:unread-dict-value"),
+        (2470, "clean/log_agent.py:1761", '"source"',
+         '"XXsourceXX"', "equivalent",
+         "proof:unread-dict-key"),
+        (3121, "clean/log_agent.py:2082",
+         '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+         "equivalent", probe_ev),
+        (3780, "clean/log_agent.py:2593", "range(13)",
+         "range(14)", "equivalent",
+         "proof:unreachable-iteration"),
+        (4007, "clean/log_agent.py:2690", "hb_stream > 0",
+         "hb_stream >= 0", "equivalent",
+         "proof:clause-already-decides"),
+        (5418, "tools/governance_gate.py:481",
+         'else ""', 'else "XXXX"', "equivalent", probe_ev),
+        (5675, "tools/governance_gate.py:673",
+         'a.get("at") or ""', 'a.get("at") or "XXXX"',
+         "equivalent", probe_ev),
+        (6022, "tools/governance_gate.py:961",
+         'pr.get("body") or ""', 'pr.get("body") or "XXXX"',
+         "equivalent", probe_ev),
+        (6025, "tools/governance_gate.py:961",
+         '"Red evidence") or ""',
+         '"Red evidence") or "XXXX"', "equivalent", probe_ev),
+        (6298, "tools/governance_gate.py:1153",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6342, "tools/governance_gate.py:1185",
+         'value or ""', 'value or "XXXX"',
+         "equivalent", probe_ev),
+        (6710, "tools/governance_gate.py:1473",
+         'run.get("updated_at") or ""',
+         'run.get("updated_at") or "XXXX"',
+         "equivalent", probe_ev)]
+    def validate(sec):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 16 or len(rows) != 16:
+            return (f"smoke partition machine rows "
+                    f"{len(rows)}/16 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"smoke partition row evidence "
+                            f"{got} != {want} (#207)")
+            return "smoke partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 16:
+            return "smoke partition overlap (#207)"
+        if "16 = 3 killed + 13 equivalent" not in sec:
+            return "smoke partition arithmetic absent (#207)"
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    # made-to-fail controls: each defect class reds by name
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("prose-only", section.replace(
+                first, "- 7305 tools/mutmut_grafana.py:98: "
+                "trust me, it is killed", 1)),
+            ("altered-diff", section.replace(
+                "diff=`continue`->`break`",
+                "diff=`continue`->`pass`", 1)),
+            ("altered-evidence", section.replace(
+                "evidence=" + kill_ev,
+                "evidence=prose:trust-me", 1)),
+            ("swapped-result", section.replace(
+                "result=killed", "result=equivalent", 1))):
+        assert validate(bad) is not None, \
+            f"smoke partition control {label} accepted (#207)"
+
+
 # [utest->req~req-058~1,req~req-062~1]
 def test_heartbeat_diag_409_exact():
     # Diagnostic heartbeat (Muhammad 2026-12-26): one bounded

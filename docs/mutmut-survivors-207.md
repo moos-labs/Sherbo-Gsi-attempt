@@ -758,21 +758,23 @@ checkpoint fails 0). The 16 survivors partition exact:
 
 16 = 3 killed + 13 equivalent
 
+Every row is machine-readable: id, file:line, exact diff,
+individual result and evidence token, exact-matched by
+`test_kill_207_smoke_51969568699_partition_exact` (prose
+after `--` is explanation only, never the proof; a
+prose-only, altered-diff, altered-evidence or
+swapped-result row rejects by name).
+
 ### Killed (3)
 
 Killed by `test_kill_207_smoke_51969568699_grafana_survivors_exact`
 (each mutant applied alone red against that test, green
 unmutated; the partition test was red by name on the base
-doc): 7305 watchdog repeat-suppression `continue` -> `break`
-skipped later groups' first alarm; 7511 push-deadline
-`>= deadline_s` -> `>` re-raised the original reject at
-exactly the deadline; 7535 pending-futures
-`remaining = deadline_s - elapsed` -> `+` stretched the wait
-past the deadline.
+doc):
 
-- 7305 tools/mutmut_grafana.py:98
-- 7511 tools/mutmut_grafana.py:321
-- 7535 tools/mutmut_grafana.py:354
+- 7305 tools/mutmut_grafana.py:98 diff=`continue`->`break` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- watchdog repeat-suppression skipped later groups' first alarm
+- 7511 tools/mutmut_grafana.py:321 diff=`>= deadline_s`->`> deadline_s` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- push-deadline re-raised the original reject at exactly the deadline
+- 7535 tools/mutmut_grafana.py:354 diff=`remaining = deadline_s - (`->`remaining = deadline_s + (` result=killed evidence=test_kill_207_smoke_51969568699_grafana_survivors_exact:red-alone -- pending-futures wait stretched past the deadline
 
 ### Equivalent (13)
 
@@ -781,19 +783,19 @@ rows additionally differential-probed original vs mutant
 applied alone (identical output, incl. a no-owner-id fixture
 for 5418), 3121 differential-probed through `gh_get`.
 
-- 2468 clean/log_agent.py:1761: `"kind"` -> `"XXkindXX"` in the constructed heartbeat-gap dict; structural reads only `a["detail"]`, report kind comes from the found key.
-- 2469 clean/log_agent.py:1761: `"heartbeat-gap"` value -> `"XXheartbeat-gapXX"` in that dict; the value is never read, kind comes from the found key.
-- 2470 clean/log_agent.py:1761: `"source"` -> `"XXsourceXX"` in that dict; the value is never read, source comes from the source name.
-- 3121 clean/log_agent.py:2082: reset default `""` -> `"XXXX"`; only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough (differential probe identical).
-- 3780 clean/log_agent.py:2593: prove `range(13)` -> `range(14)`; `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable.
-- 4007 clean/log_agent.py:2690: heartbeat-liveness `hb_stream > 0` -> `>= 0`; hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically.
-- 5418 tools/governance_gate.py:481: else `""` -> `"XXXX"`; entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged (differential probe identical).
-- 5675 tools/governance_gate.py:673: `_parse_ts(a.get("at") or "XXXX")`; both defaults parse to None, same acting-reviewer exclusion (differential probe identical).
-- 6022 tools/governance_gate.py:961: pr body `or ""` -> `or "XXXX"` under `_field` Red-evidence search; no field line matches XXXX, `_field` returns None either way (differential probe identical).
-- 6025 tools/governance_gate.py:961: red `_field(...) or ""` -> `or "XXXX"`; the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way (differential probe identical).
-- 6298 tools/governance_gate.py:1153: `value or ""` -> `or "XXXX"` under the verified-advancing fullmatch; XXXX cannot satisfy it, returns False identically (differential probe identical).
-- 6342 tools/governance_gate.py:1185: `value or ""` -> `or "XXXX"` under the read-full fullmatch; XXXX cannot satisfy it, returns False identically (differential probe identical).
-- 6710 tools/governance_gate.py:1473: `_parse_ts(run.get("updated_at") or "XXXX")`; both defaults parse to None, run skipped identically (differential probe identical).
+- 2468 clean/log_agent.py:1761 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:1761 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:1761 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2082 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2593 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:2690 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
+- 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
+- 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
+- 6025 tools/governance_gate.py:961 diff=`"Red evidence") or ""`->`"Red evidence") or "XXXX"` result=equivalent evidence=differential-probe:identical -- the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way
+- 6298 tools/governance_gate.py:1153 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the verified-advancing fullmatch, returns False identically
+- 6342 tools/governance_gate.py:1185 diff=`value or ""`->`value or "XXXX"` result=equivalent evidence=differential-probe:identical -- XXXX cannot satisfy the read-full fullmatch, returns False identically
+- 6710 tools/governance_gate.py:1473 diff=`run.get("updated_at") or ""`->`run.get("updated_at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, run skipped identically
 
 No closing keywords; #207 closes only on the fresh exact
 proof. Shards 2-31 survivors, if any, surface only in that
