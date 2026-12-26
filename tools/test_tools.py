@@ -129,6 +129,7 @@ def test_coverage_scope_137():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_silence_watchdog.py": 99.45,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -386,7 +387,7 @@ def test_mutmut_parallel_guard_160():
         "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
         "tools/mutmut_parallel_plan.py,"
         "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
-        "tools/mutmut_runner.py --tests-dir clean,tools "
+        "tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools "
         '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
@@ -560,7 +561,7 @@ def test_mutmut_tools_cli_missing_args_named_reject_217():
 # [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_all_shipped_219():
-    # #219: mutmut mutated clean/log_agent.py only (1 of 9 shipped
+    # #219: mutmut mutated clean/log_agent.py only (1 of 10 shipped
     # files). The parallel workflow must mutate every shipped python
     # file (coverage_gate.TARGETS, derived not hard-coded), baseline
     # coverage contexts must cover all of them from every build test
@@ -576,7 +577,7 @@ def test_mutmut_all_shipped_219():
     import coverage_gate as gate
     shipped = list(gate.TARGETS)
     test_files = list(gate.TEST_FILES)
-    assert len(shipped) == 9, shipped
+    assert len(shipped) == 10, shipped
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     merge_wf = open(os.path.join(
@@ -832,7 +833,8 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.14),
-        ("tools/mutmut_runner.py", 96.14)]
+        ("tools/mutmut_runner.py", 96.14),
+        ("tools/mutmut_silence_watchdog.py", 99.45)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -1971,6 +1973,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
             "tools/mutmut_runner.py": 91.29,
+            "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
@@ -2021,7 +2024,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 0, out
     assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
-    assert out.count("COVERAGE-BRANCH ") == 10, out
+    assert out.count("COVERAGE-BRANCH ") == 11, out
     # made-to-fail: each defect reds by its own name
     rc, out = run_gate(cov_obj(pct=95.0), settrace_text)
     assert rc == 1 and "coverage-branch-below-ratchet " \
@@ -2045,8 +2048,8 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-settrace-missing" in out, out
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("3143 statements", "23 missed", "1614 branches",
-                   "42 partial", "98.63%",
+    for needle in ("3286 statements", "24 missed", "1662 branches",
+                   "44 partial", "98.63%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2189,6 +2192,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.14,
         "tools/mutmut_runner.py": 96.14,
+        "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
@@ -2200,6 +2204,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 188,
         "tools/mutmut_runner.py": 20,
+        "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -2896,7 +2901,7 @@ def test_mutmut_354_progress_shard_isolation():
 
 
 
-# [utest->req~req-062~1]
+# [utest->req~req-058~1,req~req-062~1]
 def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
     # #373 made-to-fail: unauthenticated jobs polling (60/h quota at
     # 30s cadence = 120/h) guarantees a 403; the old curl -o wrote the
@@ -2945,24 +2950,167 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
                               cache_path=cache)
         assert jobs == fresh["jobs"]
         assert json.load(open(cache)) == fresh
-        # 200 without jobs must not poison cache either
+        # 200 without valid jobs must not poison cache either:
+        # every malformed shape (cubic/sourcery review, PR #376)
         before = open(cache, "rb").read()
+        for bad in ({"message": "x"}, {"jobs": "x"}, {"jobs": [{}]},
+                    {"jobs": [{"name": 1, "status": "completed"}]},
+                    {"jobs": [{"name": "mutmut (1, x)", "status": ""}]},
+                    {"jobs": [{"name": "mutmut (1, x)",
+                               "status": "in_progress"}]},
+                    {"jobs": [{"name": "mutmut (1, x)",
+                               "status": "in_progress",
+                               "started_at": "not-a-time"}]},
+                    ["not", "a", "dict"]):
+            try:
+                wd.github_jobs("51863358813",
+                               fetch=lambda run_id, bad=bad: (200, bad),
+                               cache_path=cache)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(f"malformed 200 must raise: {bad!r}")
+            assert open(cache, "rb").read() == before, bad
+        assert wd.valid_jobs(fresh) and not wd.valid_jobs(None)
+        # fetch=None falls back to the authenticated route (wiring)
+        orig_auth = wd.authenticated_jobs_fetch
+        wd.authenticated_jobs_fetch = lambda run_id: (200, fresh)
         try:
-            wd.github_jobs("51863358813",
-                           fetch=lambda run_id: (200, {"message": "x"}),
-                           cache_path=cache)
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError("200 without jobs must raise")
-        assert open(cache, "rb").read() == before
-    # authenticated route only: custom.github helper, no unauth curl
+            assert wd.github_jobs("51863358813", fetch=None,
+                                  cache_path=cache) == fresh["jobs"]
+        finally:
+            wd.authenticated_jobs_fetch = orig_auth
+    # authenticated route only, bound to the default wiring (not a
+    # substring that the helper-path constant satisfies by itself):
+    # github_jobs defaults to authenticated_jobs_fetch, which shells
+    # the custom.github helper; no unauthenticated GitHub API URL
+    assert wd.github_jobs.__defaults__[0] is wd.authenticated_jobs_fetch
     src = open(os.path.join(ROOT, "tools",
                             "mutmut_silence_watchdog.py")).read()
-    assert "github_api.py" in src
-    # no direct (unauthenticated) GitHub API URL: jobs go via helper;
-    # curl remains only for the Bearer-authenticated Grafana query
     assert "api.github.com" not in src
+    calls = []
+    class _Out:
+        def __init__(self, rc, out, err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+    orig_run = wd.subprocess.run
+    try:
+        wd.subprocess.run = lambda argv, **kw: (
+            calls.append(argv) or _Out(0, json.dumps(fresh)))
+        assert wd.authenticated_jobs_fetch("42") == (200, fresh)
+        assert calls[0][1:] == [wd.GITHUB_API_HELPER, "get",
+                                "/repos/moos-labs/Sherbo-Gsi-attempt"
+                                "/actions/runs/42/jobs?per_page=100"], calls
+        wd.subprocess.run = lambda argv, **kw: _Out(
+            1, "", "HTTP 403 rate limited")
+        status, _ = wd.authenticated_jobs_fetch("42")
+        assert status == 403, status
+        wd.subprocess.run = lambda argv, **kw: _Out(1, "", "boom")
+        assert wd.authenticated_jobs_fetch("42")[0] == 0
+        # curl_json: success parses, failure/empty raises by name
+        wd.subprocess.run = lambda argv, **kw: _Out(0, '{"a": 1}')
+        assert wd.curl_json(["-G", "x"]) == {"a": 1}
+        for out in (_Out(7, "", "nope"), _Out(0, "  ")):
+            wd.subprocess.run = lambda argv, out=out, **kw: out
+            try:
+                wd.curl_json(["-G", "x"])
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("curl_json failure must raise")
+    finally:
+        wd.subprocess.run = orig_run
+    # Loki selector pinned to the surface stream only (cubic P1):
+    # a still-shipping deep stream must never freshen a stalled
+    # surface; exact selector + newest-stamp/empty/failure verdicts
+    with tempfile.TemporaryDirectory() as td:
+        key = os.path.join(td, "key")
+        open(key, "w").write("tok\n")
+        orig_key, orig_curl = wd.KEY_FILE, wd.curl_json
+        seen = []
+        try:
+            wd.KEY_FILE = key
+            wd.curl_json = lambda args: seen.append(args) or {
+                "status": "success", "data": {"result": [
+                    {"values": [["1800000000000000000", "a"]]},
+                    {"values": [["1800000060000000000", "b"]]}]}}
+            assert wd.newest_line_ts("42-1", "3", 1_800_000_120.0) == \
+                1_800_000_060.0
+            q = [a for a in seen[0] if a.startswith("query=")][0]
+            assert q == ('query={job="mutmut-parallel",'
+                         'attempt="mutmut-parallel",run="42-1",group="3",'
+                         'shard="all",source="runner-3-surface"}'), q
+            assert "Authorization: Bearer tok" in seen[0], seen[0]
+            wd.curl_json = lambda args: {"status": "success",
+                                         "data": {"result": []}}
+            assert wd.newest_line_ts("42-1", "3", 1_800_000_120.0) is None
+            wd.curl_json = lambda args: {"status": "error"}
+            try:
+                wd.newest_line_ts("42-1", "3", 1_800_000_120.0)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("loki error must raise")
+        finally:
+            wd.KEY_FILE, wd.curl_json = orig_key, orig_curl
+        # run id from state file: digit line only, missing file None
+        state = os.path.join(td, "state.md")
+        open(state, "w").write("noise\nRun: 51863358813\n")
+        assert wd.run_id_from_state(state) == "51863358813"
+        open(state, "w").write("Run: not-a-run\n")
+        assert wd.run_id_from_state(state) is None
+        assert wd.run_id_from_state(os.path.join(td, "gone")) is None
+    # check(): group verdicts exact (ok / silence / never / none)
+    now = wd.parse_ts("2026-12-26T01:00:00Z")
+    assert wd.iso(now) == "2026-12-26T01:00:00Z"
+    def jobs_payload(status="in_progress"):
+        return {"jobs": [
+            {"name": "mutmut (2, x)", "status": status,
+             "started_at": "2026-12-26T00:00:00Z", "run_attempt": 1},
+            {"name": "other", "status": "in_progress",
+             "started_at": "2026-12-26T00:00:00Z", "run_attempt": 1}]}
+    orig_newest = wd.newest_line_ts
+    try:
+        wd.newest_line_ts = lambda label, group, n: n - 10
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("OK", 0), out
+        assert out["groups"][0]["age_secs"] == 10, out
+        wd.newest_line_ts = lambda label, group, n: n - 121
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("MUTMUT_SURFACE_SILENCE", 2), out
+        wd.newest_line_ts = lambda label, group, n: None
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload()))
+        assert (out["verdict"], code) == ("MUTMUT_SURFACE_NEVER", 2), out
+        out, code = wd.check("42", 120, now,
+                             fetch=lambda r: (200, jobs_payload("completed")))
+        assert (out["verdict"], code) == ("NOT_IN_PROGRESS", 0), out
+    finally:
+        wd.newest_line_ts = orig_newest
+    assert wd.self_test() == 0
+    # main(): self-test, no-run, and dispatched-run paths
+    import contextlib
+    import io
+    orig_argv, orig_check = sys.argv, wd.check_or_query_failed
+    try:
+        sys.argv = ["watchdog", "--self-test"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert wd.main() == 0
+        sys.argv = ["watchdog", "--state", "/nonexistent/state.md"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert wd.main() == 0
+        assert json.loads(buf.getvalue())["verdict"] == "NOT_IN_PROGRESS"
+        wd.check_or_query_failed = lambda run, th, n: (
+            {"verdict": "OK", "run": run}, 0)
+        sys.argv = ["watchdog", "--run", "42"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert wd.main() == 0
+        assert json.loads(buf.getvalue()) == {"verdict": "OK", "run": "42"}
+    finally:
+        sys.argv, wd.check_or_query_failed = orig_argv, orig_check
 
 if __name__ == "__main__":
     test_mutmut_tools_cli_missing_args_named_reject_217()

@@ -2,7 +2,10 @@
 """GSI mutmut surface-silence watchdog (#362 alarm, #373 jobs fetch).
 
 Mechanical, LLM-free. One narrow Grafana/Loki query per in_progress
-mutmut group: {run="<run_id>-<attempt>",group="<g>"} limit=1
+mutmut group, selector pinned to the surface stream only
+(job/attempt/run/group/shard="all"/source="runner-<g>-surface",
+the mutmut_grafana.selector shape -- a deep stream still shipping
+must never keep a stalled surface fresh), limit=1
 direction=backward, so the answer is exactly the newest surface
 line's timestamp -- never a 5000-line tail whose cap can hide or
 fake freshness.
@@ -93,18 +96,41 @@ def authenticated_jobs_fetch(run_id):
     return (int(m.group(1)) if m else 0), {"message": out.stderr.strip()[:200]}
 
 
-def github_jobs(run_id, fetch=None, cache_path=None):
+def valid_jobs(payload):
+    """Validated jobs payload: dict whose jobs is a list of job
+    records (name/status strings; started_at parseable when the
+    job is in_progress, since check() verdicts read it). Anything
+    else is a malformed 200 and must not poison the cache (#373)."""
+    if not isinstance(payload, dict) \
+            or not isinstance(payload.get("jobs"), list):
+        return False
+    for j in payload["jobs"]:
+        if not isinstance(j, dict) \
+                or not isinstance(j.get("name"), str) or not j["name"] \
+                or not isinstance(j.get("status"), str) \
+                or not j["status"]:
+            return False
+        if j["status"] == "in_progress":
+            try:
+                parse_ts(j["started_at"])
+            except Exception:
+                return False
+    return True
+
+
+def github_jobs(run_id, fetch=authenticated_jobs_fetch, cache_path=None):
     """Fresh jobs or raise. Cache written only on 200+valid jobs.
 
     Non-200 (403/429/5xx/network) never overwrites the cache and
     stale cached jobs are never returned (#373 made-to-fail test).
     """
-    fetch = fetch or authenticated_jobs_fetch
+    if fetch is None:
+        fetch = authenticated_jobs_fetch
     cache_path = cache_path or f"/tmp/gsi_mutmut_silence_watchdog_jobs_{run_id}.body"
     status, payload = fetch(run_id)
     if status != 200:
         raise RuntimeError(f"github jobs http={status}")
-    if not isinstance(payload, dict) or "jobs" not in payload:
+    if not valid_jobs(payload):
         raise RuntimeError(f"github jobs: {str(payload)[:200]}")
     tmp = cache_path + ".tmp"
     with open(tmp, "w") as f:
@@ -115,7 +141,9 @@ def github_jobs(run_id, fetch=None, cache_path=None):
 
 def newest_line_ts(run_label, group, now, window=7200):
     key = open(KEY_FILE).read().strip()
-    q = '{run="%s",group="%s"}' % (run_label, group)
+    q = ('{job="mutmut-parallel",attempt="mutmut-parallel",'
+         'run="%s",group="%s",shard="all",source="runner-%s-surface"}'
+         % (run_label, group, group))
     d = curl_json(["-H", f"Authorization: Bearer {key}", "-G", LOKI,
                    "--data-urlencode", f"query={q}",
                    "--data-urlencode", f"start={int(now - window) * 10**9}",
