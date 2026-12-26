@@ -4672,6 +4672,43 @@ def test_mutmut_shard_death_watchdog_exact():
     assert "- #398 " in plan, "398 gap line missing from PLAN"
 
 
+# [utest->req~req-058~1]
+def test_kill_207_preflight_partition_closure_exact():
+    # #207 FTLC preflight partition catch: of 247 survivors in
+    # proof 51921921908 (88+86+73), 245 were accounted killed/
+    # equivalent; 5115 (killable, mutmut_merge REJECT text) and
+    # 7314 (needs-decision, grafana tail_peek and->or) were in
+    # no merged section. 5115 survived substring asserts
+    # (XX-wrapped text still contains the substring): exact
+    # whole-line assert kills it. 7314 is killed by
+    # test_kill207_grafana_tail_peek_boundaries (max_bytes ==
+    # size case); documented here so the partition is exact.
+    import re
+    r, a = _merge([
+        [(1, "ok_killed", 10), (2, "skipped", 11)],
+        [(1, "skipped", 10), (2, "skipped", 11)],
+    ])
+    assert r.returncode == 1, r.stdout
+    assert a["skipped_all"] == 1, a
+    assert "REJECT merge-skipped-all skipped_all=1" in \
+        r.stdout.splitlines(), r.stdout
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = "## Run 51921921908 preflight partition closure (2)"
+    assert marker in text, "preflight closure section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", section)
+    bullets = re.findall(r"(?m)^- ", section)
+    assert len(bullets) == len(rows), \
+        f"preflight closure bullets {len(bullets)} (#207)"
+    got = [(int(i), loc) for i, loc in rows]
+    assert got == [(5115, "mutmut_merge.py:240"),
+                   (7314, "tools/mutmut_grafana.py:167")], \
+        f"preflight closure rows {got} (#207)"
+
+
+
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
@@ -4692,4 +4729,5 @@ if __name__ == "__main__":
     test_mutmut_207_other_kill_partition_exact()
     test_mutmut_shard_death_watchdog_exact()
     test_kill_207_g3_watchdog_survivors_exact()
+    test_kill_207_preflight_partition_closure_exact()
     print("tools tests PASS")

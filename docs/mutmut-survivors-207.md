@@ -721,3 +721,26 @@ Equivalent ids (35): 746, 899, 1517, 2415, 2602, 2603, 2604, 3194, 3375, 4579, 4
 - 7974 tools/mutmut_silence_watchdog.py:186
 - 7977 tools/mutmut_silence_watchdog.py:188
 - 8075 tools/mutmut_silence_watchdog.py:249
+
+## Run 51921921908 preflight partition closure (2)
+
+FTLC-first preflight partition check (2026-12-26) over the
+merged kill lanes: 247 survivors (group0 88 + group1 86 +
+group3 73) = 140 documented killed (57 + 45 + 38) + 105
+equivalent (97 triage + corrections 2352/3026/3535/2415 +
+needs-decision 4579/6752/8029/8032) + 2 in no merged
+section. Both verified on exact diffs: 5115 killable
+survived substring asserts (the XX-wrapped REJECT text
+still contains the asserted substring), killed by the
+exact whole-line assert in
+test_kill_207_preflight_partition_closure_exact; 7314
+needs-decision (tail_peek `and` to `or`) is killed by
+test_kill207_grafana_tail_peek_boundaries (max_bytes ==
+size: the mutant cuts the partial last line at EOF),
+documented here so the partition is exact: 247 = 142
+killed + 105 equivalent. Shard26 16 owned untested and
+group2 (baseline failure, no mutant results) remain owed
+to the fresh proof, not claimed here.
+
+- 5115 mutmut_merge.py:240
+- 7314 tools/mutmut_grafana.py:167
