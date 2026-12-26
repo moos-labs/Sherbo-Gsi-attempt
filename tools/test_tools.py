@@ -3272,7 +3272,7 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
                            cache_path=cache)
         finally:
             wd.os.replace = orig_replace
-        assert replaces == [(cache + ".tmp", cache)], replaces
+        assert replaces == [(cache + f".tmp{os.getpid()}", cache)], replaces
         before = open(cache, "rb").read()
         wd.os.replace = lambda a, b: (_ for _ in ()).throw(
             OSError("replace boom"))
@@ -3439,6 +3439,41 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
     assert not re.search(r"(?m)^-\s+#373(?:\s|$)", gaps), \
         "test_watchdog_github_403_never_poisons_cache_or_fakes_silence" \
         " Known gaps still lists #373"
+# [utest->req~req-058~1,req~req-062~1]
+def test_watchdog_cache_tmp_unique_per_process():
+    # #388 made-to-fail: parallel shard processes on one runner
+    # share the default jobs cache path; a fixed tmp path races
+    # (smoke 51900542526 shard 1 baseline FileNotFoundError on
+    # os.replace). Tmp must be unique per process.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_silence_watchdog",
+        os.path.join(ROOT, "tools", "mutmut_silence_watchdog.py"))
+    wd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wd)
+    fresh = {"jobs": [{"name": "mutmut (1, x)", "status": "completed",
+                       "started_at": "2026-12-26T00:00:00Z",
+                       "run_attempt": 1}]}
+    with tempfile.TemporaryDirectory() as td:
+        cache = os.path.join(td, "jobs.body")
+        replaces = []
+        orig_replace = wd.os.replace
+        wd.os.replace = lambda a, b: (replaces.append((a, b)),
+                                      orig_replace(a, b))[1]
+        try:
+            wd.github_jobs("42", fetch=lambda run_id: (200, fresh),
+                           cache_path=cache)
+        finally:
+            wd.os.replace = orig_replace
+        assert len(replaces) == 1, replaces
+        tmp, dst = replaces[0]
+        assert dst == cache, replaces
+        assert tmp != cache + ".tmp", \
+            "test_watchdog_cache_tmp_unique_per_process fixed tmp " \
+            "path shared across parallel shard processes"
+        assert str(os.getpid()) in tmp, tmp
+        assert json.load(open(cache)) == fresh
+
 # [utest->req~req-058~1,req~req-062~1]
 def test_mutmut_checkpoint_blocks_ship_cadence():
     # #361 made-to-fail, executable: an injected slow checkpoint
@@ -3909,5 +3944,5 @@ if __name__ == "__main__":
     test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361(); test_mutmut207c_merge_config_exact()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     test_mutmut_287_ckpt_tmp_isolation()
-    test_watchdog_github_403_never_poisons_cache_or_fakes_silence()
+    test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
     print("tools tests PASS")
