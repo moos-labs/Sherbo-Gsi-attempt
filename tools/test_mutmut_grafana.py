@@ -2217,6 +2217,22 @@ def test_kill207_grafana_watchdog_cli_exact():
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
 
+
+# [utest->req~req-062~1]
+def test_mutmut_207_grafana_kill_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = "## Run 51921921908 grafana killed (45)"
+    assert marker in text, "grafana kill section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    ids = [int(m) for m in
+           re.findall(r"(?m)^- (\d+) ", section)]
+    assert ids == [7195, 7197, 7198, 7199, 7201, 7312, 7313, 7316, 7318, 7319, 7375, 7377, 7382, 7383, 7387, 7388, 7427, 7431, 7446, 7448, 7451, 7452, 7453, 7454, 7455, 7508, 7522, 7561, 7660, 7667, 7668, 7691, 7720, 7721, 7722, 7728, 7729, 7730, 7731, 7736, 7755, 7756, 7762, 7764, 7765], \
+        f"grafana kill partition ids {ids} (#207)"
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -2234,3 +2250,4 @@ if __name__ == "__main__":
     test_kill207_grafana_prove_heartbeat_boundaries()
     test_kill207_grafana_ship_verdict_exact()
     test_kill207_grafana_watchdog_cli_exact()
+    test_mutmut_207_grafana_kill_partition_exact()
