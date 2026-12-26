@@ -470,9 +470,12 @@ def test_mutmut207_log_agent_suspicious_exact():
         with contextlib.redirect_stdout(io.StringIO()):
             rc = log_agent.diag("w", "r", "none", wait_s=10)
         assert rc == 1 and reads[0] == 1, (rc, reads)
-        assert pushed[0].startswith(
-            "DIAG pages=0 lines=0 stream_lines=1 expected_seq=1 "), \
-            pushed
+        assert pushed[0] == (
+            "DIAG pages=0 lines=0 stream_lines=1 expected_seq=1 "
+            "stream_complete=false missing=1 tail_ok=false "
+            "pages_state=static exempted=0 verdict=FAIL "
+            "reason=diag-tail-broken seq=0 run=run123 "
+            "mono=10000"), pushed
     finally:
         log_agent.sys.stdin = saved_stdin
         for k, v in saved.items():
