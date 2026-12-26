@@ -403,7 +403,7 @@ def test_mutmut207_log_agent_suspicious_exact():
             threads[0].target()  # heartbeat loop, bounded Event
         beats = [l for l in pushes if "HEARTBEAT" in l]
         assert len(beats) == 3, pushes
-        assert events[0].waits == [60, 60, 60], events[0].waits
+        assert events[0].waits == [60, 120, 180], events[0].waits
         log_agent.threading = saved["threading"]
         log_agent.queue = saved["queue"]
         # owner_watch start/done/break exact (2539-2570): one poll
