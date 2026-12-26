@@ -871,14 +871,143 @@ def test_chronology_base_fork_point_406():
     assert gov.chronology_base_sha([commit(c1, [])], tip) == tip
     assert gov.chronology_base_sha([None, {}, {"sha": c1}],
                                    tip) == tip
-    # workflow wiring: base worktree and checks JSON base_sha both
-    # use the selected fork; pr.base.sha appears only as fallback
+    # malformed entries validate first: any malformed entry
+    # anywhere falls back to the base tip -- never a crash, never
+    # an invented fork, even beside an otherwise valid chain root
+    other = "9" * 40
+    malformed = [
+        "not-a-list", 123, {"sha": c1, "parents": [{"sha": fork}]},
+        [{"sha": c1, "parents": 123}],
+        [{"sha": c1, "parents": fork}],
+        [{"sha": c1, "parents": {"sha": fork}}],
+        [{"sha": c1, "parents": ({"sha": fork},)}],
+        [{"sha": c1, "parents": [fork]}],
+        [{"sha": c1, "parents": [None, {"sha": fork}]}],
+        [{"sha": c1, "parents": [{"sha": fork}, tip]}],
+        [{"sha": 123, "parents": [{"sha": fork}]}],
+        [{"sha": [c1], "parents": [{"sha": fork}]}],
+        [{"sha": "", "parents": [{"sha": fork}]}],
+        [{"sha": c1, "parents": [{"sha": 123}]}],
+        [{"sha": c1, "parents": [{"sha": [fork]}]}],
+        [{"sha": c1, "parents": [{"sha": ""}]}],
+        ["x", commit(c1, [fork])],
+        [None, commit(c1, [fork])],
+        [{"sha": c2}, commit(c1, [fork])],
+        [commit(c1, [fork]), {"sha": c2, "parents": 123}],
+        [commit(c1, [fork]), commit(c1, [tip])],
+    ]
+    for bad in malformed:
+        assert gov.chronology_base_sha(bad, tip) == tip, bad
+    # update-branch merge as the first commit after the fork: no
+    # non-merge chain root exists (the first own commit's parent
+    # is the merge), so the fork is recovered from the merge
+    # first-parent chain -- merge parents [fork, tip], own commit
+    # on top. A chain of such merges recovers it too.
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip]), commit(c1, [merge])],
+        tip) == fork
+    merge2 = "8" * 40
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip]), commit(merge2, [merge, tip]),
+         commit(c1, [merge2]), commit(c2, [c1])], tip) == fork
+    # documented fallbacks for the merge-first shape: merge-only
+    # (single or chain, no own commit on the first-parent chain),
+    # octopus, second parent listed, descendant only through a
+    # second parent, and two distinct candidate forks
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip]),
+         commit(merge2, [merge, tip])], tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip, other]), commit(c1, [merge])],
+        tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, c1]), commit(c1, [merge])],
+        tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip]),
+         commit(merge2, [other, merge]), commit(c1, [merge2])],
+        tip) == tip
+    assert gov.chronology_base_sha(
+        [commit(merge, [fork, tip]),
+         commit(merge2, [other, tip]), commit(c1, [merge]),
+         commit(c2, [merge2])], tip) == tip
+    # workflow data flow, executed not source-text only: extract
+    # the chronology step's embedded Python, evaluate the
+    # base_sha assignment with a stub selector returning a
+    # sentinel fork, then evaluate the git worktree argument
+    # list and the checks-JSON base_sha value with that sentinel
+    # bound -- both must carry the selector's return, not the
+    # base tip. Restoring pr.base.sha selection (the #406
+    # defect) reds the same check: made-to-fail control.
+    import ast
+    import re as _re
+    import textwrap
+
+    def check_workflow_data_flow(wf):
+        segments = _re.findall(
+            r"<<'PY'\n(.*?)\n[ ]*PY\n", wf, _re.S)
+        script = next(textwrap.dedent(s) for s in segments
+                      if "/tmp/tdd-base" in s)
+        tree = ast.parse(script)
+        assigns = [n for n in ast.walk(tree)
+                   if isinstance(n, ast.Assign)
+                   and any(isinstance(t, ast.Name)
+                           and t.id == "base_sha"
+                           for t in n.targets)]
+        assert len(assigns) == 1, assigns
+        sentinel, raw = "sentinel-fork", [commit(c1, [fork])]
+
+        class _Gov:
+            @staticmethod
+            def chronology_base_sha(raw_commits, fallback):
+                assert raw_commits is raw, raw_commits
+                assert fallback == tip, fallback
+                return sentinel
+
+        selected = eval(compile(ast.Expression(assigns[0].value),
+                                "<chronology>", "eval"),
+                        {"gov": _Gov, "raw_commits": raw,
+                         "pr": {"base": {"sha": tip}}})
+        assert selected == sentinel, selected
+        worktree = [n for n in ast.walk(tree)
+                    if isinstance(n, ast.Call) and n.args
+                    and isinstance(n.args[0], ast.List)
+                    and any(isinstance(e, ast.Constant)
+                            and e.value == "/tmp/tdd-base"
+                            for e in n.args[0].elts)]
+        assert len(worktree) == 1, worktree
+        argv = eval(compile(ast.Expression(worktree[0].args[0]),
+                            "<worktree>", "eval"),
+                    {"base_sha": selected})
+        assert sentinel in argv and tip not in argv, argv
+        checks_values = [v for n in ast.walk(tree)
+                         if isinstance(n, ast.Dict)
+                         for k, v in zip(n.keys, n.values)
+                         if isinstance(k, ast.Constant)
+                         and k.value == "base_sha"]
+        assert checks_values, "checks JSON base_sha missing"
+        for value in checks_values:
+            got = eval(compile(ast.Expression(value),
+                               "<checks>", "eval"),
+                       {"base_sha": selected})
+            assert got == sentinel, got
+
     wf = open(os.path.join(
         ROOT, ".github/workflows/governance.yml")).read()
-    assert "gov.chronology_base_sha(" in wf
-    assert '"/tmp/tdd-base", base_sha]' in wf
-    assert '"base_sha": base_sha' in wf
+    check_workflow_data_flow(wf)
     assert wf.count('pr["base"]["sha"]') == 1
+    mutated = _re.sub(
+        r"base_sha = gov\.chronology_base_sha\(\s*"
+        r"raw_commits, pr\[\"base\"\]\[\"sha\"\]\)",
+        'base_sha = pr["base"]["sha"]', wf)
+    assert mutated != wf
+    try:
+        check_workflow_data_flow(mutated)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError(
+            "pr.base.sha selection must red the data-flow check")
 
 
 # [utest->req~req-051~1]
