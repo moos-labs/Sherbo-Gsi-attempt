@@ -332,6 +332,25 @@ def _diag_shard_counts(path, deadline=None):
     counts["total"] = counts["done"] + counts["untested"]
     return counts, None
 
+def _diag_is_mutmut_parent(cmdline):
+    """True only for the actual mutmut parent/worker argv: a
+    `mutmut` program token immediately followed by `run`.
+    The live launch passes --runner "python3
+    /tmp/mutmut_runner.py", so the parent and its forked
+    workers all carry mutmut_runner in argv; excluding any
+    cmdline containing it matched no parent and named every
+    live shard dead-worker (smoke 51991224147). The bash
+    wrapper script contains the same words but is not the
+    worker, and runner/pytest children have no mutmut run
+    token pair, so none of them can mask a dead parent."""
+    tokens = cmdline.split()
+    if not tokens or os.path.basename(tokens[0]) in (
+            "bash", "sh", "dash", "zsh"):
+        return False
+    return any(os.path.basename(token) == "mutmut"
+               and tokens[i + 1] == "run"
+               for i, token in enumerate(tokens[:-1]))
+
 def _diag_sample_procs(proc_root, base, shards, prev_procs,
                        deadline=None):
     """(procs, parents, btime, reason). parents maps shard to
@@ -391,9 +410,8 @@ def _diag_sample_procs(proc_root, base, shards, prev_procs,
                 "ours": ours, "shard": shard,
                 "start_ticks": start_ticks}
         procs.append(proc)
-        if ours and shard is not None and "mutmut" in cmdline \
-                and "mutmut_runner" not in cmdline \
-                and "pytest" not in cmdline \
+        if ours and shard is not None \
+                and _diag_is_mutmut_parent(cmdline) \
                 and shard not in parents:
             parents[shard] = proc
     return procs, parents, btime, None

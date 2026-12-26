@@ -3667,6 +3667,120 @@ def test_heartbeat_diag_409_exact():
             p.stdout
     print("heartbeat diag tests PASS")
 
+# [utest->req~req-058~1,req~req-062~1]
+def test_diag_worker_liveness_409_exact():
+    # Live-shaped argv control (smoke 51991224147): the real
+    # launch is bash -c '... mutmut run ... --runner
+    # "python3 /tmp/mutmut_runner.py" ...', so the bash
+    # wrapper, the mutmut parent and its forked workers ALL
+    # carry mutmut_runner in argv. A probe excluding any
+    # cmdline containing mutmut_runner therefore matches no
+    # parent and names every live shard dead-worker while
+    # progress advances (our_count=12). Live parent+worker
+    # with the exact live argv must read alive; a shard left
+    # with only wrapper+runner+pytest must read dead.
+    import sqlite3
+    ts = 1700000000.0
+    saved_env = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            open(os.path.join(proc, "stat"), "w").write(
+                "cpu  1 0 1 8 0 0 0 0 0 0\n"
+                "cpu0 500 0 500 4000 0 0 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc, "meminfo"), "w").write(
+                "MemTotal:       15728640 kB\n"
+                "MemAvailable:   14680064 kB\n"
+                "SwapTotal:       2097152 kB\n"
+                "SwapFree:        2097152 kB\n")
+            open(os.path.join(proc, "loadavg"), "w").write(
+                "1.00 0.50 0.25 1/100 999\n")
+
+            def fake_argv(pid, name, cwd, argv):
+                pdir = os.path.join(proc, str(pid))
+                os.makedirs(pdir)
+                parts = ["S"] + ["0"] * 21
+                parts[11] = "6000"
+                parts[19] = "940000"
+                open(os.path.join(pdir, "stat"), "w").write(
+                    f"{pid} ({name}) " + " ".join(parts) + "\n")
+                open(os.path.join(pdir, "status"), "w").write(
+                    f"Name:\t{name}\nVmRSS:\t1000 kB\n")
+                open(os.path.join(pdir, "cmdline"), "wb").write(
+                    b"\0".join(a.encode() for a in argv) + b"\0")
+                os.symlink(cwd, os.path.join(pdir, "cwd"))
+
+            wrapper = ["bash", "-c",
+                       "ulimit -v 3145728; mutmut run "
+                       "--paths-to-mutate clean/log_agent.py "
+                       "--runner \"python3 "
+                       "/tmp/mutmut_runner.py\" --use-coverage "
+                       "> out 2>&1; echo $? > rc"]
+            parent = ["/opt/hostedtoolcache/Python/3.12/x64/"
+                      "bin/python3",
+                      "/opt/hostedtoolcache/Python/3.12/x64/"
+                      "bin/mutmut", "run", "--paths-to-mutate",
+                      "clean/log_agent.py,tools/"
+                      "mutmut_grafana.py", "--tests-dir",
+                      "clean,tools", "--runner",
+                      "python3 /tmp/mutmut_runner.py",
+                      "--use-coverage", "--rerun-all"]
+            runner = ["python3", "/tmp/mutmut_runner.py"]
+            pytest = ["python3", "-m", "pytest", "-q",
+                      "tools/test_mutmut_grafana.py"]
+            for shard in (0, 1):
+                sdir = os.path.join(td, f"s{shard}")
+                os.makedirs(sdir)
+                con = sqlite3.connect(
+                    os.path.join(sdir, ".mutmut-cache"))
+                con.execute("CREATE TABLE Mutant (id INTEGER, "
+                            "status TEXT)")
+                con.executemany(
+                    "INSERT INTO Mutant VALUES (?, ?)",
+                    [(0, "ok_killed"), (1, "untested")])
+                con.commit(); con.close()
+                open(os.path.join(sdir, "launched"),
+                     "w").write(str(int(ts - 600)))
+                out = os.path.join(sdir, "out")
+                open(out, "w").write("progress\n")
+                os.utime(out, (ts - 5, ts - 5))
+            # shard0 live: wrapper + parent + forked worker
+            # (argv inherited) + runner + pytest children
+            fake_argv(100, "bash", os.path.join(td, "s0"),
+                      wrapper)
+            fake_argv(111, "python3", os.path.join(td, "s0"),
+                      parent)
+            fake_argv(112, "python3", os.path.join(td, "s0"),
+                      parent)
+            fake_argv(113, "python3", os.path.join(td, "s0"),
+                      runner)
+            fake_argv(114, "python3", os.path.join(td, "s0"),
+                      pytest)
+            # shard1 dead: parent/workers gone, only wrapper,
+            # runner and pytest remain; none may mask it
+            fake_argv(200, "bash", os.path.join(td, "s1"),
+                      wrapper)
+            fake_argv(212, "python3", os.path.join(td, "s1"),
+                      runner)
+            fake_argv(213, "python3", os.path.join(td, "s1"),
+                      pytest)
+            fake_argv(214, "python3", os.path.join(td, "s1"),
+                      [])
+            os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            line = mg._diag_line_for_ship(
+                0, [0, 1], td, ts, {0: ([], 0), 1: ([], 0)})
+            assert "verdict=shard-dead-worker:1 " in line, line
+            assert "worker=alive:111:" in line, line
+            assert "state=ok;" in line, line
+            assert line.count("state=dead-worker") == 1, line
+            assert "our_count=9" in line, line
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+    print("diag worker liveness tests PASS")
+
 
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
@@ -3692,3 +3806,4 @@ if __name__ == "__main__":
     test_kill_207_smoke_51969568699_grafana_survivors_exact()
     test_kill_207_smoke_51969568699_partition_exact()
     test_heartbeat_diag_409_exact()
+    test_diag_worker_liveness_409_exact()
