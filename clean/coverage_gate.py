@@ -39,7 +39,7 @@ TARGETS = {
     "tools/governance_gate.py": 96.53,  # 369/382 = 96.60%
     "tools/mutmut_parallel_plan.py": 100.0,
     "tools/validate_dispatch_inputs.py": 100.0,
-    "tools/mutmut_grafana.py": 99.14,
+    "tools/mutmut_grafana.py": 99.31,
     "tools/mutmut_runner.py": 96.14,
     "tools/mutmut_silence_watchdog.py": 99.45,  # 185/186 = 99.46% (#373)
 }
@@ -60,7 +60,7 @@ DENOMINATORS = {
     "tools/governance_gate.py": 913,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 308,
+    "tools/mutmut_grafana.py": 324,
     "tools/mutmut_runner.py": 20,
     "tools/mutmut_silence_watchdog.py": 146,
 }
