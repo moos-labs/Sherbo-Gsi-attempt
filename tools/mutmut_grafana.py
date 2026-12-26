@@ -59,6 +59,7 @@ def heartbeat_verdict(group, now, last):
 # 4: C++ counterpart byte-identical over the fixture cases).
 DIAG_BUDGET_MS = 4000
 DIAG_STALL_S = 180
+DIAG_LAUNCH_GRACE_S = 90
 DIAG_TMP_ENTRY_CAP = 20000
 DIAG_BACKLOG_SCAN_BYTES = 262144
 DIAG_LINE_MAX = 3500
@@ -273,16 +274,21 @@ def _diag_write_json(path, value):
     except Exception:
         pass
 
-def _diag_shard_counts(path):
+def _diag_shard_counts(path, deadline=None):
     """(counts dict, None) or (None, reason); read-only with a
     short busy timeout so a locked live cache names itself
     instead of blocking the shipper cadence."""
+    if deadline is not None and time.monotonic() >= deadline:
+        return None, "deadline"
     if not os.path.exists(path):
         return None, "cache-missing"
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            con.execute("PRAGMA busy_timeout=250")
+            busy_ms = 250 if deadline is None else max(
+                0, min(250, int(
+                    (deadline - time.monotonic()) * 1000)))
+            con.execute(f"PRAGMA busy_timeout={busy_ms}")
             tables = [r[0] for r in con.execute(
                 "SELECT name FROM sqlite_master "
                 "WHERE type='table'")
@@ -448,7 +454,10 @@ def _diag_for_ship(group, shards, base, now, peeks):
             "MUTMUT_DIAG_BUDGET_MS", str(DIAG_BUDGET_MS)))
         stall_s = int(os.environ.get(
             "MUTMUT_DIAG_STALL_S", str(DIAG_STALL_S)))
-        if budget_ms < 0 or stall_s < 0:
+        grace_s = int(os.environ.get(
+            "MUTMUT_DIAG_LAUNCH_GRACE_S",
+            str(DIAG_LAUNCH_GRACE_S)))
+        if budget_ms < 0 or stall_s < 0 or grace_s < 0:
             raise ValueError("negative diag bound")
     except ValueError:
         sample["shards"] = None
@@ -470,16 +479,23 @@ def _diag_for_ship(group, shards, base, now, peeks):
     else:
         for shard in shards:
             sdir = os.path.join(base, f"s{shard}")
-            launched = os.path.exists(
-                os.path.join(sdir, "launched"))
+            launched_path = os.path.join(sdir, "launched")
+            launched = os.path.exists(launched_path)
+            try:
+                launched_epoch = float(
+                    open(launched_path).read().split()[0])
+            except Exception:
+                launched_epoch = None
             terminal = os.path.exists(os.path.join(sdir, "rc"))
             cache_path = os.path.join(sdir, ".mutmut-cache")
-            counts, reason = _diag_shard_counts(cache_path)
+            counts, reason = _diag_shard_counts(
+                cache_path, deadline=deadline)
             try:
                 cache_bytes += os.path.getsize(cache_path)
             except OSError:
                 pass
             row = {"shard": shard, "launched": launched,
+                   "launched_epoch": launched_epoch,
                    "terminal": terminal,
                    "prev_done": prev_shards.get(str(shard))}
             if counts is None:
@@ -559,6 +575,10 @@ def _diag_for_ship(group, shards, base, now, peeks):
                                 f"shard{shard}-counts"]
                     else:
                         row["state"] = "ok"
+                elif row.get("launched_epoch") is not None \
+                        and now - row["launched_epoch"] < grace_s:
+                    row["worker"] = "starting"
+                    row["state"] = "starting"
                 else:
                     row["worker"] = "dead"
                     row["state"] = "dead-worker"
@@ -623,11 +643,13 @@ def _diag_for_ship(group, shards, base, now, peeks):
                     sample["sampler_failures"].append("disk")
                 tmp_bytes, entries, tmp_truncated = 0, 0, False
                 for root, _dirs, files in os.walk(base):
+                    if time.monotonic() >= deadline:
+                        tmp_truncated = True
+                        break
                     for name in files:
                         entries += 1
-                        if entries > DIAG_TMP_ENTRY_CAP or (
-                                entries % 1000 == 0
-                                and time.monotonic() >= deadline):
+                        if entries > DIAG_TMP_ENTRY_CAP or \
+                                time.monotonic() >= deadline:
                             tmp_truncated = True
                             break
                         try:

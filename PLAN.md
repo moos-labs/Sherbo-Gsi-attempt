@@ -1192,7 +1192,7 @@ are never embedded in the template.
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 952 (grown by select_chronology_test, #377 multi-lane chronology, the #361 reconstructed-record bound in PR #364, chronology_base_sha fork-point selection and its malformed-entry validation plus merge-first recovery, #406; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 1074/1076 = 99.81% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper + #362 silence watchdog + #393 baseline isolation guard + #409 diagnostic heartbeat sampler/formatter, AST denominator pin 743),
+   mutmut_grafana 1094/1098 = 99.64% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper + #362 silence watchdog + #393 baseline isolation guard + #409 diagnostic heartbeat sampler/formatter, AST denominator pin 758),
    mutmut_runner 49/50 = 98.00% (ratchet 97.99, AST denominator pin 38 after the #398 SIGTERM/SIGINT pytest-group termination handler),
    mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
    AST denominator pin 146). Each target's

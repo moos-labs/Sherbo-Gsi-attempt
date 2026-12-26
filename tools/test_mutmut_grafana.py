@@ -3033,6 +3033,33 @@ def test_heartbeat_diag_409_exact():
                                           {0: ([], 0)})
             assert "verdict=sampler-unavailable:diag-env" in line
             os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            # launch grace: fresh launched marker, no worker yet
+            # is starting, never dead-worker (cubic PR #410);
+            # old marker with no worker stays dead-worker
+            open(os.path.join(td, "s1", "launched"), "w").write(
+                str(int(ts - 5)))
+            line = mg._diag_line_for_ship(0, [1], td, ts,
+                                          {1: ([], 0)})
+            assert "worker=starting,state=starting" in line, line
+            assert "dead-worker" not in line, line
+            open(os.path.join(td, "s1", "launched"), "w").write(
+                str(int(ts - 10000)))
+            line = mg._diag_line_for_ship(0, [1], td, ts,
+                                          {1: ([], 0)})
+            assert "worker=dead,state=dead-worker" in line, line
+            os.remove(os.path.join(td, "s1", "launched"))
+            # cache probe honours an expired deadline by name
+            counts, reason = mg._diag_shard_counts(
+                os.path.join(td, "s0", ".mutmut-cache"),
+                deadline=mg.time.monotonic() - 1)
+            assert counts is None and reason == "deadline", \
+                (counts, reason)
+            # invalid launch grace named diag-env
+            os.environ["MUTMUT_DIAG_LAUNCH_GRACE_S"] = "-1"
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "verdict=sampler-unavailable:diag-env" in line
+            os.environ.pop("MUTMUT_DIAG_LAUNCH_GRACE_S", None)
             # mid-sample deadlines: after shards, after procs
             orig_mono = mg.time.monotonic
             for seq in ([0.0, 0.0, 10.0], [0.0, 0.0, 0.0, 10.0]):
@@ -3072,6 +3099,23 @@ def test_heartbeat_diag_409_exact():
                 "tmp_bytes=")[1].split()[0], line
             assert "backlog_lines=" in line and "+" in \
                 line.split("backlog_lines=")[1].split()[0], line
+            # tmp walk deadline expires mid-traversal over
+            # empty directories: truncated, named with +
+            orig_walk = mg.os.walk
+            calls = [0]
+            def fake_mono():
+                calls[0] += 1
+                return 0.0 if calls[0] <= 7 else 10.0
+            mg.os.walk = lambda base: iter(
+                [(td, [], []), (td, [], [])])
+            mg.time.monotonic = fake_mono
+            try:
+                line = mg._diag_line_for_ship(
+                    0, [0], td, ts, {0: ([], 0)})
+            finally:
+                mg.os.walk = orig_walk
+                mg.time.monotonic = orig_mono
+            assert "tmp_bytes=0+" in line, line
             # non-dict state + future first_ts/checkpoint clamp
             open(os.path.join(td, "grafana-diag.state"),
                  "w").write("[]")
