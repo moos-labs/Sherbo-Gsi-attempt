@@ -2889,6 +2889,7 @@ def test_mutmut_354_progress_shard_isolation():
             "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
             "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
             "GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            + f"MUTMUT_CKPT_TMP={td}; "
             + fns.replace("/tmp/", td + "/")
             + "\nshard=0; progress_body; echo progress:$shard"
             + "; shard=0; checkpoint_shard 1; "
@@ -2957,6 +2958,7 @@ def test_mutmut_checkpoint_blocks_ship_cadence():
             "GH_TOKEN=x; ISSUE=207; GITHUB_REPOSITORY=o/r; cid=123; "
             "SHIP_INTERVAL_S=1; SHIP_TIMEOUT_S=5; "
             "PATCH_TIMEOUT_S=5; CKPT_PUSH_TIMEOUT_S=2; "
+            f"MUTMUT_CKPT_TMP={td}; "
             f"export PATH={td}/bin:$PATH; cd {td}; ")
         return env + fns.replace("/tmp/", td + "/")
 
@@ -3149,6 +3151,7 @@ def test_mutmut_named_silence_verdict():
                 "PATCH_TIMEOUT_S=5; SURFACE_GAP_MAX_S=99; "
                 "SHIP_FAIL_MAX=99; PATCH_FAIL_MAX=99; "
                 f"export PATH={td}/bin:$PATH; cd {td}; "
+                + f"MUTMUT_CKPT_TMP={td}; "
                 + fns.replace("/tmp/", td + "/")
                 + "\nshipper_start; sleep 4; shipper_stop; "
                   "echo verdict-fixture-done")
