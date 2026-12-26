@@ -830,9 +830,11 @@ def test_mutmut_watchdog_silence_alarm():
         seen.update(url=req.full_url), QResp())[1]
     try:
         assert mg.query_latest(run, 2, "rtok") == 1700000000.5
-        assert "runner-2-surface" in seen["url"] or \
-            "runner-2-surface" in mg.selector(
-                run, 2, "all", "runner-2-surface"), seen
+        import urllib.parse as _up
+        params = _up.parse_qs(_up.urlparse(seen["url"]).query)
+        assert params["query"] == [mg.selector(
+            run, 2, "all", "runner-2-surface")], params
+        assert params["limit"] == ["1"], params
         class Empty(QResp):
             def read(self): return json.dumps(
                 {"data": {"result": []}}).encode()
@@ -889,6 +891,13 @@ def test_mutmut_watchdog_silence_alarm():
             try:
                 mg.main(["x", "watchdog"])
                 raise AssertionError("status env accepted missing")
+            except SystemExit as e:
+                assert "env=WATCHDOG_STATUS" in str(e), e
+            os.environ.update(WATCHDOG_STATUS="bogus-status",
+                              WATCHDOG_NOW=str(now + 90))
+            try:
+                mg.main(["x", "watchdog"])
+                raise AssertionError("status env accepted invalid")
             except SystemExit as e:
                 assert "env=WATCHDOG_STATUS" in str(e), e
             os.environ.update(WATCHDOG_STATUS="in_progress",

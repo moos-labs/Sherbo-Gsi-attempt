@@ -369,6 +369,12 @@ def main(argv):
         if not status:
             raise SystemExit("REJECT mutmut-grafana-env-missing "
                              "env=WATCHDOG_STATUS")
+        if status not in ("queued", "in_progress", "completed",
+                          "failure", "cancelled", "timed_out",
+                          "action_required", "neutral", "skipped",
+                          "stale", "startup_failure"):
+            raise SystemExit("REJECT mutmut-grafana-env-invalid "
+                             "env=WATCHDOG_STATUS")
         runners = _env_int("RUNNERS")
         run_id = os.environ.get("WATCHDOG_RUN") or run
         raw_now = os.environ.get("WATCHDOG_NOW", "")
@@ -383,12 +389,15 @@ def main(argv):
             state = json.load(open(state_path))
         except Exception:
             state = {}
+        if state.get("_run") != run_id:
+            state = {"_run": run_id}
         last_seen = {g: query_latest(
             run_id, g, os.environ.get("LOKI_READ_TOKEN", ""))
             for g in range(runners)}
-        lines, state, alarming = watchdog_verdict(
-            run_id, status, now, last_seen, state)
-        json.dump(state, open(state_path, "w"))
+        groups = {k: v for k, v in state.items() if k != "_run"}
+        lines, groups, alarming = watchdog_verdict(
+            run_id, status, now, last_seen, groups)
+        json.dump({"_run": run_id, **groups}, open(state_path, "w"))
         for line in lines:
             print(line)
         if not lines and alarming:
