@@ -1584,6 +1584,15 @@ def test_mutmut_watchdog_silence_alarm():
         except SystemExit as e:
             assert str(e) == \
                 "REJECT mutmut-grafana-read-token-missing", e
+        class BadJson(QResp):
+            def read(self): return b"not-json"
+        mg.urllib.request.urlopen = lambda req, timeout=0: BadJson()
+        try:
+            mg.query_latest(run, 2, "rtok")
+            raise AssertionError("invalid response accepted")
+        except SystemExit as e:
+            assert str(e) == \
+                "REJECT mutmut-grafana-query-invalid-response", e
     finally:
         mg.urllib.request.urlopen = orig_urlopen
     # CLI watchdog: alarm exit 2, suppressed repeat exit 2,

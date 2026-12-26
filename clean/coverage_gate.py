@@ -54,7 +54,7 @@ TARGETS = {
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
     "clean/log_agent.py": 1802,
-    "clean/coverage_gate.py": 209,
+    "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,
     "tools/governance_gate.py": 913,
@@ -284,9 +284,6 @@ def run(targets_map, test_files, root=ROOT, denominators=None):
         covered = len(hits[rel] & denom)
         line, reject = verdict(rel, covered, len(denom), ratchet)
         lines.append(line)
-        if rel == "tools/mutmut_grafana.py":
-            lines.append(
-                f"UNCOVERED-GRAFANA {sorted(denom - hits[rel])}")
         if reject:
             rejects.append(reject)
         if denominators is not None and rel in denominators:
