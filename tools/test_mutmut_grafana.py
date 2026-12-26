@@ -766,7 +766,7 @@ def test_mutmut207_grafana_exact():
             (p.stdout, p.stderr)
 
 
-# [utest->req~req-057~1,req~req-062~1]
+# [utest->req~req-062~1]
 def test_mutmut_named_silence_verdict():
     # #363 made-to-fail: a blocked watch cycle (slow checkpoint, no
     # ship for 571s -- the run 51863358813 blind age) must yield the
