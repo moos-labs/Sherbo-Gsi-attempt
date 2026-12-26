@@ -2487,6 +2487,139 @@ def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
             else:
                 os.environ[k] = v
 
+# [utest->req~req-062~1]
+def test_kill_207_smoke_51969568699_grafana_survivors_exact():
+    # subset smoke 51969568699 survivors 7305/7511/7535 (exact
+    # diffs enumerated vs main 415438a3 coverage): watchdog
+    # repeat-suppression continue, push deadline >= boundary,
+    # pending-futures remaining arithmetic
+    import threading
+    import time as _time
+    # 7305 (continue -> break): group 0 silent but inside the
+    # repeat window must not stop group 1's first alarm
+    lines, state, alarming = mg.watchdog_verdict(
+        "42", "in_progress", 1000, {0: 0, 1: 0},
+        state={"0": {"alarms": 1, "last_alarm_at": 990,
+                     "blind_since": 0}})
+    assert lines == [
+        "WATCHDOG-ALARM mutmut-surface-silence run=42 group=1 "
+        "stream_age_s=1000.0 threshold_s=120 "
+        "status=in_progress alarm=1"], lines
+    assert state == {
+        "0": {"alarms": 1, "last_alarm_at": 990,
+              "blind_since": 0},
+        "1": {"alarms": 1, "last_alarm_at": 1000,
+              "blind_since": 0}}, state
+    assert alarming is True
+    stream = {"stream": {"job": "mutmut-parallel"},
+              "values": [["1", "x"]]}
+    # 7511 (>= -> >): elapsed exactly deadline_s when _open
+    # rejects converts to the named push-timeout reject; the
+    # mutant re-raises the original SystemExit text
+    orig_open, orig_mono = mg._open, mg.time.monotonic
+    times = iter([100.0, 100.0, 110.0])
+    def rejecting_open(req, what, timeout=30):
+        raise SystemExit("REJECT original-open")
+    mg._open = rejecting_open
+    mg.time.monotonic = lambda: next(times)
+    try:
+        try:
+            mg.push_streams([stream], "tok", deadline_s=10)
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-push-timeout "
+                "chunks_sent=?/1 deadline_s=10"), e
+        else:
+            raise AssertionError(
+                "exact-deadline push must reject by name")
+    finally:
+        mg._open, mg.time.monotonic = orig_open, orig_mono
+    # 7535 (remaining = deadline - elapsed -> deadline +
+    # elapsed): first chunk takes 0.3s of a 0.4s deadline, the
+    # second hangs; the wait must expire at the deadline
+    # (~0.4s total), not deadline+elapsed later (~1.0s)
+    orig_urlopen = mg.urllib.request.urlopen
+    calls = [0]
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    def slow_then_hang(req, timeout=0):
+        calls[0] += 1
+        threading.Event().wait(0.3 if calls[0] == 1 else 3)
+        return Resp()
+    mg.urllib.request.urlopen = slow_then_hang
+    try:
+        big = {"stream": {"job": "mutmut-parallel"},
+               "values": [[str(i), "x"] for i in range(1001)]}
+        t0 = _time.monotonic()
+        try:
+            mg.push_streams([big], "tok", deadline_s=0.4)
+        except SystemExit as e:
+            assert str(e) == (
+                "REJECT mutmut-grafana-push-timeout "
+                "chunks_sent=?/2 deadline_s=0.4"), e
+        else:
+            raise AssertionError("pending chunk must time out")
+        assert _time.monotonic() - t0 < 0.7, \
+            "wait used deadline+elapsed remaining (7535)"
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_51969568699_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 51969568699 subset smoke survivors (16)")
+    assert marker in text, \
+        "smoke 51969568699 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    killed_part, eq_part = section.split(
+        "### Equivalent (13)", 1)
+    killed = [(int(i), loc) for i, loc in re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", killed_part)]
+    assert killed == [
+        (7305, "tools/mutmut_grafana.py:98"),
+        (7511, "tools/mutmut_grafana.py:321"),
+        (7535, "tools/mutmut_grafana.py:354")], \
+        f"smoke killed rows {killed} (#207)"
+    eq_rows = [(int(i), loc) for i, loc, proof in re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+): (.+)$", eq_part)
+        if proof.strip()]
+    assert eq_rows == [
+        (2468, "clean/log_agent.py:1761"),
+        (2469, "clean/log_agent.py:1761"),
+        (2470, "clean/log_agent.py:1761"),
+        (3121, "clean/log_agent.py:2082"),
+        (3780, "clean/log_agent.py:2593"),
+        (4007, "clean/log_agent.py:2690"),
+        (5418, "tools/governance_gate.py:481"),
+        (5675, "tools/governance_gate.py:673"),
+        (6022, "tools/governance_gate.py:961"),
+        (6025, "tools/governance_gate.py:961"),
+        (6298, "tools/governance_gate.py:1153"),
+        (6342, "tools/governance_gate.py:1185"),
+        (6710, "tools/governance_gate.py:1473")], \
+        f"smoke equivalent rows {eq_rows} (#207)"
+    bullets = re.findall(r"(?m)^- ", section)
+    assert len(bullets) == 16, \
+        f"smoke partition bullets {len(bullets)} (#207)"
+    ids = [i for i, _ in killed + eq_rows]
+    assert sorted(ids) == [2468, 2469, 2470, 3121, 3780,
+                           4007, 5418, 5675, 6022, 6025,
+                           6298, 6342, 6710, 7305, 7511,
+                           7535], f"smoke ids {sorted(ids)}"
+    assert len(set(ids)) == 16 and \
+        not {i for i, _ in killed} & {i for i, _ in eq_rows}, \
+        "smoke partition overlap (#207)"
+    assert "16 = 3 killed + 13 equivalent" in section, \
+        "smoke partition arithmetic absent (#207)"
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -2508,3 +2641,5 @@ if __name__ == "__main__":
     test_kill_207_g3_grafana_push_survivors_exact()
     test_kill_207_g3_grafana_query_survivors_exact()
     test_kill_207_g3_grafana_ship_backlog_survivors_exact()
+    test_kill_207_smoke_51969568699_grafana_survivors_exact()
+    test_kill_207_smoke_51969568699_partition_exact()

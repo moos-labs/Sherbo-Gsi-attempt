@@ -744,3 +744,60 @@ to the fresh proof, not claimed here.
 
 - 5115 mutmut_merge.py:240
 - 7314 tools/mutmut_grafana.py:167
+
+## Run 51969568699 subset smoke survivors (16)
+
+Subset smoke run 51969568699 on main `415438a3`, shards 0+1
+of 32, `resume=false`, universe 8176 (prior proof universe
+8092; code added since shifted mutant ids, so ids below are
+this run's, mapped by exact diff enumeration against the
+terminal comment 8097652692 on #207 and the Grafana record):
+shard 0 killed 242 survived 12, shard 1 killed 245 survived
+4, guards PASS (heartbeat verdict pass, surface gap max 64s,
+checkpoint fails 0). The 16 survivors partition exact:
+
+16 = 3 killed + 13 equivalent
+
+### Killed (3)
+
+Killed by `test_kill_207_smoke_51969568699_grafana_survivors_exact`
+(each mutant applied alone red against that test, green
+unmutated; the partition test was red by name on the base
+doc): 7305 watchdog repeat-suppression `continue` -> `break`
+skipped later groups' first alarm; 7511 push-deadline
+`>= deadline_s` -> `>` re-raised the original reject at
+exactly the deadline; 7535 pending-futures
+`remaining = deadline_s - elapsed` -> `+` stretched the wait
+past the deadline.
+
+- 7305 tools/mutmut_grafana.py:98
+- 7511 tools/mutmut_grafana.py:321
+- 7535 tools/mutmut_grafana.py:354
+
+### Equivalent (13)
+
+Proven individually against each exact diff; governance
+rows additionally differential-probed original vs mutant
+applied alone (identical output, incl. a no-owner-id fixture
+for 5418), 3121 differential-probed through `gh_get`.
+
+- 2468 clean/log_agent.py:1761: `"kind"` -> `"XXkindXX"` in the constructed heartbeat-gap dict; structural reads only `a["detail"]`, report kind comes from the found key.
+- 2469 clean/log_agent.py:1761: `"heartbeat-gap"` value -> `"XXheartbeat-gapXX"` in that dict; the value is never read, kind comes from the found key.
+- 2470 clean/log_agent.py:1761: `"source"` -> `"XXsourceXX"` in that dict; the value is never read, source comes from the source name.
+- 3121 clean/log_agent.py:2082: reset default `""` -> `"XXXX"`; only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough (differential probe identical).
+- 3780 clean/log_agent.py:2593: prove `range(13)` -> `range(14)`; `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable.
+- 4007 clean/log_agent.py:2690: heartbeat-liveness `hb_stream > 0` -> `>= 0`; hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically.
+- 5418 tools/governance_gate.py:481: else `""` -> `"XXXX"`; entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged (differential probe identical).
+- 5675 tools/governance_gate.py:673: `_parse_ts(a.get("at") or "XXXX")`; both defaults parse to None, same acting-reviewer exclusion (differential probe identical).
+- 6022 tools/governance_gate.py:961: pr body `or ""` -> `or "XXXX"` under `_field` Red-evidence search; no field line matches XXXX, `_field` returns None either way (differential probe identical).
+- 6025 tools/governance_gate.py:961: red `_field(...) or ""` -> `or "XXXX"`; the red-evidence regex alternatives none match XXXX, so governance-tdd-red-evidence-unreal fires either way (differential probe identical).
+- 6298 tools/governance_gate.py:1153: `value or ""` -> `or "XXXX"` under the verified-advancing fullmatch; XXXX cannot satisfy it, returns False identically (differential probe identical).
+- 6342 tools/governance_gate.py:1185: `value or ""` -> `or "XXXX"` under the read-full fullmatch; XXXX cannot satisfy it, returns False identically (differential probe identical).
+- 6710 tools/governance_gate.py:1473: `_parse_ts(run.get("updated_at") or "XXXX")`; both defaults parse to None, run skipped identically (differential probe identical).
+
+No closing keywords; #207 closes only on the fresh exact
+proof. Shards 2-31 survivors, if any, surface only in that
+proof and are not claimed here. This section is prep on main
+415438a3: heartbeat PR #410 changes shipped grafana code and
+merges first, then this lane rebases and re-enumerates ids
+before any merge.
