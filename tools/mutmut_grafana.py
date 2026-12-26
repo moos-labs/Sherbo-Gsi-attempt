@@ -46,6 +46,22 @@ def heartbeat_verdict(group, now, last):
     return (f"heartbeat group={group} verdict=ok age_s={age} "
             f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
 
+def baseline_isolation_guard(src):
+    """#393 region-scoped baseline isolation guard over test
+    source `src`: True only when the test_mutmut207_grafana_exact
+    fixture region itself (up to the next test def) creates its
+    temp base and points MUTMUT_GRAFANA_TMP at it. A whole-file
+    literal check self-matches the guard's own assertion and
+    stays green with the fixture de-isolated (audit 2026-12-26,
+    false-green class); the literal elsewhere never satisfies
+    this guard, and a missing fixture region is False."""
+    start = src.find("def test_mutmut207_grafana_exact():")
+    fixture = src[start:] if start >= 0 else ""
+    end = fixture.find("\ndef test_", 1)
+    fixture = fixture[:end] if end >= 0 else fixture
+    return ("tmp207 = tempfile.mkdtemp()" in fixture
+            and "MUTMUT_GRAFANA_TMP=tmp207" in fixture)
+
 
 # #362 silence watchdog: surface-stream silence over the threshold
 # during an in_progress mutmut run alarms by name at once, repeats
