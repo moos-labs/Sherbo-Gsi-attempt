@@ -186,6 +186,7 @@ jobs:
           print("util: "+" ".join(parts)+f" ram={ram:.0f}% ({(mem.get('MemTotal',0)-mem.get('MemAvailable',0))//1048576:.1f}/{mem.get('MemTotal',0)//1048576:.1f}GiB)")
           PYEOF2
           progress_body() {
+            local progress_shard
             util_rc=${util_rc:-0}
             hb_cycle=$(( $(cat /tmp/shipper.cycle 2>/dev/null || echo 0) + 1 )); echo $hb_cycle > /tmp/shipper.cycle
             { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
@@ -207,7 +208,7 @@ jobs:
           # lifecycle stay fixed /tmp) so parallel processes executing
           # this shell/tests never share fixed checkpoint paths
           checkpoint_shard() {
-            ckpt_shard=$1
+            local ckpt_shard=$1 probe_rc
             if [ ! -s "${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; echo "$ckpt_shard" >> ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips; return 0; fi
             timeout 30 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; probe_rc=$?
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; echo "$ckpt_shard" >> ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips; return 0;
@@ -218,7 +219,7 @@ jobs:
             ( cd ${MUTMUT_CKPT_TMP:-/tmp}/ckpt && timeout 30 git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && timeout 30 git add .mutmut-cache mutmut-checkpoint-meta.json && timeout 30 git commit -qm "mutmut checkpoint shard $ckpt_shard run $GITHUB_RUN_ID" && timeout ${CKPT_PUSH_TIMEOUT_S:-60} git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$ckpt_shard" ) 2>>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; push_rc=$?
             if [ $push_rc -ne 0 ]; then echo "checkpoint-push-failed shard=$ckpt_shard rc=$push_rc timeout_s=${CKPT_PUSH_TIMEOUT_S:-60}" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; return 1; fi
           }
-          checkpoint_all() { checkpoint_fails=0; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips"; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || { checkpoint_fails=$((checkpoint_fails+1)); echo $ckpt_all_shard >> "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; }; done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips) queued-retry=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue)" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"; [ $checkpoint_fails -eq 0 ]; }
+          checkpoint_all() { local checkpoint_fails=0 ckpt_all_shard; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips"; : > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; for ckpt_all_shard in $SHARDS; do checkpoint_shard $ckpt_all_shard || { checkpoint_fails=$((checkpoint_fails+1)); echo $ckpt_all_shard >> "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue"; }; done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$checkpoint_fails skipped-empty=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips) queued-retry=$(tr '\n' ',' < ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue)" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"; [ $checkpoint_fails -eq 0 ]; }
           # #361 root fix: shipping and checkpointing are decoupled.
           # An independent shipper process owns Grafana ship + live
           # PATCH on a fixed cadence; checkpoint_all runs async in
