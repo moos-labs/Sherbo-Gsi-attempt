@@ -421,7 +421,7 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 `req~req-062~1`
 Verification: test
 Needs: utest
-Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle with a bounded deep delta per shard per ship (MUTMUT_GRAFANA_DEEP_BUDGET_BYTES, default 262144; the shipped prefix commits exactly and the remainder ships next cycle, no loss and no re-send of the committed prefix), packed multi-stream requests bounded at 1000 values and 524288 bytes with the 4000-char line cap retained, surface chunk first and whole, remaining chunks under bounded concurrency (MUTMUT_GRAFANA_PUSH_CONCURRENCY, default 4) inside the same total push deadline and named reject (#374; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name over a window covering run start (24h, exact-run selector; a last-30m window read a shard quiet since early in a 350m job as false empty-stream, #286), every ship carries a heartbeat surface line even with zero new mutant lines (#361), total push deadline-bounded with retry queue, surface gap over 300s rejects by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback, and every ship carries the #363 heartbeat verdict line on the surface stream even when deep and progress are unchanged, so a silent surface is a judged gap, not a quiet phase.
+Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle with a bounded deep delta per shard per ship (MUTMUT_GRAFANA_DEEP_BUDGET_BYTES, default 262144; the shipped prefix commits exactly and the remainder ships next cycle, no loss and no re-send of the committed prefix), packed multi-stream requests bounded at 1000 values and 524288 bytes with the 4000-char line cap retained, surface chunk first and whole, remaining chunks under bounded concurrency (MUTMUT_GRAFANA_PUSH_CONCURRENCY, default 4) inside the same total push deadline and named reject (#374; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, every ship carries a heartbeat surface line even with zero new mutant lines (#361), total push deadline-bounded with retry queue, surface gap over 300s rejects by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback, backlog_bytes reported per ship, entry timestamps increasing across streams in ship order so concurrent arrival cannot reorder lines in Loki, one credential guard call over the joined lines (per-line guard rescanned the environment at ~0.5ms/line), and every ship carries the #363 heartbeat verdict line on the surface stream even when deep and progress are unchanged, so a silent surface is a judged gap, not a quiet phase.
 
 ## The template file — one file only
 
@@ -1117,7 +1117,7 @@ backfilled check times (#233). Open queue:
 - #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813; decoupled shipper/checkpoint fix in PR #364, subset smoke then fresh proof across two checkpoint intervals owed, no merge moving the proof head
 - #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit; watchdog verdict in the #361 fix PR, watch-cron relay to GSI chat owed at smoke
 - #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline; per-cycle mutmut-heartbeat-stale verdict with blind interval in the #363 fix PR, live smoke/proof owed
-- #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control (tools/mutmut_grafana.py push_streams)
+- #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control; bounded-delta/async fix PR parallel to the #361 fix, subset smoke then fresh proof owed after proof 51863358813 is terminal, no merge moving the proof head
 - #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process checkpoint root in PR #378 (supersedes PR #379 fixture-only route), 8-parallel made-to-fail control; subset smoke then fresh 4x8 exact merge owed
 
 ## Tests — two types, both necessary, 90% coverage
@@ -1187,10 +1187,11 @@ are never embedded in the template.
    governance gates and the #330 duplicate-test gate since the
    1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
-   mutmut_grafana 234/236 = 99.15% (ratchet 99.14; AST denominator pin 211 after the #363 heartbeat verdict),
+   mutmut_grafana 432/433 = 99.77% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper, AST denominator pin 324),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14),
    mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
    AST denominator pin 146). Each target's
+ Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
    co_lines 2174 on Python 3.12 vs 2170 on the CI runner):

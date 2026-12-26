@@ -4,14 +4,18 @@ per runner/shard/source. Surface = progress/util/checkpoint lines;
 deep = each shard's raw mutmut output tail, shipped incrementally.
 Folder/dashboard ensured via clean/log_agent.ensure_attempt_folder.
 Query proof via Loki API with exact label selector."""
-import base64, hashlib, json, os, sys, time, urllib.error
-import urllib.parse, urllib.request
+import base64, concurrent.futures, hashlib, json, os, sys, time
+import urllib.error, urllib.parse, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "clean"))
 import log_agent
 
 ATTEMPT = "mutmut-parallel"
 
+# #374 shipper bounds live at their use sites: per-shard deep
+# delta budget (MUTMUT_GRAFANA_DEEP_BUDGET_BYTES), packed request
+# value/byte bounds, bounded push concurrency and a total push
+# deadline, so one ship drains inside the 60s cadence.
 # #363 named silence/heartbeat verdict, clean-audit equivalent:
 # ship/PATCH cadence is 60s, so silence past two cadences is stale
 # by name. A blocked watch loop (slow checkpoint, run 51863358813
@@ -112,12 +116,19 @@ def selector(run, group, shard, source):
             f'run="{run}",group="{group}",shard="{shard}",source="{source}"}}')
 
 def streams_for(run, group, shards, surface, deep):
-    ts = time.time_ns()
+    # #374: timestamps increase across streams in ship order
+    # (surface first), so concurrent chunk arrival order cannot
+    # reorder lines in Loki, which orders by entry timestamp
+    ts = [time.time_ns()]
     def stream(source, shard, lines):
+        values = []
+        for line in lines:
+            values.append([str(ts[0]), line])
+            ts[0] += 1
         return {"stream": {"job": "mutmut-parallel", "attempt": ATTEMPT,
                            "run": str(run), "group": str(group),
                            "shard": str(shard), "source": source},
-                "values": [[str(ts + i), l] for i, l in enumerate(lines)]}
+                "values": values}
     out = []
     if surface:
         out.append(stream(f"runner-{group}-surface", "all", surface))
@@ -134,7 +145,11 @@ def tail_peek(path, state_path, max_bytes=None):
     (#286: state commits only after the push succeeds, so a failed
     ship re-sends instead of losing lines). CR progress lines split;
     a shrunk file (new run) restarts from 0. Returns (lines, offset);
-    offset None means nothing to commit (missing file)."""
+    offset None means nothing to commit (missing file).
+    #374: max_bytes bounds one ship's delta to a prefix ending at a
+    line boundary (a line longer than the budget ships as bounded
+    segments); committing the returned offset ships exactly that
+    prefix and the remainder stays for the next cycle."""
     try:
         state = json.load(open(state_path))
     except Exception:
@@ -148,15 +163,11 @@ def tail_peek(path, state_path, max_bytes=None):
         off = 0
     with open(path, "rb") as fh:
         fh.seek(off)
-        # #374 bounded delta: at most max_bytes per ship, cut at
-        # the last line boundary inside the budget so the tail
-        # state commits exactly the shipped prefix and the
-        # remainder ships next cycle, no loss, no re-send
         data = fh.read() if max_bytes is None else fh.read(max_bytes)
-        if max_bytes is not None and len(data) == max_bytes:
-            cut = max(data.rfind(b"\n"), data.rfind(b"\r"))
-            if cut > 0:
-                data = data[:cut + 1]
+    if max_bytes is not None and off + len(data) < size:
+        cut = max(data.rfind(b"\n"), data.rfind(b"\r"))
+        if cut >= 0:
+            data = data[:cut + 1]
     text = data.decode("utf-8", "replace").replace("\r", "\n")
     return [l for l in text.split("\n") if l.strip()], off + len(data)
 
@@ -207,12 +218,12 @@ def _auth(token):
     user = log_agent.GRAFANA_HOME["user_id"]
     return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
 
-def _open(req, what):
+def _open(req, what, timeout=30):
     """#286: network/HTTP failures reject by name, never traceback
     (real urllib raises HTTPError for non-2xx, it does not return
     a response object with that status)."""
     try:
-        return urllib.request.urlopen(req, timeout=30)
+        return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         raise SystemExit(f"REJECT mutmut-grafana-{what} http={e.code}")
     except (urllib.error.URLError, OSError) as e:
@@ -224,12 +235,17 @@ def push_streams(streams, token, deadline_s=None):
         return 0
     if not token:
         raise SystemExit("REJECT mutmut-grafana-token-missing")
-    for s in streams:
-        for _, line in s["values"]:
-            try:
-                log_agent.guard(line, token)
-            except RuntimeError as e:
-                raise SystemExit(str(e))
+    # #374: one guard call over the joined lines, not per line:
+    # guard rescans os.environ per call (~0.5ms/line measured), so
+    # per-line guarding alone capped a backlog ship near the old
+    # ~100 lines/s. Patterns are unanchored and secret fragments
+    # survive the join, so the joined check is equivalent-or-
+    # stricter (a cross-line fragment only over-rejects).
+    try:
+        log_agent.guard("\n".join(line for s in streams
+                                  for _, line in s["values"]), token)
+    except RuntimeError as e:
+        raise SystemExit(str(e))
     # Loki rejects oversized pushes (HTTP 400 killed group 0 of
     # run 51754837992 at 1421 lines): pack multiple streams into
     # requests bounded by named value/byte limits (#374: 1000
@@ -240,7 +256,8 @@ def push_streams(streams, token, deadline_s=None):
     for s in streams:
         for ts, line in s["values"]:
             value = [ts, line[:4000]]
-            vbytes = len(value[1]) + 24
+            vbytes = len(json.dumps(value[1], ensure_ascii=False)
+                         .encode()) + 40
             if cur and (cur_values >= 1000 or
                         cur_bytes + vbytes > 524288):
                 chunks.append({"streams": cur})
@@ -263,6 +280,8 @@ def push_streams(streams, token, deadline_s=None):
         try:
             deadline_s = float(os.environ.get(
                 "MUTMUT_GRAFANA_PUSH_TIMEOUT_S", "40"))
+            if not (0 < deadline_s < float("inf")):
+                raise ValueError("non-finite deadline")
         except ValueError:
             raise SystemExit(
                 "REJECT mutmut-grafana-env-invalid "
@@ -275,7 +294,21 @@ def push_streams(streams, token, deadline_s=None):
             method="POST",
             headers={"Authorization": _auth(token),
                      "Content-Type": "application/json"})
-        with _open(req, "push") as r:
+        # #374: every request bounded by the remaining deadline,
+        # first chunk included, so a slow Loki cannot stretch
+        # the ship past cadence; expiry rejects by name
+        remaining = deadline_s - (time.monotonic() - push_start)
+        try:
+            resp = _open(req, "push",
+                         timeout=max(0.1, min(30, remaining)))
+        except SystemExit:
+            if time.monotonic() - push_start >= deadline_s:
+                raise SystemExit(
+                    "REJECT mutmut-grafana-push-timeout "
+                    f"chunks_sent=?/{len(chunks)} "
+                    f"deadline_s={deadline_s}")
+            raise
+        with resp as r:
             if r.status not in (200, 204):
                 raise SystemExit(
                     f"REJECT mutmut-grafana-push http={r.status}")
@@ -494,9 +527,16 @@ def main(argv):
         # #286: commit tail/surface state only after push succeeds;
         # a failed ship re-sends (duplicates over silent loss)
         surface_commit(surface_state, surface_path, digest)
+        backlog = 0
         for s, (_lines, offset) in peeks.items():
+            path = os.path.join(base, f"s{s}", "out")
             tail_commit(os.path.join(base, f"grafana-deep-{s}.state"),
-                        os.path.join(base, f"s{s}", "out"), offset)
+                        path, offset)
+            if offset is not None:
+                try:
+                    backlog += max(0, os.path.getsize(path) - offset)
+                except OSError:
+                    pass
         # #363: heartbeat state + live-comment status commit only
         # after the push lands; heartbeat.status is what
         # progress_body/terminal comment reflect, stdout is the
@@ -505,7 +545,8 @@ def main(argv):
         with open(os.path.join(base, "heartbeat.status"), "w") as fh:
             fh.write(verdict + "\n")
         print(verdict)
-        print(f"GRAFANA-SHIP group={group} lines={n}")
+        print(f"GRAFANA-SHIP group={group} lines={n} "
+              f"backlog_bytes={backlog}")
         return 0
     if cmd == "prove":
         group = _env_int("GROUP")

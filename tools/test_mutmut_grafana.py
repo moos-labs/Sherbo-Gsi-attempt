@@ -270,7 +270,7 @@ def test_mutmut219_grafana_exact():
                     "attempt": "mutmut-parallel", "run": "42-1",
                     "group": "1", "shard": "8",
                     "source": "runner-1-deep"},
-         "values": [["1000000000", "d1"]]}], streams
+         "values": [["1000000002", "d1"]]}], streams
     # push request exact shape
     seen = {}
     class Resp:
@@ -314,7 +314,7 @@ def test_mutmut219_grafana_exact():
     finally:
         mg.urllib.request.urlopen = orig_urlopen
     assert sorted(len(r["streams"][0]["values"])
-                  for r in chunk_reqs) == [120, 130], chunk_reqs
+                  for r in chunk_reqs) == [121, 129], chunk_reqs
     assert all(len(v[1]) == 4000 for r in chunk_reqs
                for v in r["streams"][0]["values"])
     # query request exact params and count across result series
@@ -492,7 +492,8 @@ def test_mutmut219_grafana_exact():
         assert len(out_lines) == 2 and out_lines[0].startswith(
             "heartbeat group=1 verdict=mutmut-heartbeat-start "
             "age_s=0 bound_s=120 ts="), buf.getvalue()
-        assert out_lines[1] == "GRAFANA-SHIP group=1 lines=3", \
+        assert out_lines[1] == ("GRAFANA-SHIP group=1 lines=3 "
+            "backlog_bytes=0"), \
             buf.getvalue()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -701,7 +702,7 @@ def test_mutmut207_grafana_exact():
         mg.surface_peek = lambda p, s: (
             tail_calls.append((p, s)), (["x"], "digest"))[1]
         mg.tail_peek = lambda p, s, max_bytes=None: (
-            tail_calls.append((p, s)), (["x"], 7))[1]
+            tail_calls.append((p, s, max_bytes)), (["x"], 7))[1]
         mg.surface_commit = lambda s, p, d: commit_calls.append((s, p, d))
         mg.tail_commit = lambda s, p, o: commit_calls.append((s, p, o))
         pushed = []
@@ -712,8 +713,10 @@ def test_mutmut207_grafana_exact():
         tmp207 = "/" + "tmp"
         assert tail_calls == [
             (tmp207 + "/progress.md", tmp207 + "/grafana-surface.state"),
-            (tmp207 + "/s8/out", tmp207 + "/grafana-deep-8.state"),
-            (tmp207 + "/s9/out", tmp207 + "/grafana-deep-9.state")], \
+            (tmp207 + "/s8/out", tmp207 + "/grafana-deep-8.state",
+             262144),
+            (tmp207 + "/s9/out", tmp207 + "/grafana-deep-9.state",
+             262144)], \
             tail_calls
         assert commit_calls == [
             (tmp207 + "/grafana-surface.state",
@@ -798,6 +801,203 @@ def test_mutmut207_grafana_exact():
             capture_output=True, text=True, env=env, cwd=root)
         assert (p.returncode, p.stdout) == (0, "mutmut-parallel\n"), \
             (p.stdout, p.stderr)
+
+
+# [utest->req~req-062~1]
+def test_mutmut_shipper_bounded_async_delta():
+    # #374: one ship must drain a backlog inside the 60s cadence:
+    # larger byte/value-bounded chunks sent with bounded concurrency
+    # (not 100-value sequential round-trips at ~100 lines/s), a
+    # bounded delta per shard per ship committing exactly the
+    # shipped prefix, and a total push deadline rejecting by name.
+    import threading, time as _time
+    class Resp:
+        status = 204
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    orig_urlopen = mg.urllib.request.urlopen
+    saved_env = {k: os.environ.get(k) for k in (
+        "GROUP", "SHARDS", "LOKI_WRITE_TOKEN", "MUTMUT_GRAFANA_TMP",
+        "MUTMUT_GRAFANA_PUSH_TIMEOUT_S")}
+    lock = threading.Lock()
+    seen = {"bodies": [], "cur": 0, "max_cur": 0}
+    def fake_factory(delay=0.0, fail=False):
+        def fake(req, timeout=0):
+            with lock:
+                seen["cur"] += 1
+                seen["max_cur"] = max(seen["max_cur"], seen["cur"])
+                seen["bodies"].append(req.data)
+            try:
+                if delay:
+                    # Event.wait, not time.sleep: an earlier test
+                    # monkeypatches time.sleep process-wide; a
+                    # request timeout cuts the wait like urllib
+                    if timeout and delay > timeout:
+                        threading.Event().wait(timeout)
+                        raise mg.urllib.error.URLError("timed out")
+                    threading.Event().wait(delay)
+                if fail:
+                    raise mg.urllib.error.HTTPError(
+                        req.full_url, 500, "boom", None, None)
+                return Resp()
+            finally:
+                with lock:
+                    seen["cur"] -= 1
+        return fake
+    def shipped_lines():
+        # concurrent chunks may arrive out of order; Loki orders by
+        # entry timestamp, so sort by ts like a query would
+        out = []
+        for body in seen["bodies"]:
+            for s in json.loads(body)["streams"]:
+                out += [(int(v[0]), s["stream"].get("source"), v[1])
+                        for v in s["values"]]
+        return [(src, line) for _ts, src, line in sorted(out)]
+    try:
+        # throughput: 4000 short lines, 0.2s per request. Sequential
+        # 100-value chunks = 40 requests / 8s; bounded async larger
+        # chunks must land in a few requests, concurrently, fast.
+        seen.update(bodies=[], cur=0, max_cur=0)
+        mg.urllib.request.urlopen = fake_factory(delay=0.2)
+        streams = mg.streams_for("7", 0, [0], [],
+                                 {0: [f"line-{i}" for i in range(4000)]})
+        start = _time.monotonic()
+        assert mg.push_streams(streams, "tok") == 4000
+        wall = _time.monotonic() - start
+        assert len(seen["bodies"]) <= 8, len(seen["bodies"])
+        assert wall < 2.0, wall
+        assert 2 <= seen["max_cur"] <= 4, seen["max_cur"]
+        got = [line for _src, line in shipped_lines()]
+        assert sorted(got) == sorted(f"line-{i}" for i in range(4000))
+        for body in seen["bodies"]:
+            assert len(body) <= 540000, len(body)
+            for s in json.loads(body)["streams"]:
+                assert len(s["values"]) <= 1000
+        # byte bound: long lines split by bytes, not only by count,
+        # every request body bounded, no line lost or duplicated
+        seen.update(bodies=[], cur=0, max_cur=0)
+        mg.urllib.request.urlopen = fake_factory()
+        big = [{"stream": {"job": "mutmut-parallel", "source": "deep"},
+                "values": [[str(i), "x" * 4000] for i in range(300)]}]
+        assert mg.push_streams(big, "tok") == 300
+        assert len(seen["bodies"]) >= 3, len(seen["bodies"])
+        assert all(len(b) <= 540000 for b in seen["bodies"])
+        assert sum(len(s["values"]) for b in seen["bodies"]
+                   for s in json.loads(b)["streams"]) == 300
+        # deadline: slow Loki rejects by name inside the bound
+        # instead of stretching the ship past cadence (#361/#374)
+        seen.update(bodies=[], cur=0, max_cur=0)
+        mg.urllib.request.urlopen = fake_factory(delay=2.0)
+        start = _time.monotonic()
+        try:
+            mg.push_streams(streams, "tok", deadline_s=0.3)
+            raise AssertionError("deadline accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-push-timeout" in str(e), e
+        assert _time.monotonic() - start < 1.5
+        # invalid deadline env rejects by name, never a traceback
+        os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"] = "abc"
+        try:
+            mg.push_streams(streams, "tok")
+            raise AssertionError("invalid deadline env accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-env-invalid" in str(e), e
+            assert "env=MUTMUT_GRAFANA_PUSH_TIMEOUT_S" in str(e), e
+        os.environ["MUTMUT_GRAFANA_PUSH_TIMEOUT_S"] = "inf"
+        try:
+            mg.push_streams(streams, "tok")
+            raise AssertionError("inf deadline env accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-env-invalid" in str(e), e
+        os.environ.pop("MUTMUT_GRAFANA_PUSH_TIMEOUT_S", None)
+        # failure among concurrent chunks rejects by name
+        seen.update(bodies=[], cur=0, max_cur=0)
+        mg.urllib.request.urlopen = fake_factory(delay=0.05, fail=True)
+        try:
+            mg.push_streams(streams, "tok")
+            raise AssertionError("http 500 accepted")
+        except SystemExit as e:
+            assert "REJECT mutmut-grafana-push http=500" in str(e), e
+        # bounded delta unit: peek/commit drains exactly, prefix by
+        # prefix, no loss, no re-send; a line longer than the budget
+        # ships as bounded segments instead of one unbounded read
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "out"); st = os.path.join(td, "st")
+            want = [f"{i:04d}" + "y" * 96 for i in range(100)]
+            open(f, "w").write("\n".join(want) + "\n")
+            got = []
+            for _ in range(20):
+                lines, offset = mg.tail_peek(f, st, max_bytes=1000)
+                if not lines:
+                    break
+                assert sum(len(l) + 1 for l in lines) <= 1000, lines
+                got += lines
+                mg.tail_commit(st, f, offset)
+            assert got == want, (len(got), len(want))
+            open(f, "w").write("z" * 5000 + "\nnext\n")
+            os.remove(st)
+            got = []
+            for _ in range(20):
+                lines, offset = mg.tail_peek(f, st, max_bytes=1000)
+                if not lines:
+                    break
+                assert all(len(l) <= 1000 for l in lines)
+                got += lines
+                mg.tail_commit(st, f, offset)
+            assert "".join(got[:-1]) == "z" * 5000 and got[-1] == "next", got
+        # bounded delta at ship level: 1.2MiB shard backlog ships a
+        # bounded prefix per cycle, surface first, drains exactly
+        # over cycles with no duplicates
+        seen.update(bodies=[], cur=0, max_cur=0)
+        mg.urllib.request.urlopen = fake_factory()
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s0"))
+            want = [f"deep-{i:05d}-" + "d" * 190 for i in range(6000)]
+            open(os.path.join(td, "s0", "out"), "w").write(
+                "\n".join(want) + "\n")
+            open(os.path.join(td, "progress.md"), "w").write("surface-374\n")
+            os.environ.update(GROUP="0", SHARDS="0",
+                              LOKI_WRITE_TOKEN="w",
+                              MUTMUT_GRAFANA_TMP=td)
+            first = None
+            import contextlib, io
+            ship_out = []
+            for cycle in range(8):
+                before = len(seen["bodies"])
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    assert mg.main(["x", "ship"]) == 0
+                ship_out.append(buf.getvalue())
+                if cycle == 0:
+                    first = shipped_lines()
+                    deep_bytes = sum(len(l) + 1 for src, l in first
+                                     if src == "runner-0-deep")
+                    assert deep_bytes <= 262144, deep_bytes
+                    assert first[0] == ("runner-0-surface", "surface-374"), \
+                        first[:2]
+                if len(seen["bodies"]) == before:
+                    break
+            assert "backlog_bytes=" in ship_out[0] and \
+                not ship_out[0].rstrip().endswith("backlog_bytes=0"), \
+                ship_out
+            assert ship_out[-1].rstrip().endswith(
+                "backlog_bytes=0"), ship_out
+            got = [l for src, l in shipped_lines()
+                   if src == "runner-0-deep"]
+            assert got == want, (len(got), len(want))
+            surface = [l for src, l in shipped_lines()
+                       if src == "runner-0-surface"]
+            assert surface[0] == "surface-374" and all(
+                l.startswith("heartbeat group=0")
+                for l in surface[1:]), surface
+    finally:
+        mg.urllib.request.urlopen = orig_urlopen
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("mutmut-shipper bounded-async-delta tests PASS")
 
 
 # [utest->req~req-062~1]
@@ -1456,3 +1656,4 @@ if __name__ == "__main__":
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
     test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()
+    test_mutmut_shipper_bounded_async_delta()

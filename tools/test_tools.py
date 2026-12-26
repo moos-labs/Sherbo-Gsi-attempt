@@ -334,7 +334,7 @@ def test_coverage_scope_137():
         "tools/governance_gate.py": 96.53,
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 96.14,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, coverage_gate.TARGETS
@@ -1039,7 +1039,7 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/governance_gate.py", 96.53),
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
-        ("tools/mutmut_grafana.py", 99.14),
+        ("tools/mutmut_grafana.py", 99.31),
         ("tools/mutmut_runner.py", 96.14),
         ("tools/mutmut_silence_watchdog.py", 99.45)]
     assert gate.TEST_FILES == (
@@ -2411,7 +2411,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 96.53,
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
-        "tools/mutmut_grafana.py": 99.14,
+        "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 96.14,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
@@ -2423,7 +2423,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 340,
+        "tools/mutmut_grafana.py": 356,
         "tools/mutmut_runner.py": 20,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
