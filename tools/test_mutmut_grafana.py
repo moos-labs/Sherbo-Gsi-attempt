@@ -2785,8 +2785,9 @@ def test_kill_207_smoke_51991224147_grafana_survivors_exact():
             assert sys_sample["load15"] == 3.75, sys_sample
             assert sys_sample["ram_used_bytes"] == 600 * 1024
             # 7800: mutmut cmdline outside a shard dir is ours
-            fake_proc(proc, 4242, "mutmut", "S", 1000, 6000,
-                      td, "mutmut run --paths-to-mutate x")
+            fake_proc(proc, os.getpid() + 100000, "mutmut",
+                      "S", 1000, 6000, td,
+                      "mutmut run --paths-to-mutate x")
             procs, parents, _btime, reason = \
                 mg._diag_sample_procs(proc, td, [0], {})
             assert reason is None and parents == {}, parents
@@ -2806,7 +2807,8 @@ def test_kill_207_smoke_51991224147_grafana_survivors_exact():
             try:
                 for key in ("MUTMUT_DIAG_PROC_ROOT",
                             "MUTMUT_DIAG_BUDGET_MS",
-                            "MUTMUT_DIAG_STALL_S"):
+                            "MUTMUT_DIAG_STALL_S",
+                            "MUTMUT_DIAG_LAUNCH_GRACE_S"):
                     os.environ.pop(key, None)
                 line = mg._diag_for_ship(0, [0], td, ts,
                                          {0: ([], None)})
