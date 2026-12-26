@@ -189,6 +189,7 @@ jobs:
             util_rc=${util_rc:-0}
             { echo "### mutmut-parallel LIVE group $GROUP shards [$SHARDS]/$TOTAL_SHARDS resume=$RESUME (run $GITHUB_RUN_ID, head $GITHUB_SHA)"
               echo "updated $(date -u +%FT%TZ)"
+              echo "watch-heartbeat $(date -u +%FT%TZ) group=$GROUP ckpt_inflight=${ckpt_pid:-0}"
               cat /tmp/checkpoint.status 2>/dev/null
               cat /tmp/restore.status 2>/dev/null
               echo "guard: per-shard ulimit -v 3145728 (3GiB), runner group-kill timeout 300s (#160)"
@@ -217,11 +218,37 @@ jobs:
             if [ $probe_rc -eq 2 ]; then echo "checkpoint-empty-cache shard=$shard push skipped" >> /tmp/ckpt.err; echo "$shard" >> /tmp/checkpoint.skips; return 0;
             elif [ $probe_rc -ne 0 ]; then echo "checkpoint-probe-error shard=$shard rc=$probe_rc" >> /tmp/ckpt.err; return 1; fi
             rm -rf /tmp/ckpt && mkdir -p /tmp/ckpt
-            python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err || return 1
+            timeout -k 5 ${CKPT_BACKUP_TIMEOUT_S:-60} python3 -c "import sqlite3; s=sqlite3.connect('/tmp/s$shard/.mutmut-cache'); d=sqlite3.connect('/tmp/ckpt/.mutmut-cache'); s.backup(d); d.close(); s.close()" 2>/tmp/ckpt.err; backup_rc=$?
+            if [ $backup_rc -eq 124 ]; then echo "checkpoint-backup-timeout shard=$shard bound=${CKPT_BACKUP_TIMEOUT_S:-60}s" >> /tmp/ckpt.err; return 1; fi
+            [ $backup_rc -eq 0 ] || return 1
             printf '{"code_hash":"%s","run_id":"%s","head":"%s","saved_at":"%s","shard":%s}\n' "$CODE_HASH" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$(date -u +%FT%TZ)" "$shard" > /tmp/ckpt/mutmut-checkpoint-meta.json
-            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $shard run $GITHUB_RUN_ID" && git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$shard" ) 2>>/tmp/ckpt.err
+            ( cd /tmp/ckpt && git init -q -b ckpt && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' && git add .mutmut-cache mutmut-checkpoint-meta.json && git commit -qm "mutmut checkpoint shard $shard run $GITHUB_RUN_ID" && timeout -k 5 ${CKPT_PUSH_TIMEOUT_S:-120} git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:mutmut-checkpoint-$TOTAL_SHARDS-$shard" ) 2>>/tmp/ckpt.err; push_rc=$?
+            if [ $push_rc -eq 124 ]; then echo "checkpoint-push-timeout shard=$shard bound=${CKPT_PUSH_TIMEOUT_S:-120}s" >> /tmp/ckpt.err; return 1; fi
+            [ $push_rc -eq 0 ]
           }
-          checkpoint_all() { fails=0; : > /tmp/checkpoint.skips; for shard in $SHARDS; do checkpoint_shard $shard || fails=$((fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $fails -eq 0 ]; }
+          checkpoint_all() {
+            # #361: a synchronous call (final/deadline/reject path)
+            # waits for any background checkpoint first, so the
+            # shared /tmp/ckpt staging never races itself
+            if [ -z "${CKPT_BG:-}" ] && [ "${ckpt_pid:-0}" -gt 0 ]; then wait $ckpt_pid 2>/dev/null; ckpt_pid=0; fi
+            fails=0; : > /tmp/checkpoint.skips; for shard in $SHARDS; do checkpoint_shard $shard || fails=$((fails+1)); done; echo "checkpoint: group $GROUP pushed $(date -u +%FT%TZ) fails=$fails skipped-empty=$(tr '\n' ',' < /tmp/checkpoint.skips)" > /tmp/checkpoint.status; [ $fails -eq 0 ]
+          }
+          # #361: checkpoint runs in background; ship/PATCH cadence
+          # (60s) never waits on it. rc honoured by name via poll.
+          ckpt_launch() {
+            rm -f /tmp/ckpt.rc
+            ( CKPT_BG=1 checkpoint_all; echo $? > /tmp/ckpt.rc ) &
+            ckpt_pid=$!
+            ckpt_done=0
+          }
+          ckpt_poll() {
+            if [ "${ckpt_pid:-0}" -gt 0 ] && ! kill -0 $ckpt_pid 2>/dev/null; then
+              wait $ckpt_pid 2>/dev/null
+              ckpt_rc=$(cat /tmp/ckpt.rc 2>/dev/null || echo 1)
+              ckpt_pid=0
+              ckpt_done=1
+            fi
+          }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)
@@ -285,7 +312,7 @@ jobs:
             ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"
           done
-          cycles=0; patch_fails=0; ckpt_fails=0
+          cycles=0; patch_fails=0; ckpt_fails=0; ckpt_pid=0; ckpt_rc=0; ckpt_done=0
           start_ts=$(date +%s)
           next_patch=$((start_ts + 60)); next_ckpt=0; deadline=0
           if [ "${CHECKPOINT_INTERVAL_S:-0}" -gt 0 ] 2>/dev/null; then next_ckpt=$((start_ts + CHECKPOINT_INTERVAL_S)); fi
@@ -297,10 +324,15 @@ jobs:
             now=$(date +%s)
             for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done
             if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
-            if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ]; then
-              if checkpoint_all; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); fi
-              next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
+            ckpt_poll
+            if [ $ckpt_done -eq 1 ]; then
+              ckpt_done=0
+              if [ "$ckpt_rc" -eq 0 ]; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); echo "checkpoint failed rc=$ckpt_rc fails=$ckpt_fails/3"; fi
               if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
+            fi
+            if [ $next_ckpt -gt 0 ] && [ $now -ge $next_ckpt ] && [ $ckpt_pid -eq 0 ]; then
+              ckpt_launch
+              next_ckpt=$((next_ckpt + CHECKPOINT_INTERVAL_S)); [ $next_ckpt -le $now ] && next_ckpt=$((now + CHECKPOINT_INTERVAL_S))
             fi
             if [ $now -ge $next_patch ]; then
               next_patch=$((next_patch + 60)); [ $next_patch -le $now ] && next_patch=$((now + 60))
