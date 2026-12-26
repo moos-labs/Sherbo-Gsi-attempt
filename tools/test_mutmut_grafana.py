@@ -1794,7 +1794,8 @@ def test_baseline_fixture_isolation_393():
     assert ('echo "REJECT mutmut-parallel-baseline shard=$shard" '
             '>> "' + "/tmp" + '/s$shard/out"') in wf, \
         "baseline REJECT not shipped (#393)"
-    assert "progress_body; ship_patch || true; shipper_stop" in wf, \
+    assert 'tail -40 /tmp/s$shard/baseline.out >>' not in wf, "baseline tail duplicated in out (#393)"
+    assert "progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; shipper_stop" in wf, \
         "baseline final ship missing (#393)"
 
 
