@@ -476,7 +476,7 @@ def main(argv):
                 raise SystemExit("REJECT mutmut-grafana-prove "
                                  f"empty-stream shard={s}")
         hb_gap, hb_count = heartbeat_max_gap_s(
-            run, group, os.environ.get("LOKI_READ_TOKEN", ""))
+            run, group, read_token)
         hb_verdict = ("mutmut-heartbeat-stale" if hb_gap > 300 else "pass")
         print(f"HEARTBEAT-VERDICT group={group} "
               f"hb_max_gap_s={hb_gap:.0f} heartbeats={hb_count} "

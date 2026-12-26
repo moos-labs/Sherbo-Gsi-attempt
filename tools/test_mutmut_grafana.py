@@ -1256,6 +1256,7 @@ def test_mutmut207c_grafana_exact():
     # once (default "" exact on every query) and prove line
     saved_env = dict(os.environ)
     orig_query = mg.query_count
+    orig_hb = mg.heartbeat_max_gap_s
     orig_ensure = mg.log_agent.ensure_attempt_folder
     def reset_env(**kw):
         for k in ("RUNNERS", "GROUP", "SHARDS", "GITHUB_RUN_ID",
@@ -1292,13 +1293,22 @@ def test_mutmut207c_grafana_exact():
             os.environ["LOKI_READ_TOKEN"] = "changed-after-first"
             return {"all": 2, 8: 1, 9: 2}[shard]
         mg.query_count = fake_query
+        hb_calls = []
+        def fake_hb(run, group, token):
+            hb_calls.append((run, group, token))
+            return (0.0, 1)
+        mg.heartbeat_max_gap_s = fake_hb
         reset_env(GROUP="1", SHARDS="8 9")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             assert mg.main(["x", "prove"]) == 0
         assert buf.getvalue() == (
             "GRAFANA-PROVE group=1 surface=2 deep=3 "
-            "shards=8:1,9:2\n"), buf.getvalue()
+            "shards=8:1,9:2\n"
+            "HEARTBEAT-VERDICT group=1 hb_max_gap_s=0 "
+            "heartbeats=1 bound_s=300 verdict=pass\n"), \
+            buf.getvalue()
+        assert hb_calls == [("local-1", 1, "")], hb_calls
         assert calls == [
             ("local-1", 1, "all", "runner-1-surface", ""),
             ("local-1", 1, 8, "runner-1-deep", ""),
@@ -1308,8 +1318,10 @@ def test_mutmut207c_grafana_exact():
         with contextlib.redirect_stdout(io.StringIO()):
             assert mg.main(["x", "prove"]) == 0
         assert [c[4] for c in calls] == ["rtok", "rtok"], calls
+        assert hb_calls[-1] == ("local-1", 1, "rtok"), hb_calls
     finally:
         mg.query_count = orig_query
+        mg.heartbeat_max_gap_s = orig_hb
         mg.log_agent.ensure_attempt_folder = orig_ensure
         os.environ.clear(); os.environ.update(saved_env)
 
