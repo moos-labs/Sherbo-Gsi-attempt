@@ -302,13 +302,23 @@ jobs:
             local lv_dir="${SHARD_ROOT:-/tmp}/s$1" lv_rc lv_counts lv_rows lv_untested lv_mtime lv_age
             if [ -f "$lv_dir/rc" ]; then
               lv_rc=$(cat "$lv_dir/rc" 2>/dev/null || echo 1)
-              lv_counts=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:$lv_dir/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; r=c.execute('SELECT COUNT(*), COALESCE(SUM(status IS NULL OR status IN (\"\", \"untested\")),0) FROM \"%s\"'%t[0]).fetchone() if t else (0,0); print(r[0], r[1])" 2>/dev/null || echo "0 0")
+              lv_counts=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:$lv_dir/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; r=c.execute('SELECT COUNT(*), COALESCE(SUM(status IS NULL OR status IN (\"\", \"untested\")),0) FROM \"%s\"'%t[0]).fetchone() if t else (0,0); print(r[0], r[1])" 2>/dev/null || echo "-1 -1")
               lv_rows=${lv_counts% *}; lv_untested=${lv_counts#* }
+              # probe failure (missing/corrupt/locked cache) is
+              # cache-unreadable: counts never established, never
+              # exit-incomplete rows=0 (CodeRabbit #399)
+              if [ "${lv_rows:--1}" -lt 0 ]; then echo "REJECT mutmut-shard-dead shard=$1 reason=cache-unreadable rc=$lv_rc"; return 1; fi
               if [ "${lv_rows:-0}" -gt 0 ] && [ "${lv_untested:-1}" -eq 0 ]; then return 2; fi
               echo "REJECT mutmut-shard-dead shard=$1 reason=exit-incomplete rc=$lv_rc rows=${lv_rows:-0} untested=${lv_untested:-?}"
               return 1
             fi
-            if ! kill -0 $2 2>/dev/null; then echo "REJECT mutmut-shard-dead shard=$1 reason=process-exit"; return 1; fi
+            if ! kill -0 $2 2>/dev/null; then
+              # rc race: shard may write rc and exit between the
+              # rc check above and kill -0; recheck rc and judge
+              # by cache, never false process-exit (CR #399)
+              if [ -f "$lv_dir/rc" ]; then shard_liveness "$1" "$2" "$3" "$4"; return $?; fi
+              echo "REJECT mutmut-shard-dead shard=$1 reason=process-exit"; return 1
+            fi
             lv_mtime=$(stat -c %Y "$lv_dir/out" 2>/dev/null || echo $4)
             [ $lv_mtime -lt $4 ] && lv_mtime=$4
             lv_age=$(( $3 - lv_mtime ))
@@ -391,7 +401,7 @@ jobs:
               case " $shard_done " in *" $shard "*) continue;; esac
               shard_liveness $shard ${shard_pid[$shard]} $now $start_ts; lv_rc=$?
               if [ $lv_rc -eq 2 ]; then shard_done="$shard_done $shard"; echo "shard $shard terminal rc=$(cat /tmp/s$shard/rc 2>/dev/null)"; continue; fi
-              if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; checkpoint_all; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
+              if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all; then ckpt_rc=0; break; fi; sleep 10; done; if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3"; echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3" >> "/tmp/s$shard/out"; fi; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
             done
             # loop ends only after the sweep above validated
             # every shard: all pids gone AND every shard marked

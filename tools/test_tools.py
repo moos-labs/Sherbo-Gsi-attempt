@@ -686,6 +686,86 @@ def test_mutmut_runner_exit_map_185():
             "-q", "-p", "no:cacheprovider", arg], seen
         assert seen[0][1] == {"start_new_session": True}, seen
         assert seen[1] == ("wait", 300), seen
+    # termination (CR #399): pytest runs start_new_session=True,
+    # so a group SIGTERM killing the runner (shard-death
+    # watchdog) leaves pytest orphaned past its 300s timeout
+    # owner. The runner must terminate the pytest process
+    # group itself on SIGTERM/SIGINT, then exit 1; a group
+    # already gone (ProcessLookupError) is not a failure.
+    for killpg_raises in (False, True):
+        handlers, restored, term_calls = {}, [], []
+        def fake_signal(sig, handler):
+            if callable(handler):
+                handlers[sig] = handler
+                return "old-handler"
+            restored.append((sig, handler))
+            return handler
+        class TermP:
+            pid = 4244
+            def __init__(self, *a, **k):
+                pass
+            def wait(self, timeout=None):
+                if timeout == 300:
+                    assert mr.signal.SIGTERM in handlers, \
+                        "test_mutmut_runner_exit_map_185: runner " \
+                        "installs no SIGTERM handler, pytest " \
+                        "session survives group SIGTERM (#398)"
+                    handlers[mr.signal.SIGTERM](
+                        mr.signal.SIGTERM, None)
+                    raise AssertionError("handler returned")
+                assert timeout in (10, None), timeout
+                return -15
+        def fake_killpg(pid, sig):
+            term_calls.append((pid, sig))
+            if killpg_raises:
+                raise ProcessLookupError(pid)
+        saved_signal = mr.signal.signal
+        mr.subprocess.Popen = TermP
+        mr.os.killpg = fake_killpg
+        mr.signal.signal = fake_signal
+        try:
+            try:
+                mr.main(["tools/test_tools.py::test_term"])
+                raise AssertionError("main returned on SIGTERM")
+            except SystemExit as e:
+                assert e.code == 1, e.code
+        finally:
+            mr.subprocess.Popen = saved_popen
+            mr.os.killpg = saved_killpg
+            mr.signal.signal = saved_signal
+        assert term_calls == [(4244, mr.signal.SIGTERM)], term_calls
+        assert set(handlers) == {mr.signal.SIGTERM,
+                                 mr.signal.SIGINT}, handlers
+        # handler restores defaults first (no re-entry), main's
+        # finally restores the pre-existing handlers
+        assert sorted(restored, key=repr) == sorted(
+            [(s, mr.signal.SIG_DFL) for s in handlers] +
+            [(s, "old-handler") for s in handlers],
+            key=repr), restored
+    # SIGTERM before pytest even spawns: handler already
+    # installed, exits 1, no process group to terminate
+    handlers, restored = {}, []
+    def fake_signal2(sig, handler):
+        if callable(handler):
+            handlers[sig] = handler
+            return "old-handler"
+        restored.append((sig, handler))
+        return handler
+    class EarlyTermP:
+        pid = 4245
+        def __init__(self, *a, **k):
+            handlers[mr.signal.SIGTERM](mr.signal.SIGTERM, None)
+    mr.subprocess.Popen = EarlyTermP
+    mr.signal.signal = fake_signal2
+    try:
+        try:
+            mr.main(["tools/test_tools.py::test_early_term"])
+            raise AssertionError("main returned on early SIGTERM")
+        except SystemExit as e:
+            assert e.code == 1, e.code
+    finally:
+        mr.subprocess.Popen = saved_popen
+        mr.signal.signal = saved_signal
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     assert "tools/mutmut_runner.py" in wf, "workflow runner drift"
@@ -1812,7 +1892,10 @@ def test_final_checkpoint_retry_rc_265():
     # non-zero ckpt_rc so REJECT checkpoint-lost final fires; the
     # old loop recorded sleep's rc (0). Extracted shell, stubbed.
     wf = _wf("mutmut-parallel.yml")
-    line = [l.strip() for l in wf.splitlines() if "ckpt_try" in l][0]
+    # finalizer line only: the shard-death rejection branch
+    # (#398) carries its own ckpt_try retry loop earlier
+    line = [l.strip() for l in wf.splitlines()
+            if l.strip().startswith("ckpt_rc=1; for ckpt_try")][0]
     with tempfile.TemporaryDirectory() as td:
         counter = os.path.join(td, "n")
         for succeed_at, want_rc, want_tries in ((0, "1", "3"),
@@ -2424,7 +2507,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 356,
-        "tools/mutmut_runner.py": 20,
+        "tools/mutmut_runner.py": 34,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -4049,14 +4132,20 @@ def test_mutmut_shard_death_watchdog_exact():
     assert "sqlite3.connect('${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard" not in wf and "sqlite3.connect('/tmp/s$shard" not in wf, \
         "checkpoint backup still opens live cache RW (#398)"
     # caller: dead shard kills group, final ship after
-    # shipper_stop (PR #396 pattern), never concurrent
-    dead = wf[wf.index("shard_liveness $shard"):]
-    dead = dead[:dead.index("checkpoint_async")]
-    for needle in ("kill -TERM -$p", "checkpoint_all",
-                   "shipper_stop", "progress_body", "ship_patch",
-                   "exit 1"):
+    # shipper_stop (PR #396 pattern), never concurrent.
+    # Bound to the rejection branch only (CR #399): a window
+    # spanning the terminal branch would still pass if
+    # checkpoint_all moved there and rejection lost its
+    # final checkpoint.
+    dead = wf[wf.index("if [ $lv_rc -eq 1 ]; then"):]
+    dead = dead[:dead.index("exit 1; fi") + len("exit 1; fi")]
+    order = ("kill -TERM -$p", "checkpoint_wait",
+             "checkpoint_all", "shipper_stop", "progress_body",
+             "ship_patch", "exit 1")
+    for needle in order:
         assert needle in dead, (needle, dead)
-    assert dead.index("shipper_stop") < dead.index("ship_patch")
+    assert [dead.index(n) for n in order] == \
+        sorted(dead.index(n) for n in order), dead
     # extract and execute the real function
     lines = wf.splitlines()
     start = next(i for i, l in enumerate(lines)
@@ -4066,16 +4155,16 @@ def test_mutmut_shard_death_watchdog_exact():
     func = "\n".join(l[10:] if l.startswith(" " * 10) else l
                      for l in lines[start:end + 1])
     now = int(time.time())
-    def run_case(setup, pid_expr, start_ts):
+    def run_case(setup, pid_expr, start_ts, prelude=""):
         with tempfile.TemporaryDirectory() as td:
             os.makedirs(os.path.join(td, "s26"))
             setup(td)
             script = (
-                "SHARD_ROOT=%s SHARD_SILENCE_MAX_S=900\n%s\n"
+                "SHARD_ROOT=%s SHARD_SILENCE_MAX_S=900\n%s\n%s\n"
                 "sleep 30 & alive=$!\n"
                 "shard_liveness 26 %s %d %d; echo rc=$?\n"
-                "kill $alive 2>/dev/null\n"
-                % (td, func, pid_expr, now, start_ts))
+                "builtin kill $alive 2>/dev/null\n"
+                % (td, func, prelude, pid_expr, now, start_ts))
             r = subprocess.run(["bash", "-c", script],
                                capture_output=True, text=True,
                                timeout=60)
@@ -4121,6 +4210,24 @@ def test_mutmut_shard_death_watchdog_exact():
     # exited rc=0 but no terminal rows
     got = run_case(cache_case(0, []), "$alive", now - 3000)
     assert "reason=exit-incomplete" in got and "rc=1" in got, got
+    # exited but cache missing/corrupt: counts were never
+    # established, so reason=cache-unreadable, never the
+    # exit-incomplete verdict reserved for read counts (CR #399)
+    def unreadable_case(corrupt):
+        def setup(td):
+            out_at(now)(td)
+            open(os.path.join(td, "s26", "rc"), "w").write("0")
+            if corrupt:
+                open(os.path.join(td, "s26", ".mutmut-cache"),
+                     "wb").write(b"not a sqlite cache")
+        return setup
+    for corrupt in (False, True):
+        got = run_case(unreadable_case(corrupt), "$alive",
+                       now - 3000)
+        assert "REJECT mutmut-shard-dead shard=26" in got and \
+            "reason=cache-unreadable" in got and \
+            "reason=exit-incomplete" not in got and \
+            "rc=1" in got, (corrupt, got)
     # exited rc=0 with blank/NULL statuses: mutmut treats both
     # as unfinished (mutmut_merge UNTESTED={"untested","",None}),
     # so blank rows are exit-incomplete, never terminal (cubic P1)
@@ -4135,6 +4242,62 @@ def test_mutmut_shard_death_watchdog_exact():
     got = run_case(out_at(now), "999999", now - 3000)
     assert "REJECT mutmut-shard-dead shard=26" in got and \
         "reason=process-exit" in got and "rc=1" in got, got
+    # rc race (CR #399): shard writes rc and exits between the
+    # rc check and kill -0; kill override lands rc at exactly
+    # that instant and reports the pid gone. Terminal cache
+    # must win (rc=2, no reject), incomplete cache must read
+    # exit-incomplete -- never a false process-exit abort.
+    def race_case(statuses):
+        def setup(td):
+            cache_case(2, statuses)(td)
+            os.remove(os.path.join(td, "s26", "rc"))
+        return setup
+    race = 'kill() { echo 2 > "$SHARD_ROOT/s26/rc"; return 1; }'
+    got = run_case(race_case(["killed", "survived"]), "$alive",
+                   now - 3000, prelude=race)
+    assert "REJECT" not in got and "rc=2" in got, got
+    got = run_case(race_case(["killed", "untested"]), "$alive",
+                   now - 3000, prelude=race)
+    assert "reason=exit-incomplete" in got and \
+        "reason=process-exit" not in got and "rc=1" in got, got
+    # final checkpoint on shard death (CR #399): bounded
+    # retries, loss reported by name, ship sequence preserved.
+    # Execute the real rejection branch with stubbed deps;
+    # only the out-file path is redirected into the temp dir.
+    def dead_case(fail_until):
+        with tempfile.TemporaryDirectory() as td:
+            branch = dead.replace('"/tmp/s$shard/out"',
+                                  '"%s/out"' % td)
+            script = (
+                "shard=26; lv_rc=1; pids=''\n"
+                "sleep() { :; }\n"
+                "checkpoint_wait() { echo checkpoint_wait; }\n"
+                "checkpoint_all() { n=$(cat %s/count 2>/dev/null "
+                "|| echo 0); n=$((n+1)); echo $n > %s/count; "
+                "echo checkpoint_all-$n; [ $n -gt %d ]; }\n"
+                "shipper_stop() { echo shipper_stop; }\n"
+                "progress_body() { echo progress_body; }\n"
+                "ship_patch() { echo ship_patch; }\n"
+                "%s\n" % (td, td, fail_until, branch))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            count = open(os.path.join(td, "count")).read().strip()
+            return r.returncode, count, r.stdout + r.stderr
+    rc, count, got = dead_case(2)
+    assert rc == 1 and count == "3" and \
+        "checkpoint-lost" not in got and \
+        got.index("checkpoint_all-3") < \
+        got.index("shipper_stop") < got.index("ship_patch"), got
+    rc, count, got = dead_case(99)
+    assert rc == 1 and count == "3" and \
+        "REJECT checkpoint-lost" in got and \
+        "shard=26" in got and \
+        got.index("checkpoint-lost") < \
+        got.index("shipper_stop") < got.index("ship_patch"), got
+    rc, count, got = dead_case(0)
+    assert rc == 1 and count == "1" and \
+        "checkpoint-lost" not in got, got
     # wait-loop order (cubic P1): a shard exiting between polls
     # must still face the final per-shard liveness sweep; the
     # all-wrapper-pids-gone break may only fire after that sweep

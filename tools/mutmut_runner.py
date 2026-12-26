@@ -7,7 +7,12 @@ selection; local red/nonzero kill proofs did not transfer.
 
 #219: argv carries exact covering-test nodeids chosen by
 mutmut_config.pre_mutation (any build test file); no argv is the
---rerun-all / baseline full suite: every build test file."""
+--rerun-all / baseline full suite: every build test file.
+
+#398: pytest start_new_session=True survives a group SIGTERM that
+kills this runner (shard-death watchdog), orphaned past its 300s
+timeout owner; the runner terminates the pytest process group
+itself on SIGTERM/SIGINT before exiting."""
 import os
 import signal
 import subprocess
@@ -28,21 +33,42 @@ def map_exit(rc):
     return 0 if rc == 0 else 1
 
 
-def main(argv):
-    p = subprocess.Popen(
-        [sys.executable, "-m", "pytest", "-x", "-q",
-         "-p", "no:cacheprovider"]
-        + (list(argv) if argv else list(TEST_FILES)),
-        start_new_session=True)
+def _terminate(p):
     try:
-        rc = p.wait(timeout=300)
-    except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGTERM)
+        return p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        return p.wait()
+    except ProcessLookupError:
+        return p.wait()
+
+
+def main(argv):
+    p = None
+
+    def _on_term(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        if p is not None:
+            _terminate(p)
+        raise SystemExit(1)
+
+    olds = {s: signal.signal(s, _on_term)
+            for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        p = subprocess.Popen(
+            [sys.executable, "-m", "pytest", "-x", "-q",
+             "-p", "no:cacheprovider"]
+            + (list(argv) if argv else list(TEST_FILES)),
+            start_new_session=True)
         try:
-            rc = p.wait(timeout=10)
+            rc = p.wait(timeout=300)
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            rc = p.wait()
+            rc = _terminate(p)
+    finally:
+        for sig, old in olds.items():
+            signal.signal(sig, old)
     return map_exit(rc)
 
 
