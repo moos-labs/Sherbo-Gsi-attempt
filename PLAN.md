@@ -1110,9 +1110,16 @@ backfilled check times (#233). Open queue:
 - #279 TPKG-CTRL-01 TPKG-DONE-01 current-head controls and 900s re-proof owed; r3 evidence 2026-12-25: 9/9 controls CONTROL-CHECK PASS extra=none on 8989d66fecaf (plant-off 51835458897, heartbeat-stale 51835466851, lossy 51835474615, buffered 51835482254, diag-tail-broken 51835490426, diag-hang 51835498407, plant-source-direct 51835506680, plant-source-lost 51835516608, anomaly 51835526214; attempts Sherbo-Gsi-279r3-<control>), then 900s control=none run 51838335258 attempt Sherbo-Gsi-279r3-none success on 94a146bb0545 (delta 8989d66..94a146b verified docs/test/records only: PLAN.md, clean/test_log_agent.py, tools/test_governance_gate.py, live-log records; no shipped file, shipped identical between proof heads) PROOF PASS identical=true interleaved=true uncovered=0 total=sum=856 compared=526 challenges 3/3 canary=3 seq_max=527 heartbeats=136 hb_max_gap_s=11.317 diag=pass watch_anomalies=0; main then moved shipped files (113dbfb coverage_gate/governance, c3f5371 mutmut_merge) during/after the sequence, so r3 is not the final-head proof and final-head controls + 900s re-run remains owed after the queue settles, sequenced with #207 (DONE-02)
 - #286 TPKG-MUT-01 mutmut live-progress, ship and checkpoint shell gaps
 - #287 TPKG-MUT-03 merge guards build-time complete; exact merge accounting on fresh current-head final run owed (after #207/#219 final mutmut proof)
-- #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof
+- #351 Merge shell exact test leaks MUTANT_UNDER_TEST into nested merge, empty-shard reject on fresh mutmut proof; reopened 2026-12-26, strict exact-merge-accounting criterion unmet (no successful fresh re-proof with exact merge after PR #352)
 - #354 Mutmut shard step blind during per-shard baselines and stale temp paths in .coverage reject every shard
 - #357 Reconstructed live-log records claim every-5-minutes watching with >300s check gaps, gate exempts them
+- #359 PR 358 merged with unaddressed cubic P2s: string-only shard-isolation test, live-log record substantiation
+- #361 Mutmut watch loop blind during checkpoint: ship/PATCH cadence exceeds 300s on live proof 51863358813
+- #362 No watchdog alarm: mutmut surface-stream silence over 120s during in_progress run alerts nobody until the 30m audit
+- #363 Mutmut runner lacks named silence/heartbeat verdict equivalent to clean-audit log-agent discipline
+- #373 Watchdog jobs fetch unauthenticated: GitHub 403 poisons jobs cache, stale in_progress jobs fake surface silence; authenticated helper route, cache written only on 200+valid jobs, non-200 is QUERY_FAILED never silence (tools/mutmut_silence_watchdog.py)
+- #374 Mutmut shipper synchronous 100-line chunks at ~100 lines/s: bounded delta, larger async chunks, cadence control (tools/mutmut_grafana.py push_streams)
+- #377 Empty shards 3/16/25/30 on fresh proof 51863358813: empty-cache fixture shared /tmp race fails mutmut-internal baseline; per-process fixture paths, 8-parallel made-to-fail control
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1176,7 +1183,7 @@ are never embedded in the template.
    (ratchet 98.19), governance_gate 1058/1092 = 96.89% on local
    Python 3.12 (ratchet 96.53, denominator grown by the #282/#266
    governance gates and the #330 duplicate-test gate since the
-   1dbfcdb8 measurement; AST denominator pin 870), mutmut_parallel_plan 72/72 = 100%,
+   1dbfcdb8 measurement; AST denominator pin 880 (grown by select_chronology_test, #377 multi-lane chronology)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 234/236 = 99.15% (ratchet 99.14),
    mutmut_runner 25/26 = 96.15% (ratchet 96.14). Each target's
