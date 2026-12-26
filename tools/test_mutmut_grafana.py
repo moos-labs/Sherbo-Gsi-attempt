@@ -3200,14 +3200,26 @@ def test_kill_207_smoke_52009530632_partition_exact():
     # result and an evidence token, all exact-matched below;
     # a prose-only, altered-diff, altered-evidence or
     # swapped-result row rejects by name (controls at end).
-    # Static exact-match fixture over the doc rows; run
-    # provenance and red-alone/probe evidence are recorded
-    # in the doc section, not re-executed by this gate.
+    # Rows are also bound outside the doc: the old-side diff
+    # fragment must sit on the exact cited source line (a
+    # stale row reds when source moves), shard counts must
+    # sum to the 9354 universe and 22 survivors, and the
+    # live-log record must carry the same survivor id set
+    # with liveness claimed only for diag-bearing checks
+    # (diag_n=0 / Loki-error checks are unobserved). The
+    # smoke itself is not re-executed here; red-alone/probe
+    # evidence and the fresh exact proof stay as recorded.
     import re
     root = os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))
     text = open(os.path.join(
         root, "docs/mutmut-survivors-207.md")).read()
+    record = open(os.path.join(
+        root, "docs/live-log-records/52009530632.md")).read()
+    sources = {p: open(os.path.join(root, p)).readlines()
+               for p in ("tools/mutmut_grafana.py",
+                         "clean/log_agent.py",
+                         "tools/governance_gate.py")}
     marker = ("## Run 52009530632 subset smoke survivors (22)")
     assert marker in text, \
         "smoke 52009530632 partition section absent (#207)"
@@ -3284,7 +3296,7 @@ def test_kill_207_smoke_52009530632_partition_exact():
          'our = [_diag_unavail(sample, "procs")] * 4',
          'our = [_diag_unavail(sample, "procs")] * 5',
          "equivalent", probe_ev)]
-    def validate(sec):
+    def validate(sec, rec=record, src=sources):
         rows = [(int(i), loc, old, new, result, ev)
                 for i, loc, old, new, result, ev
                 in row_re.findall(sec)]
@@ -3304,6 +3316,73 @@ def test_kill_207_smoke_52009530632_partition_exact():
             return "smoke3 partition overlap (#207)"
         if "22 = 8 killed + 14 equivalent" not in sec:
             return "smoke3 partition arithmetic absent (#207)"
+        split = (sum(r[4] == "killed" for r in rows),
+                 sum(r[4] == "equivalent" for r in rows))
+        if split != (8, 14):
+            return f"smoke3 partition split {split} (#207)"
+        flat = " ".join(sec.split())
+        for token in ("Subset smoke run 52009530632 on main "
+                      "`b7064bd0`",
+                      "universe 9354 exact both shards",
+                      "terminal comment 8104518537",
+                      "full mutmut job log 160808678882"):
+            if token not in flat:
+                return (f"smoke3 partition provenance "
+                        f"{token!r} absent (#207)")
+        shards = [(int(k), int(sv), int(sk)) for k, sv, sk in
+                  re.findall(r"shard [01] killed (\d+) "
+                             r"survived (\d+) skipped (\d+)",
+                             flat)]
+        if (len(shards) != 2
+                or [sum(x) for x in shards] != [9354, 9354]
+                or sum(x[1] for x in shards) != 22):
+            return f"smoke3 partition shard sums {shards} (#207)"
+        for mid, loc, old_frag, new_frag, _r, _e in rows:
+            path, _, line_no = loc.rpartition(":")
+            line = src[path][int(line_no) - 1]
+            if old_frag not in line or new_frag in line:
+                return (f"smoke3 partition stale source "
+                        f"{mid} {loc} (#207)")
+        for token in ("Run: 52009530632",
+                      "Head: b7064bd05c05129740162f658bce21"
+                      "da39049f08",
+                      "survived17", "survived5"):
+            if token not in rec:
+                return (f"smoke3 partition record {token!r} "
+                        f"absent (#207)")
+        rec_ids = set()
+        for group in re.findall(
+                r"recurring equivalents \(([\d,]+)\)"
+                r"|survivors shard0 ([\d,]+)"
+                r"|shard1 ([\d,]+), equivalents", rec):
+            rec_ids.update(int(x) for g in group if g
+                           for x in g.split(","))
+        if rec_ids != set(ids):
+            return (f"smoke3 partition record survivor set "
+                    f"{sorted(rec_ids)} != {sorted(ids)} (#207)")
+        for phrase in ("throughout the recorded checks",
+                       "at every recorded check",
+                       "worker alive/terminal never dead,"):
+            if phrase in rec:
+                return (f"smoke3 partition record liveness "
+                        f"overstated {phrase!r} (#207)")
+        for token in ("liveness unobserved",
+                      "diag-bearing checks from 21:26:13Z",
+                      "21:20:02Z-21:23:42Z"):
+            if token not in rec:
+                return (f"smoke3 partition record liveness "
+                        f"scope {token!r} absent (#207)")
+        checks = [ln for ln in rec.splitlines()
+                  if ln.startswith("- 2026-")]
+        blind = [ln for ln in checks
+                 if 'diag_n=0"' in ln or "loki_err=" in ln]
+        seen = [ln for ln in checks if "worker=" in ln]
+        if (len(checks) != 15 or len(blind) != 4
+                or any("worker=" in ln for ln in blind)
+                or len(seen) != 10):
+            return (f"smoke3 partition record checks "
+                    f"{len(checks)}/{len(blind)}/{len(seen)} "
+                    f"(#207)")
         return None
     reject = validate(section)
     assert reject is None, reject
@@ -3322,9 +3401,24 @@ def test_kill_207_smoke_52009530632_partition_exact():
                 "evidence=" + kill_ev,
                 "evidence=prose:trust-me", 1)),
             ("swapped-result", section.replace(
-                "result=killed", "result=equivalent", 1))):
+                "result=killed", "result=equivalent", 1)),
+            ("altered-provenance", section.replace(
+                "killed 297 survived 17",
+                "killed 298 survived 17", 1))):
         assert validate(bad) is not None, \
             f"smoke3 partition control {label} accepted (#207)"
+    stale = {k: list(v) for k, v in sources.items()}
+    stale["tools/mutmut_grafana.py"][160] = "clk = 100\n"
+    assert validate(section, src=stale) is not None, \
+        "smoke3 partition control stale-source accepted (#207)"
+    assert validate(section, rec=record.replace(
+        "shard0 7431,", "shard0 7439,", 1)) is not None, \
+        "smoke3 partition control fabricated-record accepted"
+    assert validate(section, rec=record.replace(
+        "liveness unobserved",
+        "worker alive/terminal throughout the recorded "
+        "checks", 1)) is not None, \
+        "smoke3 partition control overstated-liveness accepted"
 
 # [utest->req~req-058~1,req~req-062~1]
 def test_heartbeat_diag_409_exact():

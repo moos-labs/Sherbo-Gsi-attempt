@@ -959,12 +959,20 @@ individual result and evidence token, exact-matched by
 `test_kill_207_smoke_52009530632_partition_exact` (prose
 after `--` is explanation only, never the proof; a
 prose-only, altered-diff, altered-evidence or
-swapped-result row rejects by name). The partition gate
-itself is a static exact-match fixture over these rows; run
-provenance is the terminal comment and full job log above,
-and the killed/equivalent evidence is the red-alone and
-differential-probe execution recorded here, not a re-run
-of the smoke inside the gate.
+swapped-result row rejects by name). The gate also binds
+the rows outside this doc: each old-side diff fragment
+must sit on its exact cited source line (a stale row
+rejects when source moves), the shard counts must sum to
+the 9354 universe and 22 survivors, and the live-log
+record docs/live-log-records/52009530632.md must carry
+the same survivor id set with liveness claimed only for
+diag-bearing checks. Run provenance is the terminal
+comment and full job log above, and the
+killed/equivalent evidence is the red-alone and
+differential-probe execution recorded here; the gate
+does not re-run the smoke, and exact
+identity/interleaving/accounting/challenge proof remains
+owed with the fresh exact proof.
 
 ### Killed (8)
 
