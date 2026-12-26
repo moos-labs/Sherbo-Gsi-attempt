@@ -288,3 +288,118 @@ Equivalent (61), proven individually against each diff:
   a nameless label before the value expression is read.
 - 6398: `job_started = ""` for None; its only read is
   `(job_started or started)`, falsy either way.
+## 51863358813 coverage_gate/log_agent survivors + suspicious
+
+Fresh 4x8 run 51863358813 (head `eaeeefed`, universe 7373):
+group terminal comments 8080088710, 8080132059, 8080165548,
+8080317582. Their union (shards 3/16/25/30 tallies absent, so a
+floor) is survived 333 + suspicious 15. This section classifies
+only this lane's two files: `clean/coverage_gate.py` 39 survived
++ 1 suspicious and `clean/log_agent.py` 61 survived + 14
+suspicious. The triage snapshot 8080653194 undercounted
+log_agent as 10 survived + 13 suspicious; the union above is
+the corrected count. Mutant ids are that run's ids; each was
+decoded from its cache line/index against mutmut 2.5.1 operator
+order (post-order children, then the node; augmented assignment
+alternatives reversed).
+
+Killed by exact assertions, first in their test files so
+covering-test selection runs them before hang-prone tests:
+
+- `test_mutmut207_coverage_gate_survivors_exact`
+  (tools/test_tools.py): runtime-verdict verified defects full
+  tuple exact (4549, 4554, 4558, 4562, 4563, 4566, 4572, 4577,
+  4582, 4583, 4586, 4593, 4594, 4596, 4598), `_api_get`
+  headers/timeout/default-attempts/retry-bound/sleep exact
+  (4687, 4692, 4693, 4694, 4695, 4696, 4702, 4703, 4704, 4705,
+  4706, 4708, 4709, 4710), compare URL exact (4714),
+  `_current_head` git fallback with env absent (4720), main
+  empty/malformed evidence and token-env exact (4728, 4729,
+  4731, 4732, 4734, 4735), `__main__` guard both ways (4761
+  suspicious).
+- `test_mutmut207_log_agent_survivors_exact`
+  (clean/test_log_agent.py): watch-kinds split exact (2352),
+  dispatch receipt flush exact (1942), challenge nonce
+  randbytes(8)/value exact (1944, 1945 suspicious), gh_get
+  500/599/600 bounds, waited start/accumulation, ==120 total
+  wait, unparseable/past Retry-After, reset branch, headerless
+  waits exact (3093, 3110, 3111, 3112, 3113, 3125, 3131, 3133,
+  3134, 3143, 3144, 3148, 3149, 3150, 3162, 3178, 3182, 3183),
+  jobs-reject flush exact (3187), find-diag-pages empty-start
+  break exact (3245), diag absent line exact (3526).
+- `test_mutmut207_log_agent_suspicious_exact`: bounded fakes
+  kill the hang mutants in ms — folder re-list break (1280),
+  tee heartbeat not-removal and EOF break (1694, 1713),
+  owner-watch start/done/break one-poll exact (2539, 2547,
+  2550, 2560, 2561, 2569, 2570), diag deadline break one-read
+  exact (3494, 3495).
+
+Equivalent, proven individually:
+
+- coverage_gate 4575: `run.get("head_sha", "")` default
+  `""` -> `"XXXX"`; a missing head_sha startswith a
+  `[0-9a-f]{7,40}` head is false for both defaults.
+  4724: `evidence = None` -> `evidence = ""` on unreadable
+  evidence; both are not a dict, same runtime-verdict line
+  and reject, verified path never entered.
+- log_agent 325, 332: `or ""` -> `or "XXXX"` under
+  `[0-9a-f]{8,32}` / `\d+` fullmatch; XXXX fails both, a
+  present value short-circuits identically. 635, 643, 648:
+  replace count 1 -> 2 where each anchor count is validated
+  exactly 1 before the replace. 746, 923: `range(5)` ->
+  `range(6)` where `attempt == 4` raises on the last failure,
+  so a sixth iteration is unreachable. 1184: strip set
+  `"-"` -> `"XX-XX"` on a slug already reduced to
+  `[a-z0-9-]`; X cannot occur. 1634, 1635: `direct_n -= 1`
+  and `direct_n += 2` from 0, read only as `% 3 == 0`; both
+  drop every third direct beat exactly. 1839: schedule
+  `len(times) < target` -> `<=`; the body breaks when
+  `left` reaches 0, so the loop never re-enters at target.
+  1847: that break -> continue re-tests the same while
+  condition, false at target, same times. 1992: ValueError
+  message text; the handler prints only the exception type
+  and phase, the message never surfaces. 2468, 2469, 2470:
+  constructed heartbeat-gap dict kind/source keys and value;
+  structural reads only `a["detail"]`, report kind/source
+  come from the found key and source name. 2494: structural
+  report cap 1 -> 2; structural_done admits each
+  (kind, source) once and no other call site reports a
+  structural kind, so the counter is 0 at the only report.
+  2624, 2763: `in_echo = in_env = None` for False; both are
+  only truth-tested and reassigned before any true read.
+  2732, 2734, 2736, 2738: accounting initial
+  seen_run/in_echo/in_env/post = None for False, same
+  truth-test/reassign argument. 2739, 2740: echo_n starts
+  None / 1; echo counting is unreachable before a group Run
+  line resets echo_n to 0 and sets in_echo. 2743:
+  action_step = None for False, truth-tested and reassigned
+  at every group Run line. 3026: interleave ratio else-1
+  for else-0; mono_span below 10000 already returned
+  undecidable, so the else branch is unreachable. 3121:
+  reset default `""` -> `"XXXX"`; only `reset.isdigit()`
+  reads it and XXXX is not digits, same fallthrough.
+  3138, 3158, 3174: gh_get backoff cap 40 -> 41; at
+  attempts 1-4 the uncapped wait is at most 40, and at
+  attempt 5 the max-attempts reject fires with the same
+  message whatever the capped wait, so 41 is unobservable.
+  3194: fetch-job-log `range(6)` -> `range(7)`; attempt 5
+  always returns or raises (404 retry guard is attempt < 5),
+  a seventh iteration is unreachable. 3331: exempted
+  default `""` -> `"XXXX"` under `\d+` fullmatch, both fail.
+  3375: diag grew = None for False, truth-tested and set
+  True only when pages grow. 3443: diag reason None -> ""
+  on the complete/tail-forced PASS; the only later reads
+  are `is None` under `not complete` (false here) and a
+  truth test for the reason suffix (both omit it).
+  3726: audit-result-not-streamed string widened; the first
+  clause already rejects any prove log containing it,
+  because it contains result-not-streamed as a substring.
+  3780: prove `range(13)` -> `range(14)`; attempt == 12
+  breaks, a fourteenth iteration is unreachable. 4007:
+  heartbeat-liveness `hb_stream > 0` -> `>= 0`; no heartbeat
+  line means heartbeat_stats stale is true, so the
+  not-stale clause already decides identically.
+
+No closing keywords; #207 closes only on the fresh exact
+proof. Shards 3/16/25/30 survivors, if any, surface only in
+that proof and are not claimed here.

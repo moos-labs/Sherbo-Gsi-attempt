@@ -58,6 +58,213 @@ def _merge(caches):
         return _Result(rc, stdout), accounting
 
 
+# [utest->req~req-052~1]
+def test_mutmut207_coverage_gate_survivors_exact():
+    # #207 run 51863358813 coverage_gate survivors/suspicious exact,
+    # first in file so covering-test selection kills the __main__
+    # guard mutant in ms, not after a full-suite rerun. Equivalents
+    # 4575/4724: docs/mutmut-survivors-207.md.
+    import contextlib, io, json as _json, types
+    import urllib.error, urllib.request
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    doc = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    assert "51863358813 coverage_gate/log_agent" in doc, doc[-500:]
+    # runtime_verdict verified defects: full tuple exact, never a
+    # substring (fstring-wrap and dict-key mutants survive those)
+    ev = {"folder-readback": {"run": 42, "head": "abc1234"}}
+    good = {"path": ".github/workflows/clean-audit.yml",
+            "status": "completed", "conclusion": "success",
+            "head_sha": "abc1234" + "0" * 33}
+    def verdict(run=None, ancestors=None, evidence=None):
+        return gate.runtime_verdict(
+            evidence if evidence is not None else ev,
+            verified=({42: run if run is not None else good},
+                      ancestors if ancestors is not None
+                      else {"abc1234"}))
+    line1 = "RUNTIME-COVERAGE 1/20 threshold=90%"
+    assert verdict({**good, "path": ".github/workflows/ci.yml"}) == (
+        line1, "REJECT runtime-evidence-workflow-mismatch "
+        "item=folder-readback run=42 "
+        "path=.github/workflows/ci.yml")
+    assert verdict({**good, "status": "in_progress"}) == (
+        line1, "REJECT runtime-evidence-not-completed "
+        "item=folder-readback run=42 status=in_progress")
+    assert verdict({**good, "conclusion": "failure"}) == (
+        line1, "REJECT runtime-evidence-conclusion-mismatch "
+        "item=folder-readback run=42 conclusion=failure "
+        "want=success")
+    assert verdict({**good, "head_sha": "f" * 40}) == (
+        line1, "REJECT runtime-evidence-head-mismatch "
+        "item=folder-readback run=42 head=abc1234 "
+        "run_head=" + "f" * 40)
+    assert verdict(ancestors=set()) == (
+        line1, "REJECT runtime-evidence-head-not-ancestor "
+        "item=folder-readback head=abc1234")
+    reused = {"control-plant-off": {"run": 42, "head": "abc1234"},
+              "control-lossy": {"run": 42, "head": "abc1234"}}
+    assert verdict({**good, "conclusion": "failure"},
+                   evidence=reused) == (
+        "RUNTIME-COVERAGE 2/20 threshold=90%",
+        "REJECT runtime-evidence-run-reused "
+        "items=control-lossy,control-plant-off run=42")
+    # _api_get: headers/timeout/attempts/sleep exact
+    class Resp:
+        def __init__(self, payload): self._b = _json.dumps(payload).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return self._b
+    saved = (urllib.request.urlopen, gate.time, gate.subprocess,
+             gate.run, gate.ROOT, gate.github_fetchers)
+    saved_env = {k: os.environ.pop(k, None) for k in
+                 ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_SHA")}
+    try:
+        def api(queue, **kw):
+            calls, sleeps = [], []
+            def opener(req, timeout=None):
+                calls.append((req, timeout))
+                item = queue.pop(0)
+                if isinstance(item, int):
+                    raise urllib.error.HTTPError(
+                        req.full_url, item, "e", None, None)
+                return Resp(item)
+            urllib.request.urlopen = opener
+            gate.time = types.SimpleNamespace(sleep=sleeps.append)
+            try:
+                return gate._api_get("/actions/runs/42", "tok207",
+                                     **kw), calls, sleeps
+            except RuntimeError as e:
+                return str(e), calls, sleeps
+        out, calls, sleeps = api([{"id": 42}])
+        assert out == {"id": 42} and sleeps == [], (out, sleeps)
+        req, timeout = calls[0]
+        assert req.full_url == (
+            "https://api.github.com/repos/moos-labs/"
+            "Sherbo-Gsi-attempt/actions/runs/42"), req.full_url
+        assert timeout == 30, timeout
+        assert req.get_header("Authorization") == "Bearer " + "tok207"
+        assert req.get_header("Accept") == \
+            "application/vnd.github+json", req.headers
+        assert req.headers.get("User-agent") == "coverage-gate", \
+            req.headers
+        # default attempts=4 exact: 4 calls, sleeps 5/10/15 only
+        out, calls, sleeps = api([403] * 9)
+        assert out == "api /actions/runs/42 HTTP 403", out
+        assert len(calls) == 4 and sleeps == [5, 10, 15], \
+            (len(calls), sleeps)
+        # attempts=2: one retry only (attempt+1<attempts exact)
+        out, calls, sleeps = api([403] * 9, attempts=2)
+        assert len(calls) == 2 and sleeps == [5], (len(calls), sleeps)
+        # 500 never retries; 429 retries once then succeeds
+        out, calls, sleeps = api([500, {"id": 1}])
+        assert out == "api /actions/runs/42 HTTP 500", out
+        assert len(calls) == 1 and sleeps == [], (len(calls), sleeps)
+        out, calls, sleeps = api([429, {"id": 2}])
+        assert out == {"id": 2} and sleeps == [5], (out, sleeps)
+        # fetch_ancestor: exact compare URL, status mapping exact
+        seen = []
+        def opener2(req, timeout=None):
+            seen.append((req.full_url, timeout))
+            return Resp({"status": "identical"})
+        urllib.request.urlopen = opener2
+        fetch_run, fetch_ancestor = gate.github_fetchers("tok207")
+        assert fetch_ancestor("abc1234", "def5678") is True
+        assert seen == [(
+            "https://api.github.com/repos/moos-labs/"
+            "Sherbo-Gsi-attempt/compare/abc1234...def5678", 30)], seen
+        # _current_head: env absent falls back to git exact, never a
+        # mutated default; env present wins exact
+        git_calls = []
+        gate.subprocess = types.SimpleNamespace(
+            check_output=lambda *a, **k: git_calls.append((a, k))
+            or "c" * 40 + "\n")
+        assert gate._current_head() == "c" * 40
+        assert git_calls == [(
+            (["git", "-C", gate.ROOT, "rev-parse", "HEAD"],),
+            {"text": True})], git_calls
+        os.environ["GITHUB_SHA"] = "d" * 40
+        assert gate._current_head() == "d" * 40
+        del os.environ["GITHUB_SHA"]
+        # main(): empty evidence never enters the verified path;
+        # malformed head never fetches; token env exact both names
+        gate.run = lambda *a, **k: ([], [])
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "docs"))
+            gate.ROOT = td
+            def main_with(evidence, **kw):
+                with open(os.path.join(
+                        td, "docs/runtime-coverage.json"), "w") as f:
+                    _json.dump(evidence, f)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = gate.main(**kw)
+                return rc, buf.getvalue()
+            rc, out = main_with({})
+            assert rc == 1 and out == (
+                "RUNTIME-COVERAGE 0/20 = 0.00% threshold=90%\n"
+                "REJECT runtime-coverage-below-90 covered=0 "
+                "denominator=20 pct=0.00 missing="
+                + ",".join(gate.RUNTIME_ITEMS) + "\n"), out
+            def no_fetch(run_id):
+                raise AssertionError("fetch on malformed evidence")
+            rc, out = main_with(
+                {"folder-readback": {"run": 42, "head": 123}},
+                fetch_run=no_fetch,
+                fetch_ancestor=lambda h, c: True,
+                current_head="a" * 40)
+            assert rc == 1 and out == (
+                "RUNTIME-COVERAGE 1/20 threshold=90%\n"
+                "REJECT runtime-coverage-evidence-invalid "
+                "item=folder-readback\n"), out
+            full = {item: {"run": 100 + i, "head": "abc1234"}
+                    for i, item in enumerate(gate.RUNTIME_ITEMS)}
+            by_run = {100 + i: gate.RUNTIME_SPEC[item]
+                      for i, item in enumerate(gate.RUNTIME_ITEMS)}
+            def fetch_ok(run_id):
+                path, conclusion = by_run[run_id]
+                return {"path": path, "status": "completed",
+                        "conclusion": conclusion,
+                        "head_sha": "abc1234" + "0" * 33}
+            for env_name, token in (("GITHUB_TOKEN", "tok-gh"),
+                                    ("GH_TOKEN", "tok-gh2")):
+                os.environ.pop("GH_TOKEN", None)
+                os.environ.pop("GITHUB_TOKEN", None)
+                os.environ[env_name] = token
+                made = []
+                gate.github_fetchers = lambda tok: (
+                    made.append(tok),
+                    (fetch_ok, lambda h, c: True))[1]
+                rc, out = main_with(full, current_head="a" * 40)
+                assert made == [token], (env_name, made)
+                assert rc == 0 and out == (
+                    "RUNTIME-COVERAGE 20/20 = 100.00% threshold=90%\n"
+                    "RUNTIME-EVIDENCE verified runs=20 heads=1 "
+                    "current=aaaaaaaa\n"), out
+    finally:
+        (urllib.request.urlopen, gate.time, gate.subprocess,
+         gate.run, gate.ROOT, gate.github_fetchers) = saved
+        for k, v in saved_env.items():
+            if v is not None:
+                os.environ[k] = v
+    # __main__ guard exact both ways, early (4761 suspicious)
+    import builtins, runpy
+    src = open(os.path.join(ROOT, "clean/coverage_gate.py")).read()
+    src = src.replace("sys.exit(main())", "print('GATE-MAIN207')")
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "mod.py")
+        open(path, "w").write(src)
+        for run_name, want in (("mod207", []),
+                               ("__main__", ["GATE-MAIN207"])):
+            got, orig_print = [], builtins.print
+            builtins.print = lambda *a, **k: got.append(a[0])
+            try:
+                runpy.run_path(path, run_name=run_name)
+            finally:
+                builtins.print = orig_print
+            assert got == want, (run_name, got)
+
+
 # [utest->req~req-058~1]
 def test_mutmut_merge_accounting_139():
     # complete union: owner status wins, skipped everywhere is its class
@@ -1879,8 +2086,14 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            assert shipped[0] == "s2" and shipped[1].startswith(
-                "heartbeat group=0"), shipped
+            # #363: every ship also carries the heartbeat verdict,
+            # on the surface stream specifically
+            surface = [v[1] for b in bodies for st_ in b["streams"]
+                       if st_["stream"]["source"] ==
+                       "runner-0-surface" for v in st_["values"]]
+            assert shipped[0] == "s2" and len(shipped) == 2 and \
+                surface == shipped and shipped[1].startswith(
+                    "heartbeat group=0 verdict=ok age_s="), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count
@@ -2208,7 +2421,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 285,
+        "tools/mutmut_grafana.py": 307,
         "tools/mutmut_runner.py": 20,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
@@ -3398,7 +3611,7 @@ def test_mutmut_checkpoint_blocks_ship_cadence():
 
 
 # [utest->req~req-058~1,req~req-062~1]
-def test_mutmut_named_silence_verdict():
+def test_mutmut_named_silence_verdict_shipper_361():
     # #363 made-to-fail, executable: a blocked/silent shipper
     # yields the named mutmut-heartbeat-stale verdict by name
     # (clean-audit heartbeat-stale equivalent); healthy cadence
@@ -3459,6 +3672,7 @@ def test_mutmut_named_silence_verdict():
 
 
 if __name__ == "__main__":
+    test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
     test_mutmut_runner_exit_map_185()
     test_mutmut_parallel_guard_160()
@@ -3468,7 +3682,7 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence()
     print("tools tests PASS")
