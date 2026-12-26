@@ -665,3 +665,59 @@ until the fresh exact proof.
 - 8045 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
 - 8046 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
 - 8047 tools/mutmut_silence_watchdog.py:230: same self_test stale-cache fixture argument as 8036 (fetch 403 raises before cache read; stale value unobserved)
+
+## Run 51921921908 group3 killed (38) + equivalent (35)
+
+Proof run 51921921908 group3 (shards 24-31) survivors: 73 =
+38 killed + 35 equivalent. The 38 killable survivors below
+are killed by the test_kill_207_g3_* exact tests (each mutant
+applied alone red against its test, green unmutated, lane
+G3-KILL); mutant ids and lines are that run's triage rows.
+The 35 equivalents are the 30 triage equivalents plus
+needs-decision 4579, 6752, 8029, 8032 resolved equivalent on
+exact-diff evidence plus 2415 corrected from killable; their
+proof rows are owned by the equivalents section (PR #403,
+29 ids) and the earlier sections above (746, 3194, 3375,
+5170, 5205, 5440) and are not repeated here. Shard26 untested
+mutants are not claimed here.
+
+Equivalent ids (35): 746, 899, 1517, 2415, 2602, 2603, 2604, 3194, 3375, 4579, 4733, 4914, 5164, 5170, 5205, 5440, 5542, 5629, 5633, 5918, 5922, 6259, 6298, 6338, 6525, 6581, 6583, 6585, 6590, 6752, 6759, 7417, 8028, 8029, 8032
+
+- 5327 tools/governance_gate.py:383
+- 5754 tools/governance_gate.py:730
+- 6587 tools/governance_gate.py:1340
+- 6588 tools/governance_gate.py:1340
+- 6593 tools/governance_gate.py:1342
+- 7368 tools/mutmut_grafana.py:255
+- 7369 tools/mutmut_grafana.py:255
+- 7413 tools/mutmut_grafana.py:283
+- 7414 tools/mutmut_grafana.py:283
+- 7418 tools/mutmut_grafana.py:287
+- 7465 tools/mutmut_grafana.py:345
+- 7466 tools/mutmut_grafana.py:346
+- 7467 tools/mutmut_grafana.py:350
+- 7504 tools/mutmut_grafana.py:383
+- 7537 tools/mutmut_grafana.py:412
+- 7538 tools/mutmut_grafana.py:412
+- 7539 tools/mutmut_grafana.py:412
+- 7540 tools/mutmut_grafana.py:412
+- 7541 tools/mutmut_grafana.py:412
+- 7542 tools/mutmut_grafana.py:412
+- 7543 tools/mutmut_grafana.py:412
+- 7544 tools/mutmut_grafana.py:412
+- 7548 tools/mutmut_grafana.py:415
+- 7549 tools/mutmut_grafana.py:415
+- 7552 tools/mutmut_grafana.py:415
+- 7553 tools/mutmut_grafana.py:415
+- 7682 tools/mutmut_grafana.py:541
+- 7683 tools/mutmut_grafana.py:541
+- 7754 tools/mutmut_grafana.py:608
+- 7850 tools/mutmut_silence_watchdog.py:92
+- 7851 tools/mutmut_silence_watchdog.py:92
+- 7861 tools/mutmut_silence_watchdog.py:96
+- 7862 tools/mutmut_silence_watchdog.py:96
+- 7934 tools/mutmut_silence_watchdog.py:154
+- 7935 tools/mutmut_silence_watchdog.py:154
+- 7974 tools/mutmut_silence_watchdog.py:186
+- 7977 tools/mutmut_silence_watchdog.py:188
+- 8075 tools/mutmut_silence_watchdog.py:249

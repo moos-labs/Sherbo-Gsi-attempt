@@ -4052,6 +4052,119 @@ def test_mutmut_207_equivalents_partition_exact():
     assert got == [(899, "clean/log_agent.py:639"), (1517, "clean/log_agent.py:1018"), (2352, "clean/log_agent.py:1669"), (2415, "clean/log_agent.py:1728"), (2420, "clean/log_agent.py:1732"), (2602, "clean/log_agent.py:1849"), (2603, "clean/log_agent.py:1850"), (2604, "clean/log_agent.py:1850"), (3535, "clean/log_agent.py:2403"), (4579, "clean/coverage_gate.py:158"), (4733, "clean/coverage_gate.py:352"), (4914, "mutmut_merge.py:91"), (5164, "tools/governance_gate.py:188"), (5232, "tools/governance_gate.py:267"), (5418, "tools/governance_gate.py:481"), (5509, "tools/governance_gate.py:548"), (5515, "tools/governance_gate.py:553"), (5519, "tools/governance_gate.py:557"), (5542, "tools/governance_gate.py:574"), (5555, "tools/governance_gate.py:583"), (5613, "tools/governance_gate.py:621"), (5629, "tools/governance_gate.py:633"), (5633, "tools/governance_gate.py:640"), (5646, "tools/governance_gate.py:654"), (5675, "tools/governance_gate.py:673"), (5718, "tools/governance_gate.py:708"), (5775, "tools/governance_gate.py:752"), (5818, "tools/governance_gate.py:771"), (5837, "tools/governance_gate.py:781"), (5852, "tools/governance_gate.py:806"), (5883, "tools/governance_gate.py:842"), (5895, "tools/governance_gate.py:847"), (5899, "tools/governance_gate.py:848"), (5918, "tools/governance_gate.py:858"), (5922, "tools/governance_gate.py:859"), (5955, "tools/governance_gate.py:874"), (5967, "tools/governance_gate.py:877"), (6240, "tools/governance_gate.py:1069"), (6259, "tools/governance_gate.py:1085"), (6298, "tools/governance_gate.py:1115"), (6312, "tools/governance_gate.py:1136"), (6338, "tools/governance_gate.py:1151"), (6416, "tools/governance_gate.py:1191"), (6525, "tools/governance_gate.py:1279"), (6581, "tools/governance_gate.py:1337"), (6583, "tools/governance_gate.py:1338"), (6585, "tools/governance_gate.py:1339"), (6590, "tools/governance_gate.py:1341"), (6638, "tools/governance_gate.py:1385"), (6651, "tools/governance_gate.py:1389"), (6675, "tools/governance_gate.py:1414"), (6752, "tools/governance_gate.py:1469"), (6759, "tools/governance_gate.py:1471"), (7052, "tools/validate_dispatch_inputs.py:9"), (7417, "tools/mutmut_grafana.py:284"), (7600, "tools/mutmut_grafana.py:454"), (7768, "tools/mutmut_grafana.py:621"), (8028, "tools/mutmut_silence_watchdog.py:217"), (8029, "tools/mutmut_silence_watchdog.py:217"), (8032, "tools/mutmut_silence_watchdog.py:218"), (8036, "tools/mutmut_silence_watchdog.py:226"), (8038, "tools/mutmut_silence_watchdog.py:227"), (8039, "tools/mutmut_silence_watchdog.py:227"), (8040, "tools/mutmut_silence_watchdog.py:227"), (8041, "tools/mutmut_silence_watchdog.py:228"), (8042, "tools/mutmut_silence_watchdog.py:228"), (8044, "tools/mutmut_silence_watchdog.py:229"), (8045, "tools/mutmut_silence_watchdog.py:230"), (8046, "tools/mutmut_silence_watchdog.py:230"), (8047, "tools/mutmut_silence_watchdog.py:230")], \
         f"equivalents partition rows {got} (#207)"
 
+# [utest->req~req-051~1]
+def test_kill_207_g3_governance_survivors_exact():
+    # group-3 survivors 5327/5754/6587/6588/6593 (exact diffs via
+    # mutmut show vs checkpoint caches): default root, comment
+    # is_review flag, live-record 300s boundary operators
+    import datetime
+    # 5327: check_duplicate_tests() default root="." scans cwd
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, "test_a.py"), "w") as fh:
+            fh.write("def test_dup_g3():\n    pass\n")
+        with open(os.path.join(td, "test_b.py"), "w") as fh:
+            fh.write("def test_dup_g3():\n    pass\n")
+        os.chdir(td)
+        try:
+            assert gov.check_duplicate_tests() == [
+                "governance-duplicate-test:test_b.py:test_dup_g3"]
+        finally:
+            os.chdir(cwd)
+    # 5754: a reviewer-bot COMMENT with no review marker is a
+    # notice, never a review (is_review=False at the call site);
+    # acting stays cubic-only so all 3 bounded attempts run
+    at = "2026-12-25T19:00:00Z"
+    def get(path):
+        if path.startswith("/pulls?state=all"):
+            return [{"number": 7}]
+        if "/reviews" in path:
+            return [{"user": {"login": "cubic-dev-ai[bot]"},
+                     "submitted_at": at, "body": "findings"}]
+        if "/comments" in path:
+            return [{"user": {"login": "sourcery-ai[bot]"},
+                     "created_at": at, "body": "hello findings"}]
+        raise AssertionError(path)
+    sleeps = []
+    acts = gov.fetch_reviewer_acts(
+        get, [{"number": 7}], sleep=sleeps.append,
+        now=datetime.datetime(2026, 12, 25, 19, 30,
+                              tzinfo=datetime.timezone.utc))
+    assert acts == [
+        {"author": "cubic-dev-ai[bot]", "at": at, "pr": 7,
+         "kind": "review"},
+        {"author": "sourcery-ai[bot]", "at": at, "pr": 7,
+         "kind": "notice"}], acts
+    assert sleeps == [5, 15], sleeps
+    # 6587/6588/6593: reconstructed watched-live record, terminal
+    # 08:28:07; exact 300s boundaries on both gap clauses
+    def recon(checks):
+        return ("# Live-log record run 123\nRun: 123\n"
+                "Workflow: mutmut-parallel\nIssue: #207\n"
+                "Head: abc1234\n"
+                "Started: 2026-12-25T08:03:37Z\n"
+                "Terminal: 2026-12-25T08:28:07Z\n"
+                "Conclusion: failure\nRun-Attempt: 1\n"
+                "Concurrency: ran\n"
+                "Reconstructed: reconstructed "
+                "2026-12-25T09:00:00Z from grafana; watched "
+                "live every 5 minutes via Grafana API\n"
+                "Checks:\n" + "".join(
+                    f"- 2026-12-25T{t}Z phase={ph} "
+                    "lines_read=\"x\" rate=unknown eta=5m "
+                    "cpu_ram=\"no sampler reporting\" "
+                    "browser=none-reconstructed\n"
+                    for t, ph in checks))
+    # 6587 (<=300 -> <300): terminal-a == 300 exactly, b past
+    # terminal: the terminal-read exemption applies, no gap error
+    assert gov.check_live_log_record(recon(
+        [("08:23:07", "shards"),
+         ("08:38:07", "terminal")])) == []
+    # 6588 (<=300 -> <=301): terminal-a == 301, b past terminal,
+    # unnamed: gap error exact (mutant exempts it)
+    assert gov.check_live_log_record(recon(
+        [("08:23:06", "shards"),
+         ("08:38:06", "terminal")])) == [
+        "live-log-record-check-gap"]
+    # 6593 (>300 -> >301): checks exactly 301s apart before
+    # terminal, unnamed: gap error exact (mutant passes it)
+    assert gov.check_live_log_record(recon(
+        [("08:20:00", "shards"), ("08:25:01", "shards"),
+         ("08:28:07", "terminal")])) == [
+        "live-log-record-check-gap"]
+
+
+# [utest->req~req-051~1]
+def test_mutmut_207_g3_kill_partition_exact():
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 51921921908 group3 killed (38) "
+              "+ equivalent (35)")
+    assert marker in text, "group3 kill section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", section)
+    bullets = re.findall(r"(?m)^- ", section)
+    assert len(bullets) == len(rows), \
+        f"group3 kill partition bullets {len(bullets)} (#207)"
+    got = [(int(i), loc) for i, loc in rows]
+    assert got == [(5327, 'tools/governance_gate.py:383'), (5754, 'tools/governance_gate.py:730'), (6587, 'tools/governance_gate.py:1340'), (6588, 'tools/governance_gate.py:1340'), (6593, 'tools/governance_gate.py:1342'), (7368, 'tools/mutmut_grafana.py:255'), (7369, 'tools/mutmut_grafana.py:255'), (7413, 'tools/mutmut_grafana.py:283'), (7414, 'tools/mutmut_grafana.py:283'), (7418, 'tools/mutmut_grafana.py:287'), (7465, 'tools/mutmut_grafana.py:345'), (7466, 'tools/mutmut_grafana.py:346'), (7467, 'tools/mutmut_grafana.py:350'), (7504, 'tools/mutmut_grafana.py:383'), (7537, 'tools/mutmut_grafana.py:412'), (7538, 'tools/mutmut_grafana.py:412'), (7539, 'tools/mutmut_grafana.py:412'), (7540, 'tools/mutmut_grafana.py:412'), (7541, 'tools/mutmut_grafana.py:412'), (7542, 'tools/mutmut_grafana.py:412'), (7543, 'tools/mutmut_grafana.py:412'), (7544, 'tools/mutmut_grafana.py:412'), (7548, 'tools/mutmut_grafana.py:415'), (7549, 'tools/mutmut_grafana.py:415'), (7552, 'tools/mutmut_grafana.py:415'), (7553, 'tools/mutmut_grafana.py:415'), (7682, 'tools/mutmut_grafana.py:541'), (7683, 'tools/mutmut_grafana.py:541'), (7754, 'tools/mutmut_grafana.py:608'), (7850, 'tools/mutmut_silence_watchdog.py:92'), (7851, 'tools/mutmut_silence_watchdog.py:92'), (7861, 'tools/mutmut_silence_watchdog.py:96'), (7862, 'tools/mutmut_silence_watchdog.py:96'), (7934, 'tools/mutmut_silence_watchdog.py:154'), (7935, 'tools/mutmut_silence_watchdog.py:154'), (7974, 'tools/mutmut_silence_watchdog.py:186'), (7977, 'tools/mutmut_silence_watchdog.py:188'), (8075, 'tools/mutmut_silence_watchdog.py:249')], \
+        f"group3 kill partition rows {got} (#207)"
+    m = re.search(r"(?m)^Equivalent ids \(35\): ([0-9, ]+)$",
+                  section)
+    assert m, "group3 equivalent ids absent (#207)"
+    eq = [int(x) for x in m.group(1).split(", ")]
+    assert eq == [746, 899, 1517, 2415, 2602, 2603, 2604, 3194, 3375, 4579, 4733, 4914, 5164, 5170, 5205, 5440, 5542, 5629, 5633, 5918, 5922, 6259, 6298, 6338, 6525, 6581, 6583, 6585, 6590, 6752, 6759, 7417, 8028, 8029, 8032], \
+        f"group3 equivalent ids {eq} (#207)"
+    assert not set(i for i, _ in got) & set(eq), \
+        "group3 partition overlap (#207)"
+    assert len(got) + len(eq) == 73, \
+        "group3 partition total (#207)"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4086,4 +4199,6 @@ if __name__ == "__main__":
 
     test_known_gaps_fold_390()
     test_mutmut_207_equivalents_partition_exact()
+    test_kill_207_g3_governance_survivors_exact()
+    test_mutmut_207_g3_kill_partition_exact()
     print("governance fixtures ok")
