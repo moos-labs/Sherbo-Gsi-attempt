@@ -51,12 +51,17 @@ def heartbeat_verdict(group, now, last):
 # swap/load, our + top-other processes, shipper backlog/push,
 # checkpoint, disk/tmp/cache, elapsed), because the thin
 # heartbeat verdict masked a stalled/dead shard behind
-# verdict=ok. Sampling is deadline-bounded, every sampler
-# failure is a named unavailable field with a
-# sampler-unavailable verdict, and sampling never blocks or
-# fails the ship. heartbeat_diag_line is the deterministic
-# formatting/aggregation core (FTLC-first preflight experiment
-# 4: C++ counterpart byte-identical over the fixture cases).
+# verdict=ok. Sampling is deadline-bounded inside every
+# sampler (cache busy-timeout/query abort, per-entry proc
+# scan, between-section system reads, per-shard backlog,
+# per-directory/file tmp walk), a launched marker inside
+# the launch grace is starting rather than a false
+# dead-worker, every sampler failure is a named unavailable
+# field with a sampler-unavailable verdict, and sampling
+# never blocks or fails the ship. heartbeat_diag_line is
+# the deterministic formatting/aggregation core (FTLC-first
+# preflight experiment 4: C++ counterpart byte-identical
+# over the fixture cases).
 DIAG_BUDGET_MS = 4000
 DIAG_STALL_S = 180
 DIAG_LAUNCH_GRACE_S = 90
@@ -275,9 +280,11 @@ def _diag_write_json(path, value):
         pass
 
 def _diag_shard_counts(path, deadline=None):
-    """(counts dict, None) or (None, reason); read-only with a
-    short busy timeout so a locked live cache names itself
-    instead of blocking the shipper cadence."""
+    """(counts dict, None) or (None, reason); read-only, with
+    the busy timeout and the query itself bounded by the
+    remaining diag deadline (progress-handler abort), so a
+    locked or huge live cache names deadline instead of
+    delaying the ship past MUTMUT_DIAG_BUDGET_MS."""
     if deadline is not None and time.monotonic() >= deadline:
         return None, "deadline"
     if not os.path.exists(path):
@@ -285,9 +292,15 @@ def _diag_shard_counts(path, deadline=None):
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            busy_ms = 250 if deadline is None else max(
-                0, min(250, int(
-                    (deadline - time.monotonic()) * 1000)))
+            busy_ms = 250
+            if deadline is not None:
+                # round up: a busy wait that expires at the
+                # deadline names deadline, not cache-unreadable
+                busy_ms = max(0, min(250, int(
+                    (deadline - time.monotonic()) * 1000) + 1))
+                con.set_progress_handler(
+                    lambda: 1 if time.monotonic() >= deadline
+                    else 0, 100)
             con.execute(f"PRAGMA busy_timeout={busy_ms}")
             tables = [r[0] for r in con.execute(
                 "SELECT name FROM sqlite_master "
@@ -302,6 +315,9 @@ def _diag_shard_counts(path, deadline=None):
         finally:
             con.close()
     except Exception:
+        if deadline is not None \
+                and time.monotonic() >= deadline:
+            return None, "deadline"
         return None, "cache-unreadable"
     counts = {"killed": 0, "survived": 0, "suspicious": 0,
               "timeout": 0, "skipped": 0, "untested": 0}
@@ -316,9 +332,13 @@ def _diag_shard_counts(path, deadline=None):
     counts["total"] = counts["done"] + counts["untested"]
     return counts, None
 
-def _diag_sample_procs(proc_root, base, shards, prev_procs):
+def _diag_sample_procs(proc_root, base, shards, prev_procs,
+                       deadline=None):
     """(procs, parents, btime, reason). parents maps shard to
-    its mutmut parent proc; malformed/vanished entries skip."""
+    its mutmut parent proc; malformed/vanished entries skip.
+    The deadline is checked per entry and aborts the whole
+    sample by name: an incomplete parent map must never name
+    a false dead-worker."""
     if not os.path.isdir(proc_root):
         return None, {}, None, "proc-missing"
     shard_dirs = {os.path.join(base, f"s{s}"): s for s in shards}
@@ -331,6 +351,9 @@ def _diag_sample_procs(proc_root, base, shards, prev_procs):
         if row.startswith("btime "):
             btime = int(row.split()[1])
     for entry in sorted(os.listdir(proc_root)):
+        if deadline is not None \
+                and time.monotonic() >= deadline:
+            return None, {}, None, "deadline"
         if not entry.isdigit() or int(entry) == os.getpid():
             continue
         pdir = os.path.join(proc_root, entry)
@@ -375,9 +398,14 @@ def _diag_sample_procs(proc_root, base, shards, prev_procs):
             parents[shard] = proc
     return procs, parents, btime, None
 
-def _diag_sample_system(proc_root, sample):
-    """cpu/ram/swap/load into sample; each failure named."""
+def _diag_sample_system(proc_root, sample, deadline=None):
+    """cpu/ram/swap/load into sample; each failure named.
+    The deadline is checked between sections; fields not yet
+    sampled name deadline instead of delaying the ship."""
     failures = sample["sampler_failures"]
+    if deadline is not None and _diag_expired(
+            sample, deadline, ["cpu", "ram", "swap", "load"]):
+        return
     try:
         cpu = {}
         for row in open(os.path.join(proc_root, "stat")):
@@ -393,6 +421,9 @@ def _diag_sample_system(proc_root, sample):
     except Exception:
         sample["unavailable"]["cpu"] = "proc-stat-missing"
         failures.append("cpu")
+    if deadline is not None and _diag_expired(
+            sample, deadline, ["ram", "swap", "load"]):
+        return
     try:
         mem = {}
         for row in open(os.path.join(proc_root, "meminfo")):
@@ -409,6 +440,9 @@ def _diag_sample_system(proc_root, sample):
         sample["unavailable"]["ram"] = "meminfo-incomplete"
         sample["unavailable"]["swap"] = "meminfo-incomplete"
         failures.extend(["ram", "swap"])
+    if deadline is not None and _diag_expired(
+            sample, deadline, ["load"]):
+        return
     try:
         load = open(os.path.join(proc_root, "loadavg")).read(
             ).split()
@@ -424,6 +458,47 @@ def _diag_mark_unavailable(sample, reason, keys):
         sample["unavailable"][key] = reason
     if reason not in sample["sampler_failures"]:
         sample["sampler_failures"].append(reason)
+
+def _diag_expired(sample, deadline, keys):
+    """True (marking keys unavailable:deadline) when the diag
+    deadline has passed; the between-sections bound."""
+    if time.monotonic() < deadline:
+        return False
+    _diag_mark_unavailable(sample, "deadline", keys)
+    return True
+
+def _diag_tmp_bytes(base, deadline):
+    """(bytes, truncated, reason) for the tmp tree; the
+    deadline is checked on every directory and every file,
+    so a tree of empty directories cannot walk past the
+    diag budget, and the entry cap bounds the walk either
+    way. Deadline truncation names deadline (the caller
+    marks tmp unavailable:deadline); only entry-cap
+    truncation keeps the truncated byte count with +."""
+    tmp_bytes, entries, truncated, reason = 0, 0, False, None
+    for root, _dirs, files in os.walk(base):
+        if time.monotonic() >= deadline:
+            truncated, reason = True, "deadline"
+            break
+        for name in files:
+            entries += 1
+            if time.monotonic() >= deadline:
+                truncated, reason = True, "deadline"
+                break
+            if entries > DIAG_TMP_ENTRY_CAP:
+                truncated, reason = True, "cap"
+                break
+            try:
+                tmp_bytes += os.path.getsize(
+                    os.path.join(root, name))
+            except OSError:
+                pass
+        if truncated:
+            break
+    if reason is None and time.monotonic() >= deadline:
+        # final file operation crossed the deadline
+        truncated, reason = True, "deadline"
+    return tmp_bytes, truncated, reason
 
 def _diag_for_ship(group, shards, base, now, peeks):
     """Sample + format the diag line for one ship cycle. Never
@@ -477,16 +552,40 @@ def _diag_for_ship(group, shards, base, now, peeks):
             "shards", "cpu", "ram", "swap", "load", "procs",
             "backlog", "checkpoint", "disk", "tmp", "cache"])
     else:
-        for shard in shards:
+        for pos, shard in enumerate(shards):
+            if time.monotonic() >= deadline:
+                # remaining shards name deadline, never a
+                # false dead-worker from an unsampled row
+                for rest in shards[pos:]:
+                    shard_rows.append({
+                        "shard": rest, "launched": True,
+                        "terminal": False, "launching": False,
+                        "prev_done": prev_shards.get(
+                            str(rest)),
+                        "done": None, "progress_age_s": None,
+                        "worker": "unavailable:deadline",
+                        "state": "unavailable:deadline"})
+                    sample["unavailable"][
+                        f"shard{rest}-counts"] = "deadline"
+                    sample["unavailable"][
+                        f"shard{rest}-age"] = "deadline"
+                break
             sdir = os.path.join(base, f"s{shard}")
             launched_path = os.path.join(sdir, "launched")
             launched = os.path.exists(launched_path)
-            try:
-                launched_epoch = float(
-                    open(launched_path).read().split()[0])
-            except Exception:
-                launched_epoch = None
             terminal = os.path.exists(os.path.join(sdir, "rc"))
+            # the marker is written before the background
+            # worker exists; inside the launch grace a missing
+            # parent/cache/out is starting, not dead-worker.
+            # A malformed marker earns no grace.
+            launching = False
+            if launched and not terminal:
+                try:
+                    launched_age = max(0, int(now - float(
+                        open(launched_path).read().split()[0])))
+                    launching = launched_age < grace_s
+                except Exception:
+                    launching = False
             cache_path = os.path.join(sdir, ".mutmut-cache")
             counts, reason = _diag_shard_counts(
                 cache_path, deadline=deadline)
@@ -495,16 +594,20 @@ def _diag_for_ship(group, shards, base, now, peeks):
             except OSError:
                 pass
             row = {"shard": shard, "launched": launched,
-                   "launched_epoch": launched_epoch,
                    "terminal": terminal,
+                   "launching": launching,
                    "prev_done": prev_shards.get(str(shard))}
             if counts is None:
                 row["done"] = None
-                named = reason if launched or terminal \
-                    else "not-started"
+                named = ("starting" if launching
+                         and reason != "deadline"
+                         else reason if launched or terminal
+                         else "not-started")
                 sample["unavailable"][
                     f"shard{shard}-counts"] = named
-                if launched or terminal:
+                if reason != "deadline" and (
+                        (launched or terminal)
+                        and not launching):
                     sample["sampler_failures"].append(
                         f"shard{shard}-counts")
             else:
@@ -518,7 +621,8 @@ def _diag_for_ship(group, shards, base, now, peeks):
                 row["progress_age_s"] = None
                 sample["unavailable"][
                     f"shard{shard}-age"] = "out-missing"
-                if launched and not terminal:
+                if launched and not terminal \
+                        and not launching:
                     sample["sampler_failures"].append(
                         f"shard{shard}-age")
             shard_rows.append(row)
@@ -536,13 +640,15 @@ def _diag_for_ship(group, shards, base, now, peeks):
         else:
             procs, parents, btime, proc_reason = \
                 _diag_sample_procs(proc_root, base, shards,
-                                   state.get("procs", {}))
+                                   state.get("procs", {}),
+                                   deadline=deadline)
             if proc_reason is not None:
                 _diag_mark_unavailable(sample, proc_reason, [
                     "cpu", "ram", "swap", "load", "procs"])
             else:
                 sample["procs"] = procs
-                _diag_sample_system(proc_root, sample)
+                _diag_sample_system(proc_root, sample,
+                                    deadline=deadline)
             for row in shard_rows:
                 shard = row["shard"]
                 if row["terminal"]:
@@ -575,8 +681,7 @@ def _diag_for_ship(group, shards, base, now, peeks):
                                 f"shard{shard}-counts"]
                     else:
                         row["state"] = "ok"
-                elif row.get("launched_epoch") is not None \
-                        and now - row["launched_epoch"] < grace_s:
+                elif row.get("launching"):
                     row["worker"] = "starting"
                     row["state"] = "starting"
                 else:
@@ -590,7 +695,11 @@ def _diag_for_ship(group, shards, base, now, peeks):
                 backlog_bytes, backlog_lines = 0, 0
                 scan_left = DIAG_BACKLOG_SCAN_BYTES
                 truncated = False
+                backlog_expired = False
                 for shard in shards:
+                    if time.monotonic() >= deadline:
+                        backlog_expired = True
+                        break
                     _lines, offset = peeks[shard]
                     path = os.path.join(base, f"s{shard}",
                                         "out")
@@ -614,55 +723,53 @@ def _diag_for_ship(group, shards, base, now, peeks):
                             and not chunk.endswith(b"\n")
                             and take == remaining else 0)
                         scan_left -= len(chunk)
-                sample["backlog_bytes"] = backlog_bytes
-                sample["backlog_lines"] = (
-                    f"{backlog_lines}+" if truncated
-                    else backlog_lines)
-                try:
-                    timing = open(os.path.join(
-                        base, "checkpoint.timing")).read(
-                        ).split()
-                    last_ckpt = float(timing[0])
-                    sample["checkpoint_age_s"] = max(
-                        0, int(now - last_ckpt))
-                    sample["checkpoint_duration_s"] = int(
-                        float(timing[1]))
-                except FileNotFoundError:
-                    sample["unavailable"]["checkpoint"] = \
-                        "no-checkpoint-yet"
-                except Exception:
-                    sample["unavailable"]["checkpoint"] = \
-                        "checkpoint-timing-invalid"
-                    sample["sampler_failures"].append(
-                        "checkpoint")
-                try:
-                    sample["disk_free_bytes"] = \
-                        shutil.disk_usage(base).free
-                except Exception:
-                    sample["unavailable"]["disk"] = "disk-stat"
-                    sample["sampler_failures"].append("disk")
-                tmp_bytes, entries, tmp_truncated = 0, 0, False
-                for root, _dirs, files in os.walk(base):
-                    if time.monotonic() >= deadline:
-                        tmp_truncated = True
-                        break
-                    for name in files:
-                        entries += 1
-                        if entries > DIAG_TMP_ENTRY_CAP or \
-                                time.monotonic() >= deadline:
-                            tmp_truncated = True
-                            break
-                        try:
-                            tmp_bytes += os.path.getsize(
-                                os.path.join(root, name))
-                        except OSError:
-                            pass
-                    if tmp_truncated:
-                        break
-                sample["tmp_bytes"] = (
-                    f"{tmp_bytes}+" if tmp_truncated
-                    else tmp_bytes)
-                sample["cache_bytes"] = cache_bytes
+                # recheck after the loop: the final shard's
+                # own read can cross the deadline
+                backlog_expired = backlog_expired or \
+                    time.monotonic() >= deadline
+                if backlog_expired:
+                    _diag_mark_unavailable(
+                        sample, "deadline", [
+                            "backlog", "checkpoint",
+                            "disk", "tmp", "cache"])
+                else:
+                    sample["backlog_bytes"] = backlog_bytes
+                    sample["backlog_lines"] = (
+                        f"{backlog_lines}+" if truncated
+                        else backlog_lines)
+                    try:
+                        timing = open(os.path.join(
+                            base, "checkpoint.timing")).read(
+                            ).split()
+                        last_ckpt = float(timing[0])
+                        sample["checkpoint_age_s"] = max(
+                            0, int(now - last_ckpt))
+                        sample["checkpoint_duration_s"] = int(
+                            float(timing[1]))
+                    except FileNotFoundError:
+                        sample["unavailable"]["checkpoint"] = \
+                            "no-checkpoint-yet"
+                    except Exception:
+                        sample["unavailable"]["checkpoint"] = \
+                            "checkpoint-timing-invalid"
+                        sample["sampler_failures"].append(
+                            "checkpoint")
+                    try:
+                        sample["disk_free_bytes"] = \
+                            shutil.disk_usage(base).free
+                    except Exception:
+                        sample["unavailable"]["disk"] = "disk-stat"
+                        sample["sampler_failures"].append("disk")
+                    tmp_bytes, tmp_truncated, tmp_reason = \
+                        _diag_tmp_bytes(base, deadline)
+                    if tmp_reason == "deadline":
+                        _diag_mark_unavailable(
+                            sample, "deadline", ["tmp"])
+                    else:
+                        sample["tmp_bytes"] = (
+                            f"{tmp_bytes}+" if tmp_truncated
+                            else tmp_bytes)
+                    sample["cache_bytes"] = cache_bytes
     sample["sampler_ms"] = int(
         (time.monotonic() - started) * 1000)
     line = heartbeat_diag_line(sample)

@@ -3099,23 +3099,6 @@ def test_heartbeat_diag_409_exact():
                 "tmp_bytes=")[1].split()[0], line
             assert "backlog_lines=" in line and "+" in \
                 line.split("backlog_lines=")[1].split()[0], line
-            # tmp walk deadline expires mid-traversal over
-            # empty directories: truncated, named with +
-            orig_walk = mg.os.walk
-            calls = [0]
-            def fake_mono():
-                calls[0] += 1
-                return 0.0 if calls[0] <= 7 else 10.0
-            mg.os.walk = lambda base: iter(
-                [(td, [], []), (td, [], [])])
-            mg.time.monotonic = fake_mono
-            try:
-                line = mg._diag_line_for_ship(
-                    0, [0], td, ts, {0: ([], 0)})
-            finally:
-                mg.os.walk = orig_walk
-                mg.time.monotonic = orig_mono
-            assert "tmp_bytes=0+" in line, line
             # non-dict state + future first_ts/checkpoint clamp
             open(os.path.join(td, "grafana-diag.state"),
                  "w").write("[]")
@@ -3156,6 +3139,291 @@ def test_heartbeat_diag_409_exact():
     finally:
         mg.push_streams = orig_push3
         os.environ.clear(); os.environ.update(saved_env3)
+    # cubic P2 controls (#410 review): cache probe bounded by
+    # the remaining diag budget, launch grace instead of a
+    # false dead-worker, tmp walk deadline checked per
+    # directory/file, sampler deadlines enforced inside the
+    # proc/system samplers. Each fails on the pre-fix head.
+    import time as _time
+    saved_env4 = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            open(os.path.join(proc, "stat"), "w").write(
+                "cpu0 500 0 500 4000 0 0 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc, "meminfo"), "w").write(
+                "MemTotal:       15728640 kB\n"
+                "MemAvailable:   14680064 kB\n"
+                "SwapTotal:       2097152 kB\n"
+                "SwapFree:        2097152 kB\n")
+            open(os.path.join(proc, "loadavg"), "w").write(
+                "1.00 0.50 0.25 1/100 999\n")
+            os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
+            os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            os.environ.pop("MUTMUT_DIAG_LAUNCH_GRACE_S", None)
+            # launch grace: marker younger than grace (or in
+            # the future) with no parent yet is launching,
+            # never dead-worker; exactly at grace and a
+            # malformed marker are dead-worker
+            for shard, marker in ((0, str(int(ts - 5))),
+                                  (1, str(int(ts - 90))),
+                                  (2, "garbage"),
+                                  (3, str(int(ts + 999)))):
+                sdir = os.path.join(td, f"s{shard}")
+                os.makedirs(sdir)
+                open(os.path.join(sdir, "launched"), "w").write(
+                    marker)
+                if shard:
+                    cache(os.path.join(sdir, ".mutmut-cache"),
+                          ["ok_killed"])
+                    open(os.path.join(sdir, "out"), "w").write(
+                        "x\n")
+            peeks = {s: ([], 0) for s in (0, 1, 2, 3)}
+            line = mg._diag_line_for_ship(0, [0, 1, 2, 3], td,
+                                          ts, peeks)
+            assert "worker=starting,state=starting" in line, \
+                line
+            assert "counts=unavailable:starting" in line, line
+            assert "verdict=shard-dead-worker:1,2 " in line, \
+                line
+            assert line.count("state=dead-worker") == 2, line
+            assert "sampler-unavailable" not in line, line
+            # grace is env-tunable; zero grace restores the
+            # immediate dead-worker verdict, invalid env is
+            # the named diag-env failure
+            os.environ["MUTMUT_DIAG_LAUNCH_GRACE_S"] = "0"
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "worker=dead,state=dead-worker" in line, line
+            os.environ["MUTMUT_DIAG_LAUNCH_GRACE_S"] = "x"
+            line = mg._diag_line_for_ship(0, [0], td, ts,
+                                          {0: ([], 0)})
+            assert "verdict=sampler-unavailable:diag-env" \
+                in line, line
+            os.environ.pop("MUTMUT_DIAG_LAUNCH_GRACE_S", None)
+            # locked cache: the probe honours the remaining
+            # budget (30ms), not a fixed 250ms busy timeout,
+            # and names deadline instead of cache-unreadable
+            open(os.path.join(td, "s0", "out"), "w").write("x\n")
+            cache(os.path.join(td, "s0", ".mutmut-cache"),
+                  ["ok_killed"] * 10)
+            open(os.path.join(td, "s0", "launched"), "w").write(
+                str(int(ts - 600)))
+            locker = sqlite3.connect(
+                os.path.join(td, "s0", ".mutmut-cache"))
+            locker.execute("BEGIN EXCLUSIVE")
+            os.environ["MUTMUT_DIAG_BUDGET_MS"] = "30"
+            try:
+                line = mg._diag_line_for_ship(0, [0], td, ts,
+                                              {0: ([], 0)})
+            finally:
+                locker.rollback(); locker.close()
+                os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
+            # no wall-clock ceiling (cubic P2: a correctly
+            # bounded probe can be descheduled past any fixed
+            # elapsed bound); the bound itself is proven
+            # deterministically below from the busy timeout
+            # and progress handler the probe installs
+            assert "counts=unavailable:deadline" in line, line
+            assert "sampler-unavailable:deadline" in line, line
+            recorded = {}
+            clock = [100.0]
+            class _FakeCon:
+                def set_progress_handler(self, fn, n):
+                    recorded["handler"] = fn
+                    recorded["handler_n"] = n
+                def execute(self, sql):
+                    recorded.setdefault("sql", []).append(sql)
+                    if "busy_timeout" in sql:
+                        return self
+                    clock[0] = 100.03
+                    raise RuntimeError("stop after pragma")
+                def close(self):
+                    recorded["closed"] = True
+            orig_connect = mg.sqlite3.connect
+            orig_mono2 = mg.time.monotonic
+            mg.sqlite3.connect = lambda *a, **k: _FakeCon()
+            mg.time.monotonic = lambda: clock[0]
+            try:
+                got = mg._diag_shard_counts(
+                    os.path.join(td, "s0", ".mutmut-cache"),
+                    deadline=100.03)
+                handler = recorded["handler"]
+                clock[0] = 100.0
+                before = handler()
+                clock[0] = 100.03
+                at_deadline = handler()
+            finally:
+                mg.sqlite3.connect = orig_connect
+                mg.time.monotonic = orig_mono2
+            assert recorded["sql"][0] == \
+                "PRAGMA busy_timeout=31", recorded
+            assert recorded["handler_n"] == 100, recorded
+            assert before == 0 and at_deadline == 1, recorded
+            assert got == (None, "deadline"), got
+            # cache probe direct: past deadline never probes,
+            # a running query aborts at the deadline, a live
+            # deadline returns exact counts
+            big = os.path.join(td, "big-cache")
+            cache(big, ["ok_killed"] * 5000
+                  + ["untested"] * 5000)
+            assert mg._diag_shard_counts(
+                big, deadline=_time.monotonic() - 1) == (
+                None, "deadline")
+            assert mg._diag_shard_counts(
+                big, deadline=_time.monotonic() + 0.0001) == (
+                None, "deadline")
+            counts, reason = mg._diag_shard_counts(
+                big, deadline=_time.monotonic() + 30)
+            assert reason is None and counts["done"] == 5000 \
+                and counts["total"] == 10000, counts
+            # tmp walk: deadline checked per directory (empty
+            # dirs cannot walk unbounded) and per file
+            walk_root = os.path.join(td, "walk")
+            for i in range(3):
+                os.makedirs(os.path.join(walk_root, f"d{i}"))
+            orig_mono = mg.time.monotonic
+            orig_walk = os.walk
+            yielded = []
+            def counting_walk(base):
+                for item in orig_walk(base):
+                    yielded.append(item[0])
+                    yield item
+            try:
+                os.walk = counting_walk
+                assert mg._diag_tmp_bytes(
+                    walk_root, _time.monotonic() - 1) == (
+                    0, True, "deadline")
+                assert len(yielded) <= 1, yielded
+                yielded.clear()
+                ticks = iter([0.0, 0.0, 10.0])
+                mg.time.monotonic = lambda: next(ticks, 10.0)
+                assert mg._diag_tmp_bytes(walk_root, 5.0) == (
+                    0, True, "deadline")
+                assert len(yielded) == 3, yielded
+            finally:
+                os.walk = orig_walk
+                mg.time.monotonic = orig_mono
+            files_root = os.path.join(td, "files")
+            os.makedirs(files_root)
+            for i, size in enumerate((3, 5, 7)):
+                open(os.path.join(files_root, f"f{i}"),
+                     "wb").write(b"x" * size)
+            assert mg._diag_tmp_bytes(
+                files_root, _time.monotonic() + 30) == (
+                15, False, None)
+            ticks = iter([0.0, 0.0, 10.0])
+            mg.time.monotonic = lambda: next(ticks, 10.0)
+            try:
+                got = mg._diag_tmp_bytes(files_root, 5.0)
+            finally:
+                mg.time.monotonic = orig_mono
+            assert got[1] is True and got[2] == "deadline" \
+                and got[0] in (3, 5, 7), got
+            # final file crossing the deadline: recheck after
+            # the walk, never a complete numeric tmp_bytes
+            ticks = iter([0.0, 0.0, 0.0, 0.0, 10.0])
+            mg.time.monotonic = lambda: next(ticks, 10.0)
+            try:
+                got = mg._diag_tmp_bytes(files_root, 5.0)
+            finally:
+                mg.time.monotonic = orig_mono
+            assert got == (15, True, "deadline"), got
+            # proc sampler: deadline inside the entry loop
+            # aborts the whole sample by name, so an incomplete
+            # parent map can never name a false dead-worker
+            fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
+                      os.path.join(td, "s0"), "mutmut run")
+            fake_proc(proc, 112, "pytest", "R", 2000, 3000,
+                      os.path.join(td, "s0"),
+                      "python3 /tmp/mutmut_runner.py")
+            procs, parents, btime, reason = \
+                mg._diag_sample_procs(
+                    proc, td, [0], {},
+                    deadline=_time.monotonic() - 1)
+            assert (procs, parents, reason) == (
+                None, {}, "deadline"), (procs, reason)
+            ticks = iter([0.0, 10.0])
+            mg.time.monotonic = lambda: next(ticks, 10.0)
+            try:
+                procs, parents, btime, reason = \
+                    mg._diag_sample_procs(proc, td, [0], {},
+                                          deadline=5.0)
+            finally:
+                mg.time.monotonic = orig_mono
+            assert reason == "deadline" and procs is None, reason
+            # system sampler: deadline between sections names
+            # the remaining fields deadline, sampled fields stay
+            for seq, want_cpu, want_load in (
+                    ([10.0], False, False),
+                    ([0.0, 10.0], True, False),
+                    ([0.0, 0.0, 10.0], True, True)):
+                sample = {"unavailable": {},
+                          "sampler_failures": []}
+                ticks = iter(seq)
+                mg.time.monotonic = lambda: next(ticks, 10.0)
+                try:
+                    mg._diag_sample_system(proc, sample,
+                                           deadline=5.0)
+                finally:
+                    mg.time.monotonic = orig_mono
+                assert ("cpu" in sample) == want_cpu, sample
+                assert ("ram_total_bytes" in sample) == \
+                    want_load, sample
+                assert "load1" not in sample, sample
+                assert sample["unavailable"]["load"] == \
+                    "deadline", sample
+                assert sample["sampler_failures"] == [
+                    "deadline"], sample
+            sample = {"unavailable": {}, "sampler_failures": []}
+            mg._diag_sample_system(
+                proc, sample, deadline=_time.monotonic() + 30)
+            assert sample["load1"] == 1.0 and \
+                not sample["sampler_failures"], sample
+            # backlog scan: deadline expiring mid-scan (the
+            # first shard's read advances the clock past the
+            # budget) names backlog/checkpoint/disk/tmp/cache
+            # deadline; sampled cpu/shard fields stay numeric
+            clock = [0.0]
+            orig_getsize = os.path.getsize
+            def advancing_getsize(path):
+                if path == os.path.join(td, "s0", "out"):
+                    clock[0] = 10.0
+                return orig_getsize(path)
+            mg.time.monotonic = lambda: clock[0]
+            os.path.getsize = advancing_getsize
+            try:
+                line = mg._diag_line_for_ship(
+                    0, [0, 1], td, ts,
+                    {0: ([], 0), 1: ([], 0)})
+            finally:
+                mg.time.monotonic = orig_mono
+                os.path.getsize = orig_getsize
+            assert "backlog_bytes=unavailable:deadline" in line
+            assert "tmp_bytes=unavailable:deadline" in line, line
+            assert "cpu=cpu0:" in line, line
+            assert "0:10/10,k=10" in line, line
+            assert "sampler-unavailable:deadline" in line, line
+            # backlog final shard: the deadline expiring during
+            # the last shard's own read still names deadline
+            # (recheck after the loop), never numeric backlog
+            # sampled past the budget
+            clock = [0.0]
+            mg.time.monotonic = lambda: clock[0]
+            os.path.getsize = advancing_getsize
+            try:
+                line = mg._diag_line_for_ship(
+                    0, [0], td, ts, {0: ([], 0)})
+            finally:
+                mg.time.monotonic = orig_mono
+                os.path.getsize = orig_getsize
+            assert "backlog_bytes=unavailable:deadline" in line, \
+                line
+            assert "tmp_bytes=unavailable:deadline" in line, line
+    finally:
+        os.environ.clear(); os.environ.update(saved_env4)
     # workflow reflection: progress_body + watch heartbeat
     # carry the diag status line or its named unavailable
     # form; launch writes the launched marker; checkpoint_all
