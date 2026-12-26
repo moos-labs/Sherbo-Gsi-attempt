@@ -12,6 +12,36 @@ import log_agent
 
 ATTEMPT = "mutmut-parallel"
 
+# #363 named silence/heartbeat verdict, clean-audit equivalent:
+# ship/PATCH cadence is 60s, so silence past two cadences is stale
+# by name. A blocked watch loop (slow checkpoint, run 51863358813
+# ages to 571.1s) cannot speak while blocked; the first ship after
+# it judges the gap and names the blind interval truthfully.
+HEARTBEAT_CADENCE_S = 60
+HEARTBEAT_STALE_BOUND_S = 2 * HEARTBEAT_CADENCE_S
+
+def _iso(ts):
+    return time.strftime("%FT%TZ", time.gmtime(ts))
+
+def heartbeat_verdict(group, now, last):
+    """One named verdict per group per ship cycle. last=None is
+    the first cycle (start, no silence to judge); age over the
+    bound is mutmut-heartbeat-stale with group, age and the exact
+    blind interval; healthy cadence is verdict=ok, never stale."""
+    if last is None:
+        return (f"heartbeat group={group} "
+                f"verdict=mutmut-heartbeat-start age_s=0 "
+                f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
+    age = int(now - last)
+    if now - last > HEARTBEAT_STALE_BOUND_S:
+        return (f"heartbeat group={group} "
+                f"verdict=mutmut-heartbeat-stale age_s={age} "
+                f"bound_s={HEARTBEAT_STALE_BOUND_S} "
+                f"blind_from={_iso(last)} blind_to={_iso(now)} "
+                f"ts={_iso(now)}")
+    return (f"heartbeat group={group} verdict=ok age_s={age} "
+            f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
+
 def dashboard_sources(runners):
     out = []
     for g in range(int(runners)):
@@ -390,14 +420,23 @@ def main(argv):
                               max_bytes=deep_budget)
                  for s in shards}
         deep = {s: lines for s, (lines, _off) in peeks.items()}
-        # #361: heartbeat surface line every ship, even with zero
+        # #363: named heartbeat verdict every cycle, even with zero
         # new mutant/deep lines and an unchanged progress file, so
-        # silence is always detectable as a surface gap
-        surface = surface + [
-            f"heartbeat group={group} "
-            f"ts={time.strftime('%FT%TZ', time.gmtime())} "
-            f"deep_lines={sum(len(v) for v in deep.values())} "
-            f"surface_lines={len(surface)}"]
+        # silence is judged by name instead of looking like a
+        # healthy quiet phase. Age is measured from the last
+        # COMMITTED ship; a blocked loop or failed push therefore
+        # grows the age and the next ship names the blind interval.
+        # #361 counts ride the same line (silence detectable).
+        hb_state = os.path.join(base, "grafana-heartbeat.state")
+        try:
+            last_hb = float(json.load(open(hb_state))["last_ts"])
+        except Exception:
+            last_hb = None
+        now = time.time()
+        verdict = heartbeat_verdict(group, now, last_hb) + (
+            f" deep_lines={sum(len(v) for v in deep.values())}"
+            f" surface_lines={len(surface)}")
+        surface = surface + [verdict]
         n = push_streams(streams_for(run, group, shards, surface, deep),
                          os.environ.get("LOKI_WRITE_TOKEN", ""))
         # #286: commit tail/surface state only after push succeeds;
@@ -406,6 +445,14 @@ def main(argv):
         for s, (_lines, offset) in peeks.items():
             tail_commit(os.path.join(base, f"grafana-deep-{s}.state"),
                         os.path.join(base, f"s{s}", "out"), offset)
+        # #363: heartbeat state + live-comment status commit only
+        # after the push lands; heartbeat.status is what
+        # progress_body/terminal comment reflect, stdout is the
+        # run record
+        json.dump({"last_ts": time.time()}, open(hb_state, "w"))
+        with open(os.path.join(base, "heartbeat.status"), "w") as fh:
+            fh.write(verdict + "\n")
+        print(verdict)
         print(f"GRAFANA-SHIP group={group} lines={n}")
         return 0
     if cmd == "prove":
