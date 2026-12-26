@@ -570,9 +570,9 @@ def main(argv):
             state = {}
         if state.get("_run") != run_id:
             state = {"_run": run_id}
-        last_seen = {g: (surface_latest_ts(
+        last_seen = {g: query_latest(
             run_id, g, os.environ.get("LOKI_READ_TOKEN", ""))
-            or None) for g in range(runners)}
+            for g in range(runners)}
         groups = {k: v for k, v in state.items() if k != "_run"}
         lines, groups, alarming = watchdog_verdict(
             run_id, status, now, last_seen, groups)
