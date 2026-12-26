@@ -88,15 +88,29 @@ and rejects live-log-record-missing:<run-id> by name after a
 30-minute terminal grace (#243); a Reconstructed: record must
 carry its gap shape or reject by name (#234).
 
-## Watchdog alarm (#362)
+## Silence watchdog (#362)
 
-While a mutmut-parallel run is in_progress, the watch mechanism
-runs `python3 tools/mutmut_grafana.py watchdog` every minute
-(env RUNNERS, RUN_STATUS, LOKI_READ_TOKEN, GITHUB_RUN_ID).
-Surface-stream silence over 120s for any group prints
-`WATCHDOG-ALARM mutmut-surface-silence run=... group=... age_s=...
-verdict=mutmut-heartbeat-stale` and exits 2; the watch relays the
-alarm to the GSI chat immediately and repeats on its bounded
-cadence until streams advance or the run is terminal. Recovery
-prints `WATCHDOG-RECOVERY` naming the blind interval. Detection
-never waits for a scheduled audit.
+Pull-based watching alone alarms nobody: run 51863358813 sat blind
+(surface ages 571.1/487.3/315.2/268.0s) until the 30-minute audit.
+Every mutmut-parallel watch therefore also polls the silence
+watchdog at most every 60 seconds while the run is in progress:
+
+`WATCHDOG_RUN=<run-id>-<attempt> WATCHDOG_STATUS=<github run status> RUNNERS=<groups> LOKI_READ_TOKEN=<read token> WATCHDOG_STATE=<per-run state file> python3 tools/mutmut_grafana.py watchdog`
+
+Surface-stream silence over 120 seconds for any group during an
+`in_progress` run prints a named alarm at once —
+`WATCHDOG-ALARM mutmut-surface-silence run=<id> group=<g> stream_age_s=<age> threshold_s=120 status=in_progress alarm=<n>`
+— and exits 2. The watch relays every `WATCHDOG-ALARM` and
+`WATCHDOG-RECOVERED` line to the GSI chat immediately, without
+waiting for the 30-minute audit; that relay is the alarm path, the
+verdict line is its named payload. Repeats are bounded: at most one
+alarm line per group per 60 seconds (suppressed polls print
+`WATCHDOG-ALARM-SUPPRESSED` to stdout only and still exit 2), with
+the alarm count escalating on each repeat, until the stream
+advances or the run is terminal. Recovery prints
+`WATCHDOG-RECOVERED ... reason=stream-advanced|terminal blind_interval_s=<blind interval> alarms=<n>`
+and is relayed the same way. Under-threshold silence and
+non-`in_progress` runs never alarm (`WATCHDOG-OK`, exit 0). The
+made-to-fail control is `test_mutmut_watchdog_silence_alarm`:
+injected silence over 120s alarms by name, under threshold and
+terminal fixtures do not.

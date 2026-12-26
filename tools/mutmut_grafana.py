@@ -46,6 +46,64 @@ def heartbeat_verdict(group, now, last):
     return (f"heartbeat group={group} verdict=ok age_s={age} "
             f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
 
+
+# #362 silence watchdog: surface-stream silence over the threshold
+# during an in_progress mutmut run alarms by name at once, repeats
+# on a bounded cadence, and recovery names the blind interval.
+# Pull-based watching with no threshold let run 51863358813 sit
+# blind (surface ages 571.1/487.3/315.2/268.0s) until the 30m audit.
+SILENCE_THRESHOLD_S = 120
+WATCHDOG_REPEAT_S = 60
+
+def watchdog_verdict(run, status, now, last_seen, state=None,
+                     threshold=SILENCE_THRESHOLD_S,
+                     repeat=WATCHDOG_REPEAT_S):
+    """Pure verdict over fixture/stubbed stream timestamps.
+
+    last_seen: {group: epoch seconds of newest surface line, or
+    None when the group has no surface line in the query window}.
+    state: prior per-group alarm state (JSON-able, str keys).
+    Returns (lines, new_state, alarming). Alarm lines are named
+    WATCHDOG-ALARM mutmut-surface-silence with run/group/age;
+    repeats are suppressed inside `repeat` seconds (alarming stays
+    True so the caller still exits non-zero); recovery lines name
+    the blind interval. Non-in_progress runs never alarm."""
+    state = dict(state or {})
+    lines, alarming = [], False
+    for group in sorted(last_seen, key=lambda g: int(g)):
+        key, seen = str(group), last_seen[group]
+        age = None if seen is None else now - seen
+        silent = (status == "in_progress"
+                  and (age is None or age > threshold))
+        prev = state.get(key)
+        if silent:
+            alarming = True
+            if prev and now - prev["last_alarm_at"] < repeat:
+                continue
+            count = prev["alarms"] + 1 if prev else 1
+            blind_since = prev["blind_since"] if prev else (
+                seen if seen is not None else now)
+            state[key] = {"alarms": count, "last_alarm_at": now,
+                          "blind_since": blind_since}
+            age_text = "unknown" if age is None else f"{age:.1f}"
+            lines.append(
+                f"WATCHDOG-ALARM mutmut-surface-silence run={run} "
+                f"group={group} stream_age_s={age_text} "
+                f"threshold_s={threshold:g} status=in_progress "
+                f"alarm={count}")
+        elif prev:
+            del state[key]
+            reason = ("terminal" if status != "in_progress"
+                      else "stream-advanced")
+            blind = (seen if seen is not None
+                     and seen > prev["blind_since"] else now)
+            lines.append(
+                f"WATCHDOG-RECOVERED mutmut-surface-silence run={run} "
+                f"group={group} reason={reason} "
+                f"blind_interval_s={blind - prev['blind_since']:.1f} "
+                f"alarms={prev['alarms']}")
+    return lines, state, alarming
+
 def dashboard_sources(runners):
     out = []
     for g in range(int(runners)):
@@ -335,45 +393,34 @@ def heartbeat_max_gap_s(run, group, token, minutes=400):
         return 0.0, len(ts)
     return max(b - a for a, b in zip(ts, ts[1:])), len(ts)
 
-def watchdog_verdict(now_s, latest_by_group, status,
-                     bound_s=120, state=None):
-    """#362 watchdog alarm: surface-stream silence over bound_s
-    for any group while the run is in_progress raises an
-    immediate named alarm (run/group/age), repeats on each
-    watchdog pass until streams advance or the run is terminal,
-    and recovery announces the blind interval by name. Pure
-    verdict over fixture timestamps; CLI supplies live ages.
-    Returns (lines, alarming, new_state)."""
-    state = dict(state or {})
-    lines = []
-    if status != "in_progress":
-        return lines, False, {}
-    alarming = False
-    for group in sorted(latest_by_group, key=lambda g: int(g)):
-        latest = latest_by_group[group]
-        age = now_s - latest if latest else bound_s + 1
-        key = str(group)
-        if age > bound_s:
-            alarming = True
-            state.setdefault(key, latest or now_s - age)
-            lines.append(
-                f"WATCHDOG-ALARM mutmut-surface-silence "
-                f"group={group} age_s={age:.0f} "
-                f"bound_s={bound_s} verdict=mutmut-heartbeat-stale")
-        elif key in state:
-            start = state.pop(key)
-            lines.append(
-                f"WATCHDOG-RECOVERY group={group} "
-                f"blind_interval_s={now_s - start:.0f} "
-                f"age_s={age:.0f} verdict=recovered")
-    return lines, alarming, state
-
 def surface_latest_ts(run, group, token, minutes=400):
     values = _query_values(run, group, "all",
                            f"runner-{group}-surface", token,
                            minutes, 1, "backward")
     ts = [int(v[0]) / 1e9 for v in values]
     return max(ts) if ts else 0
+
+def query_latest(run, group, token, minutes=60):
+    """#362: epoch seconds of the newest surface line for a group,
+    or None when the window holds none (watchdog silence input)."""
+    if not token:
+        raise SystemExit("REJECT mutmut-grafana-read-token-missing")
+    end = time.time_ns(); start = end - minutes * 60 * 10**9
+    q = urllib.parse.urlencode({
+        "query": selector(run, group, "all", f"runner-{group}-surface"),
+        "start": start, "end": end, "limit": 1, "direction": "backward"})
+    req = urllib.request.Request(
+        log_agent.GRAFANA_HOME["query_url"] + "?" + q,
+        headers={"Authorization": _auth(token)})
+    with _open(req, "query") as r:
+        try:
+            data = json.load(r)
+        except ValueError:
+            raise SystemExit(
+                "REJECT mutmut-grafana-query-invalid-response")
+    stamps = [int(v[0]) for s in data.get("data", {}).get("result", [])
+              for v in s.get("values", [])]
+    return max(stamps) / 10**9 if stamps else None
 
 def _env_int(name):
     """#217: required env missing/invalid rejects by name, never a
@@ -533,33 +580,53 @@ def main(argv):
                 f"hb_max_gap_s={hb_gap:.0f} bound_s=300")
         return 0
     if cmd == "watchdog":
-        # #362: run every minute by the watch mechanism while a
-        # mutmut run is in_progress; alarm lines relay to the
-        # GSI chat immediately, exit 2 while alarming so the
-        # caller repeats/escalates on its bounded cadence
+        # #362: one poll; the watch cron/hook calls this at most
+        # every 60s and relays WATCHDOG-ALARM/WATCHDOG-RECOVERED
+        # lines to the GSI chat at once (docs/live-log-watch.md).
+        # Exit 2 while any group is silent over threshold, even
+        # when the repeat line is cadence-suppressed.
+        status = os.environ.get("WATCHDOG_STATUS", "")
+        if not status:
+            raise SystemExit("REJECT mutmut-grafana-env-missing "
+                             "env=WATCHDOG_STATUS")
+        if status not in ("queued", "in_progress", "completed",
+                          "failure", "cancelled", "timed_out",
+                          "action_required", "neutral", "skipped",
+                          "stale", "startup_failure"):
+            raise SystemExit("REJECT mutmut-grafana-env-invalid "
+                             "env=WATCHDOG_STATUS")
         runners = _env_int("RUNNERS")
-        status = os.environ.get("RUN_STATUS", "")
-        if status not in ("in_progress", "completed"):
-            raise SystemExit(
-                "REJECT mutmut-watchdog-env-invalid env=RUN_STATUS")
+        run_id = os.environ.get("WATCHDOG_RUN") or run
+        raw_now = os.environ.get("WATCHDOG_NOW", "")
+        try:
+            now = float(raw_now) if raw_now else time.time()
+        except ValueError:
+            raise SystemExit("REJECT mutmut-grafana-env-invalid "
+                             "env=WATCHDOG_NOW")
         state_path = os.environ.get(
-            "WATCHDOG_STATE", "/tmp/mutmut-watchdog.state")
+            "WATCHDOG_STATE", "/tmp/mutmut-watchdog-state.json")
         try:
             state = json.load(open(state_path))
         except Exception:
             state = {}
-        latest = {g: surface_latest_ts(
-            run, g, os.environ.get("LOKI_READ_TOKEN", ""))
-            for g in range(runners)} if status == "in_progress" \
-            else {}
-        lines, alarming, state = watchdog_verdict(
-            time.time(), latest, status, state=state)
+        if state.get("_run") != run_id:
+            state = {"_run": run_id}
+        last_seen = {g: query_latest(
+            run_id, g, os.environ.get("LOKI_READ_TOKEN", ""))
+            for g in range(runners)}
+        groups = {k: v for k, v in state.items() if k != "_run"}
+        lines, groups, alarming = watchdog_verdict(
+            run_id, status, now, last_seen, groups)
+        json.dump({"_run": run_id, **groups}, open(state_path, "w"))
         for line in lines:
-            print(f"{line} run={run}")
-        json.dump(state, open(state_path, "w"))
-        if not lines:
-            print(f"WATCHDOG-OK run={run} status={status} "
-                  f"bound_s=120")
+            print(line)
+        if not lines and alarming:
+            print(f"WATCHDOG-ALARM-SUPPRESSED run={run_id} "
+                  f"repeat_s={WATCHDOG_REPEAT_S:g}")
+        elif not lines:
+            print(f"WATCHDOG-OK run={run_id} groups={runners} "
+                  f"threshold_s={SILENCE_THRESHOLD_S:g} "
+                  f"status={status}")
         return 2 if alarming else 0
     raise SystemExit("REJECT mutmut-grafana-unknown-command")
 
