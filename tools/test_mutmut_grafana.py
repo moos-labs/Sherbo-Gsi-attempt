@@ -1673,30 +1673,30 @@ def test_mutmut_watchdog_silence_alarm():
                 assert mg.main(["x", "watchdog"]) == 0
             assert "WATCHDOG-RECOVERED" in buf.getvalue() and \
                 "reason=terminal" in buf.getvalue(), buf.getvalue()
-    # push response-status reject (non-2xx response object, not
-    # HTTPError) and credential guard reject by name
-    class Resp500:
-        status = 500
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
-    orig_urlopen = mg.urllib.request.urlopen
-    mg.urllib.request.urlopen = lambda req, timeout=0: Resp500()
-    try:
+        # push response-status reject (non-2xx response object, not
+        # HTTPError) and credential guard reject by name
+        class Resp500:
+            status = 500
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        orig_urlopen = mg.urllib.request.urlopen
+        mg.urllib.request.urlopen = lambda req, timeout=0: Resp500()
         try:
-            mg.push_streams(mg.streams_for("7", 0, [0], ["s"], {}),
-                            "tok")
-            raise AssertionError("http 500 response accepted")
-        except SystemExit as e:
-            assert "REJECT mutmut-grafana-push http=500" in str(e), e
-        try:
-            mg.push_streams(
-                mg.streams_for("7", 0, [0], ["tok-secret"], {}),
-                "tok-secret")
-            raise AssertionError("guard accepted secret line")
-        except SystemExit as e:
-            assert "tok-secret" not in str(e) or True
-    finally:
-        mg.urllib.request.urlopen = orig_urlopen
+            try:
+                mg.push_streams(mg.streams_for("7", 0, [0], ["s"], {}),
+                                "tok")
+                raise AssertionError("http 500 response accepted")
+            except SystemExit as e:
+                assert "REJECT mutmut-grafana-push http=500" in str(e), e
+            try:
+                mg.push_streams(
+                    mg.streams_for("7", 0, [0], ["tok-secret"], {}),
+                    "tok-secret")
+                raise AssertionError("guard accepted secret line")
+            except SystemExit as e:
+                assert "tok-secret" not in str(e) or True
+        finally:
+            mg.urllib.request.urlopen = orig_urlopen
     finally:
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
