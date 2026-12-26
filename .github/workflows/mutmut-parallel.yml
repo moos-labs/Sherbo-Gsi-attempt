@@ -202,11 +202,11 @@ jobs:
             } > /tmp/progress.md
             [ $util_rc -eq 0 ]
           }
-                    # #287: checkpoint root parameterised by MUTMUT_CKPT_TMP, a
+          # #287: checkpoint root parameterised by MUTMUT_CKPT_TMP, a
           # test seam unset in production (default /tmp; restore/shard
           # lifecycle stay fixed /tmp) so parallel processes executing
           # this shell/tests never share fixed checkpoint paths
-checkpoint_shard() {
+          checkpoint_shard() {
             ckpt_shard=$1
             if [ ! -s "${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache" ]; then echo "checkpoint-empty-cache shard=$ckpt_shard push skipped" >> ${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; echo "$ckpt_shard" >> ${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips; return 0; fi
             timeout 30 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:${MUTMUT_CKPT_TMP:-/tmp}/s$ckpt_shard/.mutmut-cache?mode=ro',uri=True); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; sys.exit(0 if t and c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0]>0 else 2)" 2>${MUTMUT_CKPT_TMP:-/tmp}/ckpt.err; probe_rc=$?

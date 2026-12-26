@@ -1705,7 +1705,9 @@ def test_tpkg_tpkg_mut_03_complete():
     # and emptied shards 3/16/25/30 on proof 51863358813
     shard = 9871
     td377 = tempfile.mkdtemp(prefix=f"empty-cache-{os.getpid()}-")
-    fn = fn.replace("${MUTMUT_CKPT_TMP:-/tmp}", td377).replace("/tmp/", td377 + "/")
+    # root seam: MUTMUT_CKPT_TMP points the checkpoint shell at
+    # this process's dir; no string rewrite (a rewrite of /tmp/
+    # after substituting a /tmp/... root double-prefixes paths)
     base = os.path.join(td377, f"s{shard}")
     os.makedirs(base)
     try:
@@ -1728,7 +1730,7 @@ def test_tpkg_tpkg_mut_03_complete():
             p = _bash(
                 "git() { echo GIT-CALLED; return 99; }; "
                 f"CODE_HASH=h GITHUB_RUN_ID=1 GITHUB_SHA=s "
-                f"TOTAL_SHARDS=32 GH_TOKEN=t; {fn}; "
+                f"TOTAL_SHARDS=32 GH_TOKEN=t; MUTMUT_CKPT_TMP={td377}; {fn}; "
                 f"checkpoint_shard {shard}; echo rc=$?")
             assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
             assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
