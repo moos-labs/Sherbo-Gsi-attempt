@@ -117,8 +117,16 @@ def _diag_shard_token(sample, shard):
         elif rate == 0:
             eta_text = "unavailable:zero-rate"
         else:
-            eta_text = str(int(round(
-                (shard["total"] - shard["done"]) / rate * 60)))
+            # rate is tested/min, but untested still
+            # includes future skipped (subset smoke
+            # 51991224147: done=60 skip=2407 un=6829 gave
+            # eta 409740s at 1.0/min for ~236 tested left).
+            # Scale untested by the classified tested
+            # fraction so numerator and rate share units.
+            classified = shard["done"] + shard["skipped"]
+            remaining = shard["untested"] * shard["done"] \
+                / classified
+            eta_text = str(int(round(remaining / rate * 60)))
     return (f"{sid}:{shard['done']}/{shard['total']},"
             f"k={shard['killed']},surv={shard['survived']},"
             f"sus={shard['suspicious']},to={shard['timeout']},"
@@ -148,13 +156,28 @@ def _diag_cpu_text(sample):
 
 def _diag_proc_cpu(sample, proc):
     prev_ts = sample.get("prev_ts")
-    if prev_ts is None or proc.get("prev_ticks") is None \
-            or proc["ticks"] < proc["prev_ticks"] \
-            or sample["ts"] - prev_ts <= 0:
+    if prev_ts is None or sample["ts"] - prev_ts <= 0:
         return None
-    return ((proc["ticks"] - proc["prev_ticks"])
-            / sample.get("clk_tck", 100)
-            / (sample["ts"] - prev_ts) * 100.0)
+    clk = sample.get("clk_tck", 100)
+    btime, start_ticks = sample.get("btime"), \
+        proc.get("start_ticks")
+    started = (btime + start_ticks / clk
+               if btime is not None
+               and start_ticks is not None else None)
+    if started is not None and started >= prev_ts:
+        # spawned inside the interval (pytest children churn
+        # every mutant): every tick accrued since prev_ts,
+        # and any prev_ticks belongs to a dead pid
+        # incarnation. Without this one churned child
+        # poisoned our_cpu_pct to unavailable:sampling in
+        # 101/113 diag lines of smoke 51991224147.
+        delta = proc["ticks"]
+    elif proc.get("prev_ticks") is None \
+            or proc["ticks"] < proc["prev_ticks"]:
+        return None
+    else:
+        delta = proc["ticks"] - proc["prev_ticks"]
+    return delta / clk / (sample["ts"] - prev_ts) * 100.0
 
 def _diag_safe_name(name):
     cleaned = "".join(c if c.isalnum() or c in "_.-" else "_"
@@ -332,6 +355,48 @@ def _diag_shard_counts(path, deadline=None):
     counts["total"] = counts["done"] + counts["untested"]
     return counts, None
 
+def _diag_is_mutmut_parent(cmdline):
+    """True only for the actual mutmut parent/worker argv: a
+    `mutmut` program token immediately followed by `run`
+    AND the launch's --runner marker naming mutmut_runner
+    in its value (before any later flag, or --runner=...).
+    The live launch passes --runner "python3
+    /tmp/mutmut_runner.py", so the parent and its forked
+    workers all carry mutmut_runner in argv; excluding any
+    cmdline containing it matched no parent and named every
+    live shard dead-worker (smoke 51991224147), while any
+    foreign `mutmut run` in a shard cwd without the marker
+    must not false-alive a dead worker (cubic P2, PR #415).
+    The bash wrapper script contains the same words but is
+    not the worker, and runner/pytest children have no
+    mutmut run token pair, so none of them can mask a dead
+    parent."""
+    tokens = cmdline.split()
+    if not tokens or os.path.basename(tokens[0]) in (
+            "bash", "sh", "dash", "zsh"):
+        return False
+    for i, token in enumerate(tokens[:-1]):
+        if os.path.basename(token) != "mutmut" \
+                or tokens[i + 1] != "run":
+            continue
+        for j in range(i + 2, len(tokens)):
+            arg = tokens[j]
+            if arg.startswith("--runner="):
+                if "mutmut_runner" in arg:
+                    return True
+                for value in tokens[j + 1:]:
+                    if value.startswith("--"):
+                        break
+                    if "mutmut_runner" in value:
+                        return True
+            elif arg == "--runner":
+                for value in tokens[j + 1:]:
+                    if value.startswith("--"):
+                        break
+                    if "mutmut_runner" in value:
+                        return True
+    return False
+
 def _diag_sample_procs(proc_root, base, shards, prev_procs,
                        deadline=None):
     """(procs, parents, btime, reason). parents maps shard to
@@ -391,9 +456,8 @@ def _diag_sample_procs(proc_root, base, shards, prev_procs,
                 "ours": ours, "shard": shard,
                 "start_ticks": start_ticks}
         procs.append(proc)
-        if ours and shard is not None and "mutmut" in cmdline \
-                and "mutmut_runner" not in cmdline \
-                and "pytest" not in cmdline \
+        if ours and shard is not None \
+                and _diag_is_mutmut_parent(cmdline) \
                 and shard not in parents:
             parents[shard] = proc
     return procs, parents, btime, None
@@ -647,6 +711,7 @@ def _diag_for_ship(group, shards, base, now, peeks):
                     "cpu", "ram", "swap", "load", "procs"])
             else:
                 sample["procs"] = procs
+                sample["btime"] = btime
                 _diag_sample_system(proc_root, sample,
                                     deadline=deadline)
             for row in shard_rows:
