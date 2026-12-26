@@ -1694,17 +1694,22 @@ def test_tpkg_tpkg_mut_03_complete():
                    ".github/workflows/coverage-mutmut-merge.yml"):
         assert needle in mwf, needle
     # empty-cache guard shell: missing/empty/0-row cache never pushes,
-    # logs checkpoint-empty-cache and records the skip
+    # logs checkpoint-empty-cache and records the skip. Every path
+    # is per-process: 8 parallel mutmut processes execute this test
+    # on one runner, so the fixed /tmp/s9871 + /tmp/ckpt.err +
+    # /tmp/checkpoint.skips raced (7/8 red locally 2026-12-26).
+    # MUTMUT_CKPT_TMP parameterises the checkpoint root in the
+    # workflow shell (default /tmp, production unchanged); the
+    # test points it at its own TemporaryDirectory.
     wf = _wf("mutmut-parallel.yml")
     start = wf.index("checkpoint_shard() {")
     fn = wf[start:wf.index("checkpoint_all() {", start)]
     fn = "\n".join(l[10:] if l.startswith(" " * 10) else l
                    for l in fn.splitlines()).strip()
     shard = 9871
-    base = f"/tmp/s{shard}"
-    subprocess.run(["rm", "-rf", base])
-    os.makedirs(base)
-    try:
+    with tempfile.TemporaryDirectory() as td:
+        base = os.path.join(td, f"s{shard}")
+        os.makedirs(base)
         for setup in ("missing", "empty", "zero-row"):
             cache = os.path.join(base, ".mutmut-cache")
             if os.path.exists(cache):
@@ -1716,22 +1721,92 @@ def test_tpkg_tpkg_mut_03_complete():
                 con.execute("CREATE TABLE Mutant (id INTEGER, "
                             "status TEXT)")
                 con.commit(); con.close()
-            for f in ("/tmp/ckpt.err", "/tmp/checkpoint.skips"):
+            for name in ("ckpt.err", "checkpoint.skips"):
+                f = os.path.join(td, name)
                 if os.path.exists(f):
                     os.unlink(f)
             p = _bash(
                 "git() { echo GIT-CALLED; return 99; }; "
                 f"CODE_HASH=h GITHUB_RUN_ID=1 GITHUB_SHA=s "
-                f"TOTAL_SHARDS=32 GH_TOKEN=t; {fn}; "
+                f"TOTAL_SHARDS=32 GH_TOKEN=t "
+                f"MUTMUT_CKPT_TMP={td}; {fn}; "
                 f"checkpoint_shard {shard}; echo rc=$?")
             assert "rc=0" in p.stdout, (setup, p.stdout, p.stderr)
             assert "GIT-CALLED" not in p.stdout, (setup, p.stdout)
-            err = open("/tmp/ckpt.err").read()
+            err = open(os.path.join(td, "ckpt.err")).read()
             assert "checkpoint-empty-cache" in err, (setup, err)
-            assert open("/tmp/checkpoint.skips").read().strip() == \
+            assert open(os.path.join(
+                td, "checkpoint.skips")).read().strip() == \
                 str(shard), setup
-    finally:
-        subprocess.run(["rm", "-rf", base])
+
+
+# [utest->req~req-058~1]
+def test_mutmut287_ckpt_tmp_isolation():
+    # #287: checkpoint paths parameterised by MUTMUT_CKPT_TMP
+    # (default /tmp, production unchanged) so 8 parallel mutmut
+    # processes executing the checkpoint shell / its tests on one
+    # runner never share fixed /tmp/s<shard>, /tmp/ckpt,
+    # /tmp/ckpt.err, /tmp/checkpoint.skips or
+    # /tmp/checkpoint.status. Executable: checkpoint_all against
+    # a per-process root records skip+status+err only there, and
+    # a valid cache under that root is the one copied to staging
+    # (an input path regressed to fixed /tmp takes the empty
+    # branch instead and stages nothing). Restore and the shard
+    # lifecycle stay fixed /tmp: the root is a test seam, unset
+    # in production, where it defaults to /tmp.
+    wf = _wf("mutmut-parallel.yml")
+    start = wf.index("checkpoint_shard() {")
+    fns = wf[start:wf.index("# per-shard coverage:", start)]
+    assert "${MUTMUT_CKPT_TMP:-/tmp}" in fns, \
+        "ckpt-paths-not-parameterised"
+    for fixed in ("/tmp/ckpt", "/tmp/checkpoint", "/tmp/s$shard"):
+        assert fixed not in fns, \
+            f"ckpt-paths-not-parameterised:{fixed}"
+    # status readers/writers outside the fns use the same root
+    assert 'cat "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"' in wf, \
+        "ckpt-paths-not-parameterised:progress-status"
+    assert '> "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"' in wf, \
+        "ckpt-paths-not-parameterised:fresh-status"
+    fns = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                    for l in fns.splitlines()).strip()
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "s9871"))
+        p = _bash(
+            "git() { echo GIT-CALLED; return 99; }; "
+            "CODE_HASH=h GITHUB_RUN_ID=1 GITHUB_SHA=s GROUP=0 "
+            "SHARDS=9871 TOTAL_SHARDS=32 GH_TOKEN=t "
+            f"MUTMUT_CKPT_TMP={td}; {fns}; "
+            "checkpoint_all; echo rc=$?")
+        assert "rc=0" in p.stdout, (p.stdout, p.stderr)
+        assert "GIT-CALLED" not in p.stdout, p.stdout
+        assert open(os.path.join(
+            td, "checkpoint.skips")).read().strip() == "9871"
+        status = open(os.path.join(td, "checkpoint.status")).read()
+        assert "skipped-empty=9871" in status, status
+        err = open(os.path.join(td, "ckpt.err")).read()
+        assert "checkpoint-empty-cache shard=9871" in err, err
+        # valid cache under the root: checkpoint_shard must read
+        # THIS cache (probe + backup into td/ckpt staging + meta)
+        # and attempt the push, never the empty-cache branch
+        _cache(os.path.join(td, "s9871", ".mutmut-cache"),
+               [(1, "killed", 1)])
+        p = _bash(
+            "git() { echo GIT-CALLED; return 99; }; "
+            "CODE_HASH=h GITHUB_RUN_ID=1 GITHUB_SHA=s GROUP=0 "
+            "SHARDS=9871 TOTAL_SHARDS=32 GH_TOKEN=t "
+            f"MUTMUT_CKPT_TMP={td}; {fns}; "
+            "checkpoint_shard 9871; echo rc=$?")
+        assert "GIT-CALLED" in p.stdout, (p.stdout, p.stderr)
+        staged = os.path.join(td, "ckpt", ".mutmut-cache")
+        con = sqlite3.connect(staged)
+        rows = con.execute(
+            "SELECT id, status FROM Mutant").fetchall()
+        con.close()
+        assert rows == [(1, "killed")], rows
+        meta = json.load(open(os.path.join(
+            td, "ckpt", "mutmut-checkpoint-meta.json")))
+        assert meta["shard"] == 9871 and \
+            meta["code_hash"] == "h", meta
 
 
 # [utest->req~req-058~1,req~req-060~1,req~req-062~1]
@@ -2878,7 +2953,11 @@ def test_mutmut_354_progress_shard_isolation():
         script = (
             "GROUP=0; SHARDS='0 1'; TOTAL_SHARDS=32; RESUME=false; "
             "GITHUB_RUN_ID=1; GITHUB_SHA=s; CODE_HASH=h; "
-            "GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            # #287: checkpoint paths parameterised; point the
+            # root at this process's temp dir (progress_body's
+            # remaining /tmp paths still string-replaced below)
+            f"GH_TOKEN=t; GITHUB_REPOSITORY=o/r; "
+            f"MUTMUT_CKPT_TMP={td}; "
             + fns.replace("/tmp/", td + "/")
             + "\nshard=0; progress_body; echo progress:$shard"
             + "; shard=0; checkpoint_shard 1; "
@@ -2905,6 +2984,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_mutmut287_ckpt_tmp_isolation(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_354_progress_shard_isolation()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")
