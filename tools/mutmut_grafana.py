@@ -495,6 +495,9 @@ def _diag_tmp_bytes(base, deadline):
                 pass
         if truncated:
             break
+    if reason is None and time.monotonic() >= deadline:
+        # final file operation crossed the deadline
+        truncated, reason = True, "deadline"
     return tmp_bytes, truncated, reason
 
 def _diag_for_ship(group, shards, base, now, peeks):

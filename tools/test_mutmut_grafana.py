@@ -3288,6 +3288,15 @@ def test_heartbeat_diag_409_exact():
                 mg.time.monotonic = orig_mono
             assert got[1] is True and got[2] == "deadline" \
                 and got[0] in (3, 5, 7), got
+            # final file crossing the deadline: recheck after
+            # the walk, never a complete numeric tmp_bytes
+            ticks = iter([0.0, 0.0, 0.0, 0.0, 10.0])
+            mg.time.monotonic = lambda: next(ticks, 10.0)
+            try:
+                got = mg._diag_tmp_bytes(files_root, 5.0)
+            finally:
+                mg.time.monotonic = orig_mono
+            assert got == (15, True, "deadline"), got
             # proc sampler: deadline inside the entry loop
             # aborts the whole sample by name, so an incomplete
             # parent map can never name a false dead-worker
