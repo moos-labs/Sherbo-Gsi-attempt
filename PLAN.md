@@ -1125,6 +1125,8 @@ backfilled check times (#233). Open queue:
 
 - #409 Mutmut heartbeat lacks diagnostic detail: shipper heartbeat carries only group/verdict/age_s/bound_s/ts/deep_lines/surface_lines and watch heartbeat only group/cycle/ts/surface_gap_max_s/verdict/checkpoint_state, so per-shard progress/utilisation is absent and a stalled/dead shard is masked behind verdict=ok (smoke 51969568699 thin lines on main 415438a3); one bounded key=value diag line per ship cycle reflected in progress/watch heartbeat (per-shard done/total killed survived suspicious timeout skipped untested, last-progress age, rate/min, ETA, worker alive+pid+age, stalled/dead-worker named in diag verdict; cpu0..cpuN, RAM used/total percent, swap, load1/5/15; our mutmut parent+shard workers count/CPU/RSS/R/S/D/Z states, top-3 other processes; shipper backlog bytes/lines, last push ms/failure count, checkpoint state+last age/duration; disk free, tmp/cache size, job elapsed), sampler failure a named unavailable field, deadline-bounded sampling never blocks/fails ship, made-to-fail controls test_heartbeat_diag_409_exact (stalled shard, dead worker, sampler failure, exact schema); shipped-code timing: must land before fresh proof or proof stale, landing after smoke 51969568699 means subset smoke re-runs new head before proof, merge timing Muhammad decision
 
+- #412 Live-log record missing for terminal subset smoke 51969568699 past 30m grace: exact-format record docs/live-log-records/51969568699.md plus Known gaps fold owed, governance rejects live-log-record-missing:51969568699 and unlisted #412 until landed, then manual completed transition
+
 ## Tests — two types, both necessary, 90% coverage
 
 Test packages (Muhammad, 2026-12-25): every functionality in
