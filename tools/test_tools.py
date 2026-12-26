@@ -4672,6 +4672,178 @@ def test_mutmut_shard_death_watchdog_exact():
     assert "- #398 " in plan, "398 gap line missing from PLAN"
 
 
+# [utest->req~req-058~1]
+def test_kill_207_preflight_partition_closure_exact():
+    # #207 FTLC preflight partition catch: of 247 survivors in
+    # proof 51921921908 (88+86+73), 245 were accounted killed/
+    # equivalent; 5115 (killable, mutmut_merge REJECT text) and
+    # 7314 (needs-decision, grafana tail_peek and->or) were in
+    # no merged section. 5115 survived substring asserts
+    # (XX-wrapped text still contains the substring): exact
+    # whole-line assert kills it. 7314 is killed by
+    # test_kill207_grafana_tail_peek_boundaries (max_bytes ==
+    # size case); documented here so the partition is exact.
+    import re
+    r, a = _merge([
+        [(1, "ok_killed", 10), (2, "skipped", 11)],
+        [(1, "skipped", 10), (2, "skipped", 11)],
+    ])
+    assert r.returncode == 1, r.stdout
+    assert a["skipped_all"] == 1, a
+    assert "REJECT merge-skipped-all skipped_all=1" in \
+        r.stdout.splitlines(), r.stdout
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = "## Run 51921921908 preflight partition closure (2)"
+    assert marker in text, "preflight closure section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) ([^\s:]+:\d+)$", section)
+    bullets = re.findall(r"(?m)^- ", section)
+    assert len(bullets) == len(rows), \
+        f"preflight closure bullets {len(bullets)} (#207)"
+    got = [(int(i), loc) for i, loc in rows]
+    assert got == [(5115, "mutmut_merge.py:240"),
+                   (7314, "tools/mutmut_grafana.py:167")], \
+        f"preflight closure rows {got} (#207)"
+    # Normalized partition gate: recompute the claimed 247
+    # split from every run-51921921908 section's rows, not the
+    # two closure rows alone, and check the documented totals
+    # and arithmetic against the recomputed counts. Killed
+    # rows are the bullet rows of the watchdog/grafana/group3/
+    # closure sections; equivalent rows are the 70
+    # not-previously-documented rows plus the earlier-
+    # documented remainder (34 triage ids already in earlier
+    # sections + correction 3026), which the equivalents
+    # section prose accounts for and is cross-checked here.
+    parts = re.split(r"(?m)^(## .*)$", text)
+    secs = {parts[i]: parts[i + 1]
+            for i in range(1, len(parts), 2)}
+
+    def rows_of(heading):
+        assert heading in secs, \
+            f"partition section absent {heading} (#207)"
+        return [int(i) for i in
+                re.findall(r"(?m)^- (\d+) ", secs[heading])]
+
+    killed_heads = [
+        "## Run 51921921908 watchdog governance log-agent "
+        "killed (57)",
+        "## Run 51921921908 grafana killed (45)",
+        "## Run 51921921908 group3 killed (38) + "
+        "equivalent (35)",
+        marker]
+    eq_head = ("## Run 51921921908 equivalents not "
+               "previously documented (70)")
+    per_head = [rows_of(h) for h in killed_heads]
+    assert [len(r) for r in per_head] == [57, 45, 38, 2], \
+        f"partition killed rows per section " \
+        f"{[len(r) for r in per_head]} (#207)"
+    killed = [i for r in per_head for i in r]
+    eq_rows = rows_of(eq_head)
+    assert len(eq_rows) == 70, \
+        f"partition equivalent rows {len(eq_rows)} (#207)"
+    assert len(set(killed)) == len(killed), \
+        "partition killed ids duplicated (#207)"
+    assert len(set(eq_rows)) == len(eq_rows), \
+        "partition equivalent ids duplicated (#207)"
+    assert not set(killed) & set(eq_rows), \
+        "partition killed/equivalent overlap (#207)"
+    m = re.search(r"(?m)^Equivalent ids \((\d+)\): (.+)$",
+                  secs[killed_heads[2]])
+    assert m, "group3 equivalent ids list absent (#207)"
+    g3eq = [int(i) for i in re.findall(r"\d+", m.group(2))]
+    assert len(g3eq) == int(m.group(1)) == 35, \
+        f"group3 equivalent ids {len(g3eq)} (#207)"
+    assert len(set(g3eq)) == 35 and \
+        not set(g3eq) & set(killed), \
+        "group3 equivalent ids duplicated/killed (#207)"
+    earlier = text.split("## Run 51921921908", 1)[0]
+    g3_earlier = [i for i in g3eq if i not in eq_rows]
+    assert len(g3_earlier) == 6 and all(
+        re.search(rf"\b{i}\b", earlier) for i in g3_earlier), \
+        f"group3 equivalents not documented earlier " \
+        f"{g3_earlier} (#207)"
+    flat = " ".join(secs[eq_head].split())
+    m = re.search(
+        r"group0 (\d+) \+ group1 (\d+) \+ group3 (\d+) "
+        r"= (\d+)", flat)
+    assert m, "equivalents triage arithmetic absent (#207)"
+    g0, g1, g3n, triage = (int(x) for x in m.groups())
+    assert g0 + g1 + g3n == triage, \
+        f"equivalents triage {g0}+{g1}+{g3n}!={triage} (#207)"
+    m = re.search(
+        r"Of those, (\d+) ids already appear.*?The (\d+) "
+        r"remaining", flat)
+    assert m, "equivalents dedupe arithmetic absent (#207)"
+    already, listed = (int(x) for x in m.groups())
+    assert triage - already == listed, \
+        f"equivalents {triage}-{already}!={listed} (#207)"
+    for i in (2352, 3535, 2415, 4579, 6752, 8029, 8032):
+        assert i in eq_rows, \
+            f"equivalent row {i} absent (#207)"
+    assert re.search(r"\b3026\b", earlier), \
+        "correction 3026 not documented earlier (#207)"
+    # 70 rows = listed triage + 3 corrections listed here
+    # (2352/3535/2415) + 4 needs-decision resolved here.
+    assert len(eq_rows) == listed + 3 + 4, \
+        f"equivalent rows {len(eq_rows)} != {listed}+3+4 (#207)"
+    equivalent = len(eq_rows) + already + 1
+    flat_g3 = " ".join(secs[killed_heads[2]].split())
+    m = re.search(
+        r"survivors: (\d+) = (\d+) killed \+ (\d+) "
+        r"equivalent", flat_g3)
+    assert m, "group3 arithmetic absent (#207)"
+    g3_total, g3_killed, g3_eq = (int(x) for x in m.groups())
+    assert g3_killed + g3_eq == g3_total and \
+        g3_killed == len(per_head[2]) and \
+        g3_eq == len(g3eq), \
+        f"group3 {g3_killed}+{g3_eq}!={g3_total} (#207)"
+    flat_c = " ".join(section.split())
+    m = re.search(
+        r"(\d+) survivors \(group0 (\d+) \+ group1 (\d+) "
+        r"\+ group3 (\d+)\) = (\d+) documented killed "
+        r"\((\d+) \+ (\d+) \+ (\d+)\) \+ (\d+) equivalent "
+        r"\((\d+) triage \+ corrections ([\d/]+) \+ "
+        r"needs-decision ([\d/]+)\) \+ 2 in no merged "
+        r"section", flat_c)
+    assert m, "closure partition arithmetic absent (#207)"
+    (total, cg0, cg1, cg3, doc_killed, k57, k45, k38,
+     doc_eq, doc_triage) = (int(x) for x in m.groups()[:10])
+    corrections = [int(i) for i in m.group(11).split("/")]
+    needs = [int(i) for i in m.group(12).split("/")]
+    assert cg0 + cg1 + cg3 == total, \
+        f"closure groups {cg0}+{cg1}+{cg3}!={total} (#207)"
+    assert cg3 == g3_total, \
+        f"closure group3 {cg3}!={g3_total} (#207)"
+    assert [k57, k45, k38] == [len(r) for r in per_head[:3]], \
+        "closure killed addends != section rows (#207)"
+    assert doc_killed == k57 + k45 + k38 == \
+        len(killed) - len(per_head[3]), \
+        f"documented killed {doc_killed} (#207)"
+    assert doc_triage == triage and \
+        corrections == [2352, 3026, 3535, 2415] and \
+        needs == [4579, 6752, 8029, 8032], \
+        "closure equivalent addends mismatch (#207)"
+    assert equivalent == triage + len(corrections) + \
+        len(needs) == doc_eq, \
+        f"equivalent recomputed {equivalent} != {doc_eq} (#207)"
+    assert doc_killed + doc_eq + 2 == total, \
+        f"closure {doc_killed}+{doc_eq}+2!={total} (#207)"
+    m = re.search(
+        r"partition is exact: (\d+) = (\d+) killed \+ "
+        r"(\d+) equivalent", flat_c)
+    assert m, "closure exact split absent (#207)"
+    split = tuple(int(x) for x in m.groups())
+    assert split == (total, len(killed), equivalent), \
+        f"closure split {split} != recomputed " \
+        f"{(total, len(killed), equivalent)} (#207)"
+    assert (len(killed), equivalent, total) == (142, 105, 247), \
+        f"partition split killed={len(killed)} " \
+        f"equivalent={equivalent} total={total} (#207)"
+
+
+
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
@@ -4692,4 +4864,5 @@ if __name__ == "__main__":
     test_mutmut_207_other_kill_partition_exact()
     test_mutmut_shard_death_watchdog_exact()
     test_kill_207_g3_watchdog_survivors_exact()
+    test_kill_207_preflight_partition_closure_exact()
     print("tools tests PASS")
