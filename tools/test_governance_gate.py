@@ -2340,11 +2340,13 @@ def test_tdd_chronology_partial_pr_token():
         "Failing test: test_tpkg_tpkg_ctrl_01_complete\n")
     assert "governance-tdd-test-name-mismatch" in \
         gov.check_tdd_chronology(bad3), gov.check_tdd_chronology(bad3)
-    # workflow extraction picks the PR-named issue-token test for a
-    # partial PR and the issue-named test otherwise, never silently
+    # workflow extraction delegates to select_chronology_test:
+    # exact issue-named lane test first, issue-token fallback,
+    # never silently (unit-tested in
+    # test_chronology_377_multi_lane_exact)
     wf = open(os.path.join(
         ROOT, ".github/workflows/governance.yml")).read()
-    for needle in ("pr_tests", "issue_token", "partial"):
+    for needle in ("pr_tests", "select_chronology_test"):
         assert needle in wf, needle
 
 
