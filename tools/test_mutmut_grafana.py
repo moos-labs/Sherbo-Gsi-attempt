@@ -2748,7 +2748,7 @@ def test_heartbeat_diag_409_exact():
         "diag=heartbeat group=0 ts=2023-11-14T22:13:20Z "
         "elapsed_s=3600 verdict=ok "
         "shards=0:100/200,k=90,surv=5,sus=1,to=4,skip=8000,"
-        "un=100,age_s=30,rate_min=60.0,eta_s=100,"
+        "un=100,age_s=30,rate_min=60.0,eta_s=1,"
         "worker=alive:111:600,state=ok;"
         "1:200/200,k=190,surv=10,sus=0,to=0,skip=8000,un=0,"
         "age_s=5,rate_min=0.0,eta_s=0,worker=terminal,"
@@ -2840,6 +2840,47 @@ def test_heartbeat_diag_409_exact():
     line = mg.heartbeat_diag_line(reset)
     assert "rate_min=unavailable:reset" in line, line
     assert "eta_s=unavailable:reset" in line, line
+    # smoke 51991224147 ETA shape: rate is tested/min but
+    # untested still includes future skipped (subset shard:
+    # done=60 skip=2407 un=6829, prev_done=59). ETA must
+    # scale untested by the classified tested fraction
+    # 60/2467 -> ~166 tested left at 1.0/min -> 9965s, not
+    # 6829/1.0*60=409740s of absurd ETA.
+    smoke_eta = copy.deepcopy(sample)
+    smoke_eta["shards"][0].update(
+        done=60, total=6889, killed=60, survived=0,
+        suspicious=0, timeout=0, skipped=2407, untested=6829,
+        prev_done=59)
+    line = mg.heartbeat_diag_line(smoke_eta)
+    assert "0:60/6889,k=60,surv=0,sus=0,to=0,skip=2407," \
+        "un=6829,age_s=30,rate_min=1.0,eta_s=9965," in line, \
+        line
+    # smoke 51991224147 our_cpu shape: pytest children churn
+    # every mutant, so a proc spawned since prev_ts has no
+    # prev_ticks; that one new proc must not poison the sum
+    # to unavailable:sampling (101/113 lines). Its ticks all
+    # accrued inside the interval: 3000 ticks/100clk over
+    # 60s = 50.0, plus 100.0+50.0 sampled = 200.0 exact.
+    churn = copy.deepcopy(sample)
+    churn["btime"] = ts - 10000
+    churn["procs"].append(
+        {"pid": 115, "name": "pytest", "state": "R",
+         "rss_bytes": 500000, "ticks": 3000,
+         "prev_ticks": None, "ours": True,
+         "start_ticks": 997000})
+    line = mg.heartbeat_diag_line(churn)
+    assert "our_count=3 our_cpu_pct=200.0" in line, line
+    # pid reuse: prev_ticks from a dead incarnation, start
+    # after prev_ts -> total ticks, never a negative delta
+    churn["procs"][4]["prev_ticks"] = 99999
+    line = mg.heartbeat_diag_line(churn)
+    assert "our_count=3 our_cpu_pct=200.0" in line, line
+    # a proc older than prev_ts with no prev sample stays
+    # honestly unavailable, never a fabricated delta
+    churn["procs"][4].update(prev_ticks=None,
+                             start_ticks=940000)
+    line = mg.heartbeat_diag_line(churn)
+    assert "our_cpu_pct=unavailable:sampling" in line, line
     empty = copy.deepcopy(sample)
     empty["procs"] = []
     line = mg.heartbeat_diag_line(empty)
@@ -2950,7 +2991,9 @@ def test_heartbeat_diag_409_exact():
                 os.utime(out, (ts - 999, ts - 999))
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s0"),
-                      "mutmut run --paths-to-mutate x")
+                      "mutmut run --paths-to-mutate x "
+                      "--runner python3 "
+                      "/tmp/mutmut_runner.py")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -3187,9 +3230,13 @@ def test_heartbeat_diag_409_exact():
                   ["weird-status", "ok_killed"])
             open(os.path.join(td, "s3", "launched"), "w").write("1")
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
-                      os.path.join(td, "s2"), "mutmut run")
+                      os.path.join(td, "s2"),
+                      "mutmut run --runner python3 "
+                      "/tmp/mutmut_runner.py")
             fake_proc(proc, 113, "mutmut", "D", 1000, 6000,
-                      os.path.join(td, "s3"), "mutmut run")
+                      os.path.join(td, "s3"),
+                      "mutmut run --runner python3 "
+                      "/tmp/mutmut_runner.py")
             os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
             os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
             peeks = {s: ([], 0) for s in (0, 1, 2, 3)}
@@ -3527,7 +3574,9 @@ def test_heartbeat_diag_409_exact():
             # aborts the whole sample by name, so an incomplete
             # parent map can never name a false dead-worker
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
-                      os.path.join(td, "s0"), "mutmut run")
+                      os.path.join(td, "s0"),
+                      "mutmut run --runner python3 "
+                      "/tmp/mutmut_runner.py")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -3698,12 +3747,13 @@ def test_diag_worker_liveness_409_exact():
             open(os.path.join(proc, "loadavg"), "w").write(
                 "1.00 0.50 0.25 1/100 999\n")
 
-            def fake_argv(pid, name, cwd, argv):
+            def fake_argv(pid, name, cwd, argv,
+                          start_ticks="940000"):
                 pdir = os.path.join(proc, str(pid))
                 os.makedirs(pdir)
                 parts = ["S"] + ["0"] * 21
                 parts[11] = "6000"
-                parts[19] = "940000"
+                parts[19] = start_ticks
                 open(os.path.join(pdir, "stat"), "w").write(
                     f"{pid} ({name}) " + " ".join(parts) + "\n")
                 open(os.path.join(pdir, "status"), "w").write(
@@ -3768,6 +3818,20 @@ def test_diag_worker_liveness_409_exact():
                       pytest)
             fake_argv(214, "python3", os.path.join(td, "s1"),
                       [])
+            # foreign mutmut runs in the dead shard cwd must
+            # not false-alive it (cubic P2): no --runner
+            # marker, a non-mutmut_runner --runner, and
+            # mutmut_runner only as a paths argument
+            fake_argv(215, "python3", os.path.join(td, "s1"),
+                      ["python3", "/opt/bin/mutmut", "run",
+                       "--paths-to-mutate", "x"])
+            fake_argv(216, "python3", os.path.join(td, "s1"),
+                      ["python3", "/opt/bin/mutmut", "run",
+                       "--runner", "python3 -m pytest"])
+            fake_argv(217, "python3", os.path.join(td, "s1"),
+                      ["python3", "/opt/bin/mutmut", "run",
+                       "--paths-to-mutate",
+                       "tools/mutmut_runner.py"])
             os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
             os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
             line = mg._diag_line_for_ship(
@@ -3776,7 +3840,43 @@ def test_diag_worker_liveness_409_exact():
             assert "worker=alive:111:" in line, line
             assert "state=ok;" in line, line
             assert line.count("state=dead-worker") == 1, line
-            assert "our_count=9" in line, line
+            assert "our_count=12" in line, line
+            # predicate forms: split runner value and
+            # --runner= form carry the marker; a marker
+            # behind a later flag does not
+            assert mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run --runner "
+                "python3 /tmp/mutmut_runner.py")
+            assert mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run "
+                "--runner=python3 /tmp/mutmut_runner.py")
+            assert mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run "
+                "--runner=/tmp/mutmut_runner.py")
+            assert not mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run --runner "
+                "python3 -m pytest --paths-to-mutate "
+                "tools/mutmut_runner.py")
+            assert not mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run "
+                "--runner=python3 -m pytest")
+            assert not mg._diag_is_mutmut_parent(
+                "python3 /opt/bin/mutmut run "
+                "--runner=python3 -m pytest "
+                "--paths-to-mutate tools/mutmut_runner.py")
+            # second cycle with a churned pytest child
+            # spawned after prev_ts (start ts+30, btime
+            # ts-10000, clk from sysconf): our_cpu numeric,
+            # never unavailable:sampling from churn alone
+            clk = os.sysconf("SC_CLK_TCK")
+            fake_argv(115, "python3", os.path.join(td, "s0"),
+                      pytest,
+                      start_ticks=str(int((10030) * clk)))
+            line = mg._diag_line_for_ship(
+                0, [0, 1], td, ts + 60,
+                {0: ([], 0), 1: ([], 0)})
+            assert "our_cpu_pct=unavailable" not in line, line
+            assert "verdict=shard-dead-worker:1 " in line, line
     finally:
         os.environ.clear(); os.environ.update(saved_env)
     print("diag worker liveness tests PASS")
