@@ -1646,6 +1646,19 @@ def test_mutmut_watchdog_silence_alarm():
                 raise AssertionError("now env accepted invalid")
             except SystemExit as e:
                 assert "env=WATCHDOG_NOW" in str(e), e
+            # corrupt state file + run mismatch reset clean, and
+            # WATCHDOG_RUN/WATCHDOG_NOW defaults (env run, wall
+            # clock) poll OK instead of rejecting or alarming
+            with open(state_path, "w") as fh:
+                fh.write("{corrupt")
+            os.environ.update(WATCHDOG_STATUS="in_progress")
+            os.environ.pop("WATCHDOG_RUN", None)
+            os.environ.pop("WATCHDOG_NOW", None)
+            mg.query_latest = lambda r, g, t: __import__("time").time()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert mg.main(["x", "watchdog"]) == 0
+            assert "WATCHDOG-OK" in buf.getvalue(), buf.getvalue()
     finally:
         mg.query_latest = orig_latest
         os.environ.clear(); os.environ.update(saved_env)
