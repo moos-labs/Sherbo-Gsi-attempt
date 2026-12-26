@@ -3421,9 +3421,10 @@ def test_watchdog_github_403_never_poisons_cache_or_fakes_silence():
     import re
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "External silence watchdog jobs fetch (#373):" in plan, \
+    req057 = plan.split("### REQ-057", 1)[1].split("\n### ", 1)[0]
+    assert "External silence watchdog jobs fetch (#373):" in req057, \
         "test_watchdog_github_403_never_poisons_cache_or_fakes_silence" \
-        " terminal record missing from PLAN"
+        " terminal record missing from REQ-057"
     assert not re.search(r"(?m)^-\s+#373(?:\s|$)", gaps), \
         "test_watchdog_github_403_never_poisons_cache_or_fakes_silence" \
         " Known gaps still lists #373"
