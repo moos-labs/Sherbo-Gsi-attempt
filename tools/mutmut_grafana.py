@@ -358,7 +358,7 @@ def _env_shards():
         raise SystemExit("REJECT mutmut-grafana-env-invalid env=SHARDS")
 
 def main(argv):
-    cmd = argv[1] if len(argv) > 1 else ""
+    cmd = argv[1] if len(argv) > 1 else None
     run = os.environ.get("GITHUB_RUN_ID", "local") + "-" + os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     if cmd == "ensure":
         runners = _env_int("RUNNERS")
@@ -458,13 +458,13 @@ def main(argv):
     if cmd == "prove":
         group = _env_int("GROUP")
         shards = _env_shards()
+        read_token = os.environ.get("LOKI_READ_TOKEN", "")
         total = query_count(run, group, "all", f"runner-{group}-surface",
-                            os.environ.get("LOKI_READ_TOKEN", ""))
+                            read_token)
         # #286: per-shard deep proof; an aggregate sum masked a
         # shard whose deep stream never landed
         per_shard = {s: query_count(run, group, s,
-                                    f"runner-{group}-deep",
-                                    os.environ.get("LOKI_READ_TOKEN", ""))
+                                    f"runner-{group}-deep", read_token)
                      for s in shards}
         deep = sum(per_shard.values())
         print(f"GRAFANA-PROVE group={group} surface={total} deep={deep} "

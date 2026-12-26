@@ -1486,6 +1486,21 @@ are never embedded in the template.
    #207/#219 close only on the next fresh 4x8 `resume=false`
    run whose exact merge shows killed + those equivalents =
    total, suspicious/timeout/untested/conflicts = 0.
+   Third fresh 4x8 rerun 51863358813 on main `eaeeefed`:
+   universe 7373, terminal failure 2026-12-26T00:46:32Z,
+   visible survived 334 (governance 208, log_agent 61,
+   coverage_gate 39, grafana 11, merge 7, config 4, plan 2,
+   validate 1, truncated 1); exact merge 51873195332
+   rejected merge-missing-shard 3/16/25/30
+   meta-hash-mismatch, so no exact union exists. The 24
+   survivors in mutmut_merge/mutmut_grafana/
+   mutmut_parallel_plan/mutmut_config are classified in
+   docs/mutmut-survivors-207.md third batch: 17 killed by
+   test_mutmut207c_* exact tests, 7 equivalent constructs
+   removed with no equivalent carried forward; live-log
+   records 51863358813/51873195332 landed with that batch.
+   Other files' survivors are parallel lanes; closing
+   still needs the fresh settled-head proof above.
    Other-logic queue (#101, 69 named incl.
    timeouts): 66 killed by test_mutmut101_* behaviour assertions
    (each mutant re-applied locally, red by name; green on the

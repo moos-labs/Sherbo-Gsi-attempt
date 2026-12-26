@@ -2413,11 +2413,11 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/log_agent.py": 1802,
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
-        "mutmut_merge.py": 148,
+        "mutmut_merge.py": 147,
         "tools/governance_gate.py": 913,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 307,
+        "tools/mutmut_grafana.py": 308,
         "tools/mutmut_runner.py": 20,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -3426,6 +3426,111 @@ def test_mutmut_named_silence_verdict_shipper_361():
             assert "verdict-fixture-done" in out, out
             assert ("mutmut-heartbeat-stale" in out) == want, \
                 ("named-silence-verdict", want, out)
+# [utest->req~req-058~1]
+def test_mutmut207c_merge_config_exact():
+    # #207 run 51863358813 survivors, mutmut_merge.py (4899,
+    # 4903, 4907, 4913, 4923, 4929, 5043) + mutmut_config.py
+    # (4791, 4796, 4831, 4841): exact boundaries/defaults kill
+    # the killable ones; equivalent-by-construction constructs
+    # (split maxsplit [0], redundant n<=0, final cur/parts
+    # condition) are removed, pinned absent so they cannot
+    # regenerate an equivalent mutant.
+    merge = _merge_mod()
+    # 4899: default limit is 60000 exact, not 60001
+    assert [len(p) for p in merge.paginate_survivors("y" * 120001)] == \
+        [60000, 60000, 1]
+    # 4903/4907: cur_bytes starts 0 and a line of exactly limit
+    # bytes is one part, never hard-split or preceded by ""
+    line = "a" * 999 + "\n"
+    assert merge.paginate_survivors(line, 1000) == [line]
+    assert merge.paginate_survivors("a\n", 2) == ["a\n"]
+    # 4913: hard-split chunk fills exactly limit bytes
+    assert merge.paginate_survivors("y" * 2000, 1000) == \
+        ["y" * 1000, "y" * 1000]
+    assert merge.paginate_survivors("y" * 2001, 1000) == \
+        ["y" * 1000, "y" * 1000, "y"]
+    # multibyte hard split stays byte-exact at the boundary
+    assert merge.paginate_survivors("é" * 600, 1000) == \
+        ["é" * 500, "é" * 100]
+    # 4923: cur+line == limit stays in the same part
+    text = "a" * 499 + "\n" + "b" * 499 + "\n"
+    assert merge.paginate_survivors(text, 1000) == [text]
+    assert merge.paginate_survivors(text + "c\n", 1000) == [text, "c\n"]
+    # 4929: final part appended exact, empty text is [""]
+    assert merge.paginate_survivors("", 1000) == [""]
+    assert merge.paginate_survivors("a", 1000) == ["a"]
+    src = open(os.path.join(ROOT, "mutmut_merge.py")).read()
+    assert "if cur or not parts:" not in src, \
+        "207c-merge-final-condition-equivalent"
+    # 5043: ok_/bad_ prefix strip keeps the whole remainder,
+    # underscores included, in other_statuses
+    r, a = _merge([
+        [(1, "ok_a_b", 10), (2, "bad_c_d_e", 11), (3, "ok_killed", 12)],
+        [(1, "skipped", 10), (2, "skipped", 11), (3, "skipped", 12)],
+    ])
+    assert r.returncode == 1, r.stdout
+    assert a["other_statuses"] == {"a_b": 1, "c_d_e": 1}, a
+    assert a["killed"] == 1 and a["complete"] is False, a
+    assert "REJECT merge-unknown-status" in r.stdout, r.stdout
+    # mutmut_config.py exact
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_config207c", os.path.join(ROOT, "mutmut_config.py"))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+    src = open(os.path.join(ROOT, "mutmut_config.py")).read()
+    assert 'split("|", 1)' not in src, "207c-config-split-maxsplit"
+    assert "n <= 0" not in src, "207c-config-redundant-n-bound"
+    # 4791: falsy contexts (None/0/"") are skipped by the guard
+    # itself, never reaching the "::" test; valid one selected
+    saved = os.environ.pop("MUTMUT_SHARD", None)
+    try:
+        ctx = type("C", (), {})()
+        ctx.current_line_index = 4
+        ctx.filename = "tools/x.py"
+        ctx.skip = False
+        ctx.config = type("Cfg", (), {
+            "coverage_data": {os.path.abspath("tools/x.py"): {5: [
+                None, 0, "", "no-context",
+                "tools/test_tools.py::test_exact|run|extra"]}},
+            "test_command": "run"})()
+        mc.pre_mutation(ctx)
+        assert ctx.config.test_command == \
+            'run "tools/test_tools.py::test_exact"', \
+            ctx.config.test_command
+    finally:
+        if saved is not None:
+            os.environ["MUTMUT_SHARD"] = saved
+    # 4831: shard bounds exact after redundant-clause removal
+    assert mc.shard_owns(0, "0/1") is True
+    assert mc.shard_owns(2, "2/3") is True
+    assert mc.shard_owns(3, "2/3") is False
+    for bad in ("0/0", "1/0", "0/-1", "-1/-1", "3/3", "-1/3"):
+        try:
+            mc.shard_owns(0, bad)
+            raise AssertionError(f"accepted shard env {bad!r}")
+        except ValueError as e:
+            assert str(e) == ("REJECT mutmut-shard-invalid "
+                              f"MUTMUT_SHARD={bad!r}"), e
+    # 4841: default path is ".coverage" in the cwd exact
+    from coverage import CoverageData
+    with tempfile.TemporaryDirectory() as td:
+        live = os.path.join(td, "live.py")
+        open(live, "w").write("x = 1\n")
+        stale = os.path.join(td, "gone207c.py")
+        data = CoverageData(basename=os.path.join(td, ".coverage"))
+        data.add_lines({live: [1], stale: [1]})
+        data.write()
+        cwd = os.getcwd()
+        os.chdir(td)
+        try:
+            assert mc.prune_stale_coverage_paths() == [stale]
+            assert mc.prune_stale_coverage_paths() == []
+        finally:
+            os.chdir(cwd)
+        back = CoverageData(basename=os.path.join(td, ".coverage"))
+        back.read()
+        assert back.measured_files() == {live}, back.measured_files()
 
 
 if __name__ == "__main__":
@@ -3439,6 +3544,6 @@ if __name__ == "__main__":
     test_mutmut_config_pre_mutation_137()
     test_dispatch_validator_main_137()
     test_runtime_coverage_denominator_222()
-    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361()
+    test_mutmut_all_shipped_219(); test_mutmut219_dispatch_config_exact(); test_mutmut219_coverage_gate_exact(); test_mutmut219_merge_exact(); test_mutmut219_survivors_tools_exact(); test_mutmut219_survivors_coverage_config_runner_exact(); test_mutmut207_validate_exact(); test_mutmut207_coverage_config_merge_exact(); test_mutmut207_final_checkpoint_comment_order(); test_final_checkpoint_retry_rc_265(); test_tpkg_tpkg_mut_03_complete(); test_tpkg_tpkg_mut_01_complete(); test_mutmut287_hash_of_tests_volatile_exact(); test_mutmut207b_partition_exact(); test_mutmut_287_merge_workflow_shell_exact(); test_mutmut351_merge_env_isolation(); test_mutmut_207_merge_tmp_isolation(); test_mutmut_207_coverage_env_isolation(); test_mutmut_baseline_live_ship_and_coverage_prune(); test_mutmut_359_progress_shard_isolation(); test_mutmut_checkpoint_blocks_ship_cadence(); test_mutmut_named_silence_verdict_shipper_361(); test_mutmut207c_merge_config_exact()
     test_tpkg_tpkg_test_05_complete(); test_tpkg_tpkg_test_03_complete(); test_tpkg_tpkg_test_07_complete(); test_mutmut207_merge_live_log_record_51808700259()
     print("tools tests PASS")
