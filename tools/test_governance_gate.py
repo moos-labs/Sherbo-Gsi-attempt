@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 388, 390)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 388, 390]
+                363, 374, 377]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 388, 390]
+                374, 377]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -3723,6 +3723,15 @@ def test_mutmut207c_partition_exact():
     assert len(set(killed + equivalent)) == 208
     assert not set(killed) & set(equivalent)
 
+# [utest->req~req-062~1]
+def test_known_gaps_fold_390():
+    # fold guard: closed guard issues leave Known gaps
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #388 " not in gaps, "388 still in Known gaps"
+    assert "- #390 " not in gaps, "390 still in Known gaps"
+
+
 if __name__ == "__main__":
     test_no_duplicate_test_function_names()
     test_governance_live_api_403_named_retry()
@@ -3752,4 +3761,7 @@ if __name__ == "__main__":
     test_mutmut207c_api_exact(); test_mutmut207c_docs_exact()
     test_mutmut207c_live_exact(); test_mutmut207c_record_exact()
     test_mutmut207c_partition_exact()
+
+
+    test_known_gaps_fold_390()
     print("governance fixtures ok")
