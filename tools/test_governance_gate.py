@@ -3734,7 +3734,7 @@ def test_known_gaps_fold_390():
 
 
 # [utest->req~req-051~1]
-def test_kill207_g3_governance_survivors_exact():
+def test_kill_207_g3_governance_survivors_exact():
     # group-3 survivors 5327/5754/6587/6588/6593 (exact diffs via
     # mutmut show vs checkpoint caches): default root, comment
     # is_review flag, live-record 300s boundary operators
@@ -3846,5 +3846,5 @@ if __name__ == "__main__":
 
 
     test_known_gaps_fold_390()
-    test_kill207_g3_governance_survivors_exact()
+    test_kill_207_g3_governance_survivors_exact()
     print("governance fixtures ok")

@@ -1801,7 +1801,7 @@ def test_baseline_fixture_isolation_393():
 
 
 # [utest->req~req-062~1]
-def test_kill207_g3_grafana_push_survivors_exact():
+def test_kill_207_g3_grafana_push_survivors_exact():
     # group-3 survivors 7368/7369/7413/7414/7418/7465/7466/7467
     # (exact diffs via mutmut show vs checkpoint caches): chunk
     # packing initial counters, deadline env bounds/text, pending
@@ -1896,7 +1896,7 @@ def test_kill207_g3_grafana_push_survivors_exact():
 
 
 # [utest->req~req-062~1]
-def test_kill207_g3_grafana_query_survivors_exact():
+def test_kill_207_g3_grafana_query_survivors_exact():
     # group-3 survivors 7504/7537-7544/7548/7549/7552/7553/7754:
     # heartbeat default window, exact query start/end arithmetic
     # and parameter names/values, WATCHDOG_NOW reject text
@@ -1972,7 +1972,7 @@ def test_kill207_g3_grafana_query_survivors_exact():
 
 
 # [utest->req~req-062~1]
-def test_kill207_g3_grafana_ship_backlog_survivors_exact():
+def test_kill_207_g3_grafana_ship_backlog_survivors_exact():
     # group-3 survivors 7682 (backlog += -> =) / 7683 (+= -> -=):
     # two shards each leave an exact unshipped remainder under a
     # 5-byte deep budget; backlog_bytes is their SUM
@@ -2028,6 +2028,6 @@ if __name__ == "__main__":
     test_mutmut_shipper_bounded_async_delta()
     test_heartbeat_gap_query_within_loki_limit()
     test_baseline_fixture_isolation_393()
-    test_kill207_g3_grafana_push_survivors_exact()
-    test_kill207_g3_grafana_query_survivors_exact()
-    test_kill207_g3_grafana_ship_backlog_survivors_exact()
+    test_kill_207_g3_grafana_push_survivors_exact()
+    test_kill_207_g3_grafana_query_survivors_exact()
+    test_kill_207_g3_grafana_ship_backlog_survivors_exact()

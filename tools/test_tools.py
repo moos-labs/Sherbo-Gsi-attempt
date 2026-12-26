@@ -4135,7 +4135,7 @@ def test_silence_verdict_fixture_margin_394():
 
 
 # [utest->req~req-058~1]
-def test_kill207_g3_watchdog_survivors_exact():
+def test_kill_207_g3_watchdog_survivors_exact():
     # group-3 survivors 7850/7851/7861/7862/7934/7935/7974/7977/
     # 8075 (exact diffs via mutmut show vs checkpoint caches):
     # helper subprocess kwargs, error dict key/truncation, loki
@@ -4476,5 +4476,5 @@ if __name__ == "__main__":
     test_watchdog_github_403_never_poisons_cache_or_fakes_silence(); test_watchdog_cache_tmp_unique_per_process()
     test_silence_verdict_fixture_margin_394()
     test_mutmut_shard_death_watchdog_exact()
-    test_kill207_g3_watchdog_survivors_exact()
+    test_kill_207_g3_watchdog_survivors_exact()
     print("tools tests PASS")
