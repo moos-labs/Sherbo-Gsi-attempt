@@ -2227,11 +2227,17 @@ def test_tpkg_tpkg_mut_01_complete():
                          "disk_free_bytes", "tmp_bytes",
                          "cache_bytes", "sampler_ms"]
             def diag_schema_ok(line):
+                # every token carries key=value with a non-empty
+                # value: a bare key token (no "=") or empty
+                # value is a formatter regression, never green
+                # (cubic P2; values may contain further "="
+                # e.g. the shards token, so at least one)
                 tokens = line.split()
-                return len(line) <= 3500 and all(
-                    "=" in t for t in tokens) and [
-                    t.split("=", 1)[0]
-                    for t in tokens] == diag_keys
+                return len(line) <= 3500 and \
+                    len(tokens) == len(diag_keys) and all(
+                        "=" in t and t.split("=", 1)[0] == key
+                        and t.split("=", 1)[1]
+                        for t, key in zip(tokens, diag_keys))
             assert shipped[0] == "s2" and len(shipped) == 3 and \
                 surface == shipped and shipped[1].startswith(
                     "heartbeat group=0 verdict=ok age_s=") and \
@@ -2242,14 +2248,17 @@ def test_tpkg_tpkg_mut_01_complete():
                 shipped[2] + " extra=1"), shipped[2]
             assert not diag_schema_ok(
                 shipped[2] + " junk"), shipped[2]
-            no_eq = shipped[2].split()
-            no_eq[4] = "verdict"
-            assert not diag_schema_ok(" ".join(no_eq)), no_eq
             assert not diag_schema_ok(
                 "diag=heartbeat group=0 " + "x" * 4000)
             swapped = shipped[2].split()
             swapped[4], swapped[5] = swapped[5], swapped[4]
             assert not diag_schema_ok(" ".join(swapped)), swapped
+            bare = shipped[2].split()
+            bare[-2] = "cache_bytes"
+            assert not diag_schema_ok(" ".join(bare)), bare
+            empty = shipped[2].split()
+            empty[-2] = "cache_bytes="
+            assert not diag_schema_ok(" ".join(empty)), empty
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
         orig_push, orig_query = mg.push_streams, mg.query_count

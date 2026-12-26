@@ -3216,19 +3216,53 @@ def test_heartbeat_diag_409_exact():
             locker.execute("BEGIN EXCLUSIVE")
             os.environ["MUTMUT_DIAG_BUDGET_MS"] = "30"
             try:
-                t0 = _time.monotonic()
                 line = mg._diag_line_for_ship(0, [0], td, ts,
                                               {0: ([], 0)})
-                elapsed = _time.monotonic() - t0
             finally:
                 locker.rollback(); locker.close()
                 os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
-            # named deadline outcome is the gate; the elapsed
-            # bound is a loose sanity ceiling only, never a
-            # scheduler-dependent 30ms-budget assertion
-            assert elapsed < 2.0, (elapsed, line)
+            # no wall-clock ceiling (cubic P2: a correctly
+            # bounded probe can be descheduled past any fixed
+            # elapsed bound); the bound itself is proven
+            # deterministically below from the busy timeout
+            # and progress handler the probe installs
             assert "counts=unavailable:deadline" in line, line
             assert "sampler-unavailable:deadline" in line, line
+            recorded = {}
+            clock = [100.0]
+            class _FakeCon:
+                def set_progress_handler(self, fn, n):
+                    recorded["handler"] = fn
+                    recorded["handler_n"] = n
+                def execute(self, sql):
+                    recorded.setdefault("sql", []).append(sql)
+                    if "busy_timeout" in sql:
+                        return self
+                    clock[0] = 100.03
+                    raise RuntimeError("stop after pragma")
+                def close(self):
+                    recorded["closed"] = True
+            orig_connect = mg.sqlite3.connect
+            orig_mono2 = mg.time.monotonic
+            mg.sqlite3.connect = lambda *a, **k: _FakeCon()
+            mg.time.monotonic = lambda: clock[0]
+            try:
+                got = mg._diag_shard_counts(
+                    os.path.join(td, "s0", ".mutmut-cache"),
+                    deadline=100.03)
+                handler = recorded["handler"]
+                clock[0] = 100.0
+                before = handler()
+                clock[0] = 100.03
+                at_deadline = handler()
+            finally:
+                mg.sqlite3.connect = orig_connect
+                mg.time.monotonic = orig_mono2
+            assert recorded["sql"][0] == \
+                "PRAGMA busy_timeout=31", recorded
+            assert recorded["handler_n"] == 100, recorded
+            assert before == 0 and at_deadline == 1, recorded
+            assert got == (None, "deadline"), got
             # cache probe direct: past deadline never probes,
             # a running query aborts at the deadline, a live
             # deadline returns exact counts
