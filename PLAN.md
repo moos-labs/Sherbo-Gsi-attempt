@@ -1121,6 +1121,8 @@ backfilled check times (#233). Open queue:
 
 - #394 Shipper silence-verdict fixture timing race: sleep 4 window yields only 3 failing cycles under load, gap never exceeds 2 cadences, proof 51921921908 group 2 shard 22 baseline red; deterministic sleep 7 margin, subset smoke then fresh proof owed; margin guard derives bound_s=2 window_s=7 interval_s=1 multiplier=2 from fixture+workflow and simulates integer-second verdict checks over loaded cycle durations/phases (sleep 4 fails that simulation)
 
+- #398 Mutmut shard worker death (sqlite database-is-locked) hangs parent group job with no per-shard silence kill: proof 51921921908 group3 shard26 died 2026-12-26T09:41:13Z at 7428/8092, parent hung, heartbeat ok, job in_progress hours; per-shard liveness watchdog in mutmut-parallel (exit with untested/no rows, unreadable cache, process exit without rc with rc rechecked at kill -0, or out-file silence past 900s rejects REJECT mutmut-shard-dead shard=<n> reason=exit-incomplete|cache-unreadable|process-exit|silence, group killed, final checkpoint retried 3x with REJECT checkpoint-lost shard-death on persistent failure, ship after shipper_stop; runner terminates its pytest process group on SIGTERM/SIGINT so start_new_session pytest cannot orphan), checkpoint cache probe/backup read-only with busy_timeout (live cache per-shard /tmp/s<n>, RW backup contended with mutmut writer); subset smoke then fresh proof owed
+
 ## Tests — two types, both necessary, 90% coverage
 
 Test packages (Muhammad, 2026-12-25): every functionality in
@@ -1189,7 +1191,7 @@ are never embedded in the template.
    1dbfcdb8 measurement; AST denominator pin 913 (grown by select_chronology_test, #377 multi-lane chronology, and the #361 reconstructed-record bound in PR #364; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 480/481 = 99.79% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper + #362 silence watchdog, AST denominator pin 356),
-   mutmut_runner 25/26 = 96.15% (ratchet 96.14),
+   mutmut_runner 49/50 = 98.00% (ratchet 97.99, AST denominator pin 38 after the #398 SIGTERM/SIGINT pytest-group termination handler),
    mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
    AST denominator pin 146). Each target's
  Each target's
