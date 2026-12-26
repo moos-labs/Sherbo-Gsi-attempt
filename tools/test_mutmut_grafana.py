@@ -780,6 +780,9 @@ def test_mutmut_named_silence_verdict():
     stale = mg.heartbeat_verdict(2, 1121.0, 1000.0)
     assert "verdict=mutmut-heartbeat-stale" in stale, stale
     assert "group=2" in stale and "age_s=121" in stale, stale
+    # raw elapsed judges the bound: 120.9s is stale, not floored ok
+    assert "mutmut-heartbeat-stale" in \
+        mg.heartbeat_verdict(2, 1120.9, 1000.0)
     saved_env = dict(os.environ)
     orig_push, orig_time = mg.push_streams, mg.time.time
     pushed = []
@@ -824,8 +827,13 @@ def test_mutmut_named_silence_verdict():
                      if "mutmut-heartbeat-stale" in l]
             assert len(named) == 1, pushed
             assert "group=2" in named[0] and "age_s=571" in named[0]
-            assert "blind_from=" in named[0] and \
-                "blind_to=" in named[0], named
+            import time as _time
+            blind_from = _time.strftime(
+                "%FT%TZ", _time.gmtime(clock["now"] - 571))
+            blind_to = _time.strftime(
+                "%FT%TZ", _time.gmtime(clock["now"]))
+            assert f"blind_from={blind_from}" in named[0], named
+            assert f"blind_to={blind_to}" in named[0], named
             # run record (stdout) and live-comment status carry it
             assert "mutmut-heartbeat-stale" in buf.getvalue()
             status = open(os.path.join(
@@ -860,8 +868,12 @@ def test_mutmut_named_silence_verdict():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     wf = open(os.path.join(
         root, ".github/workflows/mutmut-parallel.yml")).read()
-    assert wf.count("heartbeat.status") >= 2, \
+    assert wf.count("cat /tmp/heartbeat.status") >= 2, \
         "progress_body + terminal comment must carry the verdict"
+    body_fn = wf.split("progress_body() {", 1)[1].split("nap_for()", 1)[0]
+    assert "cat /tmp/heartbeat.status" in body_fn, body_fn
+    assert "cat /tmp/heartbeat.status" in \
+        wf.split("mutmut-parallel group $GROUP", 1)[1][:600]
     print("mutmut named silence verdict tests PASS")
 
 

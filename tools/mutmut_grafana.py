@@ -33,7 +33,7 @@ def heartbeat_verdict(group, now, last):
                 f"verdict=mutmut-heartbeat-start age_s=0 "
                 f"bound_s={HEARTBEAT_STALE_BOUND_S} ts={_iso(now)}")
     age = int(now - last)
-    if age > HEARTBEAT_STALE_BOUND_S:
+    if now - last > HEARTBEAT_STALE_BOUND_S:
         return (f"heartbeat group={group} "
                 f"verdict=mutmut-heartbeat-stale age_s={age} "
                 f"bound_s={HEARTBEAT_STALE_BOUND_S} "
@@ -305,7 +305,7 @@ def main(argv):
         # after the push lands; heartbeat.status is what
         # progress_body/terminal comment reflect, stdout is the
         # run record
-        json.dump({"last_ts": now}, open(hb_state, "w"))
+        json.dump({"last_ts": time.time()}, open(hb_state, "w"))
         with open(os.path.join(base, "heartbeat.status"), "w") as fh:
             fh.write(verdict + "\n")
         print(verdict)

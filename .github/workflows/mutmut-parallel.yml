@@ -242,6 +242,8 @@ jobs:
           ship_patch() {
             progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
             python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; return 1; }
+            # #363: refresh so the PATCH carries this cycle's verdict
+            progress_body || { echo "REJECT mutmut-util-unavailable"; return 1; }
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1 || { echo "REJECT live-progress-lost"; return 1; }
           }
           ship_patch || exit 1
@@ -307,6 +309,7 @@ jobs:
               next_patch=$((next_patch + 60)); [ $next_patch -le $now ] && next_patch=$((now + 60))
               progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
               python3 tools/mutmut_grafana.py ship || { echo "REJECT mutmut-grafana-ship-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
+              progress_body || { echo "REJECT mutmut-util-unavailable"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; }
               if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F body=@/tmp/progress.md >/dev/null 2>&1; then patch_fails=0; else patch_fails=$((patch_fails+1)); echo "live-progress PATCH failed $patch_fails/5"; fi
               if [ $patch_fails -ge 5 ]; then echo "REJECT live-progress-lost"; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; exit 1; fi
             fi

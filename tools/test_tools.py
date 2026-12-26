@@ -1872,9 +1872,13 @@ def test_tpkg_tpkg_mut_01_complete():
             assert mg.main(["x", "ship"]) == 0
             shipped = [v[1] for b in bodies for st_ in b["streams"]
                        for v in st_["values"]]
-            # #363: every ship also carries the heartbeat verdict
+            # #363: every ship also carries the heartbeat verdict,
+            # on the surface stream specifically
+            surface = [v[1] for b in bodies for st_ in b["streams"]
+                       if st_["stream"]["source"] ==
+                       "runner-0-surface" for v in st_["values"]]
             assert shipped[0] == "s2" and len(shipped) == 2 and \
-                shipped[1].startswith(
+                surface == shipped and shipped[1].startswith(
                     "heartbeat group=0 verdict=ok age_s="), shipped
         # ensure proves every runner surface, not runner-0 only
         pushed, queried = [], []
