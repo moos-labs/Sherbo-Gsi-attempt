@@ -6772,7 +6772,15 @@ def test_plan_pytest_install_207_exact():
         job = None
         installed = False
         in_jobs = False
-        for line in wf_text.splitlines():
+        # join backslash-continued shell lines first: a split
+        # install or split test run is one logical command
+        logical = []
+        for raw in wf_text.splitlines():
+            if logical and logical[-1].rstrip().endswith("\\"):
+                logical[-1] = logical[-1].rstrip()[:-1] + raw
+            else:
+                logical.append(raw)
+        for line in logical:
             if re.match(r"^jobs:\s*$", line):
                 in_jobs = True
                 continue
@@ -6851,6 +6859,19 @@ def test_plan_pytest_install_207_exact():
     assert commented != wf
     assert violations(commented) == [
         "plan:tools/test_mutmut_grafana.py"], violations(commented)
+    split_install = (
+        "jobs:\n  a:\n    steps:\n      - run: |\n"
+        "          python3 -m pip install --quiet \\\n"
+        "            \"pytest==8.3.4\"\n"
+        "          python3 tools/test_mutmut_grafana.py\n")
+    assert violations(split_install) == [], \
+        violations(split_install)
+    split_run = (
+        "jobs:\n  a:\n    steps:\n      - run: |\n"
+        "          python3 \\\n"
+        "            tools/test_mutmut_grafana.py\n")
+    assert violations(split_run) == [
+        "a:tools/test_mutmut_grafana.py"], violations(split_run)
     same_job_unpinned = (
         "jobs:\n  a:\n    steps:\n      - run: python3 -m pip "
         "install --quiet pytest\n      - run: python3 "
