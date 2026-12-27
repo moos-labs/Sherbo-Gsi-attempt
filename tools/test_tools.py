@@ -335,7 +335,7 @@ def test_coverage_scope_137():
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.31,
-        "tools/mutmut_runner.py": 95.32,
+        "tools/mutmut_runner.py": 95.40,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
@@ -1152,7 +1152,7 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.31),
-        ("tools/mutmut_runner.py", 95.32),
+        ("tools/mutmut_runner.py", 95.40),
         ("tools/mutmut_silence_watchdog.py", 99.45)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
@@ -2365,7 +2365,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/governance_gate.py": 96.02,
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
-            "tools/mutmut_runner.py": 94.37,
+            "tools/mutmut_runner.py": 94.43,
             "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
@@ -2471,8 +2471,8 @@ def test_tpkg_tpkg_test_05_complete():
                 (argv, r.stdout, r.stderr)
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("4927 statements", "69 missed", "2290 branches",
-                   "55 partial", "98.12%",
+    for needle in ("4932 statements", "63 missed", "2292 branches",
+                   "52 partial", "98.27%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2614,7 +2614,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.31,
-        "tools/mutmut_runner.py": 95.32,
+        "tools/mutmut_runner.py": 95.40,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
@@ -2710,7 +2710,7 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
-                   "817/857 = 95.33%", "ratchet 95.32",
+                   "825/857 = 96.27%", "ratchet 95.40",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
         assert needle in plan, needle
@@ -6660,6 +6660,90 @@ def test_enhanced_python_mutant_engine_exact():
                 os.kill(detached_pid, 9)
             except ProcessLookupError:
                 pass
+    # sweep ownership marker falls back to the environment when
+    # no marker was ensured in this process yet (#433 ratchet:
+    # the env-marker sweep path itself, clean cwd, no kills)
+    with tempfile.TemporaryDirectory() as td:
+        saved_marker = mr._shard_marker[0]
+        saved_env_marker = os.environ.get("ENHANCED_SHARD_MARKER")
+        mr._shard_marker[0] = None
+        os.environ["ENHANCED_SHARD_MARKER"] = "env-marker-433"
+        try:
+            assert mr.sweep_orphans(td) == []
+        finally:
+            mr._shard_marker[0] = saved_marker
+            if saved_env_marker is None:
+                os.environ.pop("ENHANCED_SHARD_MARKER", None)
+            else:
+                os.environ["ENHANCED_SHARD_MARKER"] = \
+                    saved_env_marker
+    # drain-after-exit: child already exited with its result
+    # payload buffered in the pipe when the parent polls; the
+    # waitpid-done branch must drain the payload and the EOF,
+    # never lose the result or misname a crash
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_ok.py"), "w").write(
+            "def test_ok():\n    assert True\n")
+        saved = os.getcwd(); os.chdir(td)
+        real_select = mr.select.select
+        select_calls = [0]
+        def _select_drain(rlist, wlist, xlist, timeout=None):
+            select_calls[0] += 1
+            if select_calls[0] > 1:
+                return real_select(rlist, wlist, xlist, timeout)
+            ready, _w, _x = real_select(rlist, wlist, xlist, 30)
+            assert ready, "child result never arrived"
+            import time as _dt; _dt.sleep(0.5)
+            return [], [], []
+        mr.select.select = _select_drain
+        try:
+            rc_drain, _d, _e = mr.run_tests_forked(
+                ["test_ok.py::test_ok"], timeout_s=30.0, cap_s=30.0)
+        finally:
+            mr.select.select = real_select
+            os.chdir(saved)
+        assert rc_drain == 0, rc_drain
+        assert select_calls[0] >= 3, select_calls
+    # unreaped loop ends on waitpid returning no exited child
+    # while a live child exists (never ChildProcessError-only):
+    # a held live sleeper across an enhanced run is not reaped,
+    # not counted, and the run still verdicts exact
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n")
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"])
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_live = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--baseline-s", "10"])
+            assert sleeper.poll() is None, "live child reaped/killed"
+        finally:
+            os.chdir(saved)
+            sleeper.kill(); sleeper.wait()
+        assert rc_live == 0, buf.getvalue()
+    # CLI entry point itself: __main__ dispatch rejects a bad
+    # verdict-gate arg by name and exits 1, in-process so the
+    # entry lines are measured, not only subprocess-invisible
+    import runpy
+    runner_path = os.path.join(ROOT, "tools", "mutmut_runner.py")
+    saved_argv = sys.argv
+    sys.argv = [runner_path, "--verdict-identity-gate", "x"]
+    try:
+        runpy.run_path(runner_path, run_name="__main__")
+        raise AssertionError("__main__ bad arg accepted")
+    except SystemExit as e:
+        assert e.code == 1, e.code
+    finally:
+        sys.argv = saved_argv
 
 
 if __name__ == "__main__":
