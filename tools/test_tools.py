@@ -5392,6 +5392,249 @@ def test_kill_207_proof52023241288_other_coverage_runner():
         _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
 
 
+def test_enhanced_python_mutant_engine_exact():
+    # #431 enhanced Python mutant execution (Muhammad 2026-12-27
+    # switch): fork-worker fixed pool bound 1, cheapest-test-first,
+    # held AST, enumeration/verdict identity vs mutmut 2.5.1,
+    # guards preserved, made-to-fail controls each red by name.
+    import contextlib, hashlib, io, shutil, time
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_runner_enh as enh
+    # cheapest-test-first: measured cost ascending, unknown last,
+    # stable on ties and on unknown order
+    costs = {"t::slow": 2.0, "t::fast": 0.01, "t::mid": 0.5,
+             "t::tie": 0.5}
+    ordered = enh.order_tests(
+        ["t::slow", "t::unknown1", "t::fast", "t::mid",
+         "t::unknown2", "t::tie"], costs)
+    assert ordered == ["t::fast", "t::mid", "t::tie", "t::slow",
+                       "t::unknown1", "t::unknown2"], ordered
+    enh.check_ordering(ordered, costs)
+    try:
+        enh.check_ordering(list(reversed(ordered)), costs)
+    except ValueError as e:
+        assert "REJECT enhanced-ordering-expensive-first" in str(e), e
+    else:
+        raise AssertionError("expensive-first ordering not rejected")
+    # verdict mapping exact, mirroring mutmut run_mutation
+    assert enh.verdict_for(False, 1.0, 10.0) == "ok_killed"
+    assert enh.verdict_for(True, 1.0, 10.0) == "bad_survived"
+    assert enh.verdict_for(False, 21.0, 10.0) == "ok_suspicious"
+    assert enh.verdict_for(True, 21.0, 10.0) == "bad_survived"
+    assert enh.verdict_for(False, 1.0, 10.0,
+                           timed_out=True) == "bad_timeout"
+    assert enh.verdict_for(True, 1.0, 10.0,
+                           timed_out=True) == "bad_timeout"
+    # verdict-identity gate: planted flip reds by name
+    enh.check_verdict_identity({1: "ok_killed", 2: "bad_survived"},
+                               {1: "ok_killed", 2: "bad_survived"})
+    try:
+        enh.check_verdict_identity({1: "ok_killed"},
+                                   {1: "bad_survived"})
+    except ValueError as e:
+        assert "REJECT enhanced-verdict-identity" in str(e), e
+    else:
+        raise AssertionError("verdict flip not rejected")
+    # held AST enumeration identity vs mutmut 2.5.1 on one source
+    # exercising operator/number/string/keyword/name/argument/
+    # decorator/lambda/and-or/expr-stmt mutation types
+    src = ("@dec\n"
+           "def f(a, b=1):\n"
+           "    x = dict(k=a + 1)\n"
+           "    y = 'hi' if a and b else None\n"
+           "    z = lambda: None\n"
+           "    return x\n")
+    held = enh.HeldFile("calc.py", src)
+    rows = enh.enumeration_rows(held)
+    from mutmut import Context, list_mutations, mutate
+    ids = list_mutations(Context(source=src, filename="calc.py"))
+    mut_rows = []
+    for mid in ids:
+        mutated, n = mutate(Context(source=src, filename="calc.py",
+                                    mutation_id=mid))
+        assert n == 1, (mid, n)
+        mut_rows.append(("calc.py", mid.line_number, mid.index,
+                         mid.line,
+                         hashlib.sha256(mutated.encode()).hexdigest()))
+    assert rows == mut_rows, (rows, mut_rows)
+    assert enh.identity_hash(rows) == enh.identity_hash(mut_rows)
+    # enumeration gate: planted id shift reds by name
+    shifted = [(f, ln, idx + 1, line, h)
+               for f, ln, idx, line, h in rows]
+    try:
+        enh.check_enumeration_identity(rows, shifted)
+    except ValueError as e:
+        assert "REJECT enhanced-enumeration-identity" in str(e), e
+    else:
+        raise AssertionError("enumeration id shift not rejected")
+    # held tree apply/revert: every mutated source exact, tree
+    # pristine after each apply, no reparse (same tree object)
+    tree_id = id(held.tree)
+    for site, row in zip(held.sites, rows):
+        mutated = held.mutated_source(site)
+        assert hashlib.sha256(mutated.encode()).hexdigest() == row[4]
+        assert held.tree.get_code() == src
+    assert id(held.tree) == tree_id
+    # fork pool: bound 1 live child, reaped before next fork,
+    # result + durations returned, timeout kills, accumulation
+    # reds by name
+    pool = enh.ForkPool()
+    result, timed_out, crash = pool.run(lambda: {"rc": 0}, timeout=10)
+    assert (result, timed_out, crash) == ({"rc": 0}, False, None)
+    assert pool.live == 0 and pool.max_live_seen == 1, pool.__dict__
+    result, timed_out, crash = pool.run(
+        lambda: time.sleep(5), timeout=0.2)
+    assert result is None and timed_out is True and crash is None
+    assert pool.live == 0
+    pool._live = 1
+    try:
+        pool.run(lambda: {"rc": 0}, timeout=10)
+    except ValueError as e:
+        assert "REJECT enhanced-fork-pool-accumulation" in str(e), e
+    else:
+        raise AssertionError("fork-pool accumulation not rejected")
+    pool._live = 0
+    result, timed_out, crash = pool.run(
+        lambda: os._exit(3), timeout=10)
+    assert result is None and timed_out is False and crash is not None
+    assert pool.live == 0
+
+    def tiny(files, **kw):
+        td = tempfile.mkdtemp(prefix="enh431-")
+        for name, text in files.items():
+            path = os.path.join(td, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = enh.run_engine(cwd=td, **kw)
+        con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
+        statuses = [r[0] for r in con.execute(
+            'SELECT status FROM "Mutant" ORDER BY id')]
+        con.close()
+        return td, rc, statuses, buf.getvalue()
+
+    calc = "def f(a):\n    return a + 0\n"
+    test_calc = ("from calc import f\n"
+                 "def test_f():\n    assert f(2) == 2\n")
+    # end to end: +->- equivalent survives selected + rerun-all,
+    # 0->1 killed; exit bit-or 2; original file restored exact
+    td, rc, statuses, out = tiny(
+        {"calc.py": calc, "test_calc.py": test_calc},
+        paths=["calc.py"], tests_dirs=["."], rerun_all=True,
+        test_files=["test_calc.py"])
+    assert statuses == ["bad_survived", "ok_killed"], (statuses, out)
+    assert rc == 2, (rc, out)
+    assert open(os.path.join(td, "calc.py")).read() == calc
+    assert "enhanced 2/2" in out, out
+    # cache resume: second run reuses verdicts, same accounting
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc2 = enh.run_engine(cwd=td, paths=["calc.py"],
+                             tests_dirs=["."], rerun_all=True,
+                             test_files=["test_calc.py"])
+    assert rc2 == 2 and "cached=2" in buf.getvalue(), buf.getvalue()
+    # shard ownership: line 1 owned by shard 1/2, skipped by 0/2
+    _td, rc, statuses, out = tiny(
+        {"calc.py": calc, "test_calc.py": test_calc,
+         "mutmut_config.py": open(os.path.join(
+             ROOT, "mutmut_config.py")).read()},
+        paths=["calc.py"], tests_dirs=["."], rerun_all=True,
+        test_files=["test_calc.py"], shard_env="0/2")
+    assert statuses == ["skipped", "skipped"], (statuses, out)
+    assert rc == 0, (rc, out)
+    # worker crash: mutant drives child to os._exit, named
+    # REJECT, verdict killed mirroring runner nonzero mapping,
+    # engine continues to the next mutant
+    _td, rc, statuses, out = tiny(
+        {"calc.py": "def f():\n    return 1\n",
+         "test_calc.py": ("import os\nfrom calc import f\n"
+                          "def test_f():\n"
+                          "    if f() != 1:\n        os._exit(3)\n"
+                          "    assert f() == 1\n")},
+        paths=["calc.py"], tests_dirs=["."],
+        test_files=["test_calc.py"])
+    assert statuses == ["ok_killed"], (statuses, out)
+    assert "REJECT enhanced-worker-crash" in out, out
+    # timeout verdict: baseline*10 deadline, child killed
+    _td, rc, statuses, out = tiny(
+        {"calc.py": "def f():\n    return 1\n",
+         "test_calc.py": ("import time\nfrom calc import f\n"
+                          "def test_f():\n"
+                          "    if f() != 1:\n        time.sleep(5)\n"
+                          "    assert f() == 1\n")},
+        paths=["calc.py"], tests_dirs=["."],
+        test_files=["test_calc.py"], baseline_override=0.01)
+    assert statuses == ["bad_timeout"], (statuses, out)
+    assert rc == 4, (rc, out)
+    # suspicious verdict: killed but slower than baseline*2
+    _td, rc, statuses, out = tiny(
+        {"calc.py": "def f():\n    return 1\n",
+         "test_calc.py": ("import time\nfrom calc import f\n"
+                          "def test_f():\n"
+                          "    if f() != 1:\n        time.sleep(0.6)\n"
+                          "    assert f() == 1\n")},
+        paths=["calc.py"], tests_dirs=["."],
+        test_files=["test_calc.py"], baseline_override=0.1)
+    assert statuses == ["ok_suspicious"], (statuses, out)
+    assert rc == 8, (rc, out)
+    # coverage selection: uncovered line mutants excluded from
+    # enumeration exactly as mutmut --use-coverage
+    td = tempfile.mkdtemp(prefix="enh431-cov-")
+    with open(os.path.join(td, "calc.py"), "w") as fh:
+        fh.write("def f(a):\n    return a + 1\n"
+                 "def g(a):\n    return a + 1\n")
+    with open(os.path.join(td, "test_calc.py"), "w") as fh:
+        fh.write("from calc import f\n"
+                 "def test_f():\n    assert f(1) == 2\n")
+    shutil.copy(os.path.join(ROOT, "mutmut_config.py"),
+                os.path.join(td, "mutmut_config.py"))
+    cov = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p",
+         "no:cacheprovider", "--cov=calc", "--cov-context=test",
+         "test_calc.py"], cwd=td, capture_output=True, text=True)
+    assert cov.returncode == 0, cov.stdout + cov.stderr
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = enh.run_engine(cwd=td, paths=["calc.py"],
+                            tests_dirs=["."], use_coverage=True,
+                            rerun_all=True,
+                            test_files=["test_calc.py"])
+    con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
+    statuses = [r[0] for r in con.execute(
+        'SELECT status FROM "Mutant" ORDER BY id')]
+    con.close()
+    assert statuses == ["ok_killed", "ok_killed"], \
+        (statuses, buf.getvalue())
+    assert rc == 0, buf.getvalue()
+    # CLI usage reject by name, never a traceback
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert enh.main([]) == 1
+    assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
+    # workflow launch + guards preserved pins
+    wf = open(os.path.join(
+        ROOT, ".github/workflows/mutmut-parallel.yml")).read()
+    assert "mutmut_runner.py --enhanced" in wf, "enhanced launch"
+    assert "mutmut run --paths-to-mutate" not in wf, "old launch"
+    assert "tools/mutmut_runner_enh.py" in wf, "enh in workflow"
+    assert "REJECT mutmut-memory-guard" in wf, "memory guard kept"
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "#431" in plan and "enhanced" in plan.lower()
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as gate
+    assert "tools/mutmut_runner_enh.py" in gate.TARGETS, gate.TARGETS
+    assert "tools/mutmut_runner_enh.py" in gate.DENOMINATORS
+    import mutmut_grafana as graf
+    assert graf._diag_is_mutmut_parent(
+        "python3 /tmp/mutmut_runner.py --enhanced "
+        "--paths-to-mutate calc.py")
+    assert not graf._diag_is_mutmut_parent(
+        "python3 /tmp/other.py --enhanced")
+    assert not graf._diag_is_mutmut_parent(
+        "bash -c python3 /tmp/mutmut_runner.py --enhanced")
+
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
@@ -5418,4 +5661,5 @@ if __name__ == "__main__":
     test_memory_guard_yaml_dispatch_422_exact()
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
+    test_enhanced_python_mutant_engine_exact()
     print("tools tests PASS")
