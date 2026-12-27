@@ -12,7 +12,12 @@ mutmut_config.pre_mutation (any build test file); no argv is the
 #398: pytest start_new_session=True survives a group SIGTERM that
 kills this runner (shard-death watchdog), orphaned past its 300s
 timeout owner; the runner terminates the pytest process group
-itself on SIGTERM/SIGINT before exiting."""
+itself on SIGTERM/SIGINT before exiting.
+
+#431: --enhanced delegates to tools/mutmut_runner_enh.py, the
+enhanced Python mutant engine (fork-worker, cheapest-test-first,
+held AST) replacing the mutmut run launch; the plain argv form
+above stays the per-mutant runner contract."""
 import os
 import signal
 import subprocess
@@ -45,6 +50,16 @@ def _terminate(p):
 
 
 def main(argv):
+    if argv and argv[0] == "--enhanced":
+        # engine lives beside this file in the repo and beside
+        # the /tmp copy in the shard launch; cwd tools/ is the
+        # fallback when only the runner was copied
+        for cand in (os.path.dirname(os.path.abspath(__file__)),
+                     os.path.join(os.getcwd(), "tools")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+        import mutmut_runner_enh as enh
+        return enh.main(list(argv[1:]))
     p = None
 
     def _on_term(signum, frame):
