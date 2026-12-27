@@ -363,7 +363,9 @@ def test_mutmut207_log_agent_suspicious_exact():
                 self.target, self.daemon = target, daemon
                 threads.append(self)
             def start(self):
-                if self.target.__name__ == "reader":
+                # #441: scheduler runs at start, before EOF, so due
+                # tokens genuinely precede the EOF sentinel in queue
+                if self.target.__name__ in ("heartbeat", "reader"):
                     self.target()
             def join(self): pass
         queues = []
@@ -403,13 +405,9 @@ def test_mutmut207_log_agent_suspicious_exact():
         log_agent.sys.stdin = io.StringIO("work line 0\n")
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "none", heartbeat_s=60)
-            threads[0].target()  # heartbeat scheduler, bounded Event
-            # #441: EOF sentinel was queued during tee before the
-            # fake scheduler ran; real order stops the scheduler
-            # first, so due tokens precede the sentinel. Pin the
-            # queued shape, restore that order, then drain.
-            assert queues[0].items == [None, True, True], queues[0].items
-            queues[0].items = [True, True, None]
+            # scheduler already ran at start (bounded Event): due
+            # tokens precede the EOF sentinel without any rewrite
+            assert queues[0].items == [True, True, None], queues[0].items
             threads[1].target()  # emitter drains queued beats + sentinel
         beats = [l for l in pushes if "HEARTBEAT" in l]
         assert len(beats) == 3, pushes
