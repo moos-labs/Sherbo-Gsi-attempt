@@ -2586,7 +2586,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 840,
+        "tools/mutmut_grafana.py": 846,
         "tools/mutmut_runner.py": 38,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
@@ -4889,6 +4889,160 @@ def test_kill_207_preflight_partition_closure_exact():
         f"partition split killed={len(killed)} " \
         f"equivalent={equivalent} total={total} (#207)"
 
+# [utest->req~req-058~1]
+def test_memory_guard_422_exact():
+    # #422: proof 52023241288 group2 process tree multiplied
+    # our_count 32 -> 126 -> 438 and ram_pct 12 -> 30 -> 89 in
+    # 120s (diag elapsed4320/4380/4440), then surface+deep
+    # silent from 00:30:46Z, job cancelled, log 404, no REJECT.
+    # Per-shard ulimit -v is per-process only, so parallel8
+    # aggregate RAM/process count needs its own bound, polled
+    # every wait-loop cycle (5s), rejecting by name before the
+    # runner dies silently. Normal maxima across g0/g1/g3:
+    # ram31, our_count55; bounds ram85 / count128.
+    wf = _wf("mutmut-parallel.yml")
+    assert "memory_guard() {" in wf, \
+        "test_memory_guard_422_exact: no aggregate memory " \
+        "guard in mutmut-parallel.yml (#422)"
+    assert "MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}" in wf
+    assert "MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}" in wf
+    assert "REJECT mutmut-memory-guard" in wf
+    # caller: every wait-loop cycle, before the liveness sweep;
+    # rejection kills shard groups first (free RAM), then final
+    # checkpoint retries, ship after shipper_stop, exit 1
+    wait = wf[wf.index("cycles=0; ckpt_fails=0"):]
+    wait = wait[:wait.index("wait $pids")]
+    assert wait.index("memory_guard") < \
+        wait.index("shard_liveness $shard"), wait
+    branch = wait[wait.index("if ! memory_guard; then"):]
+    branch = branch[:branch.index("exit 1; fi") + len("exit 1; fi")]
+    order = ("kill -TERM -$p", "checkpoint_wait",
+             "checkpoint_all", "shipper_stop", "progress_body",
+             "ship_patch", "exit 1")
+    for needle in order:
+        assert needle in branch, (needle, branch)
+    assert [branch.index(n) for n in order] == \
+        sorted(branch.index(n) for n in order), branch
+    assert "REJECT checkpoint-lost memory-guard" in branch, branch
+    # extract and execute the real function on a fake proc tree
+    lines = wf.splitlines()
+    start = next(i for i, l in enumerate(lines)
+                 if "memory_guard() {" in l)
+    end = next(i for i in range(start + 1, len(lines))
+               if lines[i].strip() == "}")
+    func = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                     for l in lines[start:end + 1])
+    def run_case(ram_pct, our_count):
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(os.path.join(td, "s16"))
+            os.makedirs(os.path.join(td, "s21"))
+            os.makedirs(proc)
+            total_kb = 16759398400 // 1024
+            avail_kb = total_kb * (100 - ram_pct) // 100
+            open(os.path.join(proc, "meminfo"), "w").write(
+                f"MemTotal: {total_kb} kB\n"
+                f"MemAvailable: {avail_kb} kB\n")
+            for i in range(our_count):
+                pdir = os.path.join(proc, str(1000 + i))
+                os.makedirs(pdir)
+                os.symlink(os.path.join(td, "s16" if i % 2 else "s21"),
+                           os.path.join(pdir, "cwd"))
+            # foreign process outside shard dirs never counts
+            pdir = os.path.join(proc, "9999")
+            os.makedirs(pdir)
+            os.symlink(td, os.path.join(pdir, "cwd"))
+            script = (
+                "SHARDS='16 21'; SHARD_ROOT=%s; "
+                "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+                "memory_guard; echo rc=$?\n" % (td, proc, func))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            return r.stdout + r.stderr
+    # healthy proof shape (g2 elapsed4320): no reject
+    got = run_case(12, 32)
+    assert "REJECT" not in got and "rc=0" in got, got
+    # boundary: at both bounds, no reject (trip is past bound)
+    got = run_case(85, 128)
+    assert "REJECT" not in got and "rc=0" in got, got
+    # ram-only trip (g2 last diag ram89)
+    got = run_case(89, 32)
+    assert "REJECT mutmut-memory-guard" in got and \
+        "ram_pct=89" in got and "rc=1" in got, got
+    # count-only trip (g2 elapsed4380 shape ram30, count past
+    # bound): catches the explosion a minute before ram89
+    got = run_case(30, 140)
+    assert "REJECT mutmut-memory-guard" in got and \
+        "our_count=140" in got and "rc=1" in got, got
+    # rejection branch executed with stubbed deps: checkpoint
+    # retry/lost named, ship sequence preserved
+    def branch_case(fail_until):
+        with tempfile.TemporaryDirectory() as td:
+            script = (
+                "pids=''; MUTMUT_CKPT_TMP=%s\n"
+                "memory_guard() { echo 'REJECT mutmut-memory-guard "
+                "ram_pct=89 ram_bound=85 our_count=438 "
+                "count_bound=128'; return 1; }\n"
+                "sleep() { :; }\n"
+                "checkpoint_wait() { echo checkpoint_wait; }\n"
+                "checkpoint_all() { n=$(cat %s/count 2>/dev/null "
+                "|| echo 0); n=$((n+1)); echo $n > %s/count; "
+                "echo checkpoint_all-$n; [ $n -gt %d ]; }\n"
+                "shipper_stop() { echo shipper_stop; }\n"
+                "progress_body() { echo progress_body; }\n"
+                "ship_patch() { echo ship_patch; }\n"
+                "%s\n" % (td, td, td, fail_until, branch))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            count = open(os.path.join(td, "count")).read().strip()
+            return r.returncode, count, r.stdout + r.stderr
+    rc, count, got = branch_case(2)
+    assert rc == 1 and count == "3" and \
+        "checkpoint-lost" not in got and \
+        "REJECT mutmut-memory-guard" in got and \
+        got.index("checkpoint_all-3") < \
+        got.index("shipper_stop") < got.index("ship_patch"), got
+    rc, count, got = branch_case(99)
+    assert rc == 1 and count == "3" and \
+        "REJECT checkpoint-lost memory-guard" in got and \
+        got.index("checkpoint-lost") < \
+        got.index("shipper_stop") < got.index("ship_patch"), got
+    # diag verdict names memory pressure at the same bounds,
+    # never verdict=ok at ram89/our438 (g2 last diag shape)
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_grafana as mg
+    sample = {
+        "group": 2, "ts": 1700000000.0, "elapsed_s": 4440,
+        "sampler_ms": 244, "prev_ts": 1700000000.0 - 60,
+        "clk_tck": 100, "shards": [],
+        "cpu": {"cpu0": [1000, 500]},
+        "cpu_prev": {"cpu0": [0, 0]},
+        "ram_used_bytes": 14974869504,
+        "ram_total_bytes": 16759398400,
+        "swap_used_bytes": 0, "swap_total_bytes": 3221221376,
+        "load1": 3.81, "load5": 2.8, "load15": 3.56,
+        "procs": [{"pid": 1000 + i, "name": "python3",
+                   "state": "S", "rss_bytes": 1000000,
+                   "ticks": 0, "prev_ticks": 0, "ours": True}
+                  for i in range(438)],
+        "backlog_bytes": 51978, "backlog_lines": 1,
+        "last_push_ms": 3858, "push_fails": 0,
+        "checkpoint_state": "done", "checkpoint_age_s": 216,
+        "checkpoint_duration_s": 14,
+        "disk_free_bytes": 91947184128, "tmp_bytes": 168628613,
+        "cache_bytes": 12103680, "unavailable": {},
+        "sampler_failures": []}
+    line = mg.heartbeat_diag_line(sample)
+    assert "verdict=memory-pressure" in line, line
+    assert "ram_pct=89" in line and "our_count=438" in line, line
+    healthy = dict(sample, ram_used_bytes=1073741824,
+                   procs=sample["procs"][:32])
+    line = mg.heartbeat_diag_line(healthy)
+    assert "verdict=ok" in line, line
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "- #422 " in plan, "422 gap line missing from PLAN"
 
 
 if __name__ == "__main__":
@@ -4912,4 +5066,5 @@ if __name__ == "__main__":
     test_mutmut_shard_death_watchdog_exact()
     test_kill_207_g3_watchdog_survivors_exact()
     test_kill_207_preflight_partition_closure_exact()
+    test_memory_guard_422_exact()
     print("tools tests PASS")

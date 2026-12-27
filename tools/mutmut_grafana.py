@@ -204,9 +204,9 @@ def heartbeat_diag_line(sample):
     stalled = [str(s["shard"]) for s in shard_list
                if s.get("state") == "stalled"]
     verdict_parts = (
-        ([f"shard-dead-worker:{','.join(dead)}"] if dead else [])
-        + ([f"shard-stalled:{','.join(stalled)}"]
-           if stalled else [])
+        (["memory-pressure"] if _diag_pressure(sample) else [])
+        + ([f"shard-dead-worker:{','.join(dead)}"] if dead else [])
+        + ([f"shard-stalled:{','.join(stalled)}"] if stalled else [])
         + ([f"sampler-unavailable:"
             f"{','.join(sample.get('sampler_failures', []))}"]
            if sample.get("sampler_failures") else []))
@@ -1503,6 +1503,21 @@ def main(argv):
                   f"status={status}")
         return 2 if alarming else 0
     raise SystemExit("REJECT mutmut-grafana-unknown-command")
+
+
+def _diag_pressure(sample):
+    """#422 aggregate bounds, same values as the workflow
+    memory_guard (ram_pct past 85 or our_count past 128):
+    diag verdict names memory-pressure, never verdict=ok
+    at ram89/our438 (proof 52023241288 group2). Defined
+    late so survivor-cited line numbers above never shift."""
+    total = sample.get("ram_total_bytes")
+    used = sample.get("ram_used_bytes")
+    procs = sample.get("procs")
+    return bool((total and used is not None
+                 and 100.0 * used / total > 85)
+                or (procs is not None and sum(
+                    1 for p in procs if p.get("ours")) > 128))
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))

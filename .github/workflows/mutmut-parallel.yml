@@ -326,6 +326,54 @@ jobs:
             if [ $lv_age -gt $SHARD_SILENCE_MAX_S ]; then echo "REJECT mutmut-shard-dead shard=$1 reason=silence age_s=$lv_age bound_s=$SHARD_SILENCE_MAX_S"; return 1; fi
             return 0
           }
+          # #422 aggregate memory/process guard: per-shard
+          # ulimit -v 3145728 is per-process only, so at
+          # parallel8 a shard process tree multiplying
+          # (proof 52023241288 group2 our_count 32 -> 126 ->
+          # 438, ram_pct 12 -> 30 -> 89 in 120s) exhausts
+          # runner RAM with no bound and the job dies silent
+          # (no REJECT, log 404). Poll every wait-loop cycle:
+          # ram_pct past 85 or shard-cwd process count past
+          # 128 (normal maxima ram31/our55 across g0/g1/g3)
+          # rejects by name; caller kills shard groups first
+          # to free RAM, then final checkpoint + ship.
+          memory_guard() {
+            local mg_out mg_ram mg_count
+            local MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}
+            local MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}
+            mg_out=$(SHARDS="$SHARDS" SHARD_ROOT="${SHARD_ROOT:-/tmp}" MEM_GUARD_PROC_ROOT="${MEM_GUARD_PROC_ROOT:-/proc}" timeout 10 python3 -c '
+import os
+proc = os.environ["MEM_GUARD_PROC_ROOT"]
+root = os.environ["SHARD_ROOT"]
+dirs = [os.path.join(root, "s" + s)
+        for s in os.environ["SHARDS"].split()]
+mem = {}
+for line in open(os.path.join(proc, "meminfo")):
+    k, _sep, rest = line.partition(":")
+    if rest.split():
+        mem[k] = int(rest.split()[0])
+ram = int(100 * (mem["MemTotal"] - mem["MemAvailable"])
+          / mem["MemTotal"]) if mem.get("MemTotal") else 0
+count = 0
+for entry in os.listdir(proc):
+    if not entry.isdigit():
+        continue
+    try:
+        cwd = os.readlink(os.path.join(proc, entry, "cwd"))
+    except OSError:
+        continue
+    if any(cwd == d or cwd.startswith(d + "/") for d in dirs):
+        count += 1
+print(ram, count)
+' 2>/dev/null) || mg_out=""
+            if [ -z "$mg_out" ]; then echo "REJECT mutmut-memory-guard reason=sampler-unavailable"; return 1; fi
+            mg_ram=${mg_out% *}; mg_count=${mg_out#* }
+            if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ]; then
+              echo "REJECT mutmut-memory-guard ram_pct=$mg_ram ram_bound=$MEM_GUARD_RAM_PCT_MAX our_count=$mg_count count_bound=$MEM_GUARD_OUR_COUNT_MAX"
+              return 1
+            fi
+            return 0
+          }
           # per-shard coverage: a root .coverage copied into /tmp/s<shard>
           # matches no measured path there, so --use-coverage skipped
           # every mutant (empty cache, runs 51518603695/51519239330)
@@ -396,6 +444,11 @@ jobs:
             now=$(date +%s)
             if [ $((cycles % 12)) -eq 0 ]; then for shard in $SHARDS; do echo "shard $shard/$TOTAL_SHARDS live: $(tail -c 2000 /tmp/s$shard/out 2>/dev/null | tr '\r' '\n' | tail -1)"; done; echo "heartbeat: group=$GROUP cycle=$(cat /tmp/shipper.cycle 2>/dev/null || echo 0) surface_gap_max_s=$(cat /tmp/shipper.maxgap 2>/dev/null || echo 0) checkpoint_state=$(cat /tmp/checkpoint.state 2>/dev/null || echo idle)"; cat /tmp/heartbeat-diag.status 2>/dev/null || echo "diag=heartbeat verdict=unavailable:diag-status-missing"; fi
             if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
+            if ! memory_guard; then
+              for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done
+              checkpoint_wait; ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all; then ckpt_rc=0; break; fi; sleep 10; done
+              if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost memory-guard attempts=3"; fi
+              shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
             if [ -f /tmp/checkpoint.rc ]; then ckpt_rc_now=$(cat /tmp/checkpoint.rc); if [ "$ckpt_rc_now" != "$ckpt_seen_rc" ]; then ckpt_seen_rc=$ckpt_rc_now; if [ "$ckpt_rc_now" = "0" ]; then ckpt_fails=0; else ckpt_fails=$((ckpt_fails+1)); echo "checkpoint failed rc=$ckpt_rc_now fails=$ckpt_fails queued-retry=$(tr '\n' ',' < "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.queue" 2>/dev/null)"; fi; rm -f /tmp/checkpoint.rc; ckpt_seen_rc=""; fi; fi
             if [ $ckpt_fails -ge 3 ]; then echo "REJECT checkpoint-lost"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; shipper_stop; exit 1; fi
             if [ $deadline -gt 0 ] && [ $now -ge $deadline ]; then echo "mutmut timeout ${MUTMUT_TIMEOUT_S}s reached: final checkpoint then stop (checkpoint/resume proof)"; checkpoint_wait; checkpoint_all; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; break; fi
