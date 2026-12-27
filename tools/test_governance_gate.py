@@ -4588,6 +4588,224 @@ def test_live_log_record_51969568699_412_exact():
         "test_live_log_record_51969568699_412_exact 412 still listed"
 
 
+# Proof 52023241288 survivor kills (main a51777bb).
+def _proof_record(checks, terminal="2026-12-25T08:20:00Z",
+                  extra=""):
+    lines = ["# Live-log record run 123", "Run: 123",
+             "Workflow: clean-audit", "Issue: #220",
+             "Head: abc1234", "Started: 2026-12-25T08:00:00Z",
+             f"Terminal: {terminal}", "Conclusion: success",
+             "Run-Attempt: 1", "Concurrency: queued-then-ran"]
+    if extra:
+        lines.append(extra)
+    lines.append("Checks:")
+    for ts, phase in checks:
+        lines.append(
+            f'- {ts} phase={phase} lines_read="x" rate=1/min '
+            'eta=1m cpu_ram="no sampler reporting"')
+    return "\n".join(lines) + "\n"
+
+# [utest->req~req-051~1]
+def test_kill_207_proof52023241288_other_governance_exact():
+    # api budget error detail exact
+    try:
+        gov.api_get("https://example.invalid/x", "tok",
+                    budget=[0])
+        raise AssertionError("no budget reject")
+    except gov.LiveApiError as e:
+        assert e.name == "governance-live-api-call-budget", e.name
+        assert str(e) == "url=https://example.invalid/x", str(e)
+    # known gaps: section after gaps is not listed
+    plan = ("## Known gaps\n- #1 open\n\n## Later\n- #999 later\n")
+    assert gov.check_known_gaps(plan, [1]) == []
+    assert gov.check_known_gaps(plan, [1, 999]) == \
+        ["governance-known-gaps-unlisted:#999"]
+    # chronology base: single-parent root names fork; a commit
+    # whose only parent is listed is not a root candidate
+    commits = [{"sha": "a", "parents": [{"sha": "fork"}]},
+               {"sha": "b", "parents": [{"sha": "a"}]}]
+    assert gov.chronology_base_sha(commits, "base") == "fork"
+    commits = [{"sha": "a", "parents": [{"sha": "b"}]},
+               {"sha": "b", "parents": [{"sha": "a"}]}]
+    assert gov.chronology_base_sha(commits, "base") == "base"
+    # tdd plan defaults: head missing vs base, base missing
+    bundle = {"issue": {"body": "Failing test: test_x\n"},
+              "pr": {"body": "Failing test: test_x\n"
+                             "Red evidence: test_x AssertionError\n"
+                             "Live evidence: governance PASS\n"},
+              "plan_chars": {"base": 1}}
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-plan-shortened" in errors, errors
+    bundle["plan_chars"] = {"head": 0}
+    errors = gov.check_tdd_chronology(bundle)
+    assert "governance-tdd-plan-shortened" not in errors, errors
+    # live governance close evidence: wrong author alone rejects
+    bundle = {"closed_issues": [{
+        "number": 7, "state_reason": "completed",
+        "closing_comment": {
+            "author": "someone-else",
+            "body": "Acceptance verified PR #12"}}]}
+    errors = gov.check_live_governance(bundle)
+    assert "governance-live-close-evidence-missing:#7" in errors, errors
+    bundle["closed_issues"][0]["closing_comment"]["author"] = \
+        "moos-sherbo"
+    errors = gov.check_live_governance(bundle)
+    assert "governance-live-close-evidence-missing:#7" not in errors
+
+# [utest->req~req-051~1]
+def test_kill_207_proof52023241288_other_governance_docs():
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "docs"))
+        os.makedirs(os.path.join(td, "clean"))
+        os.makedirs(os.path.join(td, ".github", "workflows"))
+        # watch body missing every pin: slug exact for a pin
+        # ending in a colon (rstrip only the colon)
+        with open(os.path.join(td, "docs", "live-log-watch.md"),
+                  "w") as fh:
+            fh.write("nothing\n")
+        with open(os.path.join(td, "PLAN.md"), "w") as fh:
+            fh.write("## Known gaps\n- #1 open\n- #2 open\n\n"
+                     "## Later\n- #3 later\n")
+        with open(os.path.join(td, "AGENTS.md"), "w") as fh:
+            fh.write("PLAN.md Known gaps is the single source "
+                     "for the open queue.\n\nRefs #1 #2 #3.\n")
+        with open(os.path.join(td, "README.md"), "w") as fh:
+            fh.write("readme\n")
+        errors = gov.check_docs(td)
+        assert ("live-log-watch-missing:docs/live-log-watch.md:"
+                "live-route") in errors, errors
+        # #3 is after the Known gaps section: only two listed
+        # refs in the paragraph, not a copied queue
+        assert not any("duplicated" in e for e in errors), errors
+
+# [utest->req~req-051~1]
+def test_kill_207_proof52023241288_other_live_record_gaps():
+    # surface gap 301 rejects, 300 passes (no recon marker)
+    checks = [("2026-12-25T08:00:30Z", "queued"),
+              ("2026-12-25T08:05:00Z", "audit"),
+              ("2026-12-25T08:09:00Z", "terminal")]
+    rec = _proof_record(checks, terminal="2026-12-25T08:09:00Z",
+                        extra="Surface-Gap-Max-S: 301")
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-surface-gap" in errors, errors
+    rec = _proof_record(checks, terminal="2026-12-25T08:09:00Z",
+                        extra="Surface-Gap-Max-S: 300")
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-surface-gap" not in errors, errors
+    # watched-live every-5-min claim with an unnamed >300s gap
+    checks = [("2026-12-25T08:00:00Z", "queued"),
+              ("2026-12-25T08:10:00Z", "audit"),
+              ("2026-12-25T08:14:00Z", "terminal")]
+    for marker in ("every 5 min, gap 08:00-08:04",
+                   "q5m watch, gap 08:00-08:04"):
+        rec = _proof_record(
+            checks, terminal="2026-12-25T08:14:00Z",
+            extra=f"Reconstructed: {marker}")
+        errors = gov.check_live_log_record(rec)
+        assert "live-log-record-check-gap" in errors, (marker, errors)
+    # named interval covering exactly half the gap names it;
+    # covering only a third does not
+    rec = _proof_record(
+        checks, terminal="2026-12-25T08:14:00Z",
+        extra=("Reconstructed: watched live every 5 min, gap "
+               "2026-12-25T08:00:00Z-2026-12-25T08:05:00Z"))
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-check-gap" not in errors, errors
+    rec = _proof_record(
+        checks, terminal="2026-12-25T08:14:00Z",
+        extra=("Reconstructed: watched live every 5 min, gap "
+               "2026-12-25T08:00:00Z-2026-12-25T08:03:20Z"))
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-check-gap" in errors, errors
+    # invalid first named interval does not stop the search:
+    # second interval covering half names the gap
+    rec = _proof_record(
+        checks, terminal="2026-12-25T08:14:00Z",
+        extra=("Reconstructed: watched live every 5 min, gap "
+               "2026-13-25T08:00:00Z-2026-13-25T08:05:00Z and gap "
+               "2026-12-25T08:00:00Z-2026-12-25T08:05:00Z"))
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-check-gap" not in errors, errors
+    # check exactly at Terminal: gap after terminal is not a
+    # watch gap; terminal missing value does not crash
+    checks = [("2026-12-25T08:00:00Z", "queued"),
+              ("2026-12-25T08:04:00Z", "audit"),
+              ("2026-12-25T08:09:00Z", "terminal"),
+              ("2026-12-25T08:20:00Z", "terminal")]
+    rec = _proof_record(
+        checks, terminal="2026-12-25T08:09:00Z",
+        extra=("Reconstructed: watched live every 5 min, gap "
+               "08:00-08:01"))
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-check-gap" not in errors, errors
+    rec = _proof_record(
+        checks, terminal="later",
+        extra=("Reconstructed: watched live every 5 min, gap "
+               "08:00-08:01"))
+    errors = gov.check_live_log_record(rec)
+    assert "live-log-record-terminal-invalid" in errors, errors
+
+# [utest->req~req-051~1]
+def test_kill_207_proof52023241288_other_partition_exact():
+    # Chronology + partition gate for the non-grafana lane:
+    # section absent on base (red by name), exact machine
+    # rows on head; prose-only or count-drift rows reject.
+    import re
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52023241288 lane other "
+              "(160 = 25 killed + 135 equivalent)")
+    assert marker in text, \
+        "proof 52023241288 other partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    def validate(sec):
+        rows = row_re.findall(sec)
+        bullets = re.findall(r"(?m)^- ", sec)
+        killed = [r for r in rows if r[4] == "killed"]
+        equiv = [r for r in rows if r[4] == "equivalent"]
+        if len(bullets) != 160 or len(rows) != 160:
+            return (f"other partition machine rows "
+                    f"{len(rows)}/160 bullets {len(bullets)} "
+                    f"(#207)")
+        if len(killed) != 25 or len(equiv) != 135:
+            return (f"other partition killed {len(killed)}/25 "
+                    f"equivalent {len(equiv)}/135 (#207)")
+        if len({r[0] for r in rows}) != 160:
+            return "other partition duplicate ids (#207)"
+        if any(r[5] != "test_kill_207_proof52023241288_"
+               "other_*:red-alone" for r in killed):
+            return "other partition killed evidence (#207)"
+        if any(r[5] != "proof" for r in equiv):
+            return "other partition equivalent evidence (#207)"
+        # exact row pin: any fabricated/altered id, location,
+        # diff, result or evidence token changes this hash, so
+        # the 160 survivor identities cannot drift silently
+        import hashlib
+        row_lines = [l for l in sec.splitlines()
+                     if l.startswith("- ")]
+        if hashlib.sha256(
+                "\n".join(row_lines).encode()).hexdigest() != \
+                "f23362c10c96c7a47bfdcb02c50a9f25070cfd02" \
+                "abd90f39f89e599dedffe0d6":
+            return "other partition row pin (#207)"
+        return None
+    assert validate(section) is None, validate(section)
+    # made-to-fail controls: swapped result and prose row
+    swapped = section.replace("result=killed",
+                              "result=equivalent", 1)
+    assert validate(swapped) is not None
+    prose = section + "\n- prose only row\n"
+    assert validate(prose) is not None
+    # identity control: same shape/counts, fabricated id
+    fake_id = section.replace("- 4546 ", "- 999999 ", 1)
+    assert fake_id != section
+    assert validate(fake_id) is not None
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4627,4 +4845,8 @@ if __name__ == "__main__":
     test_live_log_record_51969568699_412_exact()
     test_known_gaps_417_fold_exact(); test_live_log_record_51991224147_417_exact()
     test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
+    test_kill_207_proof52023241288_other_governance_exact()
+    test_kill_207_proof52023241288_other_governance_docs()
+    test_kill_207_proof52023241288_other_live_record_gaps()
+    test_kill_207_proof52023241288_other_partition_exact()
     print("governance fixtures ok")

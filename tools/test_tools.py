@@ -5067,6 +5067,119 @@ def test_memory_guard_422_exact():
     assert "- #422 " in plan, "422 gap line missing from PLAN"
 
 
+# Proof 52023241288 survivor kills (main a51777bb).
+# [utest->req~req-058~1]
+def test_kill_207_proof52023241288_other_watchdog_exact():
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_silence_watchdog as wd
+    assert wd.LOKI == ("https://pinkimpatiens2422.grafana.net/api/"
+                       "datasources/proxy/uid/grafanacloud-logs/"
+                       "loki/api/v1/query_range")
+    seen = {}
+    real_curl = wd.curl_json
+    real_key = wd.KEY_FILE
+    with tempfile.TemporaryDirectory() as td:
+        key = os.path.join(td, "key")
+        with open(key, "w") as fh:
+            fh.write("secret\n")
+        wd.KEY_FILE = key
+        def fake_curl(args):
+            seen["args"] = args
+            return {"status": "success",
+                    "data": {"result": [{"values": [["1700000000000000000", "x"]]}]}}
+        wd.curl_json = fake_curl
+        try:
+            got = wd.newest_line_ts("42-1", "0", 1700000100.0)
+        finally:
+            wd.curl_json = real_curl
+            wd.KEY_FILE = real_key
+    assert got == 1700000000.0, got
+    args = seen["args"]
+    assert args[0] == "-H" and args[2] == "-G", args
+    assert args[3] == wd.LOKI, args
+    assert args[4] == "--data-urlencode", args
+    assert args[6] == "--data-urlencode", args
+    assert args[7] == f"start={int(1700000100.0 - 7200) * 10**9}", args
+    assert args[10] == "--data-urlencode", args
+    assert args[11] == "limit=1", args
+    assert args[12] == "--data-urlencode", args
+    assert args[13] == "direction=backward", args
+    # NOT_IN_PROGRESS verdict dict exact
+    now = 1700000000.0
+    out, code = wd.check("42", 120, now,
+                         fetch=lambda run: (200, {"jobs": []}),
+                         cache_path=os.path.join(
+                             tempfile.mkdtemp(), "jobs.body"))
+    assert code == 0
+    assert out == {"verdict": "NOT_IN_PROGRESS", "run": "42",
+                   "at": wd.iso(now)}, out
+    # label carries run_attempt exact (default 1)
+    labels = []
+    real_newest = wd.newest_line_ts
+    wd.newest_line_ts = lambda label, group, now: (
+        labels.append(label), now)[1]
+    try:
+        jobs = [{"name": "mutmut (0, x)", "status": "in_progress",
+                 "started_at": "2023-11-14T22:00:00Z"}]
+        out, code = wd.check(
+            "42", 120, now, fetch=lambda run: (200, {"jobs": jobs}),
+            cache_path=os.path.join(tempfile.mkdtemp(), "jobs.body"))
+        assert labels == ["42-1"], labels
+        jobs[0]["run_attempt"] = 3
+        labels.clear()
+        out, code = wd.check(
+            "42", 120, now, fetch=lambda run: (200, {"jobs": jobs}),
+            cache_path=os.path.join(tempfile.mkdtemp(), "jobs.body"))
+        assert labels == ["42-3"], labels
+    finally:
+        wd.newest_line_ts = real_newest
+
+# [utest->req~req-058~1]
+def test_kill_207_proof52023241288_other_coverage_runner():
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as cg
+    item = cg.RUNTIME_ITEMS[0]
+    line, reject = cg.runtime_verdict({item: {"run": 0, "head": "abc"}})
+    assert line == (f"RUNTIME-COVERAGE 1/{len(cg.RUNTIME_ITEMS)} "
+                    "threshold=90%"), line
+    assert reject == (f"REJECT runtime-coverage-evidence-invalid "
+                      f"item={item}"), reject
+    line, reject = cg.runtime_verdict(
+        {item: {"run": 1, "head": "abcdef1"}}, verified=({}, {}))
+    assert line == (f"RUNTIME-COVERAGE 1/{len(cg.RUNTIME_ITEMS)} "
+                    "threshold=90%"), line
+    assert reject == (f"REJECT runtime-evidence-run-missing "
+                      f"item={item} run=1"), reject
+    # runner preexec unblocks SIGTERM/SIGINT in the child
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_runner as runner
+    import signal as _signal
+    seen = {}
+    class FakePopen:
+        pid = 999999
+        def wait(self, timeout=None):
+            return 0
+    real_popen = runner.subprocess.Popen
+    def fake_popen(argv, **kw):
+        seen.update(kw)
+        return FakePopen()
+    runner.subprocess.Popen = fake_popen
+    try:
+        assert runner.main([]) == 0
+    finally:
+        runner.subprocess.Popen = real_popen
+    assert seen["start_new_session"] is True, seen
+    old_mask = _signal.pthread_sigmask(
+        _signal.SIG_BLOCK, {_signal.SIGTERM, _signal.SIGINT})
+    try:
+        seen["preexec_fn"]()
+        mask = _signal.pthread_sigmask(_signal.SIG_BLOCK, set())
+        assert _signal.SIGTERM not in mask, mask
+        assert _signal.SIGINT not in mask, mask
+    finally:
+        _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
+
+
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
@@ -5089,4 +5202,6 @@ if __name__ == "__main__":
     test_kill_207_g3_watchdog_survivors_exact()
     test_kill_207_preflight_partition_closure_exact()
     test_memory_guard_422_exact()
+    test_kill_207_proof52023241288_other_watchdog_exact()
+    test_kill_207_proof52023241288_other_coverage_runner()
     print("tools tests PASS")

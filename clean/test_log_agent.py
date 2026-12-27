@@ -19147,6 +19147,73 @@ def test_mutmut207_other_log_agent_survivors_exact():
         log_agent.urllib.request.urlopen = orig_open
         log_agent.time = orig_time
 
+# Proof 52023241288 survivor kills (main a51777bb).
+# [utest->req~req-051~1]
+def test_kill_207_proof52023241288_other_log_agent_exact():
+    import io, contextlib
+    import log_agent
+    # effective probe: success on first attempt, no retry sleep
+    sleeps = []
+    real_sleep = log_agent.time.sleep
+    log_agent.time.sleep = lambda s: sleeps.append(s)
+    def http(kind, source, token, nonce):
+        if kind == "push":
+            return (403, None) if "read" in token else (200, None)
+        return (200, True) if "read" in token else (403, None)
+    tokens = {p: p + "-token" for p in log_agent.GRAFANA_POLICIES}
+    # read policies must query-find, write policies must not;
+    # token names carry the policy so http can tell them apart
+    def http2(kind, source, token, nonce):
+        is_read = "-read-" in token or token.startswith(
+            ("clean-log-read", "clean-owner-read"))
+        if kind == "push":
+            return (403, None) if is_read else (200, None)
+        if source == "grafana-audit-probe" and \
+                token.startswith("clean-owner-read"):
+            return (200, False)
+        return (200, True) if is_read else (403, None)
+    try:
+        out = log_agent.effective_grafana_probe(
+            tokens, "attempt", ["src1"], http=http2,
+            nonce="0123456789abcdef", attempts=7, sleep_s=2)
+    finally:
+        log_agent.time.sleep = real_sleep
+    assert sleeps == [], sleeps
+    assert out["effective"] == "exact", out
+    # dash uid: trailing X is not stripped
+    uid = log_agent.dash_uid_for("X-")
+    assert uid.startswith("x-") and len(uid) == 10, uid
+    assert log_agent.dash_uid_for("abc") == "abc"
+    # seq high water lock file name exact
+    import tempfile
+    old_seqf = log_agent.SEQF
+    with tempfile.TemporaryDirectory() as td:
+        log_agent.SEQF = os.path.join(td, "seq")
+        with open(log_agent.SEQF, "w") as fh:
+            fh.write("41")
+        try:
+            assert log_agent.seq_high_water() == 41
+            assert os.path.exists(log_agent.SEQF + ".lock")
+            assert not os.path.exists(log_agent.SEQF + "XX.lockXX")
+        finally:
+            log_agent.SEQF = old_seqf
+    # watch kinds: bare kind without colon is a defect
+    assert log_agent.watch_kinds_reason("none", "error-line") == \
+        "watch-anomaly"
+    assert log_agent.watch_kinds_reason(
+        "none", "none,unknown-line") is None
+    assert log_agent.watch_kinds_reason(
+        "none", "error-line:2,none") == "watch-anomaly"
+    # named red plant-off exact line after timestamp strip
+    ts = "2026-12-25T08:00:00Z "
+    assert log_agent.named_red(
+        "", ts + "REJECT plant-off heartbeats=0 "
+        "control=plant-off", "plant-off") is True
+    assert log_agent.named_red(
+        "", ts + "REJECT plant-off heartbeats=1 "
+        "control=plant-off", "plant-off") is False
+
+
 if __name__ == "__main__":
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
@@ -19185,4 +19252,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_tpl_04_complete(); test_tpkg_tpkg_graf_10_complete(); test_tpkg_tpkg_chal_03_complete()
     test_tpkg_tpkg_tpl_02_complete(); test_tpkg_tpkg_tpl_03_complete()
     test_tpkg_tpkg_tpl_07_complete()
+    test_kill_207_proof52023241288_other_log_agent_exact()
     print("fixtures ok")
