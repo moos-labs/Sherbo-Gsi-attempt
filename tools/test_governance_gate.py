@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 412, 417)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 412, 417]
+                363, 374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 412, 417]
+                374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -813,14 +813,16 @@ def test_known_gaps_357_359_fold_exact():
 
 # [utest->req~req-051~1]
 def test_known_gaps_412_fold_exact():
-    # #412: Known-gaps fold owner test. PLAN carries the exact live
-    # open set including 412, and the terminal subset smoke
-    # 51969568699 record exists and passes the live-record gate.
-    # Red on base+test: PLAN there lacks 412 and the record does
-    # not exist, so this asserts by name before the fold lands.
+    # #412: Known-gaps removal fold owner test. The terminal subset
+    # smoke 51969568699 record is on main, so PLAN carries the exact
+    # remaining open set without 412/417 and with 420, and the record
+    # still passes the live-record gate exact. Red on base+test:
+    # base PLAN still lists 412/417 and lacks 420, so the exact-set
+    # check asserts by name before this fold lands; manual completed
+    # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 412, 417]
+                363, 374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -978,6 +980,157 @@ def test_known_gaps_412_fold_exact():
             raise AssertionError(
                 "test_known_gaps_412_fold_exact corrupted control "
                 "passed exact pin")
+
+# [utest->req~req-051~1]
+def test_known_gaps_417_fold_exact():
+    # #417: Known-gaps removal fold owner test. The terminal subset
+    # smoke 51991224147 record is on main (PR #416), so PLAN carries
+    # the exact remaining open set without 412/417 and with 420.
+    # Red on base+test: base PLAN still lists 417 and lacks 420, so
+    # the exact-set check asserts by name before this fold lands;
+    # manual completed transition for 417 follows merge.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (412, 417):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_417_fold_exact #{n} still listed"
+    assert re.search(r"(?m)^- #420 ", gaps), \
+        "test_known_gaps_417_fold_exact #420 unlisted"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    record = open(os.path.join(
+        ROOT, "docs", "live-log-records", "51991224147.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+
+
+# [utest->req~req-051~1]
+def test_live_log_record_51991224147_417_exact():
+    # #417: terminal subset smoke 51991224147 record exact, folded
+    # out of Known gaps in this motion. Red on base+test: base PLAN
+    # still lists 417, so the folded-out assert fails by name.
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "51991224147.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_51991224147_417_exact record absent"
+    record = open(path).read()
+    lines = record.splitlines()
+    for header in ("Run: 51991224147",
+                   "Head: 0a99ebb1dd00c9dc1823b50b2a619bbe596d4943",
+                   "Started: 2026-12-26T18:39:15Z",
+                   "Terminal: 2026-12-26T19:41:29Z",
+                   "Conclusion: failure",
+                   "Surface-Gap-Max-S: 63"):
+        assert lines.count(header) == 1, header
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    checks = [ln for ln in lines if ln.startswith("- 2026-")]
+    assert len(checks) == 14, len(checks)
+    terminal = checks[-1]
+    field = terminal.split('lines_read="', 1)
+    assert len(field) == 2
+    lines_read = field[1].split('" rate=', 1)[0]
+    for token in ("shard0 rows=9296 killed275",
+                   "shard1 rows=9296 killed287",
+                   "GRAFANA-PROVE group=0 surface=5 deep=10",
+                   "HEARTBEAT-VERDICT hb_max_gap_s=61"):
+        assert token in lines_read, token
+    assert terminal.endswith("browser=none-reconstructed")
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #417 " not in "\n" + gaps, \
+        "test_live_log_record_51991224147_417_exact 417 still listed"
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_420_fold_exact():
+    # #420: Known-gaps fold owner test. PLAN carries the exact open
+    # set including 420 and excluding folded 412/417, and the
+    # terminal dispatch 52022947066 record exists and passes the
+    # live-record gate. Red on base+test: base PLAN lacks 420 and
+    # still lists 412/417, and the record is absent on base, so
+    # this asserts by name before the prep fold lands.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert re.search(r"(?m)^- #420 ", gaps), \
+        "test_known_gaps_420_fold_exact #420 unlisted"
+    for n in (412, 417):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_420_fold_exact #{n} still listed"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    record = open(os.path.join(
+        ROOT, "docs", "live-log-records", "52022947066.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+
+
+# [utest->req~req-051~1]
+def test_live_log_record_52022947066_420_exact():
+    # #420: terminal dispatch 52022947066 record exact. Red on
+    # base+test: docs/live-log-records/52022947066.md absent on
+    # main a51777bb, so this asserts by name before the record
+    # lands. The plan-step failure, zero Grafana lines and the
+    # skipped mutmut job must sit in the terminal check lines_read,
+    # not only in reconstruction prose (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52022947066.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52022947066_420_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in (
+                "Run: 52022947066",
+                "Workflow: mutmut-parallel",
+                "Issue: #420",
+                "Head: a51777bbdcae816dcc7cba1b0f5b676ce983eb18",
+                "Started: 2026-12-26T23:10:34Z",
+                "Terminal: 2026-12-26T23:11:12Z",
+                "Conclusion: failure",
+                "Run-Attempt: 1"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 1:
+            return False
+        terminal = checks[-1]
+        if " phase=terminal " not in terminal:
+            return False
+        field = terminal.split('lines_read="', 1)
+        if len(field) != 2:
+            return False
+        lines_read = field[1].split('" rate=', 1)[0]
+        return all(token in lines_read for token in (
+            "plan job 160851373291 completed/failure",
+            "REJECT mutmut-parallel-plan capacity-exceeded",
+            "exit code 1",
+            "mutmut job 160851526791 completed/skipped",
+            "grafana streams=0 lines=0")) \
+            and terminal.endswith("browser=none-reconstructed")
+    assert record_exact_ok(record), \
+        "test_live_log_record_52022947066_420_exact exact lines"
+    prose_only = record.replace(
+        "REJECT mutmut-parallel-plan capacity-exceeded", "GONE")
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_52022947066_420_exact prose control"
+    broken = record.replace("Terminal: 2026-12-26T23:11:12Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_52022947066_420_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #420 " in "\n" + gaps, \
+        "test_live_log_record_52022947066_420_exact 420 unlisted"
+
 
 # [utest->req~req-051~1]
 def test_chronology_377_multi_lane_exact():
@@ -4400,7 +4553,8 @@ def test_live_log_record_51969568699_412_exact():
         "test_live_log_record_51969568699_412_exact control"
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #412 " in "\n" + gaps, "412 known-gaps line absent"
+    assert "\n- #412 " not in "\n" + gaps, \
+        "test_live_log_record_51969568699_412_exact 412 still listed"
 
 
 if __name__ == "__main__":
@@ -4440,4 +4594,6 @@ if __name__ == "__main__":
     test_kill_207_g3_governance_survivors_exact()
     test_mutmut_207_g3_kill_partition_exact()
     test_live_log_record_51969568699_412_exact()
+    test_known_gaps_417_fold_exact(); test_live_log_record_51991224147_417_exact()
+    test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
     print("governance fixtures ok")
