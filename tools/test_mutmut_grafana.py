@@ -6373,8 +6373,39 @@ def test_kill_207_proof52057864855_partition_exact():
             return (f"proof52057864855 partition row-block "
                     f"sha256 {digest} (#207)")
         return None
+    def source_reject(rows):
+        # Cubic P2: exact doc rows alone could be jointly
+        # altered with the fixture, so each cited old
+        # fragment must occur in the cited source file.
+        # 9059 is proof-head-only: current _diag_pressure
+        # counts per shard (+1 at :1525), the proof-head
+        # sum(1 for p in procs) form no longer exists.
+        cache = {}
+        for i, loc, old_frag, new_frag, result, ev in rows:
+            if i == 9059:
+                continue
+            rel = loc.rsplit(":", 1)[0]
+            if rel not in cache:
+                cache[rel] = open(os.path.join(
+                    root, rel)).read()
+            frag = old_frag.replace("\\u0060", "`")
+            if frag not in cache[rel]:
+                return (f"proof52057864855 partition source "
+                        f"fragment absent {i} {loc} (#207)")
+        return None
     reject = validate(section)
     assert reject is None, reject
+    rows = [(int(i), loc, old_f, new_f, result, ev)
+            for i, loc, old_f, new_f, result, ev
+            in row_re.findall(section)]
+    reject = source_reject(rows)
+    assert reject is None, reject
+    assert source_reject([(
+        999999, "tools/mutmut_grafana.py:1",
+        "no such fragment xyzzy", "y", "killed",
+        kill_ev)]) is not None, \
+        "proof52057864855 partition control " \
+        "fabricated-fragment accepted (#207)"
     first = row_re.search(section).group(0)
     for label, bad in (
             ("fabricated", section + "\n- 999999 "
