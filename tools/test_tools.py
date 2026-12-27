@@ -6622,6 +6622,10 @@ def test_enhanced_python_mutant_engine_exact():
             "            open('detached.pid', 'w').write("
             "str(os.getpid()))\n"
             "            time.sleep(30); os._exit(0)\n"
+            "        for _ in range(200):\n"
+            "            if os.path.exists('detached.pid'):\n"
+            "                break\n"
+            "            time.sleep(0.05)\n"
             "    assert f() == 1\n")
         clean_env = {k: v for k, v in os.environ.items()
                      if k != "ENHANCED_SHARD_MARKER"}
