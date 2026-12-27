@@ -5622,6 +5622,12 @@ def test_enhanced_python_mutant_engine_exact():
     with contextlib.redirect_stdout(buf):
         assert enh.main([]) == 1
     assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
+    # runner delegation: --enhanced reaches the engine usage reject
+    import mutmut_runner as runner_mod
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert runner_mod.main(["--enhanced"]) == 1
+    assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
     # held-AST exclusion shapes exact vs mutmut enumeration:
     # pragma, uncovered, unmeasured file, no trailing newline,
     # dunder whitelist, imports, __import__, bare annassign,
@@ -5771,10 +5777,16 @@ def test_enhanced_python_mutant_engine_exact():
         fh.write("def f():\n    return 1\n")
     from coverage import Coverage as _Cov
     _cov = _Cov(os.path.join(stale_td, ".coverage"))
+    # coverage.py replaces sys.settrace; restore the coverage
+    # gate's tracer afterwards or every later test file in the
+    # gate run measures zero (grafana 736/1212 on CI 52088943680)
+    _prev_trace = sys.gettrace()
     _cov.start()
     exec(compile("x = 1\n", os.path.join(stale_td, "gone.py"),
                  "exec"))
     _cov.stop()
+    if _prev_trace is not None:
+        sys.settrace(_prev_trace)
     _cov.save()
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
