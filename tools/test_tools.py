@@ -5166,7 +5166,9 @@ def test_memory_guard_shard_bound_422_exact():
     assert "REJECT mutmut-memory-guard" in got and \
         "ram_pct=25" in got and "our_count=96" in got and \
         "shard=16" in got and "worst_count=61" in got and \
-        "shard_bound=32" in got and "rc=1" in got, got
+        "shard_bound=32" in got and \
+        "counts=16:61,17:5,18:5,19:5,20:5,21:5,22:5,23:5" \
+        in got and "rc=1" in got, got
     # observed guard trip 136/33 names the exploding shard
     got = run_case(33, [101, 5, 5, 5, 5, 5, 5, 5])
     assert "REJECT mutmut-memory-guard" in got and \
