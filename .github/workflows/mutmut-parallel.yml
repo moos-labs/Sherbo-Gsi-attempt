@@ -76,6 +76,7 @@ jobs:
           LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
           LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
         run: |
+          python3 -m pip install --quiet "pytest==8.3.4" || exit 1
           python3 tools/test_mutmut_grafana.py
           python3 tools/mutmut_grafana.py ensure
   mutmut:

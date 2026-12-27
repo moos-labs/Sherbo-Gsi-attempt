@@ -1125,7 +1125,7 @@ a9d23b9a), so the #435 Known gaps line leaves here with the
 pinned open-issue lists updated in the same motion and the
 manual completed transition following merge; fresh proof
 remains owed under #207/#431, no blind rerun of the failed
-smoke. Open queue:
+smoke. Re-smoke 52161891498 on main 4f6e30e6 terminal completed/failure 2026-12-27T19:46:36Z: plan job 161296631502 grafana step ran tools/test_mutmut_grafana.py with no pytest installed, kill test mr.run_tests_forked imports pytest (tools/mutmut_runner.py:443) ModuleNotFoundError, mutmut job skipped zero shards; record docs/live-log-records/52161891498.md, root fix installs pinned pytest==8.3.4 in the plan grafana step before the test and gates every workflow job running a pytest-needing test file on a same-job pinned install (test_plan_pytest_install_207_exact, made-to-fail controls), re-smoke owed after merge sequenced by coordinator. Open queue:
 
 - #207 Fresh mutmut proof stale after controller changes; run 51863358813 coverage_gate/log_agent survivor lane: coverage_gate 39 survived + 1 suspicious and log_agent 61 survived + 14 suspicious classified in docs/mutmut-survivors-207.md (exact kills first in file plus individually proven equivalents), fresh exact proof still owed last
 - #219 Mutmut covers 1 of 9 shipped files
