@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 435)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 435]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 435]
+                374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -812,6 +812,97 @@ def test_known_gaps_357_359_fold_exact():
 
 
 # [utest->req~req-051~1]
+def test_known_gaps_435_fold_exact():
+    # #435: Known-gaps removal fold owner test. Ratchet restoration
+    # merged in PR #436 (main ba02906c), so PLAN carries the exact
+    # remaining open set without 435 and the restored pins stay.
+    # Red on base+test: base PLAN still lists 435, so the exact-set
+    # check asserts by name before this fold lands; manual completed
+    # transition for 435 follows merge, never a closing keyword.
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    import re as _re
+    assert not _re.search(r"(?m)^-\s+#435(?:\s|$)", gaps), \
+        "test_known_gaps_435_fold_exact #435 still listed"
+    assert _re.search(r"(?m)^-\s+#435(?:\s|$)", "-  #435 x"), \
+        "test_known_gaps_435_fold_exact whitespace control"
+    # fold record lives in the non-gap prose (chronology plan_chars
+    # excludes gap lines, so a gap-line-only fold rejects
+    # governance-tdd-gap-not-folded): restoration, smoke record and
+    # survivor partition are on main, manual transition follows merge
+    prose = "\n".join(line for line in gaps.splitlines()
+                      if not _re.match(r"-\s+#\d+", line))
+    for phrase in ("#435", "PR #436", "52138399275",
+                   "docs/live-log-records/52138399275.md",
+                   "19 = 17 killed + 2 equivalent",
+                   "manual completed transition"):
+        assert phrase in prose, \
+            f"test_known_gaps_435_fold_exact fold prose missing {phrase}"
+    assert os.path.exists(os.path.join(
+        ROOT, "docs", "live-log-records", "52138399275.md")), \
+        "test_known_gaps_435_fold_exact live-log record missing"
+    # effective ratchet values, never substrings: exponent notation
+    # (95.40e-1) or a duplicate key must not pass a lowered pin
+    import ast as _ast
+    import json as _json
+
+    def effective_targets(text):
+        for node in _ast.parse(text).body:
+            if isinstance(node, _ast.Assign) and any(
+                    isinstance(x, _ast.Name) and x.id == "TARGETS"
+                    for x in node.targets):
+                keys = [_ast.literal_eval(k) for k in node.value.keys]
+                assert len(keys) == len(set(keys)), \
+                    "test_known_gaps_435_fold_exact TARGETS duplicate key"
+                return _ast.literal_eval(node.value)
+        raise AssertionError(
+            "test_known_gaps_435_fold_exact TARGETS missing")
+
+    def effective_ratchets(text):
+        def no_dupes(pairs):
+            keys = [k for k, _ in pairs]
+            assert len(keys) == len(set(keys)), \
+                "test_known_gaps_435_fold_exact ratchets duplicate key"
+            return dict(pairs)
+        return _json.loads(text, object_pairs_hook=no_dupes)
+
+    gate = open(os.path.join(ROOT, "clean", "coverage_gate.py")).read()
+    targets = effective_targets(gate)
+    assert targets.get("tools/mutmut_runner.py") == 95.40, \
+        ("test_known_gaps_435_fold_exact line ratchet",
+         targets.get("tools/mutmut_runner.py"))
+    ratchets = effective_ratchets(open(os.path.join(
+        ROOT, "docs", "coverage-branch-ratchets.json")).read())
+    branch = (ratchets.get("files") or {}).get("tools/mutmut_runner.py")
+    assert branch == 94.43, \
+        ("test_known_gaps_435_fold_exact branch ratchet", branch)
+    # made-to-fail controls: each lowered/duplicate shape reds by name
+    for bad in ('TARGETS = {"tools/mutmut_runner.py": 95.40e-1}',
+                'TARGETS = {"tools/mutmut_runner.py": 95.40,'
+                ' "tools/mutmut_runner.py": 9.54}'):
+        try:
+            got = effective_targets(bad).get("tools/mutmut_runner.py")
+        except AssertionError:
+            continue
+        assert got != 95.40, \
+            "test_known_gaps_435_fold_exact exponent control passed"
+    for bad in ('{"files": {"tools/mutmut_runner.py": 94.43e-1}}',
+                '{"files": {"tools/mutmut_runner.py": 94.43,'
+                ' "tools/mutmut_runner.py": 9.443}}'):
+        try:
+            got = (effective_ratchets(bad).get("files") or {}).get(
+                "tools/mutmut_runner.py")
+        except AssertionError:
+            continue
+        assert got != 94.43, \
+            "test_known_gaps_435_fold_exact json control passed"
+
+
+# [utest->req~req-051~1]
 def test_known_gaps_412_fold_exact():
     # #412: Known-gaps removal fold owner test. The terminal subset
     # smoke 51969568699 record is on main, so PLAN carries the exact
@@ -822,7 +913,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 435]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -998,7 +1089,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 435]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1093,7 +1184,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 435]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -5182,7 +5273,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_known_gaps_412_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_known_gaps_412_fold_exact(); test_known_gaps_435_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
