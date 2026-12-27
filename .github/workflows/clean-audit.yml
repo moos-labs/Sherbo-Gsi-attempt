@@ -121,6 +121,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
+          # install first: coverage_gate below runs every build
+          # test, incl. the enhanced-engine test importing
+          # mutmut/pytest (#433 CodeRabbit)
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" 2>&1 | python3 clean/log_agent.py tee
           # fixtures assert default config; tee keeps dispatch config
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee

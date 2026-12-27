@@ -986,9 +986,9 @@ doc):
 - 7669 tools/mutmut_grafana.py:289 diff=`+ " backlog_bytes=" + rest`->`+ "XX backlog_bytes=XX" + rest` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- line-bound rebuild keeps backlog_bytes token exact
 - 7686 tools/mutmut_grafana.py:322 diff=`busy_ms = max(0, min(250, int(`->`busy_ms = max(1, min(250, int(` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- past-deadline busy_timeout is 0 exact at the issued PRAGMA
 - 7687 tools/mutmut_grafana.py:322 diff=`busy_ms = max(0, min(250, int(`->`busy_ms = max(0, min(251, int(` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- busy_timeout cap is 250 exact at the issued PRAGMA
-- 8232 tools/mutmut_grafana.py:733 diff=`row["worker_age_s"] = (`->`row["worker_age_s"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- worker age sampled exact seconds (assignment spans 733-737, mutant line 737), token alive:111:600
-- 8319 tools/mutmut_grafana.py:801 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["XXbacklog_bytesXX"] = backlog_bytes` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled under its exact key
-- 8320 tools/mutmut_grafana.py:801 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["backlog_bytes"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled numeric exact, never None
+- 8232 tools/mutmut_grafana.py:708 diff=`row["worker_age_s"] = (`->`row["worker_age_s"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- worker age sampled exact seconds (assignment spans 708-712, mutant line 712), token alive:111:600
+- 8319 tools/mutmut_grafana.py:776 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["XXbacklog_bytesXX"] = backlog_bytes` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled under its exact key
+- 8320 tools/mutmut_grafana.py:776 diff=`sample["backlog_bytes"] = backlog_bytes`->`sample["backlog_bytes"] = None` result=killed evidence=test_kill_207_smoke_52009530632_grafana_survivors_exact:red-alone -- backlog_bytes sampled numeric exact, never None
 
 ### Equivalent (14)
 

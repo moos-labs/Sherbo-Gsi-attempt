@@ -426,6 +426,9 @@ jobs:
             echo "shard $shard coverage-pruned stale=$pruned"
             if [ -f /tmp/shipper.reject ]; then cat /tmp/shipper.reject; shipper_stop; exit 1; fi
           done
+          # #431 enhanced engine: fork-worker + cheapest-first + held AST
+          # replaces mutmut run; per-mutant group kill/reap + orphan
+          # sweep in the engine root-fixes shard22 accumulation.
           # #160 runner wrapper: pytest in its own session, whole
           # process group killed on timeout -- `timeout` alone
           # killed pytest but a grandchild held the stdout pipe
@@ -442,7 +445,7 @@ jobs:
             # so one allocating mutant is bounded in its shard
             # process (group0 death, run 51604536279) and a hanging
             # mutant is detected in 300s, not ~33min (shard17)
-            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
+            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; python3 /tmp/mutmut_runner.py --enhanced --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"; shard_pid[$shard]=$!
           done
           cycles=0; ckpt_fails=0; ckpt_seen_rc=""

@@ -356,46 +356,21 @@ def _diag_shard_counts(path, deadline=None):
     return counts, None
 
 def _diag_is_mutmut_parent(cmdline):
-    """True only for the actual mutmut parent/worker argv: a
-    `mutmut` program token immediately followed by `run`
-    AND the launch's --runner marker naming mutmut_runner
-    in its value (before any later flag, or --runner=...).
-    The live launch passes --runner "python3
-    /tmp/mutmut_runner.py", so the parent and its forked
-    workers all carry mutmut_runner in argv; excluding any
-    cmdline containing it matched no parent and named every
-    live shard dead-worker (smoke 51991224147), while any
-    foreign `mutmut run` in a shard cwd without the marker
-    must not false-alive a dead worker (cubic P2, PR #415).
-    The bash wrapper script contains the same words but is
-    not the worker, and runner/pytest children have no
-    mutmut run token pair, so none of them can mask a dead
-    parent."""
+    """True only for the actual enhanced-engine parent/worker
+    argv (#431): a python program token, then a mutmut_runner.py
+    script token, then --enhanced as the next token. The forked
+    per-mutant worker inherits the parent argv, so parent and
+    worker both match; the bash wrapper script contains the
+    same words but is not the worker, a foreign old-stack
+    `mutmut run` or a runner/pytest child without --enhanced
+    must not false-alive a dead shard (cubic P2, PR #415;
+    smoke 51991224147 false dead-worker root)."""
     tokens = cmdline.split()
-    if not tokens or os.path.basename(tokens[0]) in (
-            "bash", "sh", "dash", "zsh"):
+    if len(tokens) < 3 or not os.path.basename(
+            tokens[0]).startswith("python"):
         return False
-    for i, token in enumerate(tokens[:-1]):
-        if os.path.basename(token) != "mutmut" \
-                or tokens[i + 1] != "run":
-            continue
-        for j in range(i + 2, len(tokens)):
-            arg = tokens[j]
-            if arg.startswith("--runner="):
-                if "mutmut_runner" in arg:
-                    return True
-                for value in tokens[j + 1:]:
-                    if value.startswith("--"):
-                        break
-                    if "mutmut_runner" in value:
-                        return True
-            elif arg == "--runner":
-                for value in tokens[j + 1:]:
-                    if value.startswith("--"):
-                        break
-                    if "mutmut_runner" in value:
-                        return True
-    return False
+    return os.path.basename(tokens[1]) == "mutmut_runner.py" \
+        and tokens[2] == "--enhanced"
 
 def _diag_sample_procs(proc_root, base, shards, prev_procs,
                        deadline=None):
