@@ -1165,14 +1165,24 @@ def tee(token, control, heartbeat_s=10, reset=False):
             direct_beat(SOURCES[0])
         for src in SOURCES[1:]:
             direct_beat(src)
+    due = queue.Queue()
     def heartbeat():
-        # fixed monotonic deadlines: a slow push does not stretch cadence
+        # #441: scheduler only enqueues due-beat tokens on fixed
+        # monotonic deadlines; emission runs on its own thread, so a
+        # beat slower than the interval cannot collapse cadence to
+        # beat duration (synchronous beat_once made wait 0 and lost
+        # every deadline that passed during a slow push)
         deadline = time.monotonic() + heartbeat_s
         while not stop.wait(max(0, deadline - time.monotonic())):
             deadline += heartbeat_s
+            due.put(True)
+    def heartbeat_emitter():
+        while True:
+            if due.get() is None:  # EOF sentinel, after queued beats
+                return
             try:
                 beat_once(periodic=True)
-            except Exception as e:  # never a silently dead heartbeat thread
+            except Exception as e:  # never a silently dead emitter
                 hb_error.append(e); stop.set(); return
     if reset:
         seq_reset()
@@ -1182,6 +1192,8 @@ def tee(token, control, heartbeat_s=10, reset=False):
     except Exception as e:
         raise RuntimeError(f"REJECT heartbeat-failed: {e}")
     beat = threading.Thread(target=heartbeat, daemon=True); beat.start()
+    emitter = threading.Thread(target=heartbeat_emitter, daemon=True)
+    emitter.start()
     lines = queue.Queue()
     def reader():
         try:
@@ -1205,7 +1217,10 @@ def tee(token, control, heartbeat_s=10, reset=False):
                 raise raw
             emit(raw.rstrip("\n"))
     finally:
-        stop.set(); beat.join()
+        # stop scheduling, then sentinel behind queued due beats so
+        # they drain before return (#441); a failed emitter already
+        # returned and its error surfaces below, never silently
+        stop.set(); beat.join(); due.put(None); emitter.join()
     if hb_error:
         raise RuntimeError(f"REJECT heartbeat-failed: {hb_error[0]}")
     for line in buf:

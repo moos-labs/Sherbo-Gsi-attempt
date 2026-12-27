@@ -363,11 +363,16 @@ def test_mutmut207_log_agent_suspicious_exact():
                 self.target, self.daemon = target, daemon
                 threads.append(self)
             def start(self):
-                if self.target.__name__ == "reader":
+                # #441: scheduler runs at start, before EOF, so due
+                # tokens genuinely precede the EOF sentinel in queue
+                if self.target.__name__ in ("heartbeat", "reader"):
                     self.target()
             def join(self): pass
+        queues = []
         class FakeQueue:
-            def __init__(self): self.items, self.gets = [], 0
+            def __init__(self):
+                self.items, self.gets = [], 0
+                queues.append(self)
             def put(self, x): self.items.append(x)
             def get(self, timeout=None):
                 self.gets += 1
@@ -400,7 +405,10 @@ def test_mutmut207_log_agent_suspicious_exact():
         log_agent.sys.stdin = io.StringIO("work line 0\n")
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "none", heartbeat_s=60)
-            threads[0].target()  # heartbeat loop, bounded Event
+            # scheduler already ran at start (bounded Event): due
+            # tokens precede the EOF sentinel without any rewrite
+            assert queues[0].items == [True, True, None], queues[0].items
+            threads[1].target()  # emitter drains queued beats + sentinel
         beats = [l for l in pushes if "HEARTBEAT" in l]
         assert len(beats) == 3, pushes
         assert events[0].waits == [60, 120, 180], events[0].waits
@@ -2666,6 +2674,68 @@ def test_tee_heartbeats_every_streamed_step():
     finally:
         log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig_push, orig_stdin, orig_sources
 
+# [utest->req~req-020~1,req~req-021~1]
+def test_tee_heartbeat_cadence_slow_push_exact():
+    # #441: a beat slower than the interval must not collapse cadence
+    # to beat duration. Push sleeps 0.2s at heartbeat_s=0.05 during a
+    # 0.23s stdin silence: due beats are enqueued on fixed deadlines
+    # and drain before tee returns, so initial + due beats >= 3.
+    # Synchronous scheduling emits initial + 1 and fails by name.
+    # A periodic-beat push failure (initial succeeds) still surfaces
+    # REJECT heartbeat-failed, never a silently dead emitter.
+    import io, contextlib, re, time
+    import log_agent
+    log_agent.SEQF = ("/tmp/clean-seq-fixture-441-" + __import__("os").environ.get("MUTMUT_SHARD", "0").replace("/", "-"))
+    orig_push, orig_stdin, orig_sources = log_agent.push, log_agent.sys.stdin, log_agent.SOURCES
+    log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
+    pushed = []
+    def slow_push(src, line, tok):
+        time.sleep(0.2); pushed.append((src, line))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            log_agent.seq_reset()
+        log_agent.push = slow_push
+        def silence():
+            time.sleep(0.23)
+            yield from ()
+        log_agent.sys.stdin = silence()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            log_agent.tee("tok", "none", heartbeat_s=0.05)
+        out = buf.getvalue().splitlines()
+        hb_out = [l for l in out if "planted@source HEARTBEAT" in l]
+        hb_push = [l for s, l in pushed if s == "github-runner"
+                   and "HEARTBEAT" in l]
+        assert len(hb_out) >= 3, \
+            f"test_tee_heartbeat_cadence_slow_push_exact beats={len(hb_out)} out={out}"
+        assert hb_out == hb_push, (hb_out, hb_push)
+        seqs = [int(re.search(r" seq=(\d+) run=", l).group(1))
+                for l in out if " seq=" in l]
+        assert seqs == list(range(1, len(seqs) + 1)), seqs
+        # periodic beat fails after the initial beat succeeds
+        calls = []
+        def flaky_push(src, line, tok):
+            calls.append(line)
+            if len(calls) > 1:
+                raise RuntimeError("push http=500 periodic")
+            pushed.append((src, line))
+        log_agent.push = flaky_push
+        def short_silence():
+            time.sleep(0.12)
+            yield from ()
+        log_agent.sys.stdin = short_silence()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                log_agent.tee("tok", "none", heartbeat_s=0.05)
+            raise AssertionError(
+                "test_tee_heartbeat_cadence_slow_push_exact "
+                "tee swallowed periodic heartbeat failure")
+        except RuntimeError as e:
+            assert "heartbeat-failed" in str(e) \
+                and "periodic" in str(e), e
+    finally:
+        log_agent.push, log_agent.sys.stdin, log_agent.SOURCES = orig_push, orig_stdin, orig_sources
+
 # [utest->req~req-022~1]
 def test_heartbeat_age_fail():
     # #9: heartbeat age >15s = FAIL, cycle-start age >60s = FAIL before
@@ -4910,7 +4980,9 @@ def test_mutmut101_tee_plant_challenge_retry():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             log_agent.tee("wtok", "plant-off", heartbeat_s=60)
-        assert len(threads) == 2 and all(t.daemon is True for t in threads), \
+        assert [t.target.__name__ for t in threads] == \
+            ["heartbeat", "heartbeat_emitter", "reader"] \
+            and all(t.daemon is True for t in threads), \
             [(t.target.__name__, t.daemon) for t in threads]
         assert "hello-101 seq=7" in out.getvalue(), out.getvalue()
         assert "LOG TEE lines=1 pushed=1 control=plant-off" in out.getvalue()
@@ -8984,7 +9056,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 445]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -19225,7 +19297,7 @@ if __name__ == "__main__":
     test_template_missing_fields_reject_216()
     test_mutmut188_watch_exact(); test_mutmut188_diag_exact(); test_mutmut188_tee_challenge_audit_exact(); test_mutmut188_grafana_folder_prove_exact()
     test_accounting(); test_interleave_realtime_vs_buffered(); test_controls_real(); test_seq_lock(); test_interleave_two_burst_and_schedule(); test_owner_bogus_nonce()
-    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_list_lag_bound_279(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
+    test_query_window_truncation_rejects(); test_answers_matched_to_challenged_nonces(); test_named_red_exact_fields_only(); test_credential_guard(); test_credential_guard_review_round(); test_config_defaults_and_rejects(); test_multi_source_owner_payload(); test_config_review_round(); test_folder_per_attempt(); test_folder_create_list_lag_120(); test_folder_list_lag_bound_279(); test_folder_creator_admin_120(); test_attempt_scoped_streams_and_datasource(); test_direct_plant_fallback(); test_tee_heartbeats_every_streamed_step(); test_tee_heartbeat_cadence_slow_push_exact(); test_heartbeat_age_fail(); test_response_time_and_retry(); test_countdown_exact(); test_owner_write_token_scoped(); test_live_anomaly_watch(); test_diag_pages_cross_check(); test_plant_source_controls(); test_interleave_undecidable_and_max_work_run(); test_workflow_hardening_42_43_38(); test_result_streaming_39(); test_new_runner_and_owner_selector_30(); test_cli_dispatch(); test_audit_fake_clock(); test_network_fakes(); test_small_reject_table(); test_prove_diag_tee_branches(); test_mutmut_shard_owns_partition(); test_template_handoff_contract(); test_mutmut101_import_and_config_exact(); test_mutmut101_owner_selector_and_grafana_http(); test_mutmut101_tee_plant_challenge_retry(); test_mutmut101_audit_owner_watch(); test_mutmut101_interleave_diag_find_pages(); test_mutmut101_control_check_prove_cli()
     test_mutmut99_arithmetic_exact_a(); test_mutmut99_arithmetic_exact_b(); test_mutmut99_arithmetic_exact_c()
     test_audit_128_129_130()
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()

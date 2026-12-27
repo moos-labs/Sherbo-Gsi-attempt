@@ -774,15 +774,15 @@ def check_live_governance(bundle, now=None):
     if not bundle.get("closed_issues"):
         errors.append("governance-live-closed-missing")
     for issue in bundle.get("closed_issues") or []:
-        if issue.get("state_reason") != "completed":
-            errors.append("governance-live-close-not-completed:"
-                          f"#{issue.get('number')}")
         comment = issue.get("closing_comment") or {}
         body = comment.get("body") or ""
-        if comment.get("author") != "moos-sherbo" or not re.search(
-                r"Acceptance verified|COMPLETE|Done\.", body) or \
-                not re.search(r"PR #\d+|run \d+|main [0-9a-f]{7}",
-                              body):
+        if issue.get("state_reason") != "completed" and not (issue.get("state_reason") == "not_planned" and comment.get("author") == "moos-sherbo" and \
+                len(re.findall(r"Duplicate of #(\d+)", body)) == 1 and int(re.findall(r"Duplicate of #(\d+)", body)[0]) in ({i.get("number") for i in bundle.get("open_issues") or []} | {i.get("number") for i in bundle.get("closed_issues") or [] if i.get("state_reason") == "completed"})):
+            errors.append("governance-live-close-not-completed:"
+                          f"#{issue.get('number')}")
+        if comment.get("author") != "moos-sherbo" or \
+                (issue.get("state_reason") == "completed" and (not re.search(r"Acceptance verified|COMPLETE|Done\.", body) or not re.search(r"PR #\d+|run \d+|main [0-9a-f]{7}", body))) or \
+                (issue.get("state_reason") != "completed" and not re.search(r"Duplicate of #\d+", body)):
             errors.append("governance-live-close-evidence-missing:"
                           f"#{issue.get('number')}")
     return errors
