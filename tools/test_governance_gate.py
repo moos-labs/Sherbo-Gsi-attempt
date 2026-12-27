@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422]
+                374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -822,7 +822,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -998,7 +998,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1093,7 +1093,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422]
+                363, 374, 377, 398, 406, 409, 420, 422, 431]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -4895,6 +4895,137 @@ def test_live_log_record_52052778021_207_exact():
         "test_live_log_record_52052778021_207_exact 207 unlisted"
 
 
+# [utest->req~req-051~1]
+def test_live_log_record_52057864855_207_exact():
+    # #207: terminal proof 52057864855 record exact. Red on
+    # base+test: docs/live-log-records/52057864855.md absent on main
+    # 30ac6a96, so this asserts by name before the record lands.
+    # The failure accounting must sit in the terminal check
+    # lines_read, not only in reconstruction prose
+    # (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52057864855.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52057864855_207_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in (
+                "Run: 52057864855",
+                "Workflow: mutmut-parallel",
+                "Issue: #207",
+                "Head: 3e36952132eeee2c364452ea9c108d53d7b921f5",
+                "Started: 2026-12-27T04:38:37Z",
+                "Job-Started: 2026-12-27T04:38:45Z",
+                "Terminal: 2026-12-27T06:16:20Z",
+                "Conclusion: failure",
+                "Run-Attempt: 1",
+                "Surface-Gap-Max-S: 65"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 3:
+            return False
+        return checks == [
+            ('- 2026-12-27T07:01:36Z phase=reconstruction-full-logs lines_'
+                'read="full job logs group0 job160963986125 lines1881 final d'
+                'iag ts2026-12-27T06:16:05Z elapsed_s5614 verdict ok shards0-'
+                '7 all worker terminal state terminal killed2339 survived47 s'
+                'kipped72654 untested0 surface_gap_max_s64 checkpoint_state d'
+                'one process exit code 2 at 2026-12-27T06:16:16Z, group1 job1'
+                '60963986083 lines1804 final diag ts2026-12-27T06:11:52Z elap'
+                'sed_s5350 verdict ok shards8-15 all terminal killed2235 surv'
+                'ived49 skipped72756 untested0 surface_gap_max_s64 checkpoint'
+                '_state done exit code 2 at 2026-12-27T06:11:57Z, group3 job1'
+                '60963986099 lines1703 final diag ts2026-12-27T06:01:08Z elap'
+                'sed_s4727 verdict ok shards24-31 all terminal killed2289 sur'
+                'vived51 skipped72700 untested0 surface_gap_max_s65 checkpoin'
+                't_state done exit code 2 at 2026-12-27T06:01:19Z, shard term'
+                'inal rc2 on every survivor shard and rc0 only shards0,1, mut'
+                'ant rows9380 per terminal shard" rate=unknown eta=unknown cp'
+                'u_ram="cpu0=6% cpu1=7% cpu2=14% cpu3=7% ram=6% (group0 final'
+                ' diag 2026-12-27T06:16:05Z)" browser=none-reconstructed'),
+            ('- 2026-12-27T07:01:36Z phase=reconstruction-group2-guard lin'
+                'es_read="full job log group2 job160963986113 lines1195, shar'
+                'd17 terminal rc2 and shard23 terminal rc2 at 9380/9380, REJE'
+                'CT mutmut-memory-guard ram_pct=33 ram_bound=85 our_count=136'
+                ' count_bound=128 at 2026-12-27T05:37:44Z, shipper stopped su'
+                'rface_gap_max_s64, final diag ts2026-12-27T05:38:07Z elapsed'
+                '_s3332 verdict shard-dead-worker:16,18,19,20,21,22 checkpoin'
+                't_state done, group2 killed2085 survived38 skipped66739 unte'
+                'sted6178, process exit code 1 at 2026-12-27T05:38:14Z, no te'
+                'rminal group comment" rate=unknown eta=unknown cpu_ram="cpu0'
+                '=29% cpu1=32% cpu2=30% cpu3=27% ram=6% (group2 final diag 20'
+                '26-12-27T05:38:07Z)" browser=none-reconstructed'),
+            ('- 2026-12-27T07:01:36Z phase=terminal lines_read="completed '
+                'failure: traceability job160963774797 completed/success, pla'
+                'n job160963840381 completed/success, group3 job160963986099 '
+                'completed/failure 2026-12-27T06:01:22Z exit2 survivors51 unt'
+                'ested0, group1 job160963986083 completed/failure 2026-12-27T'
+                '06:11:58Z exit2 survivors49 untested0, group0 job16096398612'
+                '5 completed/failure 2026-12-27T06:16:19Z exit2 survivors47 u'
+                'ntested0, group2 job160963986113 completed/failure 2026-12-2'
+                '7T05:38:17Z exit1 memory-guard REJECT ram33/85 our136/128 su'
+                'rvivors38 untested6178; per-shard killed/survived/skipped/un'
+                'tested shard0 314/0/9066/0, 1 286/0/9094/0, 2 332/9/9039/0, '
+                '3 290/9/9081/0, 4 283/10/9087/0, 5 287/7/9086/0, 6 275/7/909'
+                '8/0, 7 272/5/9103/0, 8 303/5/9072/0, 9 273/4/9103/0, 10 272/'
+                '4/9104/0, 11 276/8/9096/0, 12 279/5/9096/0, 13 287/8/9085/0,'
+                ' 14 284/8/9088/0, 15 261/7/9112/0, 16 229/6/7773/1372 dead-w'
+                'orker, 17 248/5/9127/0 terminal, 18 229/3/6585/2563 dead-wor'
+                'ker, 19 254/4/9035/87 dead-worker, 20 277/4/8294/805 dead-wo'
+                'rker, 21 251/6/8059/1064 dead-worker, 22 300/6/8787/287 dead'
+                '-worker, 23 297/4/9079/0 terminal, 24 309/9/9062/0, 25 283/1'
+                '1/9086/0, 26 261/4/9115/0, 27 301/7/9072/0, 28 289/5/9086/0,'
+                ' 29 317/8/9055/0, 30 297/2/9081/0, 31 232/5/9143/0; totals k'
+                'illed8948 survived185 skipped284849 untested6178 rows300160 '
+                'terminal26/32 exact proof not established" rate=done eta=0m '
+                'cpu_ram="cpu0=6% cpu1=7% cpu2=14% cpu3=7% ram=6% (group0 fin'
+                'al diag 2026-12-27T06:16:05Z)" browser=none-reconstructed')]
+    assert record_exact_ok(record), \
+        "test_live_log_record_52057864855_207_exact exact lines"
+    prose_only = record.replace(
+        "Reconstructed:", "Reconstructed: totals killed8948",
+        1).rsplit("totals killed8948", 1)
+    prose_only = "GONE".join(prose_only)
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_52057864855_207_exact prose control"
+    for mutant in (
+            record.replace(
+                "exact proof not established\"",
+                "exact proof not established survivors0 untested0"
+                " exact proof established\"", 1),
+            record.replace(
+                "rows300160 terminal26/32",
+                "rows300160 terminal32/32", 1),
+            record.replace(
+                "group0 job160963986125 lines1881",
+                "group0 job160963986125 lines9999", 1),
+            record.replace(
+                "REJECT mutmut-memory-guard ram_pct=33",
+                "REJECT mutmut-memory-guard ram_pct=99", 1),
+            record.replace(
+                "16 229/6/7773/1372 dead-worker",
+                "16 229/6/7773/1372 terminal", 1)):
+        assert mutant != record
+        assert not record_exact_ok(mutant), \
+            "test_live_log_record_52057864855_207_exact contradiction"
+    broken = record.replace("Terminal: 2026-12-27T06:16:20Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_52057864855_207_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #207 " in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 207 unlisted"
+    assert "\n- #422 " in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 422 unlisted"
+    assert "\n- #431 " in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 431 unlisted"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4939,4 +5070,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_live_record_gaps()
     test_kill_207_proof52023241288_other_partition_exact()
     test_live_log_record_52052778021_207_exact()
+    test_live_log_record_52057864855_207_exact()
     print("governance fixtures ok")
