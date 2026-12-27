@@ -107,7 +107,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e; set -uo pipefail
-          CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py tools/mutmut_silence_watchdog.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py mutmut-parallel.template.yml .github/workflows/mutmut-parallel.yml .github/workflows/coverage-mutmut-merge.yml | sha256sum | cut -d' ' -f1)
+          CODE_HASH=$(cat clean/log_agent.py clean/coverage_gate.py mutmut_config.py mutmut_merge.py tools/governance_gate.py tools/mutmut_parallel_plan.py tools/validate_dispatch_inputs.py tools/mutmut_grafana.py tools/mutmut_runner.py tools/mutmut_silence_watchdog.py tools/mutmut_runner_enh.py clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py mutmut-parallel.template.yml .github/workflows/mutmut-parallel.yml .github/workflows/coverage-mutmut-merge.yml | sha256sum | cut -d' ' -f1)
           echo "CODE_HASH=$CODE_HASH" >> "$GITHUB_ENV"
           echo "group $GROUP shards [$SHARDS] of $TOTAL_SHARDS resume=$RESUME"
           echo "checkpoint: group $GROUP fresh" > "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.status"
@@ -430,7 +430,7 @@ jobs:
           # process group killed on timeout -- `timeout` alone
           # killed pytest but a grandchild held the stdout pipe
           # and mutmut waited for EOF (shard11, run 51618541026)
-          cp tools/mutmut_runner.py /tmp/mutmut_runner.py
+          cp tools/mutmut_runner.py tools/mutmut_runner_enh.py /tmp/
           pids=""; declare -A shard_pid=(); shard_done=""
           for shard in $SHARDS; do
             echo $(date +%s) > /tmp/s$shard/launched
@@ -442,7 +442,7 @@ jobs:
             # so one allocating mutant is bounded in its shard
             # process (group0 death, run 51604536279) and a hanging
             # mutant is detected in 300s, not ~33min (shard17)
-            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; mutmut run --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --runner "python3 /tmp/mutmut_runner.py" --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
+            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; python3 /tmp/mutmut_runner.py --enhanced --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py,tools/mutmut_runner_enh.py --tests-dir clean,tools --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"; shard_pid[$shard]=$!
           done
           cycles=0; ckpt_fails=0; ckpt_seen_rc=""
