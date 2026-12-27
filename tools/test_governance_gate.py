@@ -5056,6 +5056,38 @@ def test_live_log_record_52138399275_207_exact():
                 "Surface-Gap-Max-S: 61"):
             if lines.count(header) != 1:
                 return False
+        recon = [ln for ln in lines
+                 if ln.startswith("Reconstructed:")]
+        if recon != [
+            ('Reconstructed: reconstructed 2026-12-27T18:26:51Z from coordinator check'
+                'point ENHANCED-SMOKE dispatch 2026-12-27T16:34:13Z and ENHANCED-SMOKE-WA'
+                'TCH Grafana checks 1-21 2026-12-27T16:34:14Z to 2026-12-27T18:15:38Z plu'
+                's terminal summary 2026-12-27T18:15Z (Grafana label run=52138399275-1 so'
+                'urce runner-0-surface, rows 0 to 1505, diag_n 0 to 188, memguard_lines=0'
+                ' on every check, coordinator full job log 161221584624 1341 lines read b'
+                'y coordinator, not read in this lane), GitHub run/job API re-reads 2026-'
+                '12-27T18:22Z-2026-12-27T18:26:51Z (run 52138399275 workflow_dispatch on '
+                'main 6a4f46774e142fd11a7000c15fdc9e3c51af39c6 completed/failure attempt '
+                '1 created 2026-12-27T16:34:00Z updated 2026-12-27T18:12:06Z; traceabilit'
+                'y job 161221338980 completed/success 2026-12-27T16:34:08Z-2026-12-27T16:'
+                '34:14Z; plan job 161221418199 completed/success 2026-12-27T16:34:21Z-202'
+                '6-12-27T16:34:39Z; mutmut job 161221584624 mutmut (0, 0 1) completed/fai'
+                'lure 2026-12-27T16:34:45Z-2026-12-27T18:12:05Z, baseline step 2026-12-27'
+                'T16:34:47Z-2026-12-27T16:39:03Z, shard step 2026-12-27T16:39:03Z-2026-12'
+                '-27T18:12:04Z), and issue 207 comments 8125231693 (live group 0 shards ['
+                '0 1]/32 resume=false, updated 2026-12-27T18:11:57Z, surface_gap_max_s=61'
+                ' verdict=pass checkpoint_state=done) and 8127090717 (terminal, 2026-12-2'
+                '7T18:12:00Z, shard0 exit=2 shard1 exit=2); browser evidence absent (brow'
+                'ser=none-reconstructed on every check), check times are the actual recon'
+                'struction read time in this lane, none backfilled, this lane did not obs'
+                'erve the run live and no interval inside the run is claimed as observed '
+                'by this lane; enhanced subset smoke shards 0+1 of 32 resume=false runner'
+                's1 parallel2 total32 on main 6a4f4677, universe10213 exact predicted, sh'
+                'ard0 killed333 survived8 skipped9872, shard1 killed327 survived11 skippe'
+                'd9875, totals killed660 survived19 suspicious0 timeout0 terminal2/2, sur'
+                'vivors19 new undocumented, exact proof not established, triage/kill/doc '
+                'lane next and no proof dispatched per coordinator stop')]:
+            return False
         checks = [ln for ln in lines if ln.startswith("- 2026-")]
         if len(checks) != 3:
             return False
@@ -5111,6 +5143,9 @@ def test_live_log_record_52138399275_207_exact():
             record.replace(
                 "HEARTBEAT-VERDICT pass max_gap60/61",
                 "HEARTBEAT-VERDICT pass max_gap999/999", 1),
+            record.replace(
+                "exact proof not established, triage",
+                "identical=true exact proof established, triage", 1),
             record.replace(
                 "memguard never fired memguard_lines0",
                 "memguard fired memguard_lines9", 1)):
