@@ -2857,8 +2857,7 @@ def test_kill_207_smoke_51991224147_grafana_survivors_exact():
                 [(0, "ok_killed"), (1, "untested")])
             con.commit(); con.close()
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
-                      sdir, "mutmut run --runner "
-                      "python3 /tmp/mutmut_runner.py")
+                      sdir, "python3 /tmp/mutmut_runner.py --enhanced")
             os.utime(out, (ts - 180, ts - 180))
             line = mg._diag_for_ship(0, [0], td, ts,
                                      {0: ([], 2)})
@@ -3171,8 +3170,7 @@ def test_kill_207_smoke_52009530632_grafana_survivors_exact():
             open(os.path.join(pdir, "status"), "w").write(
                 "VmRSS:\t1000 kB\n")
             open(os.path.join(pdir, "cmdline"), "wb").write(
-                b"mutmut\0run\0--runner\0"
-                b"python3 /tmp/mutmut_runner.py\0")
+                b"python3\0/tmp/mutmut_runner.py\0--enhanced\0")
             os.symlink(sdir, os.path.join(pdir, "cwd"))
             for key in ("MUTMUT_DIAG_BUDGET_MS",
                         "MUTMUT_DIAG_STALL_S",
@@ -3245,13 +3243,13 @@ def test_kill_207_smoke_52009530632_partition_exact():
          "busy_ms = max(1, min(250, int(", "killed", kill_ev),
         (7687, grafana + ":322", "busy_ms = max(0, min(250, int(",
          "busy_ms = max(0, min(251, int(", "killed", kill_ev),
-        (8232, grafana + ":733", 'row["worker_age_s"] = (',
+        (8232, grafana + ":708", 'row["worker_age_s"] = (',
          'row["worker_age_s"] = None', "killed", kill_ev),
-        (8319, grafana + ":801",
+        (8319, grafana + ":776",
          'sample["backlog_bytes"] = backlog_bytes',
          'sample["XXbacklog_bytesXX"] = backlog_bytes',
          "killed", kill_ev),
-        (8320, grafana + ":801",
+        (8320, grafana + ":776",
          'sample["backlog_bytes"] = backlog_bytes',
          'sample["backlog_bytes"] = None', "killed", kill_ev),
         (2468, "clean/log_agent.py:1761", '"kind"',
@@ -3731,9 +3729,8 @@ def test_heartbeat_diag_409_exact():
                 os.utime(out, (ts - 999, ts - 999))
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s0"),
-                      "mutmut run --paths-to-mutate x "
-                      "--runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced "
+                      "--paths-to-mutate x")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -3971,12 +3968,10 @@ def test_heartbeat_diag_409_exact():
             open(os.path.join(td, "s3", "launched"), "w").write("1")
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s2"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             fake_proc(proc, 113, "mutmut", "D", 1000, 6000,
                       os.path.join(td, "s3"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
             os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
             peeks = {s: ([], 0) for s in (0, 1, 2, 3)}
@@ -4315,8 +4310,7 @@ def test_heartbeat_diag_409_exact():
             # parent map can never name a false dead-worker
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s0"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -4503,20 +4497,17 @@ def test_diag_worker_liveness_409_exact():
                 os.symlink(cwd, os.path.join(pdir, "cwd"))
 
             wrapper = ["bash", "-c",
-                       "ulimit -v 3145728; mutmut run "
+                       "ulimit -v 3145728; python3 "
+                       "/tmp/mutmut_runner.py --enhanced "
                        "--paths-to-mutate clean/log_agent.py "
-                       "--runner \"python3 "
-                       "/tmp/mutmut_runner.py\" --use-coverage "
-                       "> out 2>&1; echo $? > rc"]
+                       "--use-coverage > out 2>&1; echo $? > rc"]
             parent = ["/opt/hostedtoolcache/Python/3.12/x64/"
-                      "bin/python3",
-                      "/opt/hostedtoolcache/Python/3.12/x64/"
-                      "bin/mutmut", "run", "--paths-to-mutate",
+                      "bin/python3", "/tmp/mutmut_runner.py",
+                      "--enhanced", "--paths-to-mutate",
                       "clean/log_agent.py,tools/"
                       "mutmut_grafana.py", "--tests-dir",
-                      "clean,tools", "--runner",
-                      "python3 /tmp/mutmut_runner.py",
-                      "--use-coverage", "--rerun-all"]
+                      "clean,tools", "--use-coverage",
+                      "--rerun-all"]
             runner = ["python3", "/tmp/mutmut_runner.py"]
             pytest = ["python3", "-m", "pytest", "-q",
                       "tools/test_mutmut_grafana.py"]
@@ -4581,29 +4572,24 @@ def test_diag_worker_liveness_409_exact():
             assert "state=ok;" in line, line
             assert line.count("state=dead-worker") == 1, line
             assert "our_count=12" in line, line
-            # predicate forms: split runner value and
-            # --runner= form carry the marker; a marker
-            # behind a later flag does not
+            # predicate forms: enhanced parent exact; old-stack
+            # mutmut run, marker behind a later flag, and a
+            # runner without --enhanced never false-alive
             assert mg._diag_is_mutmut_parent(
+                "python3 /tmp/mutmut_runner.py --enhanced "
+                "--paths-to-mutate x")
+            assert not mg._diag_is_mutmut_parent(
                 "python3 /opt/bin/mutmut run --runner "
                 "python3 /tmp/mutmut_runner.py")
-            assert mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 /tmp/mutmut_runner.py")
-            assert mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=/tmp/mutmut_runner.py")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run --runner "
-                "python3 -m pytest --paths-to-mutate "
-                "tools/mutmut_runner.py")
+                "python3 /tmp/mutmut_runner.py --paths-to-mutate x "
+                "--enhanced")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 -m pytest")
+                "python3 /tmp/mutmut_runner.py")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 -m pytest "
-                "--paths-to-mutate tools/mutmut_runner.py")
+                "evil /tmp/mutmut_runner.py --enhanced")
+            assert not mg._diag_is_mutmut_parent(
+                "bash -c python3 /tmp/mutmut_runner.py --enhanced")
             # second cycle with a churned pytest child
             # spawned after prev_ts (start ts+30, btime
             # ts-10000, clk from sysconf): our_cpu numeric,
@@ -4676,7 +4662,7 @@ def _proof_env_restore(old):
 
 def _proof_proc_entry(root, pid, name="mutmut", state="S",
                       utime=100, stime=50, start=1000,
-                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      rss_kb=2048, cmdline=b"python3 /tmp/mutmut_runner.py --enhanced",
                       cwd=None, status=True):
     pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
     rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \
@@ -4937,14 +4923,15 @@ def test_kill_207_proof52023241288_graf_a_shard_counts():
 # [utest->req~req-062~1]
 def test_kill_207_proof52023241288_graf_a_mutmut_parent():
     f = mg._diag_is_mutmut_parent
-    assert f("mutmut run --runner python3 /tmp/mutmut_runner.py")
-    assert f("mutmut run --runner=/tmp/mutmut_runner.py")
-    # runner marker before the mutmut run pair is not the parent
-    assert not f("--runner /tmp/mutmut_runner.py mutmut run")
-    # runner value is the immediate next token
-    assert f("mutmut run --runner mutmut_runner")
-    assert not f("mutmut run --runner other --flag mutmut_runner")
-    assert not f("bash -c mutmut run --runner mutmut_runner")
+    assert f("python3 /tmp/mutmut_runner.py --enhanced")
+    assert f("/opt/bin/python3 /tmp/mutmut_runner.py --enhanced "
+             "--paths-to-mutate x")
+    # old-stack mutmut run is not the enhanced parent
+    assert not f("mutmut run --runner python3 /tmp/mutmut_runner.py")
+    assert not f("--enhanced python3 /tmp/mutmut_runner.py")
+    assert not f("python3 /tmp/mutmut_runner.py")
+    assert not f("python3 other.py --enhanced")
+    assert not f("bash -c python3 /tmp/mutmut_runner.py --enhanced")
 
 # [utest->req~req-062~1]
 def test_kill_207_proof52023241288_graf_a_sample_procs():
@@ -5358,7 +5345,7 @@ def _proof_env_restore(old):
 
 def _proof_proc_entry(root, pid, name="mutmut", state="S",
                       utime=100, stime=50, start=1000,
-                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      rss_kb=2048, cmdline=b"python3 /tmp/mutmut_runner.py --enhanced",
                       cwd=None, status=True):
     pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
     rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \

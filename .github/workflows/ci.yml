@@ -27,7 +27,7 @@ jobs:
           # #354: pinned coverage before fixtures, so the stale
           # .coverage prune control runs in CI (it previously ran
           # only in the later branch cross-check step)
-          python3 -m pip install --quiet "coverage==7.6.4" "PyYAML==6.0.2" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "PyYAML==6.0.2" || exit 1
           python3 clean/test_log_agent.py 2>&1 | tee /tmp/fixtures.out
           python3 tools/test_mutmut_parallel_plan.py 2>&1 | tee /tmp/parallel-plan.out
           python3 tools/test_mutmut_grafana.py 2>&1 | tee /tmp/mutmut-grafana.out
@@ -53,8 +53,8 @@ jobs:
             frc=$?
             if [ $frc -ne 0 ]; then rc=$frc; fi
           done
-          python3 -m coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt
-          python3 -m coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json
+          python3 -m coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt; rrc=$?; if [ $rrc -ne 0 ]; then rc=$rrc; fi
+          python3 -m coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json; jrc=$?; if [ $jrc -ne 0 ]; then rc=$jrc; fi
           python3 - /tmp/cov.json /tmp/coverage.out docs/coverage-branch-ratchets.json <<'PY' | tee /tmp/cov-branch-gate.out
           import json, re, sys
           try:

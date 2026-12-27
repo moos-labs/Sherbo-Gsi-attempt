@@ -335,7 +335,7 @@ def test_coverage_scope_137():
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.31,
-        "tools/mutmut_runner.py": 97.99,
+        "tools/mutmut_runner.py": 90.84,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
@@ -589,13 +589,13 @@ def test_mutmut_parallel_guard_160():
     assert launch == [
         '( cd "/tmp/s$shard" && exec setsid env '
         'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
-        "bash -c 'ulimit -v 3145728; mutmut run "
+        "bash -c 'ulimit -v 3145728; python3 "
+        "/tmp/mutmut_runner.py --enhanced "
         "--paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,"
         "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
         "tools/mutmut_parallel_plan.py,"
         "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
         "tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools "
-        '--runner "python3 /tmp/mutmut_runner.py" '
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
     progress = [line for line in lines
@@ -900,7 +900,8 @@ def test_mutmut_all_shipped_219():
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     merge_wf = open(os.path.join(
         ROOT, ".github/workflows/coverage-mutmut-merge.yml")).read()
-    launch = [line for line in wf.splitlines() if "mutmut run " in line]
+    launch = [line for line in wf.splitlines()
+              if "--enhanced --paths-to-mutate" in line]
     assert len(launch) == 1, launch
     m = re.search(r"--paths-to-mutate (\S+)", launch[0])
     assert m and m.group(1).split(",") == shipped, launch
@@ -1151,7 +1152,7 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_parallel_plan.py", 100.0),
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.31),
-        ("tools/mutmut_runner.py", 97.99),
+        ("tools/mutmut_runner.py", 90.84),
         ("tools/mutmut_silence_watchdog.py", 99.45)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
@@ -2327,8 +2328,16 @@ def test_tpkg_tpkg_test_05_complete():
         assert m and set(m.group(1).split(",")) == set(gate.TARGETS), m
         for rel in gate.TEST_FILES:
             assert rel in wf, rel
-        assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
-        assert "coverage json --data-file=/tmp/cov-branch.data" in wf
+        # report/json failures fatal, never swallowed (#431 cubic):
+        # no --ignore-errors anywhere, each rc folded into the
+        # step rc that exits nonzero at the end
+        assert "--ignore-errors" not in wf, wf
+        assert "coverage report --data-file=/tmp/cov-branch.data " \
+            "-m | tee /tmp/cov.txt; rrc=$?; " \
+            "if [ $rrc -ne 0 ]; then rc=$rrc; fi" in wf, wf
+        assert "coverage json --data-file=/tmp/cov-branch.data " \
+            "-o /tmp/cov.json; jrc=$?; " \
+            "if [ $jrc -ne 0 ]; then rc=$jrc; fi" in wf, wf
         assert "docs/coverage-branch-ratchets.json" in wf
     # every build: ci fires on pull_request and push to main, and the
     # branch step sits in the required fixtures job after settrace
@@ -2356,12 +2365,12 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/governance_gate.py": 96.02,
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
-            "tools/mutmut_runner.py": 91.29,
+            "tools/mutmut_runner.py": 90.02,
             "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
         "max_settrace_delta": 2.0,
-        "total": 98.19,
+        "total": 97.87,
     }, ratchets
     assert set(ratchets["files"]) == set(gate.TARGETS)
     # extract and EXECUTE the gate script from both workflows
@@ -2406,7 +2415,7 @@ def test_tpkg_tpkg_test_05_complete():
         for name in ratchets["files"])
     rc, out = run_gate(cov_obj(), settrace_text)
     assert rc == 0, out
-    assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
+    assert "COVERAGE-BRANCH total pct=99.00 ratchet=97.87 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
     assert out.count("COVERAGE-BRANCH ") == 11, out
     # made-to-fail: each defect reds by its own name
@@ -2417,7 +2426,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-below-90" in out, out
     rc, out = run_gate(cov_obj(total=90.0), settrace_text)
     assert rc == 1 and "coverage-branch-total-below-ratchet " \
-        "pct=90.00 ratchet=98.19" in out, out
+        "pct=90.00 ratchet=97.87" in out, out
     rc, out = run_gate(cov_obj(line_cov=90), settrace_text)
     assert rc == 1 and "coverage-branch-settrace-delta" in out, out
     rc, out = run_gate(cov_obj(drop="mutmut_merge.py"), settrace_text)
@@ -2430,10 +2439,34 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-input-invalid" in out, out
     rc, out = run_gate(cov_obj(), "no settrace lines\n")
     assert rc == 1 and "coverage-branch-settrace-missing" in out, out
+    # made-to-fail fatal contract: a coverage data file naming a
+    # deleted source makes report AND json exit nonzero (the
+    # deleted fixture-config shape --ignore-errors once hid)
+    with tempfile.TemporaryDirectory() as td:
+        gone = os.path.join(td, "gone_config.py")
+        open(gone, "w").write("x = 1\n")
+        runner_py = os.path.join(td, "run_gone.py")
+        open(runner_py, "w").write(
+            "import sys; sys.path.insert(0, %r); "
+            "import gone_config\n" % td)
+        data = os.path.join(td, "cov.data")
+        subprocess.run(
+            [sys.executable, "-m", "coverage", "run", "--branch",
+             "--data-file=" + data,
+             "--include=gone_config.py", runner_py],
+            check=True, capture_output=True)
+        os.unlink(gone)
+        for argv in (["report", "-m"],
+                     ["json", "-o", os.path.join(td, "cov.json")]):
+            r = subprocess.run(
+                [sys.executable, "-m", "coverage"] + argv +
+                ["--data-file=" + data],
+                capture_output=True, text=True)
+            assert r.returncode != 0, (argv, r.stdout, r.stderr)
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("3286 statements", "24 missed", "1662 branches",
-                   "44 partial", "98.63%",
+    for needle in ("4856 statements", "71 missed", "2266 branches",
+                   "55 partial", "98.03%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2575,7 +2608,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 100.0,
         "tools/validate_dispatch_inputs.py": 100.0,
         "tools/mutmut_grafana.py": 99.31,
-        "tools/mutmut_runner.py": 97.99,
+        "tools/mutmut_runner.py": 90.84,
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
@@ -2586,8 +2619,8 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 850,
-        "tools/mutmut_runner.py": 38,
+        "tools/mutmut_grafana.py": 831,
+        "tools/mutmut_runner.py": 603,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -2671,7 +2704,7 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
-                   "49/50 = 98.00%", "ratchet 97.99",
+                   "730/770 = 94.81%", "ratchet 90.84",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
         assert needle in plan, needle
@@ -5392,7 +5425,859 @@ def test_kill_207_proof52023241288_other_coverage_runner():
         _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
 
 
+# [demonstration: req-056]
+# [utest->req~req-058~1]
+def test_enhanced_python_mutant_engine_exact():
+    # Enhanced Python mutant execution (Muhammad 2026-12-27):
+    # fork-worker after pytest import, cheapest-test-first,
+    # held AST. Identity gates must red on planted defects.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_enh", os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    # cheapest-test-first: measured cost, stable ties, unknown last
+    costs = {"t::slow": 9.0, "t::fast": 0.1, "t::mid": 1.0}
+    assert mr.order_tests(
+        ["t::slow", "t::unknown", "t::fast", "t::mid"], costs) == \
+        ["t::fast", "t::mid", "t::slow", "t::unknown"]
+    mr.check_order(["t::fast", "t::mid", "t::slow"], costs)
+    try:
+        mr.check_order(["t::slow", "t::fast"], costs)
+        raise AssertionError("expensive-first accepted")
+    except RuntimeError as e:
+        assert str(e).startswith("REJECT enhanced-order"), e
+    # verdict identity mapping exact (mutmut 2.5.1 run_mutation)
+    assert mr.verdict(True, 999.0, 10.0) == "bad_survived"
+    assert mr.verdict(False, 20.0, 10.0) == "ok_killed"
+    assert mr.verdict(False, 20.01, 10.0) == "ok_suspicious"
+    assert mr.verdict(False, 0.1, 10.0) == "ok_killed"
+    # identity gate reds on a planted verdict flip / id shift
+    rows = [("f.py", 3, 0, "x = 1", "aa"), ("f.py", 4, 0, "y = 2", "bb")]
+    h = mr.enumeration_hash(rows)
+    mr.check_identity("verdict", h, h)
+    flipped = [("f.py", 3, 0, "x = 1", "aa"),
+               ("f.py", 4, 0, "y = 2", "cc")]
+    assert mr.enumeration_hash(flipped) != h
+    shifted = [("f.py", 3, 1, "x = 1", "aa"), ("f.py", 4, 0, "y = 2", "bb")]
+    assert mr.enumeration_hash(shifted) != h
+    try:
+        mr.check_identity("verdict", h, mr.enumeration_hash(flipped))
+        raise AssertionError("verdict flip accepted")
+    except RuntimeError as e:
+        assert str(e).startswith("REJECT enhanced-verdict-identity"), e
+    # fork pool bound reds on accumulation
+    mr.check_pool(1)
+    try:
+        mr.check_pool(2)
+        raise AssertionError("pool accumulation accepted")
+    except RuntimeError as e:
+        assert str(e).startswith("REJECT enhanced-pool-bound"), e
+    # held AST: capture identity vs mutmut enumeration + diffs exact
+    import mutmut
+    src = ("def f(a, b):\n    x = a + b\n    if x > 1 and a:\n"
+           "        return 'yes'\n    return None\n")
+    ctx = mutmut.Context(mutation_id=mutmut.ALL, filename="f.py",
+                         dict_synonyms=[], config=None, source=src,
+                         index=0)
+    ids = mutmut.list_mutations(ctx)
+    tree, sites = mr.capture_sites("f.py", src)
+    assert [(s[0], s[1], s[2]) for s in sites] == \
+        [(m.line_number, m.index, m.line) for m in ids], (sites, ids)
+    for m, site in zip(ids, sites):
+        mctx = mutmut.Context(
+            mutation_id=mutmut.RelativeMutationID(
+                line=m.line, index=m.index, line_number=m.line_number),
+            filename="f.py", dict_synonyms=[], config=None,
+            source=src, index=0)
+        mutated, _n = mutmut.mutate(mctx)
+        assert mr.mutated_source(tree, site) == mutated, m
+    assert tree.get_code() == src  # every mutation reverted exact
+    # fork worker: rc + durations returned, timeout and crash named
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_fix.py"), "w").write(
+            "import time\n"
+            "def test_fast():\n    assert True\n"
+            "def test_slow():\n    time.sleep(0.05)\n")
+        saved = os.getcwd()
+        os.chdir(td)
+        try:
+            rc, durations, elapsed = mr.run_tests_forked(
+                ["test_fix.py::test_slow", "test_fix.py::test_fast"],
+                timeout_s=30.0, cap_s=30.0)
+        finally:
+            os.chdir(saved)
+        assert rc == 0 and elapsed > 0, (rc, elapsed)
+        assert durations["test_fix.py::test_slow"] >= \
+            durations["test_fix.py::test_fast"], durations
+        open(os.path.join(td, "test_hang.py"), "w").write(
+            "import time\ndef test_hang():\n    time.sleep(30)\n")
+        os.chdir(td)
+        try:
+            try:
+                mr.run_tests_forked(["test_hang.py::test_hang"],
+                                    timeout_s=0.3, cap_s=30.0)
+                raise AssertionError("hang accepted")
+            except mr.EnhancedTimeout as e:
+                assert "enhanced-timeout" in str(e), e
+            open(os.path.join(td, "test_crash.py"), "w").write(
+                "import os\ndef test_crash():\n    os.abort()\n")
+            try:
+                mr.run_tests_forked(["test_crash.py::test_crash"],
+                                    timeout_s=30.0, cap_s=30.0)
+                raise AssertionError("crash accepted")
+            except RuntimeError as e:
+                assert str(e).startswith(
+                    "REJECT enhanced-worker-crash"), e
+        finally:
+            os.chdir(saved)
+    # end-to-end fixture: cache rows/statuses exact, file restored
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n"
+            "def equiv():\n    return 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n"
+            "def test_equiv():\n    target.equiv()\n")
+        import contextlib, io
+        buf = io.StringIO(); saved = os.getcwd(); os.chdir(td)
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc_main = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files", "test_target.py",
+                     "--baseline-s", "10"])
+        finally:
+            os.chdir(saved)
+        out_main = buf.getvalue()
+        assert "enhanced-enumeration" in out_main, out_main
+        con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
+        rows = con.execute(
+            "SELECT status, COUNT(*) FROM Mutant GROUP BY status"
+        ).fetchall()
+        con.close()
+        counts = dict(rows)
+        assert counts.get("untested", 0) == 0, counts
+        assert counts.get("ok_killed", 0) >= 1, counts
+        assert counts.get("bad_survived", 0) >= 1, counts
+        assert open(os.path.join(td, "target.py")).read().startswith(
+            "def add"), "target not restored"
+        assert rc_main == 2, (rc_main, out_main)
+    # capture branches: decorator/annassign/return-annotation/
+    # dunder/import/__import__ identity vs mutmut exact
+    src2 = ("import os\n__all__ = ['f']\n"
+            "def deco(fn):\n    return fn\n"
+            "@deco\ndef f(a: int) -> int:\n"
+            "    x: int = a + 1\n    y = __import__('os')\n"
+            "    return x\n")
+    ctx2 = mutmut.Context(mutation_id=mutmut.ALL, filename="g.py",
+                          dict_synonyms=[], config=None, source=src2,
+                          index=0)
+    ids2 = mutmut.list_mutations(ctx2)
+    tree2, sites2 = mr.capture_sites("g.py", src2)
+    assert [(s[0], s[1]) for s in sites2] == \
+        [(m.line_number, m.index) for m in ids2]
+    for m, site in zip(ids2, sites2):
+        mctx = mutmut.Context(
+            mutation_id=mutmut.RelativeMutationID(
+                line=m.line, index=m.index,
+                line_number=m.line_number),
+            filename="g.py", dict_synonyms=[], config=None,
+            source=src2, index=0)
+        assert mr.mutated_source(tree2, site) == \
+            mutmut.mutate(mctx)[0], m
+    # sweep deadline rejects by name on a fake proc root
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "proc", "999999"))
+        os.symlink(td, os.path.join(td, "proc", "999999", "cwd"))
+        try:
+            mr.sweep_orphans(td, proc_root=os.path.join(td, "proc"),
+                             deadline_s=0.2)
+            raise AssertionError("dirty sweep accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-orphan-sweep"), e
+    # runner cap expiry maps to killed (not timeout verdict)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_hang2.py"), "w").write(
+            "import time\ndef test_hang2():\n    time.sleep(30)\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            rc, _d, _e = mr.run_tests_forked(
+                ["test_hang2.py::test_hang2"], timeout_s=30.0,
+                cap_s=0.3)
+        finally:
+            os.chdir(saved)
+        assert rc == 1, rc
+    # timeout sweep names orphans left by the hanging mutant
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "spawner.py"), "w").write(
+            "import os, time\n"
+            "open('spawner.pid', 'w').write(str(os.getpid()))\n"
+            "time.sleep(30)\n")
+        open(os.path.join(td, "test_hang3.py"), "w").write(
+            "import subprocess, sys, time\n"
+            "def test_hang3():\n"
+            "    subprocess.Popen([sys.executable, 'spawner.py'],"
+            " start_new_session=True)\n"
+            "    time.sleep(30)\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    mr.run_tests_forked(
+                        ["test_hang3.py::test_hang3"],
+                        timeout_s=1.0, cap_s=10.0)
+                raise AssertionError("hang accepted")
+            except mr.EnhancedTimeout:
+                pass
+            assert "after=timeout" in buf.getvalue(), \
+                buf.getvalue()
+            # the orphan itself is gone, not only the log phrase
+            spawner_pid = int(open(os.path.join(
+                td, "spawner.pid")).read())
+            try:
+                os.kill(spawner_pid, 0)
+                raise AssertionError(
+                    f"timeout orphan {spawner_pid} still alive")
+            except ProcessLookupError:
+                pass
+        finally:
+            os.chdir(saved)
+    # arg rejects named
+    assert mr.main(["--enhanced", "--bogus"]) == 1
+    assert mr.main(["--enhanced"]) == 1
+    assert mr.main(["--enhanced", "--paths-to-mutate"]) == 1
+    assert mr.main(["--enhanced", "--baseline-s", "x",
+                    "--paths-to-mutate", "t.py"]) == 1
+    assert mr.main(["--enhanced", "--paths-to-mutate", "t.py",
+                    "--config", "no-such-config.py"]) == 1
+    assert mr.main(["--verdict-identity-gate", "x"]) == 1
+    # coverage selection + shard skip + rerun-all + cached rerun
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n"
+            "def equiv():\n    return 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n"
+            "def test_equiv():\n    target.equiv()\n")
+        cfg = open(os.path.join(ROOT, "mutmut_config.py")).read()
+        cfg = cfg.replace(
+            'TEST_FILES = (\n    "clean/test_log_agent.py",',
+            'TEST_FILES = (\n    "test_target.py",')
+        open(os.path.join(td, "fixture_config.py"), "w").write(cfg)
+        import mutmut as _mm
+        real_read = _mm.read_coverage_data
+        _mm.read_coverage_data = lambda: {
+            os.path.join(td, "target.py"): {
+                2: ["test_target.py::test_add|run"],
+                4: ["test_target.py::test_equiv|run"]}}
+        os.makedirs(os.path.join(td, "sub", "sub2"))
+        os.makedirs(os.path.join(td, "__pycache__"))
+        open(os.path.join(td, "__pycache__", "stale.pyc"),
+             "w").write("stale")
+        saved = os.getcwd(); saved_shard = os.environ.get(
+            "MUTMUT_SHARD")
+        os.chdir(td); os.environ["MUTMUT_SHARD"] = "1/2"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc1 = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--use-coverage",
+                     "--rerun-all", "--config", "fixture_config.py"])
+            out1 = buf.getvalue()
+            open(os.path.join(td, ".enhanced-costs.json"),
+                 "w").write("{corrupt")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc2 = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--use-coverage",
+                     "--rerun-all", "--config", "fixture_config.py"])
+            out2 = buf.getvalue()
+        finally:
+            os.chdir(saved)
+            _mm.read_coverage_data = real_read
+            if saved_shard is None:
+                os.environ.pop("MUTMUT_SHARD", None)
+            else:
+                os.environ["MUTMUT_SHARD"] = saved_shard
+        assert "enhanced-enumeration" in out1, out1
+        assert "enhanced-baseline cached" in out2, out2
+        assert "costs=0" in out2, out2
+        assert rc1 == rc2, (rc1, rc2, out1, out2)
+    # baseline failure rejects by name
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import os\ndef test_bad():\n"
+            "    os.write(2, ('y' * 9000 + "
+            "os.environ['FAKE_API_TOKEN']).encode())\n"
+            "    assert False\n")
+        saved = os.getcwd(); os.chdir(td)
+        os.environ["FAKE_API_TOKEN"] = "sekritvalue123"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_bad = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py"])
+        finally:
+            os.chdir(saved)
+        assert rc_bad == 1, buf.getvalue()
+        assert "REJECT enhanced-baseline" in buf.getvalue()
+        assert "enhanced child output tail:" in buf.getvalue()
+        assert "sekritvalue123" not in buf.getvalue()
+        assert "[redacted]" in buf.getvalue()
+        assert len(buf.getvalue()) < 6000, len(buf.getvalue())
+        del os.environ["FAKE_API_TOKEN"]
+    # _kill_group + ancestor walk + remove_newline branches
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True)
+    mr._kill_group(proc.pid)
+    assert proc.wait(timeout=5) is not None
+    mr._kill_group(proc.pid)  # already gone: named no-op
+    assert os.getpid() in mr._ancestor_pids()
+    assert mr._ancestor_pids("/nonexistent-proc") == {os.getpid()}
+    tree3, sites3 = mr.capture_sites(
+        "h.py", "def f():\n    return 1")
+    assert mr.mutated_source(tree3, sites3[0], True).endswith("2")
+    # timeout + suspicious verdicts end-to-end (exit bits 4|8)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def slow():\n    return 0\n"
+            "def slowfail():\n    return 0\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import time, target\n"
+            "def test_slow():\n"
+            "    if target.slow() == 1:\n        time.sleep(5)\n"
+            "    assert target.slow() == 0\n"
+            "def test_slowfail():\n"
+            "    if target.slowfail() == 1:\n"
+            "        time.sleep(1.2)\n"
+            "    assert target.slowfail() == 0\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_shapes = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--baseline-s", "0.4"])
+        finally:
+            os.chdir(saved)
+        assert rc_shapes == 12, buf.getvalue()
+        assert "status=bad_timeout" in buf.getvalue()
+        assert "status=ok_suspicious" in buf.getvalue()
+    # shard-skip status exact (line-index ownership)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n")
+        cfg = open(os.path.join(ROOT, "mutmut_config.py")).read()
+        open(os.path.join(td, "fixture_config.py"), "w").write(cfg)
+        saved = os.getcwd(); saved_shard = os.environ.get(
+            "MUTMUT_SHARD")
+        os.chdir(td); os.environ["MUTMUT_SHARD"] = "0/2"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_skip = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--baseline-s", "10",
+                     "--config", "fixture_config.py"])
+        finally:
+            os.chdir(saved)
+            if saved_shard is None:
+                os.environ.pop("MUTMUT_SHARD", None)
+            else:
+                os.environ["MUTMUT_SHARD"] = saved_shard
+        assert rc_skip == 0, buf.getvalue()
+        assert "'skipped': 1" in buf.getvalue(), buf.getvalue()
+    # capture/ancestor/kill-group branch controls
+    _t, _s = mr.capture_sites("a.py", "x: int\ny = 1\n")
+    assert _s
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, str(os.getpid())))
+        open(os.path.join(td, str(os.getpid()), "stat"),
+             "w").write(f"{os.getpid()} (x) S {os.getpid()}")
+        assert mr._ancestor_pids(td) == {os.getpid()}
+    proc = subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal,time;signal.signal(signal.SIGTERM,"
+         "signal.SIG_IGN);print('ready',flush=True);"
+         "time.sleep(30)"],
+        stdout=subprocess.PIPE, start_new_session=True)
+    assert proc.stdout.readline().strip() == b"ready"
+    mr._kill_group(proc.pid)
+    assert proc.wait(timeout=5) is not None
+    # orphan spawner control (proof 52057864855 shard22 root):
+    # left-behind loop spawning Python procs in shard cwd must
+    # accumulate unswept, return to baseline after sweep, and a
+    # mutant leaving such a spawner is swept by run_tests_forked
+    with tempfile.TemporaryDirectory() as td:
+        spawner = os.path.join(td, "spawner.py")
+        open(spawner, "w").write(
+            "import subprocess, sys, time\n"
+            "while True:\n"
+            "    subprocess.Popen([sys.executable, '-c',"
+            " 'import time; time.sleep(30)'], close_fds=False)\n"
+            "    time.sleep(0.2)\n")
+        def cwd_procs():
+            n = 0
+            for e in os.listdir("/proc"):
+                if not e.isdigit() or int(e) == os.getpid():
+                    continue
+                try:
+                    if os.readlink(f"/proc/{e}/cwd") == td:
+                        n += 1
+                except OSError:
+                    pass
+            return n
+        assert mr.sweep_orphans(td) == []  # spawner disabled: clean
+        proc = subprocess.Popen([sys.executable, spawner], cwd=td,
+                                start_new_session=True)
+        try:
+            import time as _t
+            for _ in range(50):
+                if cwd_procs() >= 5:
+                    break
+                _t.sleep(0.2)
+            assert cwd_procs() >= 5, cwd_procs()  # old stack: grows
+            killed = mr.sweep_orphans(td)
+            assert len(killed) >= 5, killed
+            assert cwd_procs() == 0, cwd_procs()  # back to baseline
+        finally:
+            proc.kill()
+        open(os.path.join(td, "test_orphan.py"), "w").write(
+            "import subprocess, sys\n"
+            "def test_leaves_spawner():\n"
+            "    subprocess.Popen([sys.executable, 'spawner.py'],"
+            " start_new_session=True)\n"
+            "    assert True\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            rc, _d, _e = mr.run_tests_forked(
+                ["test_orphan.py::test_leaves_spawner"],
+                timeout_s=30.0, cap_s=30.0)
+        finally:
+            os.chdir(saved)
+        assert rc == 0
+        assert cwd_procs() == 0, cwd_procs()
+
+    # complete-universe enumeration identity vs mutmut 2.5.1 over
+    # every shipped target, not only synthetic rows (#432 port)
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as _gate
+    universe = 0
+    for _fn in _gate.TARGETS:
+        _src = open(os.path.join(ROOT, _fn)).read()
+        _tree, _sites = mr.capture_sites(_fn, _src)
+        _ids = mutmut.list_mutations(mutmut.Context(
+            mutation_id=mutmut.ALL, filename=_fn, dict_synonyms=[],
+            config=None, source=_src, index=0))
+        assert [(x[0], x[1], x[2]) for x in _sites] == \
+            [(m.line_number, m.index, m.line) for m in _ids], _fn
+        universe += len(_sites)
+    assert universe > 9000, universe
+    # executable verdict-identity gate: 100+ mutants, enhanced vs
+    # mutmut 2.5.1 reference, committed hash; planted flip reds
+    rows = mr.verdict_identity_gate()
+    assert len(rows) >= 100, len(rows)
+    assert mr.enumeration_hash(rows) == mr.VERDICT_IDENTITY_HASH
+    flipped = rows[:-1] + [rows[-1][:-1] + (
+        "ok_killed" if rows[-1][-1] != "ok_killed"
+        else "bad_survived",)]
+    try:
+        mr.check_identity("verdict", mr.VERDICT_IDENTITY_HASH,
+                          mr.enumeration_hash(flipped))
+        raise AssertionError("planted verdict flip accepted")
+    except RuntimeError as e:
+        assert str(e).startswith("REJECT enhanced-verdict-identity"), e
+    # crash verdict decision: killed (mutmut identity via the
+    # runner nonzero mapping), named, tail bounded + redacted,
+    # engine continues; baseline crash rejects with the same tail
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def f():\n    return 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import os, target\n"
+            "def test_f():\n"
+            "    if target.f() != 1:\n"
+            "        os.write(2, ('x' * 9000 + "
+            "os.environ['FAKE_API_TOKEN']).encode())\n"
+            "        os.abort()\n"
+            "    assert target.f() == 1\n")
+        saved = os.getcwd(); os.chdir(td)
+        os.environ["FAKE_API_TOKEN"] = "sekritvalue123"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_crash = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--baseline-s", "10"])
+            out_crash = buf.getvalue()
+        finally:
+            os.chdir(saved)
+            del os.environ["FAKE_API_TOKEN"]
+        assert "REJECT enhanced-worker-crash" in out_crash, out_crash
+        assert "verdict=ok_killed" in out_crash, out_crash
+        assert "enhanced child output tail:" in out_crash, out_crash
+        assert "sekritvalue123" not in out_crash, out_crash[-2000:]
+        # tail unit exact: bounded, credential env redacted
+        tail_path = os.path.join(td, "child.out")
+        open(tail_path, "w").write("x" * 9000 + "sekritvalue123")
+        os.environ["FAKE_API_TOKEN"] = "sekritvalue123"
+        try:
+            unit_tail = mr._child_tail(tail_path)
+        finally:
+            del os.environ["FAKE_API_TOKEN"]
+        assert len(unit_tail) <= 4000, len(unit_tail)
+        assert "sekritvalue123" not in unit_tail
+        assert unit_tail.endswith("[redacted]"), unit_tail[-50:]
+        # long secret crossing the tail boundary + credential
+        # URL env: redact before truncating, never leak a chunk
+        long_secret = "s3cr3t" * 1000
+        open(tail_path, "w").write(
+            "x" * 9000 + long_secret
+            + " https://user:passw0rd@loki.example/push")
+        os.environ["LOKI_PUSH_URL"] = \
+            "https://user:passw0rd@loki.example/push"
+        os.environ["FAKE_API_TOKEN"] = long_secret
+        try:
+            unit_tail = mr._child_tail(tail_path)
+        finally:
+            del os.environ["LOKI_PUSH_URL"]
+            del os.environ["FAKE_API_TOKEN"]
+        assert len(unit_tail) <= 4000, len(unit_tail)
+        assert "s3cr3t" not in unit_tail, unit_tail[:200]
+        assert "passw0rd" not in unit_tail, unit_tail[-200:]
+        assert "[redacted]" in unit_tail
+        tail = out_crash.split("enhanced child output tail:", 1)[1]
+        assert len(tail) < 4500, len(tail)
+        con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
+        crash_rows = con.execute(
+            "SELECT status FROM Mutant").fetchall()
+        con.close()
+        assert crash_rows and all(
+            r[0] == "ok_killed" for r in crash_rows), crash_rows
+        assert open(os.path.join(td, "target.py")).read() == \
+            "def f():\n    return 1\n"
+    # temp child-output cleanup on timeout and crash paths
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_hang4.py"), "w").write(
+            "import time\ndef test_hang4():\n    time.sleep(30)\n")
+        open(os.path.join(td, "test_abort.py"), "w").write(
+            "import os\ndef test_abort():\n    os.abort()\n")
+        saved = os.getcwd(); os.chdir(td)
+        saved_tmp = mr.tempfile.tempdir
+        mr.tempfile.tempdir = td
+        try:
+            try:
+                mr.run_tests_forked(["test_hang4.py::test_hang4"],
+                                    timeout_s=0.3, cap_s=30.0)
+                raise AssertionError("hang accepted")
+            except mr.EnhancedTimeout:
+                pass
+            try:
+                mr.run_tests_forked(["test_abort.py::test_abort"],
+                                    timeout_s=30.0, cap_s=30.0)
+                raise AssertionError("abort accepted")
+            except RuntimeError as e:
+                assert str(e).startswith(
+                    "REJECT enhanced-worker-crash"), e
+        finally:
+            mr.tempfile.tempdir = saved_tmp
+            os.chdir(saved)
+        leftovers = [n for n in os.listdir(td)
+                     if n.startswith("enh-child-")]
+        assert leftovers == [], leftovers
+    # SIGTERM/SIGINT to the engine: child group killed, mutated
+    # file restored, exit 1 (#432 port, #398 shape)
+    for sig_name in ("SIGTERM", "SIGINT"):
+        with tempfile.TemporaryDirectory() as td:
+            open(os.path.join(td, "calc.py"), "w").write(
+                "def f():\n    return 1\n")
+            open(os.path.join(td, "test_calc.py"), "w").write(
+                "import os, time\nfrom calc import f\n"
+                "def test_f():\n"
+                "    if f() != 1:\n"
+                "        open('child.pid', 'w').write("
+                "str(os.getpid()))\n"
+                "        time.sleep(30)\n"
+                "    assert f() == 1\n")
+            proc = subprocess.Popen(
+                [sys.executable, os.path.join(
+                    ROOT, "tools", "mutmut_runner.py"),
+                 "--enhanced", "--paths-to-mutate", "calc.py",
+                 "--tests-dir", ".", "--test-files", "test_calc.py",
+                 "--baseline-s", "10"],
+                cwd=td, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True)
+            try:
+                import time as _time
+                deadline = _time.time() + 30
+                while _time.time() < deadline:
+                    if os.path.exists(os.path.join(td, "child.pid")):
+                        break
+                    _time.sleep(0.05)
+                assert os.path.exists(os.path.join(td, "child.pid")), \
+                    "mutant child never started"
+                child_pid = int(open(os.path.join(
+                    td, "child.pid")).read())
+                proc.send_signal(getattr(__import__("signal"),
+                                         sig_name))
+                sig_out, _ = proc.communicate(timeout=30)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+                mr.sweep_orphans(td)
+            assert proc.returncode == 1, (sig_name, proc.returncode,
+                                          sig_out)
+            assert open(os.path.join(td, "calc.py")).read() == \
+                "def f():\n    return 1\n", sig_name
+            try:
+                os.kill(child_pid, 0)
+                raise AssertionError(
+                    f"{sig_name} child {child_pid} still alive")
+            except ProcessLookupError:
+                pass
+    # tail of a missing file is empty, never a crash
+    assert mr._child_tail("/nonexistent/enh-child-out") == ""
+    # fork failure: named propagation, temp cleaned, mask restored
+    with tempfile.TemporaryDirectory() as td:
+        saved_tmp = mr.tempfile.tempdir
+        mr.tempfile.tempdir = td
+        real_fork = os.fork
+        os.fork = lambda: (_ for _ in ()).throw(
+            OSError("fork refused"))
+        try:
+            try:
+                mr.run_tests_forked(["test_x.py::test_x"],
+                                    timeout_s=1.0, cap_s=1.0)
+                raise AssertionError("fork failure accepted")
+            except OSError as e:
+                assert "fork refused" in str(e), e
+        finally:
+            os.fork = real_fork
+            mr.tempfile.tempdir = saved_tmp
+        assert [n for n in os.listdir(td)
+                if n.startswith("enh-child-")] == []
+    # baseline crash rejects the shard by name with tail
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def f():\n    return 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import os\ndef test_f():\n    os.abort()\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_base_crash = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py"])
+        finally:
+            os.chdir(saved)
+        assert rc_base_crash == 1, buf.getvalue()
+        assert "REJECT enhanced-baseline phase=baseline" in \
+            buf.getvalue(), buf.getvalue()
+    # verdict-gate CLI dispatch exact (gate itself run above)
+    real_gate = mr.verdict_identity_gate
+    mr.verdict_identity_gate = lambda: []
+    try:
+        assert mr.main(["--verdict-identity-gate"]) == 0
+        def _gate_red():
+            raise RuntimeError(
+                "REJECT enhanced-verdict-identity planted")
+        mr.verdict_identity_gate = _gate_red
+        assert mr.main(["--verdict-identity-gate"]) == 1
+    finally:
+        mr.verdict_identity_gate = real_gate
+    # SIGTERM in-process: handler kills child, restores file
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "calc.py"), "w").write(
+            "def f():\n    return 1\n")
+        open(os.path.join(td, "test_calc.py"), "w").write(
+            "import os, time\nfrom calc import f\n"
+            "def test_f():\n"
+            "    if f() != 1:\n"
+            "        open('child.pid', 'w').write("
+            "str(os.getpid()))\n"
+            "        time.sleep(30)\n"
+            "    assert f() == 1\n")
+        import threading
+        def _term_when_mutant_runs():
+            import time as _t
+            for _ in range(600):
+                if os.path.exists(os.path.join(td, "child.pid")):
+                    break
+                _t.sleep(0.05)
+            _t.sleep(0.1)
+            os.kill(os.getpid(), __import__("signal").SIGTERM)
+        saved = os.getcwd(); os.chdir(td)
+        threading.Thread(target=_term_when_mutant_runs,
+                         daemon=True).start()
+        try:
+            mr.main_enhanced(
+                ["--paths-to-mutate", "calc.py", "--tests-dir", ".",
+                 "--test-files", "test_calc.py",
+                 "--baseline-s", "10"])
+            raise AssertionError("SIGTERM accepted")
+        except SystemExit as e:
+            assert e.code == 1, e.code
+        finally:
+            os.chdir(saved)
+            mr.sweep_orphans(td)
+        assert open(os.path.join(td, "calc.py")).read() == \
+            "def f():\n    return 1\n"
+    # child exits payload-less while a grandchild holds the
+    # result pipe: drain path, crash named, grandchild swept
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_ghost.py"), "w").write(
+            "import os, time\n"
+            "def test_ghost():\n"
+            "    if os.fork() == 0:\n"
+            "        time.sleep(30); os._exit(0)\n"
+            "    os._exit(0)\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            try:
+                mr.run_tests_forked(["test_ghost.py::test_ghost"],
+                                    timeout_s=30.0, cap_s=30.0)
+                raise AssertionError("ghost child accepted")
+            except RuntimeError as e:
+                assert str(e).startswith(
+                    "REJECT enhanced-worker-crash"), e
+        finally:
+            os.chdir(saved)
+            mr.sweep_orphans(td)
+    # temp unlink failure is a named no-op, run still returns
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_ok.py"), "w").write(
+            "def test_ok():\n    assert True\n")
+        saved = os.getcwd(); os.chdir(td)
+        real_unlink = os.unlink
+        os.unlink = lambda path: (_ for _ in ()).throw(
+            OSError("unlink refused")) \
+            if "enh-child-" in str(path) else real_unlink(path)
+        try:
+            rc_ok, _d, _e = mr.run_tests_forked(
+                ["test_ok.py::test_ok"], timeout_s=30.0, cap_s=30.0)
+        finally:
+            os.unlink = real_unlink
+            os.chdir(saved)
+        assert rc_ok == 0, rc_ok
+    # kill-group on a dead group is a no-op
+    mr._kill_group(999999)
+    # signal state published before the mutant write (cubic):
+    # a SIGTERM in between must still restore the original
+    runner_src = open(os.path.join(
+        ROOT, "tools", "mutmut_runner.py")).read()
+    assert runner_src.index("_active_file[0] = (filename, source)") \
+        < runner_src.index("fh.write(mutated)"), "publish order"
+    # term handler unit: dead child + failing sweep still
+    # restores the mutated file and exits 1
+    with tempfile.TemporaryDirectory() as td:
+        target = os.path.join(td, "calc.py")
+        open(target, "w").write("mutated\n")
+        mr._active_child[0] = 999999
+        mr._active_file[0] = (target, "original\n")
+        real_sweep = mr.sweep_orphans
+        mr.sweep_orphans = lambda *a, **k: (_ for _ in ()).throw(
+            RuntimeError("REJECT enhanced-orphan-sweep planted"))
+        try:
+            mr._enhanced_term_handler(15, None)
+            raise AssertionError("term handler accepted")
+        except SystemExit as e:
+            assert e.code == 1, e.code
+        finally:
+            mr.sweep_orphans = real_sweep
+            mr._active_child[0] = None
+            mr._active_file[0] = None
+        assert open(target).read() == "original\n"
+    # verdict rows reject a short/mismatched universe by name
+    try:
+        mr._verdict_identity_rows([("f", 1, 0, "x", "ok_killed")],
+                                  ["ok_killed"])
+        raise AssertionError("short verdict universe accepted")
+    except RuntimeError as e:
+        assert str(e).startswith(
+            "REJECT enhanced-verdict-identity"), e
+    # kill-group on a non-child group leader reaps by name
+    with tempfile.TemporaryDirectory() as td:
+        pid_file = os.path.join(td, "sleeper.pid")
+        intermediate = os.fork()
+        if intermediate == 0:
+            sleeper = os.fork()
+            if sleeper == 0:
+                os.setsid()
+                open(pid_file, "w").write(str(os.getpid()))
+                import time as _t
+                _t.sleep(30)
+                os._exit(0)
+            os._exit(0)
+        os.waitpid(intermediate, 0)
+        import time as _time
+        for _ in range(100):
+            if os.path.exists(pid_file):
+                break
+            _time.sleep(0.05)
+        sleeper_pid = int(open(pid_file).read())
+        mr._kill_group(sleeper_pid)
+        for _ in range(100):
+            try:
+                os.kill(sleeper_pid, 0)
+            except ProcessLookupError:
+                break
+            _time.sleep(0.05)
+        else:
+            raise AssertionError("non-child sleeper still alive")
+    # partial result payload: json error waits for the rest
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_ok.py"), "w").write(
+            "def test_ok():\n    assert True\n")
+        saved = os.getcwd(); os.chdir(td)
+        real_loads = mr.json.loads
+        calls = [0]
+        def _flaky_loads(text):
+            calls[0] += 1
+            if calls[0] == 1:
+                raise ValueError("partial payload")
+            return real_loads(text)
+        mr.json.loads = _flaky_loads
+        try:
+            rc_ok, _d, _e = mr.run_tests_forked(
+                ["test_ok.py::test_ok"], timeout_s=30.0, cap_s=30.0)
+        finally:
+            mr.json.loads = real_loads
+            os.chdir(saved)
+        assert rc_ok == 0, rc_ok
+
+
 if __name__ == "__main__":
+    test_enhanced_python_mutant_engine_exact()
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()

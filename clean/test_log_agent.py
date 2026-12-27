@@ -8227,6 +8227,7 @@ def test_tpkg_tpkg_trace_01_complete():
     expected = {
         "test_mutmut_config_pre_mutation_137": {"req-056"},
         "test_mutmut_runner_exit_map_185": {"req-056"},
+        "test_enhanced_python_mutant_engine_exact": {"req-056"},
         "test_mutmut_all_shipped_219": {"req-056"},
         "test_coverage_mutmut_retired_138": {"req-057"},
         "test_mutmut_holes_139": {"req-057"},
@@ -8957,10 +8958,13 @@ def test_coverage_branch_all_shipped_218():
         m.group(1)
     for rel in coverage_gate.TEST_FILES:
         assert rel in wf, rel
-    assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
+    assert "--ignore-errors" not in wf, wf
+    assert "coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt; rrc=$?; if [ $rrc -ne 0 ]; then rc=$rrc; fi" in wf, wf
+    assert "coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json; jrc=$?; if [ $jrc -ne 0 ]; then rc=$jrc; fi" in wf, wf
+    assert "if [ $rc -ne 0 ]; then exit $rc; fi" in wf, wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "3286 statements", "1662 branches"):
+                   "4856 statements", "2266 branches"):
         assert needle in plan, needle
 
 

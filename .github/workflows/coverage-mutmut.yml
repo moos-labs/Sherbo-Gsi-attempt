@@ -42,7 +42,7 @@ jobs:
           ISSUE: ${{ inputs.issue }}
         run: |
           set -uo pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" || exit 1
           # #218: every shipped python file, every build test file
           # (append per script entrypoint, incl. test_seq_lock).
           rm -f /tmp/cov-branch.data
@@ -55,8 +55,8 @@ jobs:
           done
           python3 clean/coverage_gate.py > /tmp/coverage.out 2>&1; src=$?
           cat /tmp/coverage.out
-          python3 -m coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt
-          python3 -m coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json
+          python3 -m coverage report --data-file=/tmp/cov-branch.data -m | tee /tmp/cov.txt; rrc=$?; if [ $rrc -ne 0 ]; then rc=$rrc; fi
+          python3 -m coverage json --data-file=/tmp/cov-branch.data -o /tmp/cov.json; jrc=$?; if [ $jrc -ne 0 ]; then rc=$jrc; fi
           python3 - /tmp/cov.json /tmp/coverage.out docs/coverage-branch-ratchets.json <<'PY' | tee /tmp/cov-branch-gate.out
           import json, re, sys
           try:

@@ -12,11 +12,50 @@ mutmut_config.pre_mutation (any build test file); no argv is the
 #398: pytest start_new_session=True survives a group SIGTERM that
 kills this runner (shard-death watchdog), orphaned past its 300s
 timeout owner; the runner terminates the pytest process group
-itself on SIGTERM/SIGINT before exiting."""
+itself on SIGTERM/SIGINT before exiting.
+
+#431 enhanced Python mutant execution (Muhammad 2026-12-27 switch
+decision): --enhanced replaces the `mutmut run` launch. Measured
+basis: pytest startup+collect 0.91s/mutant and mutmut reparse
+0.32s/mutant dominated per-mutant cost. The engine keeps mutmut
+2.5.1 enumeration, coverage selection, cache format and verdict
+formula exact, and changes only execution: (1) fork-worker - the
+shard parent imports pytest once, forks exactly one child per
+mutant (fixed pool, reaped before the next fork), the child runs
+pytest.main in-process against the mutated file on disk;
+(2) cheapest-test-first ordering of covering tests by measured
+cost, fail-fast; (3) held AST - parso parses each file once,
+mutation sites are captured in mutmut traversal order and
+applied/reverted on the held tree, no reparse per mutant.
+Root fix for the shard22 process explosion (proofs 52023241288
+and 52057864855, our136>128): after every mutant the child's
+whole process group is killed/reaped and any orphan left in the
+shard cwd is swept by name, so a left-behind looping spawner
+cannot accumulate across mutants; the per-shard memory-guard
+bound 32 remains as the naming backstop, not the fix.
+Crash decision (#431 gaps, ported from #432): a fork child that
+dies by signal / no result is verdicted killed, never abort --
+identity with mutmut, whose runner wrapper maps the dead pytest
+process to exit 1 (killed); aborting would leave the mutant
+unrecorded and resume would retry it forever. The crash is
+named REJECT enhanced-worker-crash with a bounded redacted
+child-output tail, and the engine continues; a baseline crash
+rejects the shard. SIGTERM/SIGINT to the engine kill the child
+group, sweep the shard cwd, restore the mutated file, exit 1.
+Verdict identity is an executable gate, not PR-body evidence:
+--verdict-identity-gate runs 100+ synthetic mutants through
+both this engine and mutmut 2.5.1 run_mutation and hash-checks
+the per-mutant statuses against the committed hash."""
+import hashlib
+import json
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 # Every build test file (clean/coverage_gate.py TEST_FILES; the
 # #219 fixture derives the list from there, so drift reds by name).
@@ -44,7 +83,882 @@ def _terminate(p):
         return p.wait()
 
 
+# --- #431 enhanced engine: pure gates (made-to-fail controls) ---
+
+class EnhancedTimeout(RuntimeError):
+    pass
+
+
+class EnhancedCrash(RuntimeError):
+    pass
+
+
+# signal-handler state: live fork child + mutated file to restore
+_active_child = [None]
+_active_file = [None]
+
+
+def order_tests(nodeids, costs):
+    """Cheapest measured test first, stable ties, unknown last."""
+    return [n for _i, n in sorted(
+        enumerate(nodeids),
+        key=lambda p: (costs.get(p[1], float("inf")), p[0]))]
+
+
+def check_order(ordered, costs):
+    seen = [costs.get(n, float("inf")) for n in ordered]
+    if seen != sorted(seen):
+        raise RuntimeError(
+            f"REJECT enhanced-order ordered={ordered} costs={seen}")
+    return ordered
+
+
+def verdict(survived, elapsed, baseline):
+    """mutmut 2.5.1 run_mutation verdict, exact boundaries."""
+    if survived:
+        return "bad_survived"
+    if elapsed > baseline * 2.0:
+        return "ok_suspicious"
+    return "ok_killed"
+
+
+def enumeration_hash(rows):
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(("\0".join(str(x) for x in row) + "\n").encode())
+    return h.hexdigest()
+
+
+def check_identity(label, expected, actual):
+    if expected != actual:
+        raise RuntimeError(
+            f"REJECT enhanced-{label}-identity "
+            f"expected={expected} actual={actual}")
+    return actual
+
+
+def check_pool(live_children, bound=1):
+    if live_children > bound:
+        raise RuntimeError(
+            f"REJECT enhanced-pool-bound live={live_children} "
+            f"bound={bound}")
+    return live_children
+
+
+def capture_sites(filename, source, config=None):
+    """Held AST: parse once, capture every mutation site in
+    mutmut.mutate_node traversal order (children first, index
+    resets per line, same exclusions), recording
+    (line_number, index, line, node, key, old, new) instead of
+    applying. Identity vs mutmut list_mutations is asserted by
+    the caller and by test_enhanced_python_mutant_engine_exact."""
+    import mutmut
+    from parso import parse
+    ctx = mutmut.Context(mutation_id=mutmut.ALL, filename=filename,
+                         dict_synonyms=[], config=config,
+                         source=source, index=0)
+    tree = parse(ctx.source, error_recovery=False)
+    sites = []
+
+    def walk_list(node):
+        return_annotation = False
+        for child in node.children:
+            if child.type == "operator" and child.value == "->":
+                return_annotation = True
+            if return_annotation and child.type == "operator" \
+                    and child.value == ":":
+                return_annotation = False
+            if return_annotation:
+                continue
+            walk(child)
+
+    def walk(node):
+        ctx.stack.append(node)
+        try:
+            if node.type in ("tfpdef", "import_from", "import_name"):
+                return
+            if node.type == "atom_expr" and node.children \
+                    and node.children[0].type == "name" \
+                    and node.children[0].value == "__import__":
+                return
+            if node.start_pos[0] - 1 != ctx.current_line_index:
+                ctx.current_line_index = node.start_pos[0] - 1
+                ctx.index = 0
+            if node.type == "expr_stmt":
+                first = node.children[0]
+                if first.type == "name" \
+                        and first.value.startswith("__") \
+                        and first.value.endswith("__") \
+                        and first.value[2:-2] in mutmut.dunder_whitelist:
+                    return
+            if node.type == "annassign" and len(node.children) == 2:
+                return
+            if hasattr(node, "children"):
+                walk_list(node)
+            mutation = mutmut.mutations_by_type.get(node.type)
+            if mutation is None:
+                return
+            for key, fn in sorted(mutation.items()):
+                old = getattr(node, key)
+                if ctx.exclude_line():
+                    continue
+                new = fn(context=ctx, node=node,
+                         value=getattr(node, "value", None),
+                         children=getattr(node, "children", None))
+                new_list = new if isinstance(new, list) \
+                    and not isinstance(old, list) else [new]
+                for candidate in reversed(new_list):
+                    if candidate is not None and candidate != old:
+                        sites.append((ctx.current_line_index, ctx.index,
+                                      ctx.current_source_line, node,
+                                      key, old, candidate))
+                        ctx.index += 1
+        finally:
+            ctx.stack.pop()
+
+    walk_list(tree)
+    return tree, sites
+
+
+def mutated_source(tree, site, remove_newline=False):
+    _line_no, _index, _line, node, key, old, new = site
+    setattr(node, key, new)
+    try:
+        out = tree.get_code().replace(" not not ", " ")
+    finally:
+        setattr(node, key, old)
+    if remove_newline and out.endswith("\n"):
+        out = out[:-1]
+    return out
+
+
+def _ancestor_pids(proc_root="/proc"):
+    pids = {os.getpid()}
+    pid = os.getpid()
+    while pid > 1:
+        try:
+            stat = open(os.path.join(proc_root, str(pid), "stat")).read()
+            pid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except Exception:
+            break
+        if pid in pids:
+            break
+        pids.add(pid)
+    return pids
+
+
+def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
+    """Kill every process left in the shard cwd (root) except
+    this process and its ancestors (the workflow wrapper shell
+    shares the shard cwd). Repeats until clean: a looping
+    spawner that keeps spawning is killed with its children,
+    never left to accumulate across mutants (shard22 root).
+    Returns the sorted killed pids; still-dirty past the
+    deadline rejects by name."""
+    root = os.path.abspath(root or os.getcwd())
+    exclude = _ancestor_pids(proc_root)
+    killed = []
+    deadline = time.monotonic() + deadline_s
+    while True:
+        found = []
+        for entry in os.listdir(proc_root):
+            if not entry.isdigit() or int(entry) in exclude:
+                continue
+            try:
+                cwd = os.readlink(os.path.join(proc_root, entry, "cwd"))
+            except OSError:
+                continue
+            if cwd == root or cwd.startswith(root + "/"):
+                found.append(int(entry))
+        if not found:
+            return sorted(killed)
+        for pid in found:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed.append(pid)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"REJECT enhanced-orphan-sweep root={root} "
+                f"remaining={found} killed={sorted(killed)}")
+        time.sleep(0.05)
+
+
+def _kill_group(pid):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        deadline = time.monotonic() + (5.0 if sig == signal.SIGTERM
+                                       else 2.0)
+        while time.monotonic() < deadline:
+            try:
+                done, _status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if done == pid:
+                return
+            time.sleep(0.02)
+
+
+def _child_tail(out_path, limit=4000):
+    """Bounded tail of child output, credential-shaped env
+    values redacted before it can reach the shard log.
+    Redaction runs on a wider window before truncating, so a
+    long secret crossing the tail boundary cannot leak a
+    chunk; credential URLs (LOKI_PUSH_URL shape) are covered
+    by key words and by userinfo redaction."""
+    try:
+        with open(out_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 65536))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for key, value in os.environ.items():
+        if len(value) >= 8 and any(
+                word in key.upper() for word in
+                ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "KEY",
+                 "AUTH", "CREDENTIAL", "LOKI", "URL")):
+            tail = tail.replace(value, "[redacted]")
+    tail = re.sub(r"://[^/@\s]+@", "://[redacted]@", tail)
+    return tail[-limit:]
+
+
+def _dump_child_tail(out_path=None):
+    tail = _child_tail(out_path) if out_path else _last_child_output[0]
+    if tail.strip():
+        print("enhanced child output tail:\n" + tail, flush=True)
+    return tail
+
+
+def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
+    """Fork one worker (pytest already imported in the parent,
+    startup paid once per shard); the child runs pytest.main
+    in-process fail-fast and reports rc + measured per-test
+    durations. timeout_s is the mutmut bad_timeout bound
+    (baseline*10); cap_s is the #160 runner cap whose expiry
+    maps to killed, exactly as the subprocess runner did.
+    The child's whole process group is killed/reaped and the
+    shard cwd swept for orphans after every run, on every
+    path; the child-output temp file is removed on every path.
+    Worker crash raises EnhancedCrash named
+    REJECT enhanced-worker-crash with the bounded redacted
+    tail dumped; the caller verdicts it killed (mutant) or
+    rejects the shard (baseline), never silent."""
+    import pytest  # parent import: fork inherits it per shard
+    read_fd, write_fd = os.pipe()
+    out_fd, out_path = tempfile.mkstemp(prefix="enh-child-")
+    start = time.monotonic()
+    # block delivery across fork + child-pid publication: a
+    # SIGTERM landing in that window would run the engine
+    # handler with no child published and orphan the session
+    mask = signal.pthread_sigmask(
+        signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    try:
+        pid = os.fork()
+    except BaseException:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        os.close(read_fd); os.close(write_fd); os.close(out_fd)
+        os.unlink(out_path)
+        raise
+    if pid == 0:  # child worker
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, signal.SIG_DFL)
+        try:
+            os.setsid()
+            os.close(read_fd)
+            os.dup2(out_fd, 1)
+            os.dup2(out_fd, 2)
+            # rebind: a redirected parent sys.stdout (StringIO
+            # in tests) would otherwise swallow pytest output
+            # in the child and the tail file would stay empty
+            sys.stdout = open(1, "w", closefd=False)
+            sys.stderr = open(2, "w", closefd=False)
+            durations = {}
+
+            class _Durations:
+                def pytest_runtest_logreport(self, report):
+                    durations[report.nodeid] = durations.get(
+                        report.nodeid, 0.0) + report.duration
+
+            # stale .pyc (same size, same mtime second) must
+            # never mask a mutant: no bytecode write, and pyc
+            # lookup redirected to an empty per-child prefix
+            # fresh imports only: evict parent modules loaded
+            # from the shard cwd (mutated files must re-import)
+            # and stale modules whose file is gone
+            cwd = os.getcwd()
+            for _name, _mod in list(sys.modules.items()):
+                _file = getattr(_mod, "__file__", None)
+                if _file and (os.path.abspath(_file).startswith(
+                        cwd + "/") or not os.path.exists(_file)):
+                    del sys.modules[_name]
+            sys.dont_write_bytecode = True
+            args = ["-x", "-q", "-p", "no:cacheprovider"] + list(nodeids)
+            sys.argv = ["pytest"] + args
+            rc = int(pytest.main(args, plugins=[_Durations()]))
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.write(write_fd, json.dumps(
+                {"rc": rc, "durations": durations}).encode())
+        except BaseException:
+            os._exit(70)
+        os._exit(0)
+    _active_child[0] = pid
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    os.close(write_fd)
+    os.close(out_fd)
+    deadline_s = min(timeout_s, cap_s)
+    payload = b""
+    timed_out = False
+    try:
+        while True:
+            remaining = start + deadline_s - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _w, _x = select.select([read_fd], [], [],
+                                          min(remaining, 0.5))
+            if ready:
+                chunk = os.read(read_fd, 65536)
+                if not chunk:
+                    break
+                payload += chunk
+                try:
+                    json.loads(payload)
+                    break  # grandchildren may hold the pipe open
+                except ValueError:
+                    pass
+            else:
+                done, _status = os.waitpid(pid, os.WNOHANG)
+                if done == pid:
+                    # drain whatever the child wrote before exit
+                    while True:
+                        ready, _w, _x = select.select(
+                            [read_fd], [], [], 0)
+                        if not ready:
+                            break
+                        chunk = os.read(read_fd, 65536)
+                        if not chunk:
+                            break
+                        payload += chunk
+                    _reap_status[0] = _status
+                    break
+    finally:
+        os.close(read_fd)
+        _last_child_output[0] = _child_tail(out_path)
+        try:
+            os.unlink(out_path)
+        except OSError:
+            pass
+        _active_child[0] = None
+    if timed_out:
+        _kill_group(pid)
+        swept = sweep_orphans()
+        if swept:
+            print(f"enhanced-orphan-sweep killed={swept} "
+                  f"after=timeout", flush=True)
+        if timeout_s <= cap_s:
+            raise EnhancedTimeout(
+                f"REJECT enhanced-timeout bound_s={timeout_s} "
+                f"nodeids={len(nodeids)}")
+        return 1, {}, time.monotonic() - start
+    status = _reap_status[0]
+    if status is None:
+        _done, status = os.waitpid(pid, 0)
+    _reap_status[0] = None
+    # whole group + cwd orphans, every path (shard22 root fix)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    swept = sweep_orphans()
+    if swept:
+        print(f"enhanced-orphan-sweep killed={swept}", flush=True)
+    elapsed = time.monotonic() - start
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 \
+            or not payload:
+        _dump_child_tail()
+        raise EnhancedCrash(
+            f"REJECT enhanced-worker-crash pid={pid} "
+            f"status={status} payload_bytes={len(payload)}")
+    result = json.loads(payload)
+    return result["rc"], result["durations"], elapsed
+
+
+_reap_status = [None]
+_last_child_output = [""]
+
+
+def _parse_enhanced(argv):
+    opts = {"paths": [], "tests_dirs": ["clean", "tools"],
+            "test_files": list(TEST_FILES), "use_coverage": False,
+            "rerun_all": False, "baseline_s": None,
+            "config": "mutmut_config.py", "config_explicit": False}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--paths-to-mutate", "--tests-dir",
+                   "--test-files", "--baseline-s", "--config") \
+                and i + 1 >= len(argv):
+            raise RuntimeError(
+                f"REJECT enhanced-arg missing-value arg={arg!r}")
+        if arg == "--paths-to-mutate":
+            i += 1
+            opts["paths"] = argv[i].split(",")
+        elif arg == "--tests-dir":
+            i += 1
+            opts["tests_dirs"] = argv[i].split(",")
+        elif arg == "--test-files":
+            i += 1
+            opts["test_files"] = argv[i].split(",")
+        elif arg == "--config":
+            i += 1
+            opts["config"] = argv[i]
+            opts["config_explicit"] = True
+        elif arg == "--use-coverage":
+            opts["use_coverage"] = True
+        elif arg == "--rerun-all":
+            opts["rerun_all"] = True
+        elif arg == "--baseline-s":
+            i += 1
+            try:
+                opts["baseline_s"] = float(argv[i])
+            except ValueError:
+                raise RuntimeError(
+                    "REJECT enhanced-arg baseline-s "
+                    f"value={argv[i]!r}")
+        else:
+            raise RuntimeError(f"REJECT enhanced-arg arg={arg!r}")
+        i += 1
+    if not opts["paths"]:
+        raise RuntimeError("REJECT enhanced-arg paths-to-mutate empty")
+    return opts
+
+
+def _enhanced_term_handler(signum, frame):
+    if _active_child[0] is not None:
+        try:
+            os.killpg(_active_child[0], signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if _active_file[0] is not None:
+        with open(_active_file[0][0], "w") as fh:
+            fh.write(_active_file[0][1])
+    try:
+        sweep_orphans()
+    except RuntimeError:
+        pass
+    raise SystemExit(1)
+
+
+def main_enhanced(argv):
+    olds = {sig: signal.signal(sig, _enhanced_term_handler)
+            for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        return _main_enhanced(argv)
+    finally:
+        for sig, old in olds.items():
+            signal.signal(sig, old)
+
+
+def _main_enhanced(argv):
+    import glob
+    import shlex
+    opts = _parse_enhanced(argv)
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    sys.dont_write_bytecode = True
+    # stale .pyc (same size, same mtime second) must never mask
+    # a mutant: drop shard bytecode once; children write none.
+    # (An empty pycache_prefix would recompile the world.)
+    import shutil
+    for _root, _dirs, _files in os.walk(os.getcwd()):
+        if _root.count(os.sep) - os.getcwd().count(os.sep) > 1:
+            _dirs[:] = []
+        if "__pycache__" in _dirs:
+            shutil.rmtree(os.path.join(_root, "__pycache__"),
+                          ignore_errors=True)
+            _dirs.remove("__pycache__")
+    if os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
+    import mutmut
+    # pony cache binds once per process; a shard process is
+    # fresh, but in-process callers (tests) may move cwd: reload
+    # the cache module so .mutmut-cache is this cwd's, never a
+    # previous directory's rows
+    import mutmut.cache as _cache
+    if _cache.db.provider is not None:
+        bound = getattr(getattr(_cache.db.provider, "pool", None),
+                        "filename", None)
+        if bound != os.path.abspath(".mutmut-cache"):
+            import importlib
+            importlib.reload(_cache)
+    from mutmut.cache import (cached_hash_of_tests, cached_test_time,
+                              get_cached_mutation_statuses,
+                              hash_of_tests, set_cached_test_time,
+                              update_mutant_status)
+    # covering-test selection hook from the shard cwd, exact
+    # mutmut_config.pre_mutation (shard ownership + nodeids)
+    mutmut_config = None
+    if opts["config_explicit"] and not os.path.exists(opts["config"]):
+        raise RuntimeError(
+            f"REJECT enhanced-config-missing path={opts['config']!r}")
+    if os.path.exists(opts["config"]):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "mutmut_config_enhanced", opts["config"])
+        mutmut_config = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mutmut_config)
+    tests_dirs = []
+    for path in opts["tests_dirs"]:
+        tests_dirs.extend(glob.glob(path, recursive=True))
+    tests_hash = hash_of_tests(tests_dirs)
+    coverage_data = None
+    covered = None
+    if opts["use_coverage"]:
+        coverage_data = mutmut.read_coverage_data()
+        mutmut.check_coverage_data_filepaths(coverage_data)
+        covered = {}
+    config = mutmut.Config(
+        swallow_output=True,
+        test_command="python3 /tmp/mutmut_runner.py",
+        covered_lines_by_filename=covered,
+        baseline_time_elapsed=0.0,
+        test_time_multiplier=2.0, test_time_base=0.0,
+        dict_synonyms=[""], total=0, using_testmon=False,
+        tests_dirs=tests_dirs, hash_of_tests=tests_hash,
+        post_mutation=None, pre_mutation=None,
+        coverage_data=coverage_data, paths_to_mutate=opts["paths"],
+        mutation_types_to_apply=set(mutmut.mutations_by_type),
+        no_progress=True, ci=False, rerun_all=opts["rerun_all"])
+    # baseline: cached time on exact tests-hash match, else one
+    # full-suite forked run (mutmut time_test_suite semantics);
+    # its measured per-test durations seed cheapest-first costs
+    costs = {}
+    if opts["baseline_s"] is not None:
+        baseline = opts["baseline_s"]
+    elif cached_test_time() is not None \
+            and cached_hash_of_tests() == tests_hash:
+        baseline = cached_test_time()
+        try:
+            costs = {k: float(v) for k, v in json.load(
+                open(".enhanced-costs.json")).items()}
+        except (OSError, ValueError, AttributeError):
+            costs = {}
+        print(f"enhanced-baseline cached_s={baseline:.3f} "
+              f"costs={len(costs)}", flush=True)
+    else:
+        try:
+            rc, costs, baseline = run_tests_forked(
+                opts["test_files"], timeout_s=600.0, cap_s=600.0)
+        except (EnhancedCrash, EnhancedTimeout) as e:
+            print(f"REJECT enhanced-baseline phase=baseline {e}",
+                  flush=True)
+            return 1
+        if rc != 0:
+            print(f"REJECT enhanced-baseline rc={rc}", flush=True)
+            _dump_child_tail()
+            return 1
+        set_cached_test_time(baseline, tests_hash)
+        with open(".enhanced-costs.json", "w") as fh:
+            json.dump(costs, fh)
+        print(f"enhanced-baseline elapsed_s={baseline:.3f} "
+              f"costs={len(costs)}", flush=True)
+    config.baseline_time_elapsed = baseline
+    # enumeration: mutmut registers cache rows in its own order;
+    # held-AST sites must match that universe exact or reject
+    mutations_by_file = {}
+    held = {}
+    for filename in opts["paths"]:
+        from mutmut.cache import update_line_numbers
+        update_line_numbers(filename)
+        mutmut.add_mutations_by_file(
+            mutations_by_file, filename, [""], config)
+        source = open(filename).read()
+        tree, sites = capture_sites(filename, source, config)
+        ids = mutations_by_file[filename]
+        check_identity(
+            "enumeration",
+            enumeration_hash([(filename, m.line_number, m.index,
+                               m.line) for m in ids]),
+            enumeration_hash([(filename, s[0], s[1], s[2])
+                              for s in sites]))
+        held[filename] = (source, tree, sites)
+    total = sum(len(v) for v in mutations_by_file.values())
+    config.total = total
+    enum_hash = enumeration_hash([
+        (f, m.line_number, m.index, m.line)
+        for f in opts["paths"] for m in mutations_by_file[f]])
+    print(f"enhanced-enumeration mutants={total} hash={enum_hash} "
+          f"baseline_s={baseline:.3f}", flush=True)
+    counts = {"ok_killed": 0, "bad_survived": 0, "ok_suspicious": 0,
+              "bad_timeout": 0, "skipped": 0}
+    done = 0
+    for filename in opts["paths"]:
+        source, tree, sites = held[filename]
+        remove_newline = bool(source) and not source.endswith("\n")
+        cached = get_cached_mutation_statuses(
+            filename, mutations_by_file[filename], tests_hash)
+        for mutation_id, site in zip(mutations_by_file[filename],
+                                     sites):
+            done += 1
+            if cached.get(mutation_id, "untested") != "untested":
+                counts[cached[mutation_id]] = \
+                    counts.get(cached[mutation_id], 0) + 1
+                continue
+            nodeids = None
+            if mutmut_config is not None \
+                    and hasattr(mutmut_config, "pre_mutation"):
+                from copy import copy as copy_obj
+                ctx = mutmut.Context(
+                    mutation_id=mutation_id, filename=filename,
+                    dict_synonyms=[""], config=copy_obj(config),
+                    source=source, index=0)
+                ctx.current_line_index = mutation_id.line_number
+                mutmut_config.pre_mutation(context=ctx)
+                if ctx.skip:
+                    counts["skipped"] += 1
+                    update_mutant_status(
+                        file_to_mutate=filename,
+                        mutation_id=mutation_id, status="skipped",
+                        tests_hash=tests_hash)
+                    continue
+                argv = shlex.split(ctx.config.test_command)
+                if len(argv) > 2:
+                    nodeids = argv[2:]
+            ordered = check_order(order_tests(nodeids, costs), costs) \
+                if nodeids else list(opts["test_files"])
+            mutated = mutated_source(tree, site, remove_newline)
+            # publish restore state before the write: a signal
+            # landing between write and publication would leave
+            # the mutated file in place
+            _active_file[0] = (filename, source)
+            with open(filename, "w") as fh:
+                fh.write(mutated)
+            start = time.monotonic()
+            try:
+                try:
+                    rc, durations, _e = run_tests_forked(
+                        ordered, timeout_s=baseline * 10.0,
+                        cap_s=300.0)
+                    survived = map_exit(rc) == 0
+                    if survived and nodeids and opts["rerun_all"]:
+                        rc, durations2, _e2 = run_tests_forked(
+                            opts["test_files"],
+                            timeout_s=baseline * 10.0, cap_s=300.0)
+                        durations.update(durations2)
+                        survived = map_exit(rc) == 0
+                    status = verdict(
+                        survived, time.monotonic() - start, baseline)
+                except EnhancedTimeout:
+                    durations = {}
+                    status = "bad_timeout"
+                except EnhancedCrash:
+                    # killed, mutmut identity (see module doc):
+                    # same verdict formula as a nonzero exit
+                    durations = {}
+                    status = verdict(
+                        False, time.monotonic() - start, baseline)
+                    print(f"REJECT enhanced-worker-crash "
+                          f"mutant={filename}:"
+                          f"{mutation_id.line_number + 1}:"
+                          f"{mutation_id.index} "
+                          f"verdict={status}", flush=True)
+            finally:
+                with open(filename, "w") as fh:
+                    fh.write(source)
+                _active_file[0] = None
+            costs.update(durations)
+            counts[status] += 1
+            update_mutant_status(
+                file_to_mutate=filename, mutation_id=mutation_id,
+                status=status, tests_hash=tests_hash)
+            live = 0
+            try:
+                while True:
+                    done_pid, _st = os.waitpid(-1, os.WNOHANG)
+                    if done_pid <= 0:
+                        break
+                    live += 1
+            except ChildProcessError:
+                pass
+            check_pool(live)
+            print(f"enhanced-mutant {filename}:"
+                  f"{mutation_id.line_number + 1}:{mutation_id.index} "
+                  f"status={status} done={done}/{total} "
+                  f"elapsed_s={time.monotonic() - start:.3f}",
+                  flush=True)
+    print(f"enhanced-done total={total} counts={counts} "
+          f"hash={enum_hash}", flush=True)
+    code = 0
+    if counts["bad_survived"]:
+        code |= 2
+    if counts["bad_timeout"]:
+        code |= 4
+    if counts["ok_suspicious"]:
+        code |= 8
+    return code
+
+
+
+# --- #431 executable verdict-identity gate vs mutmut 2.5.1 ---
+# Committed expected hash of the per-mutant status rows below;
+# a verdict flip anywhere reds REJECT enhanced-verdict-identity.
+VERDICT_IDENTITY_HASH = (
+    "d6ce11ae460e29aae6c254b5ae50e15f19be9d10b366ceb903a6aab155dd0f21")
+
+
+def _verdict_identity_fixture(td):
+    lines = []
+    for i in range(8):
+        lines.append(
+            f"def f{i}(a):\n"
+            f"    x = (a + {i + 2}) * 3 - 1\n"
+            f"    if a > {i} and a != 99:\n"
+            f"        return x + {i + 1}\n"
+            f"    return x - {i + 3}\n")
+    lines.append("def equiv():\n    return 1\n")
+    source = "".join(lines)
+    with open(os.path.join(td, "target.py"), "w") as fh:
+        fh.write(source)
+    tests = "import target\n\n\ndef test_all():\n"
+    for i in range(8):
+        for a in (i - 1, i, i + 1):
+            x = (a + i + 2) * 3 - 1
+            expected = x + i + 1 if a > i else x - (i + 3)
+            tests += f"    assert target.f{i}({a}) == {expected}\n"
+    with open(os.path.join(td, "test_target.py"), "w") as fh:
+        fh.write(tests)
+    # reference test command: same assertions, plain interpreter;
+    # AssertionError exits 1, which mutmut counts killed exactly
+    # as the runner wrapper maps a pytest failure to 1
+    with open(os.path.join(td, "check.py"), "w") as fh:
+        fh.write("import test_target\ntest_target.test_all()\n")
+    return source
+
+
+def _verdict_identity_rows(reference, statuses):
+    if len(reference) < 100 or len(statuses) != len(reference):
+        raise RuntimeError(
+            f"REJECT enhanced-verdict-identity "
+            f"reference={len(reference)} enhanced={len(statuses)}")
+    return [row[:-1] + (status,)
+            for row, status in zip(reference, statuses)]
+
+
+def verdict_identity_gate(expected_hash=None):
+    """Run 100+ synthetic mutants through mutmut 2.5.1
+    run_mutation (reference) and this enhanced engine, compare
+    per-mutant statuses exact, hash-check against the committed
+    hash. Returns the enhanced rows. Baseline pinned at 10s on
+    both sides so no timeout/suspicious timing shape can drift
+    the comparison; those shapes are pinned separately."""
+    import contextlib
+    import io
+    import shlex
+    import sqlite3
+    import mutmut
+    saved = os.getcwd()
+    with tempfile.TemporaryDirectory() as ref_td, \
+            tempfile.TemporaryDirectory() as enh_td:
+        source = _verdict_identity_fixture(ref_td)
+        _verdict_identity_fixture(enh_td)
+        # reference first, in its own cache: a cache bound to a
+        # previous directory would serve stale statuses
+        os.chdir(ref_td)
+        # stale .pyc must never mask a reference mutant either
+        os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+        real_config = mutmut.mutmut_config
+        mutmut.mutmut_config = None
+        try:
+            import mutmut.cache as _cache
+            bound = getattr(
+                getattr(_cache.db.provider, "pool", None),
+                "filename", None)
+            if bound != os.path.abspath(".mutmut-cache"):
+                import importlib
+                importlib.reload(_cache)
+            config = mutmut.Config(
+                swallow_output=True,
+                test_command=shlex.quote(sys.executable)
+                + " check.py",
+                covered_lines_by_filename=None,
+                baseline_time_elapsed=10.0, test_time_multiplier=2.0,
+                test_time_base=0.0, dict_synonyms=[""], total=999,
+                using_testmon=False, tests_dirs=["."],
+                hash_of_tests="verdict-identity", post_mutation=None,
+                pre_mutation=None, coverage_data=None,
+                paths_to_mutate=["target.py"],
+                mutation_types_to_apply=set(mutmut.mutations_by_type),
+                no_progress=True, ci=False, rerun_all=False)
+            config._default_test_command = config.test_command
+            from mutmut.cache import update_line_numbers
+            update_line_numbers("target.py")
+            by_file = {}
+            mutmut.add_mutations_by_file(
+                by_file, "target.py", [""], config)
+            reference = []
+            for mutation_id in by_file["target.py"]:
+                ctx = mutmut.Context(
+                    mutation_id=mutation_id, filename="target.py",
+                    dict_synonyms=[""], config=config,
+                    source=source, index=0)
+                reference.append((
+                    "target.py", mutation_id.line_number,
+                    mutation_id.index, mutation_id.line,
+                    mutmut.run_mutation(ctx, lambda _line: None)))
+        finally:
+            mutmut.mutmut_config = real_config
+            os.chdir(saved)
+        # enhanced engine on the identical fixture
+        os.chdir(enh_td)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main_enhanced(
+                    ["--paths-to-mutate", "target.py",
+                     "--tests-dir", ".", "--test-files",
+                     "test_target.py", "--baseline-s", "10"])
+            con = sqlite3.connect(".mutmut-cache")
+            statuses = [row[0] for row in con.execute(
+                "SELECT status FROM Mutant ORDER BY id")]
+            con.close()
+        finally:
+            os.chdir(saved)
+    rows = _verdict_identity_rows(reference, statuses)
+    check_identity("verdict", enumeration_hash(reference),
+                   enumeration_hash(rows))
+    check_identity("verdict",
+                   expected_hash or VERDICT_IDENTITY_HASH,
+                   enumeration_hash(rows))
+    counts = {}
+    for row in rows:
+        counts[row[-1]] = counts.get(row[-1], 0) + 1
+    print(f"verdict-identity mutants={len(rows)} counts={counts} "
+          f"hash={enumeration_hash(rows)}", flush=True)
+    return rows
+
+
 def main(argv):
+    if argv and argv[0] == "--verdict-identity-gate":
+        if len(argv) != 1:
+            print(f"REJECT enhanced-arg arg={argv[1]!r}", flush=True)
+            return 1
+        try:
+            verdict_identity_gate()
+            return 0
+        except RuntimeError as e:
+            print(str(e), flush=True)
+            return 1
+    if argv and argv[0] == "--enhanced":
+        try:
+            return main_enhanced(argv[1:])
+        except RuntimeError as e:
+            print(str(e), flush=True)
+            return 1
     p = None
 
     def _on_term(signum, frame):
