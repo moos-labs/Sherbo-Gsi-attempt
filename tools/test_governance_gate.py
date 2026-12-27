@@ -825,12 +825,78 @@ def test_known_gaps_435_fold_exact():
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "- #435 " not in gaps
+    assert "- #435 " not in gaps, \
+        "test_known_gaps_435_fold_exact #435 still listed"
+    # fold record lives in the non-gap prose (chronology plan_chars
+    # excludes gap lines, so a gap-line-only fold rejects
+    # governance-tdd-gap-not-folded): restoration, smoke record and
+    # survivor partition are on main, manual transition follows merge
+    prose = "\n".join(line for line in gaps.splitlines()
+                      if not line.startswith("- #"))
+    for phrase in ("#435", "PR #436", "52138399275",
+                   "docs/live-log-records/52138399275.md",
+                   "19 = 17 killed + 2 equivalent",
+                   "manual completed transition"):
+        assert phrase in prose, \
+            f"test_known_gaps_435_fold_exact fold prose missing {phrase}"
+    assert os.path.exists(os.path.join(
+        ROOT, "docs", "live-log-records", "52138399275.md")), \
+        "test_known_gaps_435_fold_exact live-log record missing"
+    # effective ratchet values, never substrings: exponent notation
+    # (95.40e-1) or a duplicate key must not pass a lowered pin
+    import ast as _ast
+    import json as _json
+
+    def effective_targets(text):
+        for node in _ast.parse(text).body:
+            if isinstance(node, _ast.Assign) and any(
+                    isinstance(x, _ast.Name) and x.id == "TARGETS"
+                    for x in node.targets):
+                keys = [_ast.literal_eval(k) for k in node.value.keys]
+                assert len(keys) == len(set(keys)), \
+                    "test_known_gaps_435_fold_exact TARGETS duplicate key"
+                return _ast.literal_eval(node.value)
+        raise AssertionError(
+            "test_known_gaps_435_fold_exact TARGETS missing")
+
+    def effective_ratchets(text):
+        def no_dupes(pairs):
+            keys = [k for k, _ in pairs]
+            assert len(keys) == len(set(keys)), \
+                "test_known_gaps_435_fold_exact ratchets duplicate key"
+            return dict(pairs)
+        return _json.loads(text, object_pairs_hook=no_dupes)
+
     gate = open(os.path.join(ROOT, "clean", "coverage_gate.py")).read()
-    assert '"tools/mutmut_runner.py": 95.40' in gate
-    ratchets = open(os.path.join(
-        ROOT, "docs", "coverage-branch-ratchets.json")).read()
-    assert '"tools/mutmut_runner.py": 94.43' in ratchets
+    targets = effective_targets(gate)
+    assert targets.get("tools/mutmut_runner.py") == 95.40, \
+        ("test_known_gaps_435_fold_exact line ratchet",
+         targets.get("tools/mutmut_runner.py"))
+    ratchets = effective_ratchets(open(os.path.join(
+        ROOT, "docs", "coverage-branch-ratchets.json")).read())
+    branch = (ratchets.get("files") or {}).get("tools/mutmut_runner.py")
+    assert branch == 94.43, \
+        ("test_known_gaps_435_fold_exact branch ratchet", branch)
+    # made-to-fail controls: each lowered/duplicate shape reds by name
+    for bad in ('TARGETS = {"tools/mutmut_runner.py": 95.40e-1}',
+                'TARGETS = {"tools/mutmut_runner.py": 95.40,'
+                ' "tools/mutmut_runner.py": 9.54}'):
+        try:
+            got = effective_targets(bad).get("tools/mutmut_runner.py")
+        except AssertionError:
+            continue
+        assert got != 95.40, \
+            "test_known_gaps_435_fold_exact exponent control passed"
+    for bad in ('{"files": {"tools/mutmut_runner.py": 94.43e-1}}',
+                '{"files": {"tools/mutmut_runner.py": 94.43,'
+                ' "tools/mutmut_runner.py": 9.443}}'):
+        try:
+            got = (effective_ratchets(bad).get("files") or {}).get(
+                "tools/mutmut_runner.py")
+        except AssertionError:
+            continue
+        assert got != 94.43, \
+            "test_known_gaps_435_fold_exact json control passed"
 
 
 # [utest->req~req-051~1]
