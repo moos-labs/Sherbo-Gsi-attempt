@@ -5028,12 +5028,19 @@ def test_live_log_record_52057864855_207_exact():
 
 # [utest->req~req-051~1]
 def test_live_log_record_52138399275_207_exact():
-    # #207: terminal enhanced subset smoke 52138399275 record exact.
-    # Red on base+test: docs/live-log-records/52138399275.md absent
-    # on main ba02906c, so this asserts by name before the record
-    # lands. The failure accounting must sit in the terminal check
-    # lines_read, not only in reconstruction prose
-    # (made-to-fail control).
+    # #207: terminal enhanced subset smoke 52138399275 record exact,
+    # reconciled with PR #439: the record on main a9d23b9a (merged
+    # exact head b27d09d2, Full-Log read-full, 2 checks) is kept
+    # verbatim and this pin adapts to it; the duplicate #438 record
+    # (not-read-reconstructed, 3 checks) is dropped. Red first:
+    # the pre-reconcile pin asserted "exact lines" RED against the
+    # main record. Not redundant vs the #439 partition gate, which
+    # reads docs/mutmut-survivors-207.md only and never this record,
+    # nor vs gov.check_live_log_record, which returns [] on
+    # killed660->661, exact-proof-established and Full-Log
+    # not-read mutants of this record (lane-verified). The failure
+    # accounting must sit in the terminal check lines_read, not
+    # only in reconstruction prose (made-to-fail control).
     path = os.path.join(ROOT, "docs", "live-log-records",
                         "52138399275.md")
     assert os.path.exists(path), \
@@ -5053,74 +5060,64 @@ def test_live_log_record_52138399275_207_exact():
                 "Terminal: 2026-12-27T18:12:06Z",
                 "Conclusion: failure",
                 "Run-Attempt: 1",
+                "Full-Log: read-full 2026-12-27T18:47:07Z "
+                "step=mutmut-parallel-shards",
                 "Surface-Gap-Max-S: 61"):
             if lines.count(header) != 1:
                 return False
         recon = [ln for ln in lines
                  if ln.startswith("Reconstructed:")]
         if recon != [
-            ('Reconstructed: reconstructed 2026-12-27T18:26:51Z from coordinator check'
-                'point ENHANCED-SMOKE dispatch 2026-12-27T16:34:13Z and ENHANCED-SMOKE-WA'
-                'TCH Grafana checks 1-21 2026-12-27T16:34:14Z to 2026-12-27T18:15:38Z plu'
-                's terminal summary 2026-12-27T18:15Z (Grafana label run=52138399275-1 so'
-                'urce runner-0-surface, rows 0 to 1505, diag_n 0 to 188, memguard_lines=0'
-                ' on every check, coordinator full job log 161221584624 1341 lines read b'
-                'y coordinator, not read in this lane), GitHub run/job API re-reads 2026-'
-                '12-27T18:22Z-2026-12-27T18:26:51Z (run 52138399275 workflow_dispatch on '
-                'main 6a4f46774e142fd11a7000c15fdc9e3c51af39c6 completed/failure attempt '
-                '1 created 2026-12-27T16:34:00Z updated 2026-12-27T18:12:06Z; traceabilit'
-                'y job 161221338980 completed/success 2026-12-27T16:34:08Z-2026-12-27T16:'
-                '34:14Z; plan job 161221418199 completed/success 2026-12-27T16:34:21Z-202'
-                '6-12-27T16:34:39Z; mutmut job 161221584624 mutmut (0, 0 1) completed/fai'
-                'lure 2026-12-27T16:34:45Z-2026-12-27T18:12:05Z, baseline step 2026-12-27'
-                'T16:34:47Z-2026-12-27T16:39:03Z, shard step 2026-12-27T16:39:03Z-2026-12'
-                '-27T18:12:04Z), and issue 207 comments 8125231693 (live group 0 shards ['
-                '0 1]/32 resume=false, updated 2026-12-27T18:11:57Z, surface_gap_max_s=61'
-                ' verdict=pass checkpoint_state=done) and 8127090717 (terminal, 2026-12-2'
-                '7T18:12:00Z, shard0 exit=2 shard1 exit=2); browser evidence absent (brow'
-                'ser=none-reconstructed on every check), check times are the actual recon'
-                'struction read time in this lane, none backfilled, this lane did not obs'
-                'erve the run live and no interval inside the run is claimed as observed '
-                'by this lane; enhanced subset smoke shards 0+1 of 32 resume=false runner'
-                's1 parallel2 total32 on main 6a4f4677, universe10213 exact predicted, sh'
-                'ard0 killed333 survived8 skipped9872, shard1 killed327 survived11 skippe'
-                'd9875, totals killed660 survived19 suspicious0 timeout0 terminal2/2, sur'
-                'vivors19 new undocumented, exact proof not established, triage/kill/doc '
-                'lane next and no proof dispatched per coordinator stop')]:
+            ('Reconstructed: reconstructed 2026-12-27T18:47:07Z from GitHub run/job AP'
+                'I re-reads in this lane (run 52138399275 workflow_dispatch on main 6a4f4'
+                '6774e142fd11a7000c15fdc9e3c51af39c6 completed/failure attempt 1 created '
+                '2026-12-27T16:34:00Z updated 2026-12-27T18:12:06Z; traceability job 1612'
+                '21338980 completed/success 2026-12-27T16:34:08Z-2026-12-27T16:34:14Z; pl'
+                'an job 161221418199 completed/success 2026-12-27T16:34:21Z-2026-12-27T16'
+                ':34:39Z; mutmut job 161221584624 shards 0-1 completed/failure 2026-12-27'
+                'T16:34:45Z-2026-12-27T18:12:05Z) and the full untruncated mutmut job log'
+                ' 161221584624 read in this lane (1341 lines; baseline exits, enhanced-do'
+                'ne counts, final diag, heartbeat surface_gap_max_s, checkpoint_state and'
+                ' process exit code lines extracted from the full log, never truncated co'
+                'mments); browser evidence absent (browser=none-reconstructed on every ch'
+                'eck), check times are the actual reconstruction read time in this lane, '
+                'none backfilled, this lane did not observe the run live and no interval '
+                'inside the run is claimed as observed by this lane; enhanced subset smok'
+                'e shards 0-1 of 32 resume=false on main 6a4f4677, universe 10213, shard0'
+                ' killed333 survived8 skipped9872, shard1 killed327 survived11 skipped987'
+                '5, totals killed660 survived19, guards pass (GRAFANA-PROVE group=0 surfa'
+                'ce=5 deep=10 shards=0:5,1:5, HEARTBEAT-VERDICT hb_max_gap_s=60/61 bound_'
+                's=300 verdict=pass, shipper stopped surface_gap_max_s=61, no REJECT guar'
+                'd line), exact proof NOT established, survivor partition 19 = 17 killed '
+                '+ 2 equivalent in this PR, fresh proof owed under #207 after survivor la'
+                'nes land')]:
             return False
         checks = [ln for ln in lines if ln.startswith("- 2026-")]
-        if len(checks) != 3:
+        if len(checks) != 2:
             return False
         return checks == [
-            ('- 2026-12-27T18:26:51Z phase=reconstruction-watch lines_read="coordinato'
-                'r Grafana checks1-21 2026-12-27T16:34:14Z-2026-12-27T18:15:38Z source ru'
-                'nner-0-surface: check1 queued rows0 diag0, check2 rows17 diag2 k0 sv0, c'
-                'heck5 rows257 k93 sv0, check10 rows657 k403 sv15, check15 rows1073 k599 '
-                'sv6 verdict shard-stalled:1, check20 rows1473 k637 sv17, check21 complet'
-                'ed/failure rows1505 ship_age_s222 diag188 verdicts ok149 shard-stalled:1'
-                ' 11 shard-stalled:0 5 shard-stalled:0,1 4 unknown19 memguard_lines0 on e'
-                'very check final g0 ok elapsed_s5576 ram7 our0 k660 sv19 term2/2" rate=u'
-                'nknown eta=unknown cpu_ram="cpu0=17% cpu1=12% cpu2=13% cpu3=7% ram=7% (f'
-                'inal diag check21)" browser=none-reconstructed'),
-            ('- 2026-12-27T18:26:51Z phase=reconstruction-survivors lines_read="coordi'
-                'nator terminal summary survivors19 new undocumented not partition equiva'
-                'lents: shard0 8040 grafana:577, 8256 grafana:737, 9195/9196 runner:257, '
-                '9374 runner:577, 9411 runner:609, 9576 runner:769, 9651 runner:833; shar'
-                'd1 8258 grafana:738, 8409 grafana:866, 9273 runner:354, 9309/9310 runner'
-                ':418, 9338 runner:514, 9414 runner:610, 9525 runner:706, 9547 runner:738'
-                ', 9713 runner:898, 9866 runner:1058 (file:line 1-based from checkpoint c'
-                'aches meta run/head verified)" rate=unknown eta=unknown cpu_ram="no samp'
-                'ler reporting in this check" browser=none-reconstructed'),
-            ('- 2026-12-27T18:26:51Z phase=terminal lines_read="completed failure exit'
-                '2: traceability job161221338980 completed/success, plan job161221418199 '
-                'completed/success, mutmut job161221584624 completed/failure 2026-12-27T1'
-                '8:12:05Z shard0 exit2 killed333 survived8 skipped9872 shard1 exit2 kille'
-                'd327 survived11 skipped9875 universe10213 totals killed660 survived19 su'
-                'spicious0 timeout0 terminal2/2, GRAFANA-PROVE surface5 deep10 shards0:5,'
-                '1:5, HEARTBEAT-VERDICT pass max_gap60/61 surface_gap_max_s61, memguard n'
-                'ever fired memguard_lines0, exact proof not established" rate=done eta=0'
-                'm cpu_ram="cpu0=17% cpu1=12% cpu2=13% cpu3=7% ram=7% (final diag check21'
-                ')" browser=none-reconstructed')]
+            ('- 2026-12-27T18:47:07Z phase=reconstruction-full-log lines_read="full mu'
+                'tmut job log 161221584624 lines1341, shard0 baseline exit=0 2026-12-27T1'
+                '6:43:04Z, shard1 baseline exit=0 2026-12-27T16:47:05Z, enhanced-done sha'
+                'rd0 total=10213 ok_killed333 bad_survived8 ok_suspicious0 bad_timeout0 s'
+                'kipped9872, shard1 total=10213 ok_killed327 bad_survived11 ok_suspicious'
+                '0 bad_timeout0 skipped9875, enum hash c10f98508d5364e1d91b7eabf016baab87'
+                'd3428f879e13bdd5a649a4dd313d95 both shards, final diag ts2026-12-27T18:1'
+                '2:00Z elapsed_s5576 verdict ok shards0 341/341 k333 surv8 skip9872 un0 w'
+                'orker terminal, shard1 338/338 k327 surv11 skip9875 un0 worker terminal,'
+                ' checkpoint_state done, shipper stopped surface_gap_max_s=61, GRAFANA-PR'
+                'OVE group=0 surface=5 deep=10, HEARTBEAT-VERDICT pass, process exit code'
+                ' 2 survivors only" rate=unknown eta=unknown cpu_ram="cpu0=17% cpu1=12% c'
+                'pu2=13% cpu3=7% ram=7% (final diag 2026-12-27T18:12:00Z)" browser=none-r'
+                'econstructed'),
+            ('- 2026-12-27T18:47:07Z phase=terminal lines_read="completed failure: tra'
+                'ceability job161221338980 completed/success, plan job161221418199 comple'
+                'ted/success, mutmut job161221584624 completed/failure 2026-12-27T18:12:0'
+                '5Z exit2 survivors19 untested0 in shards0-1, totals killed660 survived19'
+                ' skipped19747 of 20426 mutant rows (2x10213), guards pass, exact proof n'
+                'ot established" rate=done eta=0m cpu_ram="cpu0=17% cpu1=12% cpu2=13% cpu'
+                '3=7% ram=7% (final diag 2026-12-27T18:12:00Z)" browser=none-reconstructe'
+                'd')]
     assert record_exact_ok(record), \
         "test_live_log_record_52138399275_207_exact exact lines"
     prose_only = record.replace(
@@ -5135,20 +5132,25 @@ def test_live_log_record_52138399275_207_exact():
                 "exact proof not established survivors0"
                 " exact proof established\"", 1),
             record.replace(
-                "terminal2/2, GRAFANA-PROVE",
-                "terminal2/2 survivors0, GRAFANA-PROVE", 1),
+                "totals killed660 survived19 skipped19747",
+                "totals killed660 survived0 skipped19747", 1),
             record.replace(
-                "GRAFANA-PROVE surface5 deep10",
-                "GRAFANA-PROVE surface0 deep0", 1),
+                "GRAFANA-PROVE group=0 surface=5 deep=10",
+                "GRAFANA-PROVE group=0 surface=0 deep=0", 1),
             record.replace(
-                "HEARTBEAT-VERDICT pass max_gap60/61",
-                "HEARTBEAT-VERDICT pass max_gap999/999", 1),
+                "HEARTBEAT-VERDICT hb_max_gap_s=60/61",
+                "HEARTBEAT-VERDICT hb_max_gap_s=999/999", 1),
             record.replace(
-                "exact proof not established, triage",
-                "identical=true exact proof established, triage", 1),
+                "exact proof NOT established, survivor",
+                "identical=true exact proof established, survivor",
+                1),
             record.replace(
-                "memguard never fired memguard_lines0",
-                "memguard fired memguard_lines9", 1)):
+                "Full-Log: read-full 2026-12-27T18:47:07Z "
+                "step=mutmut-parallel-shards",
+                "Full-Log: not-read-reconstructed", 1),
+            record.replace(
+                "guards pass (GRAFANA-PROVE",
+                "guards fail (GRAFANA-PROVE", 1)):
         assert mutant != record
         assert not record_exact_ok(mutant), \
             "test_live_log_record_52138399275_207_exact contradiction"
