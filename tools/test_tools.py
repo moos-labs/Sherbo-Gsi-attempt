@@ -6782,7 +6782,7 @@ def test_plan_pytest_install_207_exact():
                 continue
             if job is None:
                 continue
-            if line.lstrip().startswith("#"):
+            if line.strip().startswith("#"):
                 continue
             if "pip install" in line and \
                     '"pytest==8.3.4"' in line:
@@ -6845,6 +6845,12 @@ def test_plan_pytest_install_207_exact():
     # unpinned install in job a does not cover job a2 either
     assert violations(unpinned) == [
         "a2:tools/test_tools.py"], violations(unpinned)
+    commented = wf.replace(
+        'python3 -m pip install --quiet "pytest==8.3.4"',
+        '# python3 -m pip install --quiet "pytest==8.3.4"', 1)
+    assert commented != wf
+    assert violations(commented) == [
+        "plan:tools/test_mutmut_grafana.py"], violations(commented)
     same_job_unpinned = (
         "jobs:\n  a:\n    steps:\n      - run: python3 -m pip "
         "install --quiet pytest\n      - run: python3 "
@@ -6852,15 +6858,6 @@ def test_plan_pytest_install_207_exact():
     assert violations(same_job_unpinned) == [
         "a:tools/test_mutmut_grafana.py"], \
         violations(same_job_unpinned)
-    commented = (
-        "jobs:\n  a:\n    steps:\n"
-        "      - run: |\n"
-        "          # python3 -m pip install --quiet "
-        "\"pytest==8.3.4\"\n"
-        "          python3 tools/test_mutmut_grafana.py\n")
-    assert violations(commented) == [
-        "a:tools/test_mutmut_grafana.py"], \
-        violations(commented)
 
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
