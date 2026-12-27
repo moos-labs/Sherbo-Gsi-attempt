@@ -599,7 +599,7 @@ until the fresh exact proof.
 - 1517 clean/log_agent.py:1018: range(3) to range(4); a==2 raises on both except paths, extra iteration unreachable
 - 2352 clean/log_agent.py:1684: triage sketched killable, corrected equivalent in lane K2: filter split unchanged, defect contents unobserved
 - 2415 clean/log_agent.py:1743: triage sketched killable, corrected equivalent on exact-diff evidence in lane G3-KILL: report() default cap=20 to 21 never binds, only default-cap caller watch-query-failed bounded to 5 reports per source by query_reports < 5, other callers pass cap=1/5/20 explicitly
-- 2420 clean/log_agent.py:1747: report() return value ignored by every caller (structural/watch paths, log_agent.py:1772,1790,1816); suppressed counter/anomalies/push identical. Dead return — prefer removing return values over documenting.
+- 2420 clean/log_agent.py:1747: report() return value ignored by every caller (structural/watch paths, log_agent.py:1787,1805,1831); suppressed counter/anomalies/push identical. Dead return — prefer removing return values over documenting.
 - 2602 clean/log_agent.py:1864: seen_run/in_echo/in_env/post/action_step False to None; truth-tested only
 - 2603 clean/log_agent.py:1865: echo_n 0 to None; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
 - 2604 clean/log_agent.py:1865: echo_n 0 to 1; echo counting unreachable before a group Run line resets echo_n=0 and sets in_echo
