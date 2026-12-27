@@ -5319,9 +5319,31 @@ def test_kill_207_proof52023241288_graf_a_partition_exact():
                "graf_a_*:red-alone" for r in killed)
     assert all(r[3] == "proof" for r in equiv)
     assert all(int(r[1]) < 650 for r in rows)
+    # exact row pin: any fabricated/altered id, line, diff,
+    # result or evidence token changes this hash
+    import hashlib
+    row_lines = [l for l in section.splitlines()
+                 if l.startswith("- ")]
+    assert hashlib.sha256(
+        "\n".join(row_lines).encode()).hexdigest() == \
+        "d5bcba033f2f47920b7b71b2c122844fbbf5725365b6318c3c015319336893e3"
     # made-to-fail control: one swapped result breaks counts
     swapped = section.replace("result=killed",
                               "result=equivalent", 1)
     bad = re.findall(r"result=(killed|equivalent)", swapped)
     assert (bad.count("killed"), bad.count("equivalent")) \
         != (103, 30)
+
+
+if __name__ == "__main__":
+    test_kill_207_proof52023241288_graf_a_constants_defaults()
+    test_kill_207_proof52023241288_graf_a_diag_line_exact()
+    test_kill_207_proof52023241288_graf_a_shard_counts()
+    test_kill_207_proof52023241288_graf_a_mutmut_parent()
+    test_kill_207_proof52023241288_graf_a_sample_procs()
+    test_kill_207_proof52023241288_graf_a_sample_system()
+    test_kill_207_proof52023241288_graf_a_tmp_bytes()
+    test_kill_207_proof52023241288_graf_a_diag_for_ship_env()
+    test_kill_207_proof52023241288_graf_a_diag_deadline_rows()
+    test_kill_207_proof52023241288_graf_a_diag_launching()
+    test_kill_207_proof52023241288_graf_a_partition_exact()
