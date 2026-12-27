@@ -6746,6 +6746,140 @@ def test_enhanced_python_mutant_engine_exact():
         sys.argv = saved_argv
 
 
+# [utest->req~req-058~1]
+def test_plan_pytest_install_207_exact():
+    # #207 re-smoke 52161891498: plan job grafana step ran
+    # tools/test_mutmut_grafana.py with no pytest installed; its
+    # kill test calls mr.run_tests_forked, which imports pytest
+    # (tools/mutmut_runner.py:443), so plan died
+    # ModuleNotFoundError and mutmut was skipped, zero shards.
+    # Structural gate, not one step: every workflow job that runs
+    # a test file needing pytest (direct import, -m pytest, or
+    # run_tests_forked) must install the pinned pytest==8.3.4
+    # (the CI/baseline pin) earlier in the same job. A job is a
+    # fresh runner: an install in another job proves nothing.
+    import glob
+    import re
+
+    def needs_pytest(rel):
+        text = open(os.path.join(ROOT, rel)).read()
+        return bool(re.search(
+            r"(?m)^\s*(?:import pytest\b|from pytest\b)"
+            r"|run_tests_forked\(|-m pytest\b", text))
+
+    def violations(wf_text):
+        bad = []
+        job = None
+        installed = False
+        in_jobs = False
+        # join backslash-continued shell lines first: a split
+        # install or split test run is one logical command
+        logical = []
+        for raw in wf_text.splitlines():
+            if logical and logical[-1].rstrip().endswith("\\"):
+                logical[-1] = logical[-1].rstrip()[:-1] + raw
+            else:
+                logical.append(raw)
+        for line in logical:
+            if re.match(r"^jobs:\s*$", line):
+                in_jobs = True
+                continue
+            m = re.match(r"^  ([\w-]+):\s*$", line)
+            if in_jobs and m:
+                job, installed = m.group(1), False
+                continue
+            if job is None:
+                continue
+            if line.strip().startswith("#"):
+                continue
+            if "pip install" in line and \
+                    '"pytest==8.3.4"' in line:
+                installed = True
+            runs = []
+            if re.search(r"python3\s+(?:-u\s+)?-m\s+pytest\b",
+                         line):
+                runs.append("-m pytest")
+            runs += re.findall(
+                r"python3\s+(?:-u\s+)?(?:-m\s+coverage\s+run\s+"
+                r"[^\"]*\"\$f\"|((?:clean|tools)/test_\w+\.py))",
+                line)
+            if "for f in" in line:
+                runs += re.findall(
+                    r"((?:clean|tools)/test_\w+\.py)", line)
+            for rel in runs:
+                if rel and (rel == "-m pytest"
+                            or needs_pytest(rel)) \
+                        and not installed:
+                    bad.append(f"{job}:{rel}")
+        return bad
+
+    # the defect itself, exact: plan job installs pinned pytest
+    # before the grafana test it runs
+    wf = open(os.path.join(
+        ROOT, ".github", "workflows",
+        "mutmut-parallel.yml")).read()
+    plan = wf.split("\n  plan:\n", 1)[1].split("\n  mutmut:\n", 1)[0]
+    assert 'pip install --quiet "pytest==8.3.4"' in plan, \
+        "test_plan_pytest_install_207_exact plan install missing"
+    assert plan.index('"pytest==8.3.4"') < plan.index(
+        "python3 tools/test_mutmut_grafana.py"), \
+        "test_plan_pytest_install_207_exact install after test"
+    # every workflow, every job
+    for path in sorted(glob.glob(os.path.join(
+            ROOT, ".github", "workflows", "*.yml"))):
+        bad = violations(open(path).read())
+        assert bad == [], (
+            "test_plan_pytest_install_207_exact "
+            f"{os.path.basename(path)} {bad}")
+    # made-to-fail controls: install removed, install in a
+    # different job, and unpinned pytest each red by name
+    stripped = wf.replace(
+        'python3 -m pip install --quiet "pytest==8.3.4"'
+        " || exit 1\n", "", 1)
+    assert stripped != wf
+    assert violations(stripped) == [
+        "plan:tools/test_mutmut_grafana.py"], violations(stripped)
+    other_job = (
+        "jobs:\n  a:\n    steps:\n      - run: python3 -m pip "
+        "install --quiet \"pytest==8.3.4\"\n  b:\n    steps:\n"
+        "      - run: python3 tools/test_mutmut_grafana.py\n")
+    assert violations(other_job) == [
+        "b:tools/test_mutmut_grafana.py"], violations(other_job)
+    unpinned = other_job.replace(
+        '"pytest==8.3.4"', "pytest").replace(
+        "  b:\n", "  a2:\n").replace(
+        "python3 tools/test_mutmut_grafana.py",
+        "python3 tools/test_tools.py")
+    # unpinned install in job a does not cover job a2 either
+    assert violations(unpinned) == [
+        "a2:tools/test_tools.py"], violations(unpinned)
+    commented = wf.replace(
+        'python3 -m pip install --quiet "pytest==8.3.4"',
+        '# python3 -m pip install --quiet "pytest==8.3.4"', 1)
+    assert commented != wf
+    assert violations(commented) == [
+        "plan:tools/test_mutmut_grafana.py"], violations(commented)
+    split_install = (
+        "jobs:\n  a:\n    steps:\n      - run: |\n"
+        "          python3 -m pip install --quiet \\\n"
+        "            \"pytest==8.3.4\"\n"
+        "          python3 tools/test_mutmut_grafana.py\n")
+    assert violations(split_install) == [], \
+        violations(split_install)
+    split_run = (
+        "jobs:\n  a:\n    steps:\n      - run: |\n"
+        "          python3 \\\n"
+        "            tools/test_mutmut_grafana.py\n")
+    assert violations(split_run) == [
+        "a:tools/test_mutmut_grafana.py"], violations(split_run)
+    same_job_unpinned = (
+        "jobs:\n  a:\n    steps:\n      - run: python3 -m pip "
+        "install --quiet pytest\n      - run: python3 "
+        "tools/test_mutmut_grafana.py\n")
+    assert violations(same_job_unpinned) == [
+        "a:tools/test_mutmut_grafana.py"], \
+        violations(same_job_unpinned)
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_mutmut207_other_watchdog_survivors_exact()
@@ -6773,4 +6907,5 @@ if __name__ == "__main__":
     test_memory_guard_yaml_dispatch_422_exact()
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
+    test_plan_pytest_install_207_exact()
     print("tools tests PASS")
