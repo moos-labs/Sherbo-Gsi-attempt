@@ -42,6 +42,7 @@ TARGETS = {
     "tools/mutmut_grafana.py": 99.31,
     "tools/mutmut_runner.py": 97.99,  # 49/50 = 98.00%
     "tools/mutmut_silence_watchdog.py": 99.45,  # 185/186 = 99.46% (#373)
+    "tools/mutmut_runner_enh.py": 90.0,  # #431 enhanced engine
 }
 # #283 denominator pin per target: deleting code to buy coverage
 # shrinks the denominator and reds coverage-denominator-drift;
@@ -60,9 +61,10 @@ DENOMINATORS = {
     "tools/governance_gate.py": 952,
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 850,
-    "tools/mutmut_runner.py": 38,
+    "tools/mutmut_grafana.py": 852,
+    "tools/mutmut_runner.py": 44,
     "tools/mutmut_silence_watchdog.py": 146,
+    "tools/mutmut_runner_enh.py": 551,
 }
 TEST_FILES = (
     "clean/test_log_agent.py",
