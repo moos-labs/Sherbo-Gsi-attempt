@@ -4806,6 +4806,95 @@ def test_kill_207_proof52023241288_other_partition_exact():
     assert validate(fake_id) is not None
 
 
+# [utest->req~req-051~1]
+def test_live_log_record_52052778021_207_exact():
+    # #207: terminal subset smoke 52052778021 record exact. Red on
+    # base+test: docs/live-log-records/52052778021.md absent on main
+    # 3e369521, so this asserts by name before the record lands.
+    # The success evidence must sit in the terminal check
+    # lines_read, not only in reconstruction prose
+    # (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52052778021.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52052778021_207_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in (
+                "Run: 52052778021",
+                "Workflow: mutmut-parallel",
+                "Issue: #207",
+                "Head: 3e36952132eeee2c364452ea9c108d53d7b921f5",
+                "Started: 2026-12-27T03:48:40Z",
+                "Job-Started: 2026-12-27T03:48:47Z",
+                "Terminal: 2026-12-27T04:35:35Z",
+                "Conclusion: success",
+                "Run-Attempt: 1",
+                "Surface-Gap-Max-S: 64"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 3:
+            return False
+        # Pin the complete terminal check line exactly: token
+        # presence would let duplicate/contradictory exit,
+        # survivors, heartbeat-gap or proof-status values pass
+        # alongside the originals (cubic P1 on PR 428).
+        return checks[-1] == (
+                '- 2026-12-27T05:08:35Z phase=terminal lines_read="completed '
+                'success: traceability job 160947508774 completed/success '
+                '2026-12-27T03:48:47Z-2026-12-27T03:48:53Z, plan job 160947566683 '
+                'completed/success 2026-12-27T03:48:58Z-2026-12-27T03:49:15Z grafana '
+                'auto-link step success, mutmut job 160947682718 mutmut (0, 0 1) '
+                'completed/success 2026-12-27T03:49:32Z-2026-12-27T04:35:34Z '
+                'baseline step 2026-12-27T03:49:36Z-2026-12-27T03:52:20Z shard step '
+                '2026-12-27T03:52:20Z-2026-12-27T04:35:31Z, issue207 live comment '
+                '8111241042 updated 2026-12-27T04:35:23Z shard0 9380/9380 killed314 '
+                'skipped9066 shard1 9380/9380 killed286 skipped9094, terminal '
+                'comment 8111994361 2026-12-27T04:35:25Z shard0 exit=0 shard1 exit=0 '
+                'survivors0 surface_gap_max_s=64 verdict=pass, subset smoke shards '
+                '0+1 only exact proof not established, fresh proof 52057864855 '
+                'in_progress at reconstruction" rate=done eta=0m cpu_ram="cpu0=22% '
+                'cpu1=17% cpu2=16% cpu3=17% ram=6% (final diag '
+                '2026-12-27T04:35:26Z)" browser=none-reconstructed')
+    assert record_exact_ok(record), \
+        "test_live_log_record_52052778021_207_exact exact lines"
+    prose_only = record.replace(
+        "Reconstructed:", "Reconstructed: surface_gap_max_s=64",
+        1).rsplit("surface_gap_max_s=64", 1)
+    prose_only = "GONE".join(prose_only)
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_52052778021_207_exact prose control"
+    for mutant in (
+            record.replace(
+                "fresh proof 52057864855 in_progress at reconstruction\"",
+                "fresh proof 52057864855 in_progress at reconstruction"
+                " shard0 exit=1 shard1 exit=1 survivors99"
+                " surface_gap_max_s=999 verdict=fail"
+                " exact proof established\"", 1),
+            record.replace(
+                "survivors0 surface_gap_max_s=64",
+                "survivors0 survivors0 surface_gap_max_s=64"
+                " surface_gap_max_s=64", 1),
+            record.replace(
+                "shard0 exit=0 shard1 exit=0",
+                "shard0 exit=0 shard0 exit=1 shard1 exit=0", 1)):
+        assert mutant != record
+        assert not record_exact_ok(mutant), \
+            "test_live_log_record_52052778021_207_exact contradiction"
+    broken = record.replace("Terminal: 2026-12-27T04:35:35Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_52052778021_207_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #207 " in "\n" + gaps, \
+        "test_live_log_record_52052778021_207_exact 207 unlisted"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4849,4 +4938,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_governance_docs()
     test_kill_207_proof52023241288_other_live_record_gaps()
     test_kill_207_proof52023241288_other_partition_exact()
+    test_live_log_record_52052778021_207_exact()
     print("governance fixtures ok")
