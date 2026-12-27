@@ -2857,8 +2857,7 @@ def test_kill_207_smoke_51991224147_grafana_survivors_exact():
                 [(0, "ok_killed"), (1, "untested")])
             con.commit(); con.close()
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
-                      sdir, "mutmut run --runner "
-                      "python3 /tmp/mutmut_runner.py")
+                      sdir, "python3 /tmp/mutmut_runner.py --enhanced")
             os.utime(out, (ts - 180, ts - 180))
             line = mg._diag_for_ship(0, [0], td, ts,
                                      {0: ([], 2)})
@@ -3171,8 +3170,7 @@ def test_kill_207_smoke_52009530632_grafana_survivors_exact():
             open(os.path.join(pdir, "status"), "w").write(
                 "VmRSS:\t1000 kB\n")
             open(os.path.join(pdir, "cmdline"), "wb").write(
-                b"mutmut\0run\0--runner\0"
-                b"python3 /tmp/mutmut_runner.py\0")
+                b"python3\0/tmp/mutmut_runner.py\0--enhanced\0")
             os.symlink(sdir, os.path.join(pdir, "cwd"))
             for key in ("MUTMUT_DIAG_BUDGET_MS",
                         "MUTMUT_DIAG_STALL_S",
@@ -3245,13 +3243,13 @@ def test_kill_207_smoke_52009530632_partition_exact():
          "busy_ms = max(1, min(250, int(", "killed", kill_ev),
         (7687, grafana + ":322", "busy_ms = max(0, min(250, int(",
          "busy_ms = max(0, min(251, int(", "killed", kill_ev),
-        (8232, grafana + ":733", 'row["worker_age_s"] = (',
+        (8232, grafana + ":708", 'row["worker_age_s"] = (',
          'row["worker_age_s"] = None', "killed", kill_ev),
-        (8319, grafana + ":801",
+        (8319, grafana + ":776",
          'sample["backlog_bytes"] = backlog_bytes',
          'sample["XXbacklog_bytesXX"] = backlog_bytes',
          "killed", kill_ev),
-        (8320, grafana + ":801",
+        (8320, grafana + ":776",
          'sample["backlog_bytes"] = backlog_bytes',
          'sample["backlog_bytes"] = None', "killed", kill_ev),
         (2468, "clean/log_agent.py:1761", '"kind"',
@@ -3731,9 +3729,8 @@ def test_heartbeat_diag_409_exact():
                 os.utime(out, (ts - 999, ts - 999))
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s0"),
-                      "mutmut run --paths-to-mutate x "
-                      "--runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced "
+                      "--paths-to-mutate x")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -3971,12 +3968,10 @@ def test_heartbeat_diag_409_exact():
             open(os.path.join(td, "s3", "launched"), "w").write("1")
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s2"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             fake_proc(proc, 113, "mutmut", "D", 1000, 6000,
                       os.path.join(td, "s3"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             os.environ.update(MUTMUT_DIAG_PROC_ROOT=proc)
             os.environ.pop("MUTMUT_DIAG_BUDGET_MS", None)
             peeks = {s: ([], 0) for s in (0, 1, 2, 3)}
@@ -4315,8 +4310,7 @@ def test_heartbeat_diag_409_exact():
             # parent map can never name a false dead-worker
             fake_proc(proc, 111, "mutmut", "S", 1000, 6000,
                       os.path.join(td, "s0"),
-                      "mutmut run --runner python3 "
-                      "/tmp/mutmut_runner.py")
+                      "python3 /tmp/mutmut_runner.py --enhanced")
             fake_proc(proc, 112, "pytest", "R", 2000, 3000,
                       os.path.join(td, "s0"),
                       "python3 /tmp/mutmut_runner.py")
@@ -4503,20 +4497,17 @@ def test_diag_worker_liveness_409_exact():
                 os.symlink(cwd, os.path.join(pdir, "cwd"))
 
             wrapper = ["bash", "-c",
-                       "ulimit -v 3145728; mutmut run "
+                       "ulimit -v 3145728; python3 "
+                       "/tmp/mutmut_runner.py --enhanced "
                        "--paths-to-mutate clean/log_agent.py "
-                       "--runner \"python3 "
-                       "/tmp/mutmut_runner.py\" --use-coverage "
-                       "> out 2>&1; echo $? > rc"]
+                       "--use-coverage > out 2>&1; echo $? > rc"]
             parent = ["/opt/hostedtoolcache/Python/3.12/x64/"
-                      "bin/python3",
-                      "/opt/hostedtoolcache/Python/3.12/x64/"
-                      "bin/mutmut", "run", "--paths-to-mutate",
+                      "bin/python3", "/tmp/mutmut_runner.py",
+                      "--enhanced", "--paths-to-mutate",
                       "clean/log_agent.py,tools/"
                       "mutmut_grafana.py", "--tests-dir",
-                      "clean,tools", "--runner",
-                      "python3 /tmp/mutmut_runner.py",
-                      "--use-coverage", "--rerun-all"]
+                      "clean,tools", "--use-coverage",
+                      "--rerun-all"]
             runner = ["python3", "/tmp/mutmut_runner.py"]
             pytest = ["python3", "-m", "pytest", "-q",
                       "tools/test_mutmut_grafana.py"]
@@ -4581,29 +4572,24 @@ def test_diag_worker_liveness_409_exact():
             assert "state=ok;" in line, line
             assert line.count("state=dead-worker") == 1, line
             assert "our_count=12" in line, line
-            # predicate forms: split runner value and
-            # --runner= form carry the marker; a marker
-            # behind a later flag does not
+            # predicate forms: enhanced parent exact; old-stack
+            # mutmut run, marker behind a later flag, and a
+            # runner without --enhanced never false-alive
             assert mg._diag_is_mutmut_parent(
+                "python3 /tmp/mutmut_runner.py --enhanced "
+                "--paths-to-mutate x")
+            assert not mg._diag_is_mutmut_parent(
                 "python3 /opt/bin/mutmut run --runner "
                 "python3 /tmp/mutmut_runner.py")
-            assert mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 /tmp/mutmut_runner.py")
-            assert mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=/tmp/mutmut_runner.py")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run --runner "
-                "python3 -m pytest --paths-to-mutate "
-                "tools/mutmut_runner.py")
+                "python3 /tmp/mutmut_runner.py --paths-to-mutate x "
+                "--enhanced")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 -m pytest")
+                "python3 /tmp/mutmut_runner.py")
             assert not mg._diag_is_mutmut_parent(
-                "python3 /opt/bin/mutmut run "
-                "--runner=python3 -m pytest "
-                "--paths-to-mutate tools/mutmut_runner.py")
+                "evil /tmp/mutmut_runner.py --enhanced")
+            assert not mg._diag_is_mutmut_parent(
+                "bash -c python3 /tmp/mutmut_runner.py --enhanced")
             # second cycle with a churned pytest child
             # spawned after prev_ts (start ts+30, btime
             # ts-10000, clk from sysconf): our_cpu numeric,
@@ -4676,7 +4662,7 @@ def _proof_env_restore(old):
 
 def _proof_proc_entry(root, pid, name="mutmut", state="S",
                       utime=100, stime=50, start=1000,
-                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      rss_kb=2048, cmdline=b"python3 /tmp/mutmut_runner.py --enhanced",
                       cwd=None, status=True):
     pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
     rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \
@@ -4937,14 +4923,15 @@ def test_kill_207_proof52023241288_graf_a_shard_counts():
 # [utest->req~req-062~1]
 def test_kill_207_proof52023241288_graf_a_mutmut_parent():
     f = mg._diag_is_mutmut_parent
-    assert f("mutmut run --runner python3 /tmp/mutmut_runner.py")
-    assert f("mutmut run --runner=/tmp/mutmut_runner.py")
-    # runner marker before the mutmut run pair is not the parent
-    assert not f("--runner /tmp/mutmut_runner.py mutmut run")
-    # runner value is the immediate next token
-    assert f("mutmut run --runner mutmut_runner")
-    assert not f("mutmut run --runner other --flag mutmut_runner")
-    assert not f("bash -c mutmut run --runner mutmut_runner")
+    assert f("python3 /tmp/mutmut_runner.py --enhanced")
+    assert f("/opt/bin/python3 /tmp/mutmut_runner.py --enhanced "
+             "--paths-to-mutate x")
+    # old-stack mutmut run is not the enhanced parent
+    assert not f("mutmut run --runner python3 /tmp/mutmut_runner.py")
+    assert not f("--enhanced python3 /tmp/mutmut_runner.py")
+    assert not f("python3 /tmp/mutmut_runner.py")
+    assert not f("python3 other.py --enhanced")
+    assert not f("bash -c python3 /tmp/mutmut_runner.py --enhanced")
 
 # [utest->req~req-062~1]
 def test_kill_207_proof52023241288_graf_a_sample_procs():
@@ -5358,7 +5345,7 @@ def _proof_env_restore(old):
 
 def _proof_proc_entry(root, pid, name="mutmut", state="S",
                       utime=100, stime=50, start=1000,
-                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      rss_kb=2048, cmdline=b"python3 /tmp/mutmut_runner.py --enhanced",
                       cwd=None, status=True):
     pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
     rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \
@@ -6280,11 +6267,12 @@ def test_kill_207_proof52023241288_graf_b_partition_exact():
 
 # [utest->req~req-062~1]
 def test_kill_207_proof52057864855_diag_pressure_disk_exact():
-    # Proof 52057864855 killable survivors, keyed by file:line+diff
-    # (ids on proof head 3e369521; enhanced stack may shift ids):
-    # tools/mutmut_grafana.py:823 sample["disk_free_bytes"] key
-    # rename; :1514-1520 _diag_pressure total/used/procs reads,
-    # 100.0 factor, * -> /, > 85 -> >= 85 / > 86, sum 1 -> 2.
+    # Proof 52057864855 killable survivors, keyed by file:line+diff,
+    # re-enumerated on main 1fe928d (runner-calibrated ids
+    # 8324, 9021-9026, 9035, 9038, 9039, 9041, 9042):
+    # tools/mutmut_grafana.py:798 sample["disk_free_bytes"] key
+    # rename; :1494-1502 _diag_pressure total/used/procs reads,
+    # counts + 1 -> + 2, 100.0 factor, * -> /, > 85 -> >= 85 / > 86.
     # Each mutant applied alone reds this test; green unmutated.
     p = mg._diag_pressure
     # ram leg: past 85 true, at 85 false, 85.5 true, 84.5 false
@@ -6337,7 +6325,7 @@ def test_kill_207_proof52057864855_partition_exact():
         r"(?: -- .*)?$")
     kill_ev = ("test_kill_207_proof52057864855_"
                "diag_pressure_disk_exact:red-alone")
-    expected = [(1517, 'clean/log_agent.py:1018', 'for a in range(3):', 'for a in range(4):', 'equivalent', 'proof'), (2445, 'clean/log_agent.py:1748', 'return True', 'return False', 'equivalent', 'proof'), (2507, 'clean/log_agent.py:1778', 'done = False', 'done = None', 'equivalent', 'proof'), (2604, 'clean/log_agent.py:1850', 'echo_n = 0', 'echo_n = None', 'equivalent', 'proof'), (3097, 'clean/log_agent.py:2065', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 2):', 'equivalent', 'proof'), (3194, 'clean/log_agent.py:2140', 'for attempt in range(6):', 'for attempt in range(7):', 'equivalent', 'proof'), (3447, 'clean/log_agent.py:2362', 'result["expected_seq"] = cutoff', 'result["XXexpected_seqXX"] = cutoff', 'equivalent', 'proof'), (5852, 'tools/governance_gate.py:806', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "")', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "XXXX")', 'equivalent', 'proof'), (8348, 'tools/mutmut_grafana.py:823', 'sample["disk_free_bytes"] = \\', 'sample["XXdisk_free_bytesXX"] = \\', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9045, 'tools/mutmut_grafana.py:1514', 'total = sample.get("ram_total_bytes")', 'total = sample.get("XXram_total_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9046, 'tools/mutmut_grafana.py:1514', 'total = sample.get("ram_total_bytes")', 'total = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9047, 'tools/mutmut_grafana.py:1515', 'used = sample.get("ram_used_bytes")', 'used = sample.get("XXram_used_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9048, 'tools/mutmut_grafana.py:1515', 'used = sample.get("ram_used_bytes")', 'used = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9049, 'tools/mutmut_grafana.py:1516', 'procs = sample.get("procs")', 'procs = sample.get("XXprocsXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9050, 'tools/mutmut_grafana.py:1516', 'procs = sample.get("procs")', 'procs = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9052, 'tools/mutmut_grafana.py:1518', 'and 100.0 * used / total > 85)', 'and 101.0 * used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9053, 'tools/mutmut_grafana.py:1518', 'and 100.0 * used / total > 85)', 'and 100.0 / used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9055, 'tools/mutmut_grafana.py:1518', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total >= 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9056, 'tools/mutmut_grafana.py:1518', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total > 86)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9059, 'tools/mutmut_grafana.py:1520', '1 for p in procs', '2 for p in procs', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone')]
+    expected = [(1517, 'clean/log_agent.py:1018', 'for a in range(3):', 'for a in range(4):', 'equivalent', 'proof'), (2445, 'clean/log_agent.py:1748', 'return True', 'return False', 'equivalent', 'proof'), (2507, 'clean/log_agent.py:1778', 'done = False', 'done = None', 'equivalent', 'proof'), (2604, 'clean/log_agent.py:1850', 'echo_n = 0', 'echo_n = None', 'equivalent', 'proof'), (3097, 'clean/log_agent.py:2065', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 2):', 'equivalent', 'proof'), (3194, 'clean/log_agent.py:2140', 'for attempt in range(6):', 'for attempt in range(7):', 'equivalent', 'proof'), (3447, 'clean/log_agent.py:2362', 'result["expected_seq"] = cutoff', 'result["XXexpected_seqXX"] = cutoff', 'equivalent', 'proof'), (5852, 'tools/governance_gate.py:806', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "")', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "XXXX")', 'equivalent', 'proof'), (8324, 'tools/mutmut_grafana.py:798', 'sample["disk_free_bytes"] = \\', 'sample["XXdisk_free_bytesXX"] = \\', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9021, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = sample.get("XXram_total_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9022, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9023, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = sample.get("XXram_used_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9024, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9025, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = sample.get("XXprocsXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9026, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9035, 'tools/mutmut_grafana.py:1500', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 1', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 2', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9038, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 101.0 * used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9039, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 / used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9041, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total >= 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9042, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total > 86)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone')]
     # normalise kill evidence token in expected rows
     expected = [(i, loc, old, new, res,
                  kill_ev if res == "killed" else ev)
@@ -6369,29 +6357,30 @@ def test_kill_207_proof52057864855_partition_exact():
             ln for ln in sec.splitlines()
             if ln.startswith("- ")) + "\n"
         digest = hashlib.sha256(block.encode()).hexdigest()
-        if digest != "ab7a9aae1221d43e2e17dede5573f8c8bee71baf63e5a14f44c679e9c10b67e3":
+        if digest != "0626bd06a1b476cb1242dd2a0100df421f8b862101ea78f7e40f4c7211f09bc5":
             return (f"proof52057864855 partition row-block "
                     f"sha256 {digest} (#207)")
         return None
     def source_reject(rows):
-        # Cubic P2: exact doc rows alone could be jointly
-        # altered with the fixture, so each cited old
-        # fragment must occur in the cited source file.
-        # 9059 is proof-head-only: current _diag_pressure
-        # counts per shard (+1 at :1525), the proof-head
-        # sum(1 for p in procs) form no longer exists.
+        # Cubic P2, completed at rebase onto main 1fe928d:
+        # exact doc rows alone could be jointly altered
+        # with the fixture, so each cited old fragment
+        # must occur on the exact cited source line.
+        # No exemptions: the proof-head sum(1 for p in
+        # procs) row is re-keyed to its current analogue
+        # counts.get(p["shard"], 0) + 1 -> + 2.
         cache = {}
         for i, loc, old_frag, new_frag, result, ev in rows:
-            if i == 9059:
-                continue
-            rel = loc.rsplit(":", 1)[0]
+            rel, _, lineno = loc.rpartition(":")
             if rel not in cache:
                 cache[rel] = open(os.path.join(
-                    root, rel)).read()
+                    root, rel)).read().splitlines()
             frag = old_frag.replace("\\u0060", "`")
-            if frag not in cache[rel]:
+            lines = cache[rel]
+            if not 1 <= int(lineno) <= len(lines) \
+                    or frag not in lines[int(lineno) - 1]:
                 return (f"proof52057864855 partition source "
-                        f"fragment absent {i} {loc} (#207)")
+                        f"line mismatch {i} {loc} (#207)")
         return None
     reject = validate(section)
     assert reject is None, reject
@@ -6406,6 +6395,12 @@ def test_kill_207_proof52057864855_partition_exact():
         kill_ev)]) is not None, \
         "proof52057864855 partition control " \
         "fabricated-fragment accepted (#207)"
+    assert source_reject([(
+        999998, "tools/mutmut_grafana.py:799",
+        'sample["disk_free_bytes"] = \\', "y", "killed",
+        kill_ev)]) is not None, \
+        "proof52057864855 partition control " \
+        "stale-line accepted (#207)"
     first = row_re.search(section).group(0)
     for label, bad in (
             ("fabricated", section + "\n- 999999 "
