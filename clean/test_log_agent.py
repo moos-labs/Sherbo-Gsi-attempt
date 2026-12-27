@@ -8924,7 +8924,7 @@ def test_plan_current_numbers_208():
     flat = " ".join(plan.split())
     for needle in (
             "2192/2194 = 99.91%",
-            "targets=10",
+            "targets=11",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
             "tools/mutmut_silence_watchdog.py",
