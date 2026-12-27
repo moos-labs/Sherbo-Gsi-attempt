@@ -2178,7 +2178,20 @@ def test_tpkg_tpkg_gov_01_complete():
     assert mut(lambda b: b["closed_issues"][0].update(
         state_reason="not_planned", closing_comment={
             "author": "moos-sherbo",
-            "body": "Duplicate of #441; #441 is the single owner"})) == []
+            "body": "Duplicate of #266; #266 is the single owner"})) == []
+    assert "governance-live-close-not-completed:#259" in mut(
+        lambda b: b["closed_issues"][0].update(
+            state_reason="not_planned", closing_comment={
+                "author": "moos-sherbo",
+                "body": "Duplicate of #441"}))
+    assert "governance-live-close-not-completed:#259" in mut(
+        lambda b: b["closed_issues"][0].update(
+            state_reason="not_planned", closing_comment={
+                "author": "moos-sherbo",
+                "body": "Duplicate of #266 and Duplicate of #266"}))
+    assert "governance-live-close-evidence-missing:#259" in mut(
+        lambda b: b["closed_issues"][0].update(closing_comment={
+            "author": "moos-sherbo", "body": "Duplicate of #266"}))
     assert "governance-live-close-not-completed:#259" in mut(
         lambda b: b["closed_issues"][0].update(
             state_reason="not_planned", closing_comment={
