@@ -644,10 +644,21 @@ def _dump_child_out(cwd):
     # (cubic P2, PR #432)
     try:
         with open(os.path.join(cwd, ".enhanced-child.out"),
-                  errors="replace") as fh:
-            tail = fh.read()[-4000:]
+                  "rb") as fh:
+            # bounded tail read: a noisy failing test cannot
+            # exhaust the shard parent (cubic P2, PR #432)
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 4000))
+            tail = fh.read().decode("utf-8", "replace")
     except OSError:
         return
+    # redact credential-shaped env values before the tail
+    # reaches the shard log (cubic P1, PR #432)
+    for key, value in os.environ.items():
+        if len(value) >= 8 and any(
+                word in key.upper() for word in
+                ("TOKEN", "SECRET", "PASSWORD", "API_KEY")):
+            tail = tail.replace(value, "[redacted]")
     if tail.strip():
         print("enhanced child output tail:\n" + tail, flush=True)
 

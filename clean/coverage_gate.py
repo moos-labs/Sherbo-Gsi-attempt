@@ -64,7 +64,7 @@ DENOMINATORS = {
     "tools/mutmut_grafana.py": 851,
     "tools/mutmut_runner.py": 44,
     "tools/mutmut_silence_watchdog.py": 146,
-    "tools/mutmut_runner_enh.py": 570,
+    "tools/mutmut_runner_enh.py": 575,
 }
 TEST_FILES = (
     "clean/test_log_agent.py",

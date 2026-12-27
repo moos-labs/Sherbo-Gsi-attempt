@@ -1215,7 +1215,7 @@ are never embedded in the template.
    AST denominator pin 146),
    mutmut_runner_enh 664/720 = 92.22% (#431 enhanced engine,
    ratchet 91.5 measured-minus-epsilon 2026-12-27 on the #431
-   head, AST denominator pin 570). Each target's
+   head, AST denominator pin 575). Each target's
  Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
@@ -1257,7 +1257,9 @@ are never embedded in the template.
    4874 statements, 86 missed, 2310 branches, 53 partial =
    97.87% branch coverage over the eleven shipped files
    (mutmut_runner_enh 91.42% branch, fork-child lines unmeasured
-   by coverage.py in the parent), consistent with the settrace
+   by coverage.py in the parent and proven instead by the
+   end-to-end exact test: tiny-project verdicts, worker crash,
+   timeout and SIGTERM child-group kill), consistent with the settrace
    gate table above; the
    missed/partial lines are chiefly the live command exits named
    above. (Earlier controller-only cross-checks: #137 run

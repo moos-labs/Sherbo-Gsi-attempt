@@ -2594,7 +2594,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_grafana.py": 851,
         "tools/mutmut_runner.py": 44,
         "tools/mutmut_silence_watchdog.py": 146,
-        "tools/mutmut_runner_enh.py": 570,
+        "tools/mutmut_runner_enh.py": 575,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -5771,6 +5771,21 @@ def test_enhanced_python_mutant_engine_exact():
     assert rc == 1 and "REJECT enhanced-worker-crash" in out, out
     assert "enhanced child output tail:" in out, out
     assert statuses == ["untested"], statuses
+    # child-output dump: bounded tail, credential env redacted
+    dump_td = tempfile.mkdtemp(prefix="enh431-dump-")
+    with open(os.path.join(dump_td, ".enhanced-child.out"),
+              "w") as fh:
+        fh.write("x" * 9000 + " tok=sekritvalue123 end")
+    os.environ["FAKE_API_TOKEN"] = "sekritvalue123"
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            enh._dump_child_out(dump_td)
+    finally:
+        del os.environ["FAKE_API_TOKEN"]
+    assert "sekritvalue123" not in buf.getvalue(), buf.getvalue()
+    assert "[redacted]" in buf.getvalue(), buf.getvalue()
+    assert len(buf.getvalue()) < 4200, len(buf.getvalue())
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = enh.run_engine(cwd=empty_td, paths=["calc.py"],
