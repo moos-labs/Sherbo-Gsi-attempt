@@ -2591,7 +2591,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 852,
+        "tools/mutmut_grafana.py": 851,
         "tools/mutmut_runner.py": 44,
         "tools/mutmut_silence_watchdog.py": 146,
         "tools/mutmut_runner_enh.py": 551,
