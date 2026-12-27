@@ -5290,6 +5290,7 @@ def test_kill_207_proof52023241288_graf_a_diag_launching():
 
 
 
+# [utest->req~req-062~1]
 def test_kill_207_proof52023241288_graf_a_partition_exact():
     # Lane A partition gate: doc section exact, 133 rows =
     # 103 killed + 30 equivalent, ids unique, evidence token
