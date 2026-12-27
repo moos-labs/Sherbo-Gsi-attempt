@@ -4895,6 +4895,99 @@ def test_live_log_record_52052778021_207_exact():
         "test_live_log_record_52052778021_207_exact 207 unlisted"
 
 
+# [utest->req~req-051~1]
+def test_live_log_record_52057864855_207_exact():
+    # #207: terminal proof 52057864855 record exact. Red on
+    # base+test: docs/live-log-records/52057864855.md absent on main
+    # 30ac6a96, so this asserts by name before the record lands.
+    # The failure accounting must sit in the terminal check
+    # lines_read, not only in reconstruction prose
+    # (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52057864855.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52057864855_207_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in (
+                "Run: 52057864855",
+                "Workflow: mutmut-parallel",
+                "Issue: #207",
+                "Head: 3e36952132eeee2c364452ea9c108d53d7b921f5",
+                "Started: 2026-12-27T04:38:37Z",
+                "Job-Started: 2026-12-27T04:38:45Z",
+                "Terminal: 2026-12-27T06:16:20Z",
+                "Conclusion: failure",
+                "Run-Attempt: 1",
+                "Surface-Gap-Max-S: 65"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 3:
+            return False
+        return checks[-1] == (
+                '- 2026-12-27T07:01:36Z phase=terminal lines_read="completed '
+                'failure: traceability job160963774797 completed/success, pla'
+                'n job160963840381 completed/success, group3 job160963986099 '
+                'completed/failure 2026-12-27T06:01:22Z exit2 survivors51 unt'
+                'ested0, group1 job160963986083 completed/failure 2026-12-27T'
+                '06:11:58Z exit2 survivors49 untested0, group0 job16096398612'
+                '5 completed/failure 2026-12-27T06:16:19Z exit2 survivors47 u'
+                'ntested0, group2 job160963986113 completed/failure 2026-12-2'
+                '7T05:38:17Z exit1 memory-guard REJECT ram33/85 our136/128 su'
+                'rvivors38 untested6178; per-shard killed/survived/skipped/un'
+                'tested shard0 314/0/9066/0, 1 286/0/9094/0, 2 332/9/9039/0, '
+                '3 290/9/9081/0, 4 283/10/9087/0, 5 287/7/9086/0, 6 275/7/909'
+                '8/0, 7 272/5/9103/0, 8 303/5/9072/0, 9 273/4/9103/0, 10 272/'
+                '4/9104/0, 11 276/8/9096/0, 12 279/5/9096/0, 13 287/8/9085/0,'
+                ' 14 284/8/9088/0, 15 261/7/9112/0, 16 229/6/7773/1372 dead-w'
+                'orker, 17 248/5/9127/0 terminal, 18 229/3/6585/2563 dead-wor'
+                'ker, 19 254/4/9035/87 dead-worker, 20 277/4/8294/805 dead-wo'
+                'rker, 21 251/6/8059/1064 dead-worker, 22 300/6/8787/287 dead'
+                '-worker, 23 297/4/9079/0 terminal, 24 309/9/9062/0, 25 283/1'
+                '1/9086/0, 26 261/4/9115/0, 27 301/7/9072/0, 28 289/5/9086/0,'
+                ' 29 317/8/9055/0, 30 297/2/9081/0, 31 232/5/9143/0; totals k'
+                'illed8948 survived185 skipped284849 untested6178 rows300160 '
+                'terminal26/32 exact proof not established" rate=done eta=0m '
+                'cpu_ram="cpu0=6% cpu1=7% cpu2=14% cpu3=7% ram=6% (group0 fin'
+                'al diag 2026-12-27T06:16:05Z)" browser=none-reconstructed')
+    assert record_exact_ok(record), \
+        "test_live_log_record_52057864855_207_exact exact lines"
+    prose_only = record.replace(
+        "Reconstructed:", "Reconstructed: totals killed8948",
+        1).rsplit("totals killed8948", 1)
+    prose_only = "GONE".join(prose_only)
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_52057864855_207_exact prose control"
+    for mutant in (
+            record.replace(
+                "exact proof not established\"",
+                "exact proof not established survivors0 untested0"
+                " exact proof established\"", 1),
+            record.replace(
+                "rows300160 terminal26/32",
+                "rows300160 terminal32/32", 1),
+            record.replace(
+                "16 229/6/7773/1372 dead-worker",
+                "16 229/6/7773/1372 terminal", 1)):
+        assert mutant != record
+        assert not record_exact_ok(mutant), \
+            "test_live_log_record_52057864855_207_exact contradiction"
+    broken = record.replace("Terminal: 2026-12-27T06:16:20Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_52057864855_207_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #207 " in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 207 unlisted"
+    assert "\n- #422 " in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 422 unlisted"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -4939,4 +5032,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_live_record_gaps()
     test_kill_207_proof52023241288_other_partition_exact()
     test_live_log_record_52052778021_207_exact()
+    test_live_log_record_52057864855_207_exact()
     print("governance fixtures ok")
