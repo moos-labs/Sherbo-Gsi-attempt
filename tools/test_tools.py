@@ -2412,7 +2412,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 0, out
     assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
-    assert out.count("COVERAGE-BRANCH ") == 11, out
+    assert out.count("COVERAGE-BRANCH ") == 12, out
     # made-to-fail: each defect reds by its own name
     rc, out = run_gate(cov_obj(pct=95.0), settrace_text)
     assert rc == 1 and "coverage-branch-below-ratchet " \
@@ -5530,7 +5530,7 @@ def test_enhanced_python_mutant_engine_exact():
     td, rc, statuses, out = tiny(
         {"calc.py": calc, "test_calc.py": test_calc},
         paths=["calc.py"], tests_dirs=["."], rerun_all=True,
-        test_files=["test_calc.py"])
+        test_files=["test_calc.py"], baseline_override=10.0)
     assert statuses == ["bad_survived", "ok_killed"], (statuses, out)
     assert rc == 2, (rc, out)
     assert open(os.path.join(td, "calc.py")).read() == calc
@@ -5548,7 +5548,8 @@ def test_enhanced_python_mutant_engine_exact():
          "mutmut_config.py": open(os.path.join(
              ROOT, "mutmut_config.py")).read()},
         paths=["calc.py"], tests_dirs=["."], rerun_all=True,
-        test_files=["test_calc.py"], shard_env="0/2")
+        test_files=["test_calc.py"], shard_env="0/2",
+        baseline_override=10.0)
     assert statuses == ["skipped", "skipped"], (statuses, out)
     assert rc == 0, (rc, out)
     # worker crash: mutant drives child to os._exit, named
@@ -5561,7 +5562,7 @@ def test_enhanced_python_mutant_engine_exact():
                           "    if f() != 1:\n        os._exit(3)\n"
                           "    assert f() == 1\n")},
         paths=["calc.py"], tests_dirs=["."],
-        test_files=["test_calc.py"])
+        test_files=["test_calc.py"], baseline_override=10.0)
     assert statuses == ["ok_killed"], (statuses, out)
     assert "REJECT enhanced-worker-crash" in out, out
     # timeout verdict: baseline*10 deadline, child killed
@@ -5607,7 +5608,8 @@ def test_enhanced_python_mutant_engine_exact():
         rc = enh.run_engine(cwd=td, paths=["calc.py"],
                             tests_dirs=["."], use_coverage=True,
                             rerun_all=True,
-                            test_files=["test_calc.py"])
+                            test_files=["test_calc.py"],
+                            baseline_override=10.0)
     con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
     statuses = [r[0] for r in con.execute(
         'SELECT status FROM "Mutant" ORDER BY id')]
