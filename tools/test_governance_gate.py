@@ -4839,24 +4839,27 @@ def test_live_log_record_52052778021_207_exact():
         checks = [ln for ln in lines if ln.startswith("- 2026-")]
         if len(checks) != 3:
             return False
-        terminal = checks[-1]
-        if " phase=terminal " not in terminal:
-            return False
-        field = terminal.split('lines_read="', 1)
-        if len(field) != 2:
-            return False
-        lines_read = field[1].split('" rate=', 1)[0]
-        return all(token in lines_read for token in (
-            "mutmut job 160947682718",
-            "shard0 exit=0",
-            "shard1 exit=0",
-            "killed314 skipped9066",
-            "killed286 skipped9094",
-            "survivors0",
-            "surface_gap_max_s=64",
-            "exact proof not established")) \
-            and terminal.endswith(
-                "browser=none-reconstructed")
+        # Pin the complete terminal check line exactly: token
+        # presence would let duplicate/contradictory exit,
+        # survivors, heartbeat-gap or proof-status values pass
+        # alongside the originals (cubic P1 on PR 428).
+        return checks[-1] == (
+                '- 2026-12-27T05:08:35Z phase=terminal lines_read="completed '
+                'success: traceability job 160947508774 completed/success '
+                '2026-12-27T03:48:47Z-2026-12-27T03:48:53Z, plan job 160947566683 '
+                'completed/success 2026-12-27T03:48:58Z-2026-12-27T03:49:15Z grafana '
+                'auto-link step success, mutmut job 160947682718 mutmut (0, 0 1) '
+                'completed/success 2026-12-27T03:49:32Z-2026-12-27T04:35:34Z '
+                'baseline step 2026-12-27T03:49:36Z-2026-12-27T03:52:20Z shard step '
+                '2026-12-27T03:52:20Z-2026-12-27T04:35:31Z, issue207 live comment '
+                '8111241042 updated 2026-12-27T04:35:23Z shard0 9380/9380 killed314 '
+                'skipped9066 shard1 9380/9380 killed286 skipped9094, terminal '
+                'comment 8111994361 2026-12-27T04:35:25Z shard0 exit=0 shard1 exit=0 '
+                'survivors0 surface_gap_max_s=64 verdict=pass, subset smoke shards '
+                '0+1 only exact proof not established, fresh proof 52057864855 '
+                'in_progress at reconstruction" rate=done eta=0m cpu_ram="cpu0=22% '
+                'cpu1=17% cpu2=16% cpu3=17% ram=6% (final diag '
+                '2026-12-27T04:35:26Z)" browser=none-reconstructed')
     assert record_exact_ok(record), \
         "test_live_log_record_52052778021_207_exact exact lines"
     prose_only = record.replace(
@@ -4865,6 +4868,23 @@ def test_live_log_record_52052778021_207_exact():
     prose_only = "GONE".join(prose_only)
     assert not record_exact_ok(prose_only), \
         "test_live_log_record_52052778021_207_exact prose control"
+    for mutant in (
+            record.replace(
+                "fresh proof 52057864855 in_progress at reconstruction\"",
+                "fresh proof 52057864855 in_progress at reconstruction"
+                " shard0 exit=1 shard1 exit=1 survivors99"
+                " surface_gap_max_s=999 verdict=fail"
+                " exact proof established\"", 1),
+            record.replace(
+                "survivors0 surface_gap_max_s=64",
+                "survivors0 survivors0 surface_gap_max_s=64"
+                " surface_gap_max_s=64", 1),
+            record.replace(
+                "shard0 exit=0 shard1 exit=0",
+                "shard0 exit=0 shard0 exit=1 shard1 exit=0", 1)):
+        assert mutant != record
+        assert not record_exact_ok(mutant), \
+            "test_live_log_record_52052778021_207_exact contradiction"
     broken = record.replace("Terminal: 2026-12-27T04:35:35Z\n", "")
     assert gov.check_live_log_record(broken) == [
         "live-log-record-field:Terminal"], \
