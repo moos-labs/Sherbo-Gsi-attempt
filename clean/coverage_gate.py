@@ -40,7 +40,7 @@ TARGETS = {
     "tools/mutmut_parallel_plan.py": 100.0,
     "tools/validate_dispatch_inputs.py": 100.0,
     "tools/mutmut_grafana.py": 99.31,
-    "tools/mutmut_runner.py": 95.32,  # 817/857 = 95.33% (#431 fork child runs in child process, invisible to parent settrace; ratchet measured-minus-epsilon, never drops from here)
+    "tools/mutmut_runner.py": 95.40,  # 825/857 = 96.27% (#431 fork child runs in child process, invisible to parent settrace; ratchet measured-minus-epsilon, never drops from here)
     "tools/mutmut_silence_watchdog.py": 99.45,  # 185/186 = 99.46% (#373)
 }
 # #283 denominator pin per target: deleting code to buy coverage
