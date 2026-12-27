@@ -8964,7 +8964,7 @@ def test_coverage_branch_all_shipped_218():
     assert "if [ $rc -ne 0 ]; then exit $rc; fi" in wf, wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "4856 statements", "2266 branches"):
+                   "4927 statements", "2290 branches"):
         assert needle in plan, needle
 
 

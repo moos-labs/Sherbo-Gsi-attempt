@@ -121,6 +121,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
+          # install first: coverage_gate below runs every build
+          # test, incl. the enhanced-engine test importing
+          # mutmut/pytest (#433 CodeRabbit)
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" 2>&1 | python3 clean/log_agent.py tee
           # fixtures assert default config; tee keeps dispatch config
           # so its heartbeats go to the attempt's real sources (#32)
           ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
@@ -134,7 +138,6 @@ jobs:
           python3 tools/test_mutmut_parallel_plan.py 2>&1 | python3 clean/log_agent.py tee
           python3 tools/test_mutmut_grafana.py 2>&1 | python3 clean/log_agent.py tee
           python3 tools/test_governance_gate.py 2>&1 | python3 clean/log_agent.py tee
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" 2>&1 | python3 clean/log_agent.py tee
           python3 tools/test_tools.py 2>&1 | python3 clean/log_agent.py tee
           curl -sL -o /tmp/oft.tgz https://github.com/itsallcode/openfasttrace/releases/download/4.12.1/openfasttrace-linux-x64.tar.gz
           echo "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9  /tmp/oft.tgz" | sha256sum -c - 2>&1 | python3 clean/log_agent.py tee

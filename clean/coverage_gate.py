@@ -61,7 +61,7 @@ DENOMINATORS = {
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
     "tools/mutmut_grafana.py": 831,
-    "tools/mutmut_runner.py": 603,
+    "tools/mutmut_runner.py": 669,
     "tools/mutmut_silence_watchdog.py": 146,
 }
 TEST_FILES = (

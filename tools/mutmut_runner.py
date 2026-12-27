@@ -48,6 +48,7 @@ both this engine and mutmut 2.5.1 run_mutation and hash-checks
 the per-mutant statuses against the committed hash."""
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -96,6 +97,20 @@ class EnhancedCrash(RuntimeError):
 # signal-handler state: live fork child + mutated file to restore
 _active_child = [None]
 _active_file = [None]
+# shard ownership marker: random per engine process, exported
+# before fork so every worker descendant inherits it; the
+# orphan sweep kills only marker/session-owned processes,
+# never an unrelated process sharing the shard cwd (#433)
+_shard_marker = [None]
+
+
+def _ensure_shard_marker():
+    if _shard_marker[0] is None:
+        _shard_marker[0] = os.environ.get(
+            "ENHANCED_SHARD_MARKER") or (
+                f"enh-{os.getpid()}-{os.urandom(8).hex()}")
+        os.environ["ENHANCED_SHARD_MARKER"] = _shard_marker[0]
+    return _shard_marker[0]
 
 
 def order_tests(nodeids, costs):
@@ -137,12 +152,15 @@ def check_identity(label, expected, actual):
     return actual
 
 
-def check_pool(live_children, bound=1):
-    if live_children > bound:
+def check_unreaped(unreaped_exited, bound=1):
+    """waitpid(-1, WNOHANG) counts exited children not yet
+    reaped, never live ones; name the bound for what it
+    measures (#433)."""
+    if unreaped_exited > bound:
         raise RuntimeError(
-            f"REJECT enhanced-pool-bound live={live_children} "
-            f"bound={bound}")
-    return live_children
+            f"REJECT enhanced-unreaped-children "
+            f"unreaped={unreaped_exited} bound={bound}")
+    return unreaped_exited
 
 
 def capture_sites(filename, source, config=None):
@@ -247,16 +265,65 @@ def _ancestor_pids(proc_root="/proc"):
     return pids
 
 
+def _proc_stat(proc_root, pid):
+    """(ppid, pgrp, session) from /proc/<pid>/stat, or None."""
+    try:
+        stat = open(os.path.join(
+            proc_root, str(pid), "stat")).read()
+        fields = stat[stat.rindex(")") + 2:].split()
+        return int(fields[1]), int(fields[2]), int(fields[3])
+    except Exception:
+        return None
+
+
+def _shard_owned(proc_root, pid, marker, worker):
+    """Shard ownership, never cwd alone (#433): the inherited
+    marker in the process environment, membership of the
+    active worker's session/process group, or descent from
+    the active worker."""
+    if marker:
+        try:
+            env = open(os.path.join(
+                proc_root, str(pid), "environ"), "rb").read()
+            if b"ENHANCED_SHARD_MARKER=" + marker.encode() \
+                    in env.split(b"\0"):
+                return True
+        except OSError:
+            pass
+    if worker is None:
+        return False
+    stat = _proc_stat(proc_root, pid)
+    if stat is None:
+        return False
+    ppid, pgrp, session = stat
+    if pgrp == worker or session == worker:
+        return True
+    seen = set()
+    while ppid > 1 and ppid not in seen:
+        if ppid == worker:
+            return True
+        seen.add(ppid)
+        parent = _proc_stat(proc_root, ppid)
+        if parent is None:
+            return False
+        ppid = parent[0]
+    return False
+
+
 def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
-    """Kill every process left in the shard cwd (root) except
-    this process and its ancestors (the workflow wrapper shell
-    shares the shard cwd). Repeats until clean: a looping
-    spawner that keeps spawning is killed with its children,
-    never left to accumulate across mutants (shard22 root).
-    Returns the sorted killed pids; still-dirty past the
-    deadline rejects by name."""
+    """Kill shard-owned processes left in the shard cwd
+    (root): inherited ownership marker, active-worker
+    session/group, or worker descent. An unrelated process
+    sharing the cwd survives (#433). Repeats until clean: a
+    looping spawner that keeps spawning is killed with its
+    children, never left to accumulate across mutants
+    (shard22 root; its spawner inherits the marker through
+    the fork worker). Returns the sorted killed pids;
+    still-dirty past the deadline rejects by name."""
     root = os.path.abspath(root or os.getcwd())
     exclude = _ancestor_pids(proc_root)
+    marker = _shard_marker[0] or os.environ.get(
+        "ENHANCED_SHARD_MARKER")
     killed = []
     deadline = time.monotonic() + deadline_s
     while True:
@@ -269,7 +336,9 @@ def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
             except OSError:
                 continue
             if cwd == root or cwd.startswith(root + "/"):
-                found.append(int(entry))
+                if _shard_owned(proc_root, int(entry), marker,
+                                _active_child[0]):
+                    found.append(int(entry))
         if not found:
             return sorted(killed)
         for pid in found:
@@ -285,22 +354,44 @@ def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
         time.sleep(0.05)
 
 
+def _group_gone(pid):
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
 def _kill_group(pid):
+    """SIGTERM, then SIGKILL, the whole worker group; the
+    SIGKILL stage runs even when the leader is reaped first
+    (a SIGTERM-ignoring descendant must not survive, #433).
+    Returns only once the group is proven gone; a group
+    still present past the bound rejects by name, so no
+    caller proceeds on unproven isolation."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(pid, sig)
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
             return
+        except PermissionError:
+            break
         deadline = time.monotonic() + (5.0 if sig == signal.SIGTERM
                                        else 2.0)
         while time.monotonic() < deadline:
             try:
-                done, _status = os.waitpid(pid, os.WNOHANG)
+                os.waitpid(pid, os.WNOHANG)
             except ChildProcessError:
-                return
-            if done == pid:
+                pass
+            if _group_gone(pid):
                 return
             time.sleep(0.02)
+    if not _group_gone(pid):
+        raise RuntimeError(
+            f"REJECT enhanced-worker-group pid={pid} "
+            f"still-present-after-sigkill")
 
 
 def _child_tail(out_path, limit=4000):
@@ -349,6 +440,7 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
     tail dumped; the caller verdicts it killed (mutant) or
     rejects the shard (baseline), never silent."""
     import pytest  # parent import: fork inherits it per shard
+    _ensure_shard_marker()  # descendants inherit ownership
     read_fd, write_fd = os.pipe()
     out_fd, out_path = tempfile.mkstemp(prefix="enh-child-")
     start = time.monotonic()
@@ -448,6 +540,18 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
                         payload += chunk
                     _reap_status[0] = _status
                     break
+    except BaseException:
+        # exceptional exit still owns the worker: kill the
+        # group and sweep before propagating (#433)
+        try:
+            _kill_group(pid)
+        except RuntimeError:
+            pass
+        try:
+            sweep_orphans()
+        except RuntimeError:
+            pass
+        raise
     finally:
         os.close(read_fd)
         _last_child_output[0] = _child_tail(out_path)
@@ -455,39 +559,43 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
             os.unlink(out_path)
         except OSError:
             pass
-        _active_child[0] = None
-    if timed_out:
+        # _active_child stays published through group kill +
+        # sweep below: clearing it here left the handler with
+        # no worker to escalate on interrupt (#433)
+    try:
+        if timed_out:
+            _kill_group(pid)
+            swept = sweep_orphans()
+            if swept:
+                print(f"enhanced-orphan-sweep killed={swept} "
+                      f"after=timeout", flush=True)
+            if timeout_s <= cap_s:
+                raise EnhancedTimeout(
+                    f"REJECT enhanced-timeout bound_s={timeout_s} "
+                    f"nodeids={len(nodeids)}")
+            return 1, {}, time.monotonic() - start
+        status = _reap_status[0]
+        if status is None:
+            _done, status = os.waitpid(pid, 0)
+        _reap_status[0] = None
+        # whole group proven gone + owned orphans swept,
+        # every path (shard22 root fix, #433 ownership)
         _kill_group(pid)
         swept = sweep_orphans()
         if swept:
-            print(f"enhanced-orphan-sweep killed={swept} "
-                  f"after=timeout", flush=True)
-        if timeout_s <= cap_s:
-            raise EnhancedTimeout(
-                f"REJECT enhanced-timeout bound_s={timeout_s} "
-                f"nodeids={len(nodeids)}")
-        return 1, {}, time.monotonic() - start
-    status = _reap_status[0]
-    if status is None:
-        _done, status = os.waitpid(pid, 0)
-    _reap_status[0] = None
-    # whole group + cwd orphans, every path (shard22 root fix)
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-    swept = sweep_orphans()
-    if swept:
-        print(f"enhanced-orphan-sweep killed={swept}", flush=True)
-    elapsed = time.monotonic() - start
-    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 \
-            or not payload:
-        _dump_child_tail()
-        raise EnhancedCrash(
-            f"REJECT enhanced-worker-crash pid={pid} "
-            f"status={status} payload_bytes={len(payload)}")
-    result = json.loads(payload)
-    return result["rc"], result["durations"], elapsed
+            print(f"enhanced-orphan-sweep killed={swept}",
+                  flush=True)
+        elapsed = time.monotonic() - start
+        if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 \
+                or not payload:
+            _dump_child_tail()
+            raise EnhancedCrash(
+                f"REJECT enhanced-worker-crash pid={pid} "
+                f"status={status} payload_bytes={len(payload)}")
+        result = json.loads(payload)
+        return result["rc"], result["durations"], elapsed
+    finally:
+        _active_child[0] = None
 
 
 _reap_status = [None]
@@ -527,11 +635,14 @@ def _parse_enhanced(argv):
         elif arg == "--baseline-s":
             i += 1
             try:
-                opts["baseline_s"] = float(argv[i])
+                value = float(argv[i])
             except ValueError:
+                value = float("nan")
+            if not math.isfinite(value) or value <= 0:
                 raise RuntimeError(
                     "REJECT enhanced-arg baseline-s "
                     f"value={argv[i]!r}")
+            opts["baseline_s"] = value
         else:
             raise RuntimeError(f"REJECT enhanced-arg arg={arg!r}")
         i += 1
@@ -541,18 +652,26 @@ def _parse_enhanced(argv):
 
 
 def _enhanced_term_handler(signum, frame):
-    if _active_child[0] is not None:
-        try:
-            os.killpg(_active_child[0], signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
-    if _active_file[0] is not None:
-        with open(_active_file[0][0], "w") as fh:
-            fh.write(_active_file[0][1])
+    # bounded escalation + reap of the whole worker group,
+    # never SIGTERM-only (#433); signals blocked across
+    # cleanup so a second signal cannot reenter mid-restore
+    mask = signal.pthread_sigmask(
+        signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
     try:
-        sweep_orphans()
-    except RuntimeError:
-        pass
+        if _active_child[0] is not None:
+            try:
+                _kill_group(_active_child[0])
+            except RuntimeError:
+                pass
+        if _active_file[0] is not None:
+            with open(_active_file[0][0], "w") as fh:
+                fh.write(_active_file[0][1])
+        try:
+            sweep_orphans()
+        except RuntimeError:
+            pass
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     raise SystemExit(1)
 
 
@@ -737,10 +856,14 @@ def _main_enhanced(argv):
             # landing between write and publication would leave
             # the mutated file in place
             _active_file[0] = (filename, source)
-            with open(filename, "w") as fh:
-                fh.write(mutated)
             start = time.monotonic()
             try:
+                # write inside the restoration try/finally: a
+                # signal mid-write flushes the mutant on writer
+                # close, then the finally restores over it; a
+                # partial write failure restores too (#433)
+                with open(filename, "w") as fh:
+                    fh.write(mutated)
                 try:
                     rc, durations, _e = run_tests_forked(
                         ordered, timeout_s=baseline * 10.0,
@@ -777,16 +900,16 @@ def _main_enhanced(argv):
             update_mutant_status(
                 file_to_mutate=filename, mutation_id=mutation_id,
                 status=status, tests_hash=tests_hash)
-            live = 0
+            unreaped = 0
             try:
                 while True:
                     done_pid, _st = os.waitpid(-1, os.WNOHANG)
                     if done_pid <= 0:
                         break
-                    live += 1
+                    unreaped += 1
             except ChildProcessError:
                 pass
-            check_pool(live)
+            check_unreaped(unreaped)
             print(f"enhanced-mutant {filename}:"
                   f"{mutation_id.line_number + 1}:{mutation_id.index} "
                   f"status={status} done={done}/{total} "

@@ -2365,7 +2365,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/governance_gate.py": 96.02,
             "tools/mutmut_grafana.py": 98.08,
             "tools/mutmut_parallel_plan.py": 100.0,
-            "tools/mutmut_runner.py": 90.02,
+            "tools/mutmut_runner.py": 94.43,
             "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
         },
@@ -2453,7 +2453,7 @@ def test_tpkg_tpkg_test_05_complete():
         subprocess.run(
             [sys.executable, "-m", "coverage", "run", "--branch",
              "--data-file=" + data,
-             "--include=gone_config.py", runner_py],
+             "--include=" + gone, runner_py],
             check=True, capture_output=True)
         os.unlink(gone)
         for argv in (["report", "-m"],
@@ -2462,11 +2462,17 @@ def test_tpkg_tpkg_test_05_complete():
                 [sys.executable, "-m", "coverage"] + argv +
                 ["--data-file=" + data],
                 capture_output=True, text=True)
+            # the failure must name the deleted source itself,
+            # never a no-data false pass (CodeRabbit #433)
             assert r.returncode != 0, (argv, r.stdout, r.stderr)
+            assert "gone_config.py" in r.stdout + r.stderr, \
+                (argv, r.stdout, r.stderr)
+            assert "No data" not in r.stdout + r.stderr, \
+                (argv, r.stdout, r.stderr)
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("4856 statements", "71 missed", "2266 branches",
-                   "55 partial", "98.03%",
+    for needle in ("4927 statements", "69 missed", "2290 branches",
+                   "55 partial", "98.12%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2620,7 +2626,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 831,
-        "tools/mutmut_runner.py": 603,
+        "tools/mutmut_runner.py": 669,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -5466,13 +5472,15 @@ def test_enhanced_python_mutant_engine_exact():
         raise AssertionError("verdict flip accepted")
     except RuntimeError as e:
         assert str(e).startswith("REJECT enhanced-verdict-identity"), e
-    # fork pool bound reds on accumulation
-    mr.check_pool(1)
+    # unreaped-exited-children bound reds on accumulation
+    # (waitpid WNOHANG counts exited, not live, children)
+    mr.check_unreaped(1)
     try:
-        mr.check_pool(2)
-        raise AssertionError("pool accumulation accepted")
+        mr.check_unreaped(2)
+        raise AssertionError("unreaped accumulation accepted")
     except RuntimeError as e:
-        assert str(e).startswith("REJECT enhanced-pool-bound"), e
+        assert str(e).startswith(
+            "REJECT enhanced-unreaped-children"), e
     # held AST: capture identity vs mutmut enumeration + diffs exact
     import mutmut
     src = ("def f(a, b):\n    x = a + b\n    if x > 1 and a:\n"
@@ -5541,6 +5549,11 @@ def test_enhanced_python_mutant_engine_exact():
             "def test_add():\n    assert target.add(2, 3) == 5\n"
             "def test_equiv():\n    target.equiv()\n")
         import contextlib, io
+        # an exited-but-unreaped child is counted/reaped by
+        # the per-mutant waitpid bound, never mistaken live
+        zombie = subprocess.Popen(
+            [sys.executable, "-c", "pass"])
+        import time as _zt; _zt.sleep(0.5)
         buf = io.StringIO(); saved = os.getcwd(); os.chdir(td)
         try:
             with contextlib.redirect_stdout(buf):
@@ -5550,6 +5563,7 @@ def test_enhanced_python_mutant_engine_exact():
                      "--baseline-s", "10"])
         finally:
             os.chdir(saved)
+        assert zombie.poll() is not None
         out_main = buf.getvalue()
         assert "enhanced-enumeration" in out_main, out_main
         con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
@@ -5587,10 +5601,15 @@ def test_enhanced_python_mutant_engine_exact():
             source=src2, index=0)
         assert mr.mutated_source(tree2, site) == \
             mutmut.mutate(mctx)[0], m
-    # sweep deadline rejects by name on a fake proc root
+    # sweep deadline rejects by name on a fake proc root; the
+    # fake orphan carries this shard's ownership marker, an
+    # unmarked same-cwd process is not shard-owned (below)
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "proc", "999999"))
         os.symlink(td, os.path.join(td, "proc", "999999", "cwd"))
+        open(os.path.join(td, "proc", "999999", "environ"),
+             "wb").write(b"ENHANCED_SHARD_MARKER=" +
+                         mr._ensure_shard_marker().encode() + b"\0")
         try:
             mr.sweep_orphans(td, proc_root=os.path.join(td, "proc"),
                              deadline_s=0.2)
@@ -5598,6 +5617,38 @@ def test_enhanced_python_mutant_engine_exact():
         except RuntimeError as e:
             assert str(e).startswith(
                 "REJECT enhanced-orphan-sweep"), e
+    # unrelated same-cwd process survives the sweep: ownership
+    # is the inherited shard marker / worker session, never
+    # cwd alone (CodeRabbit #433 architecture)
+    with tempfile.TemporaryDirectory() as td:
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k != "ENHANCED_SHARD_MARKER"}
+        unrelated = subprocess.Popen(
+            [sys.executable, "-c",
+             "import time; print('ready', flush=True);"
+             "time.sleep(30)"],
+            cwd=td, env=clean_env, stdout=subprocess.PIPE,
+            start_new_session=True)
+        owned_env = dict(clean_env)
+        owned_env["ENHANCED_SHARD_MARKER"] = \
+            mr._ensure_shard_marker()
+        owned = subprocess.Popen(
+            [sys.executable, "-c",
+             "import time; print('ready', flush=True);"
+             "time.sleep(30)"],
+            cwd=td, env=owned_env, stdout=subprocess.PIPE,
+            start_new_session=True)
+        assert unrelated.stdout.readline().strip() == b"ready"
+        assert owned.stdout.readline().strip() == b"ready"
+        try:
+            killed = mr.sweep_orphans(td)
+            assert owned.pid in killed, killed
+            assert unrelated.pid not in killed, killed
+            assert unrelated.poll() is None, "unrelated killed"
+            assert owned.wait(timeout=5) is not None
+        finally:
+            unrelated.kill(); unrelated.wait()
+            owned.kill()
     # runner cap expiry maps to killed (not timeout verdict)
     with tempfile.TemporaryDirectory() as td:
         open(os.path.join(td, "test_hang2.py"), "w").write(
@@ -5653,6 +5704,22 @@ def test_enhanced_python_mutant_engine_exact():
     assert mr.main(["--enhanced", "--paths-to-mutate"]) == 1
     assert mr.main(["--enhanced", "--baseline-s", "x",
                     "--paths-to-mutate", "t.py"]) == 1
+    # non-finite / non-positive baseline rejects by name before
+    # any work (nan would reach select with a NaN timeout)
+    for bad_baseline in ("nan", "inf", "-inf", "0", "-1"):
+        assert mr.main(["--enhanced", "--baseline-s", bad_baseline,
+                        "--paths-to-mutate", "t.py"]) == 1, \
+            bad_baseline
+    # dependency install precedes every fixture command in the
+    # audit + generated handoff workflows: coverage_gate runs
+    # this test, which imports mutmut/pytest (CodeRabbit #433)
+    for wf_name in ("clean-audit.yml", "runner-handoff-120.yml"):
+        wf_text = open(os.path.join(
+            ROOT, ".github", "workflows", wf_name)).read()
+        assert wf_text.index("pip install") < wf_text.index(
+            "clean/test_log_agent.py"), wf_name
+        assert wf_text.index("pip install") < wf_text.index(
+            "clean/coverage_gate.py"), wf_name
     assert mr.main(["--enhanced", "--paths-to-mutate", "t.py",
                     "--config", "no-such-config.py"]) == 1
     assert mr.main(["--verdict-identity-gate", "x"]) == 1
@@ -5960,14 +6027,29 @@ def test_enhanced_python_mutant_engine_exact():
         open(tail_path, "w").write(
             "x" * 9000 + long_secret
             + " https://user:passw0rd@loki.example/push")
+        # inherited values restored after the fixture, never
+        # deleted (a later log_agent import reads LOKI_PUSH_URL)
+        inherited = {k: os.environ.get(k) for k in
+                     ("LOKI_PUSH_URL", "FAKE_API_TOKEN")}
+        os.environ["LOKI_PUSH_URL"] = \
+            "https://inherited.example/push"
+        os.environ["FAKE_API_TOKEN"] = "inherited-token"
+        saved_env = {k: os.environ[k] for k in inherited}
         os.environ["LOKI_PUSH_URL"] = \
             "https://user:passw0rd@loki.example/push"
         os.environ["FAKE_API_TOKEN"] = long_secret
         try:
             unit_tail = mr._child_tail(tail_path)
         finally:
-            del os.environ["LOKI_PUSH_URL"]
-            del os.environ["FAKE_API_TOKEN"]
+            os.environ.update(saved_env)
+        assert os.environ["LOKI_PUSH_URL"] == \
+            "https://inherited.example/push"
+        assert os.environ["FAKE_API_TOKEN"] == "inherited-token"
+        for _k, _v in inherited.items():
+            if _v is None:
+                os.environ.pop(_k, None)
+            else:
+                os.environ[_k] = _v
         assert len(unit_tail) <= 4000, len(unit_tail)
         assert "s3cr3t" not in unit_tail, unit_tail[:200]
         assert "passw0rd" not in unit_tail, unit_tail[-200:]
@@ -6197,6 +6279,101 @@ def test_enhanced_python_mutant_engine_exact():
         ROOT, "tools", "mutmut_runner.py")).read()
     assert runner_src.index("_active_file[0] = (filename, source)") \
         < runner_src.index("fh.write(mutated)"), "publish order"
+    # mutant write inside the restoration try/finally: a signal
+    # mid-write closes the writer (flushing the mutant) before
+    # the finally restores the original over it (CodeRabbit)
+    import ast as _ast
+    write_in_try = False
+    for _node in _ast.walk(_ast.parse(runner_src)):
+        if isinstance(_node, _ast.Try) and _node.finalbody:
+            _body = _ast.dump(_ast.Module(
+                body=_node.body, type_ignores=[]))
+            _fin = _ast.dump(_ast.Module(
+                body=_node.finalbody, type_ignores=[]))
+            if "attr='write'" in _body and "mutated" in _body \
+                    and "attr='write'" in _fin \
+                    and "source" in _fin:
+                write_in_try = True
+    assert write_in_try, "mutant write outside restoration try"
+    # timeout-path group kill escalates past a reaped leader:
+    # a same-group descendant ignoring SIGTERM and living
+    # outside the shard cwd still gets the SIGKILL stage
+    with tempfile.TemporaryDirectory() as td:
+        pid_file = os.path.join(td, "desc.pid")
+        leader = subprocess.Popen(
+            [sys.executable, "-c",
+             "import os,signal,subprocess,sys,time;"
+             "p=subprocess.Popen([sys.executable,'-c',"
+             "\"import os,signal,time;"
+             "signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+             "os.chdir('/');"
+             f"open({pid_file!r},'w').write(str(os.getpid()));"
+             "time.sleep(30)\"]);"
+             "time.sleep(30)"],
+            start_new_session=True)
+        try:
+            import time as _time
+            for _ in range(100):
+                if os.path.exists(pid_file):
+                    break
+                _time.sleep(0.05)
+            desc_pid = int(open(pid_file).read())
+            mr._kill_group(leader.pid)
+            assert leader.wait(timeout=5) is not None
+            for _ in range(100):
+                try:
+                    os.kill(desc_pid, 0)
+                except ProcessLookupError:
+                    break
+                # zombie reparented to init may linger briefly;
+                # a live descendant keeps its cmdline readable
+                try:
+                    if not open(f"/proc/{desc_pid}/cmdline",
+                                "rb").read():
+                        break
+                except OSError:
+                    break
+                _time.sleep(0.05)
+            else:
+                raise AssertionError(
+                    "SIGTERM-ignoring descendant survived group kill")
+        finally:
+            leader.kill()
+            try:
+                os.kill(desc_pid, 9)
+            except (ProcessLookupError, NameError):
+                pass
+    # cancellation handler escalates + reaps a SIGTERM-ignoring
+    # worker group (not SIGTERM-only), restores, exits 1
+    with tempfile.TemporaryDirectory() as td:
+        target = os.path.join(td, "calc.py")
+        open(target, "w").write("mutated\n")
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k != "ENHANCED_SHARD_MARKER"}
+        worker = subprocess.Popen(
+            [sys.executable, "-c",
+             "import os,signal,time;"
+             "signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+             "os.chdir('/');"
+             "print('ready',flush=True);time.sleep(30)"],
+            stdout=subprocess.PIPE, env=clean_env,
+            start_new_session=True)
+        try:
+            assert worker.stdout.readline().strip() == b"ready"
+            mr._active_child[0] = worker.pid
+            mr._active_file[0] = (target, "original\n")
+            try:
+                mr._enhanced_term_handler(15, None)
+                raise AssertionError("term handler accepted")
+            except SystemExit as e:
+                assert e.code == 1, e.code
+            finally:
+                mr._active_child[0] = None
+                mr._active_file[0] = None
+            assert worker.wait(timeout=5) is not None
+            assert open(target).read() == "original\n"
+        finally:
+            worker.kill()
     # term handler unit: dead child + failing sweep still
     # restores the mutated file and exits 1
     with tempfile.TemporaryDirectory() as td:
@@ -6274,6 +6451,126 @@ def test_enhanced_python_mutant_engine_exact():
             mr.json.loads = real_loads
             os.chdir(saved)
         assert rc_ok == 0, rc_ok
+    # ownership units on a fake proc root: session, descent,
+    # broken ancestry, invalid stat, missing environ
+    with tempfile.TemporaryDirectory() as td:
+        def fake_proc(pid, ppid, pgrp, session, env=b""):
+            os.makedirs(os.path.join(td, str(pid)), exist_ok=True)
+            open(os.path.join(td, str(pid), "stat"), "w").write(
+                f"{pid} (x) S {ppid} {pgrp} {session}")
+            if env is not None:
+                open(os.path.join(td, str(pid), "environ"),
+                     "wb").write(env)
+        fake_proc(101, 1, 100, 100)          # worker session
+        fake_proc(102, 103, 102, 102)        # descendant chain
+        fake_proc(103, 100, 103, 103)
+        fake_proc(104, 105, 104, 104)        # parent stat missing
+        fake_proc(106, 1, 106, 106, env=None)
+        open(os.path.join(td, "107.tmp"), "w").write("junk")
+        os.makedirs(os.path.join(td, "107"))
+        open(os.path.join(td, "107", "stat"), "w").write("junk")
+        assert mr._proc_stat(td, 101) == (1, 100, 100)
+        assert mr._proc_stat(td, 107) is None
+        assert mr._shard_owned(td, 101, "nope", 100)
+        assert mr._shard_owned(td, 102, "nope", 100)
+        assert not mr._shard_owned(td, 104, "nope", 100)
+        assert not mr._shard_owned(td, 106, "nope", 100)
+        assert not mr._shard_owned(td, 107, None, 100)
+        assert not mr._shard_owned(td, 101, None, None)
+    # group-gone permission + still-present reject by name
+    real_killpg = os.killpg
+    os.killpg = lambda pid, sig: (_ for _ in ()).throw(
+        PermissionError("denied"))
+    try:
+        assert mr._group_gone(424242) is False
+        try:
+            mr._kill_group(424242)
+            raise AssertionError("present group accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-worker-group"), e
+    finally:
+        os.killpg = real_killpg
+    # handler with no child/file and with failing group kill
+    mr._active_child[0] = None; mr._active_file[0] = None
+    real_sweep = mr.sweep_orphans
+    mr.sweep_orphans = lambda *a, **k: []
+    try:
+        mr._enhanced_term_handler(15, None)
+        raise AssertionError("handler accepted")
+    except SystemExit as e:
+        assert e.code == 1
+    finally:
+        mr.sweep_orphans = real_sweep
+    with tempfile.TemporaryDirectory() as td:
+        target = os.path.join(td, "calc.py")
+        open(target, "w").write("mutated\n")
+        mr._active_child[0] = 424242
+        mr._active_file[0] = (target, "original\n")
+        real_kill = mr._kill_group
+        mr._kill_group = lambda pid: (_ for _ in ()).throw(
+            RuntimeError("REJECT enhanced-worker-group planted"))
+        mr.sweep_orphans = lambda *a, **k: []
+        try:
+            mr._enhanced_term_handler(15, None)
+            raise AssertionError("handler accepted")
+        except SystemExit as e:
+            assert e.code == 1
+        finally:
+            mr._kill_group = real_kill
+            mr.sweep_orphans = real_sweep
+            mr._active_child[0] = None
+            mr._active_file[0] = None
+        assert open(target).read() == "original\n"
+    # exceptional wait exit kills the worker group + sweeps,
+    # even when both cleanups themselves reject
+    for cleanup_fails in (False, True):
+        with tempfile.TemporaryDirectory() as td:
+            open(os.path.join(td, "test_sleep.py"), "w").write(
+                "import os, time\ndef test_sleep():\n"
+                "    open('child.pid', 'w').write("
+                "str(os.getpid()))\n    time.sleep(30)\n")
+            saved = os.getcwd(); os.chdir(td)
+            real_select = mr.select.select
+            def _select_planted(*a, **k):
+                import time as _st
+                for _ in range(200):
+                    if os.path.exists("child.pid"):
+                        break
+                    _st.sleep(0.05)
+                raise RuntimeError("select planted")
+            mr.select.select = _select_planted
+            real_kill = mr._kill_group
+            real_sweep = mr.sweep_orphans
+            if cleanup_fails:
+                mr._kill_group = lambda pid: (
+                    _ for _ in ()).throw(
+                        RuntimeError("group planted"))
+                mr.sweep_orphans = lambda *a, **k: (
+                    _ for _ in ()).throw(
+                        RuntimeError("sweep planted"))
+            try:
+                try:
+                    mr.run_tests_forked(
+                        ["test_sleep.py::test_sleep"],
+                        timeout_s=30.0, cap_s=30.0)
+                    raise AssertionError("select failure accepted")
+                except RuntimeError as e:
+                    assert "select planted" in str(e), e
+            finally:
+                mr.select.select = real_select
+                mr._kill_group = real_kill
+                mr.sweep_orphans = real_sweep
+                os.chdir(saved)
+            child_pid = int(open(os.path.join(
+                td, "child.pid")).read())
+            if cleanup_fails:
+                mr._kill_group(child_pid)
+            try:
+                os.kill(child_pid, 0)
+                raise AssertionError("exceptional worker alive")
+            except ProcessLookupError:
+                pass
 
 
 if __name__ == "__main__":
