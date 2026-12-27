@@ -205,7 +205,7 @@ jobs:
         run: |
           set -o pipefail
           # #354: named TDD tests may need pinned coverage
-          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
           python3 - <<'PY'
           import json, os, sys
           sys.path.insert(0, "tools")
@@ -236,7 +236,7 @@ jobs:
         run: |
           set -o pipefail
           # #354: named TDD tests may need pinned coverage
-          python3 -m pip install --quiet "coverage==7.6.4" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
           python3 - <<'PY'
           import json, os, re, shutil, subprocess, sys
           sys.path.insert(0, "tools")
