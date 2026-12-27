@@ -5103,11 +5103,20 @@ def test_memory_guard_yaml_dispatch_422_exact():
                    "          print(ram, count)\n",
                    "          ' 2>/dev/null) || mg_out=\"\"\n"):
         assert needle in wf, needle
+    # required CI gate and mutmut baseline pin PyYAML so the
+    # real parse below runs there (cubic P2 on PR #427); other
+    # runners without it still get the structural gate above
+    for wf_name in ("ci.yml", "mutmut-parallel.yml"):
+        assert '"PyYAML==6.0.2"' in _wf(wf_name), wf_name
     try:
         import yaml as _yaml
     except ImportError:
         _yaml = None
     if _yaml is not None:
+        for path in sorted(_glob.glob(os.path.join(
+                ROOT, ".github", "workflows", "*.yml"))):
+            doc = _yaml.safe_load(open(path))
+            assert isinstance(doc, dict) and "jobs" in doc, path
         doc = _yaml.safe_load(wf)
         triggers = doc.get(True) or doc.get("on") or {}
         assert "workflow_dispatch" in triggers, triggers

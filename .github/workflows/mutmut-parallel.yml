@@ -151,7 +151,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set +e; set -uo pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" "PyYAML==6.0.2" || exit 1
           timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee /tmp/baseline.out
           exit $?
       - name: mutmut parallel shards (live progress + util + checkpoints)
