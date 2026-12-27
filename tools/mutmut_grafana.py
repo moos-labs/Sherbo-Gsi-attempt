@@ -370,12 +370,12 @@ def _diag_is_mutmut_parent(cmdline):
     The bash wrapper script contains the same words but is
     not the worker, and runner/pytest children have no
     mutmut run token pair, so none of them can mask a dead
-    parent."""
+    parent (#431: enhanced argv mutmut_runner.py --enhanced too)."""
     tokens = cmdline.split()
-    if not tokens or os.path.basename(tokens[0]) in (
-            "bash", "sh", "dash", "zsh"):
+    if not tokens or os.path.basename(tokens[0]) in ("bash", "sh", "dash", "zsh"):
         return False
     for i, token in enumerate(tokens[:-1]):
+        if os.path.basename(token) == "mutmut_runner.py" and tokens[i + 1] == "--enhanced": return True
         if os.path.basename(token) != "mutmut" \
                 or tokens[i + 1] != "run":
             continue
