@@ -2586,7 +2586,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 846,
+        "tools/mutmut_grafana.py": 850,
         "tools/mutmut_runner.py": 38,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
@@ -4963,8 +4963,11 @@ def test_memory_guard_422_exact():
     # healthy proof shape (g2 elapsed4320): no reject
     got = run_case(12, 32)
     assert "REJECT" not in got and "rc=0" in got, got
-    # boundary: at both bounds, no reject (trip is past bound)
-    got = run_case(85, 128)
+    # boundary: ram at bound and each of the 2 fake shards at
+    # the per-shard bound 32, no reject (trip is past bound;
+    # aggregate our128 boundary is pinned spread over 8
+    # shards in test_memory_guard_shard_bound_422_exact)
+    got = run_case(85, 64)
     assert "REJECT" not in got and "rc=0" in got, got
     # ram-only trip (g2 last diag ram89)
     got = run_case(89, 32)
@@ -5069,6 +5072,160 @@ def test_memory_guard_422_exact():
 
 
 # [utest->req~req-058~1]
+def test_memory_guard_shard_bound_422_exact():
+    # #422 follow-up, proof 52057864855 group2: guard tripped
+    # REJECT mutmut-memory-guard ram_pct=33 our_count=136
+    # count_bound=128 and killed shards 16,18,19,20,21,22
+    # incomplete (17,23 terminal). Diag series proves this was
+    # the same explosion, not a legitimate peak: group2
+    # our_count 36 -> 96 in 60s (elapsed3241 -> 3301,
+    # ram_pct 13 -> 25, our_rss 1.52GB -> 4.28GB, R:1 S:95),
+    # then 136/33 at the 5s guard poll. Legitimate maxima:
+    # our_count 55 / ram31 across both proofs, all groups
+    # (~6-7 processes per shard tree: bash wrapper, mutmut
+    # parent/workers, runner, pytest, test children; shipper,
+    # checkpoint and diag run outside shard cwds and never
+    # count). Aggregate 128 is already 2.3x legitimate peak
+    # and ram85 stays; raising count past 136 would only
+    # delay the ram85 trip on the way to 438/89. The gap:
+    # at elapsed3301 (our96, ram25, one shard tree ~61) the
+    # aggregate guard was silent and diag verdict=ok, and
+    # the eventual REJECT named no culprit shard. Per-shard
+    # bound 32 (~5x legitimate per-shard tree) trips the
+    # exploding shard early and names it, same bounds in
+    # diag verdict.
+    wf = _wf("mutmut-parallel.yml")
+    assert "MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}" in wf
+    assert "MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}" in wf
+    assert "MEM_GUARD_SHARD_COUNT_MAX=" \
+        "${MEM_GUARD_SHARD_COUNT_MAX:-32}" in wf, \
+        "test_memory_guard_shard_bound_422_exact: no " \
+        "per-shard count bound in mutmut-parallel.yml (#422)"
+    lines = wf.splitlines()
+    start = next(i for i, l in enumerate(lines)
+                 if "memory_guard() {" in l)
+    end = next(i for i in range(start + 1, len(lines))
+               if lines[i].strip() == "}")
+    func = "\n".join(l[10:] if l.startswith(" " * 10) else l
+                     for l in lines[start:end + 1])
+    shards = list(range(16, 24))
+    def run_case(ram_pct, counts):
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            for s in shards:
+                os.makedirs(os.path.join(td, f"s{s}"))
+            os.makedirs(os.path.join(td, "ckpt"))
+            total_kb = 16759398400 // 1024
+            avail_kb = int(total_kb * (100 - ram_pct) / 100)
+            open(os.path.join(proc, "meminfo"), "w").write(
+                f"MemTotal: {total_kb} kB\n"
+                f"MemAvailable: {avail_kb} kB\n")
+            pid = 1000
+            for s, n in zip(shards, counts):
+                for _ in range(n):
+                    pdir = os.path.join(proc, str(pid)); pid += 1
+                    os.makedirs(pdir)
+                    os.symlink(os.path.join(td, f"s{s}"),
+                               os.path.join(pdir, "cwd"))
+            # auxiliaries outside shard cwds never count:
+            # checkpoint git tree, shipper/diag workspace cwd
+            for aux in ("ckpt", "."):
+                for _ in range(10):
+                    pdir = os.path.join(proc, str(pid)); pid += 1
+                    os.makedirs(pdir)
+                    os.symlink(os.path.join(td, aux),
+                               os.path.join(pdir, "cwd"))
+            script = (
+                "SHARDS='%s'; SHARD_ROOT=%s; "
+                "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+                "memory_guard; echo rc=$?\n"
+                % (" ".join(map(str, shards)), td, proc, func))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            return r.stdout + r.stderr
+    # legitimate peak, both proofs: our55 ram31, no reject
+    got = run_case(31, [7, 7, 7, 7, 7, 7, 7, 6])
+    assert "REJECT" not in got and "rc=0" in got, got
+    # per-shard boundary: worst shard at bound, no reject
+    got = run_case(25, [32, 6, 6, 6, 6, 6, 6, 6])
+    assert "REJECT" not in got and "rc=0" in got, got
+    # aggregate boundary: our128 ram85 spread evenly, no
+    # reject; our129 spread evenly trips aggregate alone
+    got = run_case(85, [16, 16, 16, 16, 16, 16, 16, 16])
+    assert "REJECT" not in got and "rc=0" in got, got
+    got = run_case(25, [17, 16, 16, 16, 16, 16, 16, 16])
+    assert "REJECT mutmut-memory-guard" in got and \
+        "our_count=129" in got and "count_bound=128" in got and \
+        "worst_count=17" in got and "rc=1" in got, got
+    # observed explosion shape elapsed3301: our96 ram25 with
+    # one shard tree 61 must reject by name naming the shard,
+    # a minute before the aggregate 136/33 trip
+    got = run_case(25, [61, 5, 5, 5, 5, 5, 5, 5])
+    assert "REJECT mutmut-memory-guard" in got and \
+        "ram_pct=25" in got and "our_count=96" in got and \
+        "shard=16" in got and "worst_count=61" in got and \
+        "shard_bound=32" in got and \
+        "counts=16:61,17:5,18:5,19:5,20:5,21:5,22:5,23:5" \
+        in got and "rc=1" in got, got
+    # observed guard trip 136/33 names the exploding shard
+    got = run_case(33, [101, 5, 5, 5, 5, 5, 5, 5])
+    assert "REJECT mutmut-memory-guard" in got and \
+        "our_count=136" in got and "count_bound=128" in got and \
+        "shard=16" in got and "worst_count=101" in got and \
+        "rc=1" in got, got
+    # true explosion 438/89 (proof 52023241288) still rejects
+    got = run_case(89, [403, 5, 5, 5, 5, 5, 5, 5])
+    assert "REJECT mutmut-memory-guard" in got and \
+        "ram_pct=89" in got and "our_count=438" in got and \
+        "shard=16" in got and "rc=1" in got, got
+    # diag verdict: same per-shard bound, never verdict=ok at
+    # the elapsed3301 shape; legitimate peak stays ok
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mutmut_grafana as mg
+    def diag_line(ram_pct, counts):
+        procs = []
+        for s, n in zip(shards, counts):
+            procs += [{"pid": 2000 + len(procs) + i,
+                       "name": "python3", "state": "S",
+                       "rss_bytes": 1000000, "ticks": 0,
+                       "prev_ticks": 0, "ours": True,
+                       "shard": s} for i in range(n)]
+        sample = {
+            "group": 2, "ts": 1700000000.0, "elapsed_s": 3301,
+            "sampler_ms": 244, "prev_ts": 1700000000.0 - 60,
+            "clk_tck": 100, "shards": [],
+            "cpu": {"cpu0": [1000, 500]},
+            "cpu_prev": {"cpu0": [0, 0]},
+            "ram_used_bytes": int(16759398400 * ram_pct / 100),
+            "ram_total_bytes": 16759398400,
+            "swap_used_bytes": 0, "swap_total_bytes": 3221221376,
+            "load1": 2.69, "load5": 2.8, "load15": 3.56,
+            "procs": procs, "backlog_bytes": 51978,
+            "backlog_lines": 1, "last_push_ms": 3858,
+            "push_fails": 0, "checkpoint_state": "done",
+            "checkpoint_age_s": 283, "checkpoint_duration_s": 14,
+            "disk_free_bytes": 91947184128, "tmp_bytes": 168628613,
+            "cache_bytes": 12103680, "unavailable": {},
+            "sampler_failures": []}
+        return mg.heartbeat_diag_line(sample)
+    line = diag_line(25, [61, 5, 5, 5, 5, 5, 5, 5])
+    assert "verdict=memory-pressure" in line, line
+    assert "our_count=96" in line, line
+    line = diag_line(31, [7, 7, 7, 7, 7, 7, 7, 6])
+    assert "verdict=ok" in line, line
+    line = diag_line(25, [32, 6, 6, 6, 6, 6, 6, 6])
+    assert "verdict=ok" in line, line
+    line = diag_line(25, [33, 6, 6, 6, 6, 6, 6, 6])
+    assert "verdict=memory-pressure" in line, line
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "52057864855" in plan and \
+        "per-shard bound 32" in plan, \
+        "422 shard-bound follow-up missing from PLAN"
+
+
+# [utest->req~req-058~1]
 def test_memory_guard_yaml_dispatch_422_exact():
     # #422 follow-up: the memory-guard embedded python sat at
     # column 0 inside the run: | block scalar, so the workflow
@@ -5100,7 +5257,8 @@ def test_memory_guard_yaml_dispatch_422_exact():
     # embedded sampler lines carry the 10-space block indent so
     # YAML strips it and shell/python see the original program
     for needle in ("          import os\n",
-                   "          print(ram, count)\n",
+                   "          print(ram, sum(counts.values()), "
+                   "worst, counts[worst],\n",
                    "          ' 2>/dev/null) || mg_out=\"\"\n"):
         assert needle in wf, needle
     # required CI gate and mutmut baseline pin PyYAML so the
@@ -5256,6 +5414,7 @@ if __name__ == "__main__":
     test_kill_207_g3_watchdog_survivors_exact()
     test_kill_207_preflight_partition_closure_exact()
     test_memory_guard_422_exact()
+    test_memory_guard_shard_bound_422_exact()
     test_memory_guard_yaml_dispatch_422_exact()
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
