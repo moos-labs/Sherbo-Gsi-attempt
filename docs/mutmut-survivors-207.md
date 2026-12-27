@@ -1017,3 +1017,141 @@ are ever read, so a fifth copy is unobservable.
 No closing keywords; #207 closes only on the fresh exact
 proof. Shards 2-31 survivors, if any, surface only in that
 proof and are not claimed here.
+
+## Run 52023241288 lane graf-a (133 = 103 killed + 30 equivalent)
+
+Exact diffs reconstructed from checkpoint caches (mutmut==2.5.1 get_unified_diff), main a51777bb. Killed rows: each mutant applied alone is red against the lane tests (test_kill_207_proof52023241288_graf_a_*), green unmutated. Equivalent rows: proof sketch per row. g2 post-checkpoint 9 survivor ids are unrecoverable and not claimed in any lane.
+
+- 7267 tools/mutmut_grafana.py:68 diff=`DIAG_TMP_ENTRY_CAP = 20000`->`DIAG_TMP_ENTRY_CAP = 20001` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7269 tools/mutmut_grafana.py:69 diff=`DIAG_BACKLOG_SCAN_BYTES = 262144`->`DIAG_BACKLOG_SCAN_BYTES = 262145` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7273 tools/mutmut_grafana.py:72 diff=`def _diag_reason(sample, key, default="missing"):`->`def _diag_reason(sample, key, default="XXmissingXX"):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7287 tools/mutmut_grafana.py:89 diff=`_diag_unavail(sample, f"shard{sid}-age",`->`_diag_unavail(sample, f"XXshard{sid}-ageXX",` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7288 tools/mutmut_grafana.py:90 diff=`"out-missing"))`->`"XXout-missingXX"))` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7291 tools/mutmut_grafana.py:91 diff=`worker = shard.get("worker", "unavailable:worker-missing")`->`worker = shard.get("worker", "XXunavailable:worker-missingXX")` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7324 tools/mutmut_grafana.py:107 diff=`or sample["ts"] - prev_ts <= 0:`->`or sample["ts"] - prev_ts <= 1:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7325 tools/mutmut_grafana.py:107 diff=`if prev_done is None or prev_ts is None \`->`if prev_done is None and prev_ts is None \` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7389 tools/mutmut_grafana.py:145 diff=`for name in sorted(cpu, key=lambda n: int(n[3:]))[:32]:`->`for name in sorted(cpu, key=lambda n: int(n[3:]))[:33]:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7416 tools/mutmut_grafana.py:153 diff=`1 - (cur[1] - old[1]) / (cur[0] - old[0]))))`->`1 - (cur[1] - old[1]) / (cur[0] + old[0]))))` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7421 tools/mutmut_grafana.py:155 diff=`return ",".join(parts) or "unavailable:cpu-empty"`->`return ",".join(parts) or "XXunavailable:cpu-emptyXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7429 tools/mutmut_grafana.py:159 diff=`if prev_ts is None or sample["ts"] - prev_ts <= 0:`->`if prev_ts is None or sample["ts"] - prev_ts <= 1:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7444 tools/mutmut_grafana.py:167 diff=`if started is not None and started >= prev_ts:`->`if started is not None and started > prev_ts:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7455 tools/mutmut_grafana.py:179 diff=`delta = proc["ticks"] - proc["prev_ticks"]`->`delta = proc["ticks"] + proc["prev_ticks"]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7466 tools/mutmut_grafana.py:183 diff=`cleaned = "".join(c if c.isalnum() or c in "_.-" else "_"`->`cleaned = "".join(c if c.isalnum() or c in "XX_.-XX" else "_"` result=equivalent evidence=proof -- X is alphanumeric, char-set addition changes no cleaned output
+- 7497 tools/mutmut_grafana.py:208 diff=`+ ([f"shard-stalled:{','.join(stalled)}"]`->`+ ([f"shard-stalled:{'XX,XX'.join(stalled)}"]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7519 tools/mutmut_grafana.py:217 diff=`ram_text = [_diag_unavail(sample, "ram")] * 3`->`ram_text = [_diag_unavail(sample, "ram")] * 4` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
+- 7525 tools/mutmut_grafana.py:223 diff=`f"{100.0 * ram_used / ram_total:.0f}"]`->`f"{101.0 * ram_used / ram_total:.0f}"]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7556 tools/mutmut_grafana.py:240 diff=`for s in "RSDZ"}`->`for s in "XXRSDZXX"}` result=equivalent evidence=proof -- proc state counts read only RSDZ keys; X count is never read
+- 7566 tools/mutmut_grafana.py:249 diff=`else -1),`->`else -2),` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
+- 7571 tools/mutmut_grafana.py:251 diff=`_diag_safe_name(p["name"])))[:3]`->`_diag_safe_name(p["name"])))[:4]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7600 tools/mutmut_grafana.py:266 diff=`f"swap_used_bytes={_diag_field(sample, 'swap_used_bytes', reason_key='swap')} "`->`f"swap_used_bytes={_diag_field(sample, 'swap_used_bytes', reason_key='XXswapXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7603 tools/mutmut_grafana.py:267 diff=`f"swap_total_bytes={_diag_field(sample, 'swap_total_bytes', reason_key='swap')} "`->`f"swap_total_bytes={_diag_field(sample, 'swap_total_bytes', reason_key='XXswapXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7611 tools/mutmut_grafana.py:269 diff=`f"load5={_diag_field(sample, 'load5', '{:.2f}', 'load')} "`->`f"load5={_diag_field(sample, 'load5', '{:.2f}', 'XXloadXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7615 tools/mutmut_grafana.py:270 diff=`f"load15={_diag_field(sample, 'load15', '{:.2f}', 'load')} "`->`f"load15={_diag_field(sample, 'load15', '{:.2f}', 'XXloadXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7629 tools/mutmut_grafana.py:275 diff=`f"backlog_lines={_diag_field(sample, 'backlog_lines', '{}', 'backlog')} "`->`f"backlog_lines={_diag_field(sample, 'backlog_lines', '{}', 'XXbacklogXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7635 tools/mutmut_grafana.py:277 diff=`f"push_fails={sample.get('push_fails', 0)} "`->`f"push_fails={sample.get('push_fails', 1)} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7638 tools/mutmut_grafana.py:278 diff=`f"checkpoint_state={sample.get('checkpoint_state', 'idle')} "`->`f"checkpoint_state={sample.get('checkpoint_state', 'XXidleXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7642 tools/mutmut_grafana.py:279 diff=`f"checkpoint_age_s={_diag_field(sample, 'checkpoint_age_s', reason_key='checkpoint', default='no-checkpoint-yet')} "`->`f"checkpoint_age_s={_diag_field(sample, 'checkpoint_age_s', reason_key='checkpoint', default='XXno-checkpoint-yetXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7656 tools/mutmut_grafana.py:283 diff=`f"cache_bytes={_diag_field(sample, 'cache_bytes', reason_key='cache')} "`->`f"cache_bytes={_diag_field(sample, 'cache_bytes', reason_key='XXcacheXX')} "` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7661 tools/mutmut_grafana.py:285 diff=`if len(line) > DIAG_LINE_MAX:`->`if len(line) >= DIAG_LINE_MAX:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7675 tools/mutmut_grafana.py:311 diff=`if deadline is not None and time.monotonic() >= deadline:`->`if deadline is not None and time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7681 tools/mutmut_grafana.py:316 diff=`con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)`->`con = sqlite3.connect(f"file:{path}?mode=ro", uri=False)` result=equivalent evidence=proof -- sqlite3 file:...?mode=ro URI opens read-only with uri=False too, verified
+- 7683 tools/mutmut_grafana.py:318 diff=`busy_ms = 250`->`busy_ms = 251` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7684 tools/mutmut_grafana.py:318 diff=`busy_ms = 250`->`busy_ms = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7690 tools/mutmut_grafana.py:323 diff=`(deadline - time.monotonic()) * 1000) + 1))`->`(deadline - time.monotonic()) * 1001) + 1))` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7735 tools/mutmut_grafana.py:348 diff=`name = status or "untested"`->`name = status or "XXuntestedXX"` result=equivalent evidence=proof -- XXuntestedXX falls into the same untested bucket as untested
+- 7741 tools/mutmut_grafana.py:350 diff=`name = name.split("_", 1)[1]`->`name = name.split("_", 2)[1]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7746 tools/mutmut_grafana.py:351 diff=`counts[name if name in counts else "untested"] += n`->`counts[name if name in counts else "untested"] = n` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7763 tools/mutmut_grafana.py:378 diff=`for i, token in enumerate(tokens[:-1]):`->`for i, token in enumerate(tokens[:-2]):` result=equivalent evidence=proof -- last token is the trailer; tokens[:-2] drops only an unread token
+- 7772 tools/mutmut_grafana.py:382 diff=`for j in range(i + 2, len(tokens)):`->`for j in range(i - 2, len(tokens)):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7789 tools/mutmut_grafana.py:393 diff=`for value in tokens[j + 1:]:`->`for value in tokens[j + 2:]:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7803 tools/mutmut_grafana.py:414 diff=`stat_lines = ""`->`stat_lines = "XXXX"` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 7809 tools/mutmut_grafana.py:420 diff=`and time.monotonic() >= deadline:`->`and time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7815 tools/mutmut_grafana.py:423 diff=`continue`->`break` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7828 tools/mutmut_grafana.py:430 diff=`state = parts[0]`->`state = parts[1]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7829 tools/mutmut_grafana.py:430 diff=`state = parts[0]`->`state = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7830 tools/mutmut_grafana.py:431 diff=`ticks = int(parts[11]) + int(parts[12])`->`ticks = int(parts[12]) + int(parts[12])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7831 tools/mutmut_grafana.py:431 diff=`ticks = int(parts[11]) + int(parts[12])`->`ticks = int(parts[11]) - int(parts[12])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7832 tools/mutmut_grafana.py:431 diff=`ticks = int(parts[11]) + int(parts[12])`->`ticks = int(parts[11]) + int(parts[13])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7836 tools/mutmut_grafana.py:433 diff=`rss_bytes = 0`->`rss_bytes = 1` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7837 tools/mutmut_grafana.py:433 diff=`rss_bytes = 0`->`rss_bytes = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7839 tools/mutmut_grafana.py:435 diff=`if row.startswith("VmRSS:"):`->`if row.startswith("XXVmRSS:XX"):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7841 tools/mutmut_grafana.py:436 diff=`rss_bytes = int(row.split()[1]) * 1024`->`rss_bytes = int(row.split()[1]) / 1024` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7842 tools/mutmut_grafana.py:436 diff=`rss_bytes = int(row.split()[1]) * 1024`->`rss_bytes = int(row.split()[1]) * 1025` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7847 tools/mutmut_grafana.py:439 diff=`"utf-8", "replace").replace(`->`"utf-8", "XXreplaceXX").replace(` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7853 tools/mutmut_grafana.py:444 diff=`cwd = ""`->`cwd = "XXXX"` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 7854 tools/mutmut_grafana.py:444 diff=`cwd = ""`->`cwd = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7855 tools/mutmut_grafana.py:446 diff=`continue`->`break` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7858 tools/mutmut_grafana.py:448 diff=`if cwd == d or cwd.startswith(d + "/")),`->`if cwd == d or cwd.startswith(d + "XX/XX")),` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7864 tools/mutmut_grafana.py:452 diff=`and "mutmut_grafana" not in cmdline)`->`and "XXmutmut_grafanaXX" not in cmdline)` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7871 tools/mutmut_grafana.py:453 diff=`proc = {"pid": int(entry), "name": name, "state": state,`->`proc = {"pid": int(entry), "name": name, "XXstateXX": state,` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7886 tools/mutmut_grafana.py:471 diff=`sample, deadline, ["cpu", "ram", "swap", "load"]):`->`sample, deadline, ["XXcpuXX", "ram", "swap", "load"]):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7887 tools/mutmut_grafana.py:471 diff=`sample, deadline, ["cpu", "ram", "swap", "load"]):`->`sample, deadline, ["cpu", "XXramXX", "swap", "load"]):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7888 tools/mutmut_grafana.py:471 diff=`sample, deadline, ["cpu", "ram", "swap", "load"]):`->`sample, deadline, ["cpu", "ram", "XXswapXX", "load"]):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7908 tools/mutmut_grafana.py:483 diff=`raise ValueError("no cpu lines")`->`raise ValueError("XXno cpu linesXX")` result=equivalent evidence=proof -- error message is caught; only the exception type is observed
+- 7915 tools/mutmut_grafana.py:487 diff=`failures.append("cpu")`->`failures.append("XXcpuXX")` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7917 tools/mutmut_grafana.py:489 diff=`sample, deadline, ["ram", "swap", "load"]):`->`sample, deadline, ["XXramXX", "swap", "load"]):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7918 tools/mutmut_grafana.py:489 diff=`sample, deadline, ["ram", "swap", "load"]):`->`sample, deadline, ["ram", "XXswapXX", "load"]):` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7931 tools/mutmut_grafana.py:497 diff=`sample["ram_total_bytes"] = mem["MemTotal"]`->`sample["ram_total_bytes"] = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7937 tools/mutmut_grafana.py:500 diff=`sample["swap_total_bytes"] = mem["SwapTotal"]`->`sample["XXswap_total_bytesXX"] = mem["SwapTotal"]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7939 tools/mutmut_grafana.py:500 diff=`sample["swap_total_bytes"] = mem["SwapTotal"]`->`sample["swap_total_bytes"] = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7940 tools/mutmut_grafana.py:501 diff=`sample["swap_used_bytes"] = (mem["SwapTotal"]`->`sample["XXswap_used_bytesXX"] = (mem["SwapTotal"]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7942 tools/mutmut_grafana.py:502 diff=`- mem["SwapFree"])`->`+ mem["SwapFree"])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7950 tools/mutmut_grafana.py:505 diff=`sample["unavailable"]["swap"] = "meminfo-incomplete"`->`sample["unavailable"]["XXswapXX"] = "meminfo-incomplete"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7951 tools/mutmut_grafana.py:505 diff=`sample["unavailable"]["swap"] = "meminfo-incomplete"`->`sample["unavailable"]["swap"] = "XXmeminfo-incompleteXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7953 tools/mutmut_grafana.py:506 diff=`failures.extend(["ram", "swap"])`->`failures.extend(["XXramXX", "swap"])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7954 tools/mutmut_grafana.py:506 diff=`failures.extend(["ram", "swap"])`->`failures.extend(["ram", "XXswapXX"])` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7970 tools/mutmut_grafana.py:517 diff=`sample["unavailable"]["load"] = "loadavg-missing"`->`sample["unavailable"]["XXloadXX"] = "loadavg-missing"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7971 tools/mutmut_grafana.py:517 diff=`sample["unavailable"]["load"] = "loadavg-missing"`->`sample["unavailable"]["load"] = "XXloadavg-missingXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7973 tools/mutmut_grafana.py:518 diff=`failures.append("load")`->`failures.append("XXloadXX")` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7979 tools/mutmut_grafana.py:529 diff=`if time.monotonic() < deadline:`->`if time.monotonic() <= deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7984 tools/mutmut_grafana.py:542 diff=`tmp_bytes, entries, truncated, reason = 0, 0, False, None`->`tmp_bytes, entries, truncated, reason = 0, 1, False, None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7987 tools/mutmut_grafana.py:544 diff=`if time.monotonic() >= deadline:`->`if time.monotonic() > deadline:` result=equivalent evidence=proof -- next monotonic deadline check catches the same expiry
+- 7994 tools/mutmut_grafana.py:548 diff=`entries += 1`->`entries += 2` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7995 tools/mutmut_grafana.py:549 diff=`if time.monotonic() >= deadline:`->`if time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 7999 tools/mutmut_grafana.py:551 diff=`break`->`continue` result=equivalent evidence=proof -- continue re-checks the deadline and exits identically
+- 8000 tools/mutmut_grafana.py:552 diff=`if entries > DIAG_TMP_ENTRY_CAP:`->`if entries >= DIAG_TMP_ENTRY_CAP:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8002 tools/mutmut_grafana.py:553 diff=`truncated, reason = True, "cap"`->`truncated, reason = True, "XXcapXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8004 tools/mutmut_grafana.py:554 diff=`break`->`continue` result=equivalent evidence=proof -- continue re-checks the deadline and exits identically
+- 8007 tools/mutmut_grafana.py:561 diff=`break`->`continue` result=equivalent evidence=proof -- continue re-checks the deadline and exits identically
+- 8009 tools/mutmut_grafana.py:562 diff=`if reason is None and time.monotonic() >= deadline:`->`if reason is None and time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8035 tools/mutmut_grafana.py:582 diff=`"push_fails": state.get("push_fails", 0),`->`"push_fails": state.get("push_fails", 1),` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8036 tools/mutmut_grafana.py:583 diff=`"checkpoint_state": "idle",`->`"XXcheckpoint_stateXX": "idle",` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8043 tools/mutmut_grafana.py:588 diff=`).split() or ["idle"])[0][:32]`->`).split() or ["XXidleXX"])[0][:32]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8046 tools/mutmut_grafana.py:588 diff=`).split() or ["idle"])[0][:32]`->`).split() or ["idle"])[0][:33]` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8050 tools/mutmut_grafana.py:595 diff=`"MUTMUT_DIAG_STALL_S", str(DIAG_STALL_S)))`->`"XXMUTMUT_DIAG_STALL_SXX", str(DIAG_STALL_S)))` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8056 tools/mutmut_grafana.py:599 diff=`if budget_ms < 0 or stall_s < 0 or grace_s < 0:`->`if budget_ms < 0 or stall_s <= 0 or grace_s < 0:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8057 tools/mutmut_grafana.py:599 diff=`if budget_ms < 0 or stall_s < 0 or grace_s < 0:`->`if budget_ms < 0 or stall_s < 1 or grace_s < 0:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8061 tools/mutmut_grafana.py:600 diff=`raise ValueError("negative diag bound")`->`raise ValueError("XXnegative diag boundXX")` result=equivalent evidence=proof -- error message is caught; only the exception type is observed
+- 8062 tools/mutmut_grafana.py:602 diff=`sample["shards"] = None`->`sample["XXshardsXX"] = None` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8063 tools/mutmut_grafana.py:602 diff=`sample["shards"] = None`->`sample["shards"] = ""` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8065 tools/mutmut_grafana.py:606 diff=`sample["sampler_ms"] = int(`->`sample["XXsampler_msXX"] = int(` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8066 tools/mutmut_grafana.py:607 diff=`(time.monotonic() - started) * 1000)`->`(time.monotonic() + started) * 1000)` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8067 tools/mutmut_grafana.py:607 diff=`(time.monotonic() - started) * 1000)`->`(time.monotonic() - started) / 1000)` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8068 tools/mutmut_grafana.py:607 diff=`(time.monotonic() - started) * 1000)`->`(time.monotonic() - started) * 1001)` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8079 tools/mutmut_grafana.py:612 diff=`shard_rows, parents, cache_bytes = [], {}, 0`->`shard_rows, parents, cache_bytes = [], {}, 1` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8081 tools/mutmut_grafana.py:613 diff=`if time.monotonic() >= deadline:`->`if time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8082 tools/mutmut_grafana.py:614 diff=`sample["shards"] = None`->`sample["XXshardsXX"] = None` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8085 tools/mutmut_grafana.py:620 diff=`if time.monotonic() >= deadline:`->`if time.monotonic() > deadline:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8087 tools/mutmut_grafana.py:625 diff=`"shard": rest, "launched": True,`->`"shard": rest, "XXlaunchedXX": True,` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8088 tools/mutmut_grafana.py:625 diff=`"shard": rest, "launched": True,`->`"shard": rest, "launched": False,` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
+- 8089 tools/mutmut_grafana.py:626 diff=`"terminal": False, "launching": False,`->`"XXterminalXX": False, "launching": False,` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8090 tools/mutmut_grafana.py:626 diff=`"terminal": False, "launching": False,`->`"terminal": True, "launching": False,` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
+- 8091 tools/mutmut_grafana.py:626 diff=`"terminal": False, "launching": False,`->`"terminal": False, "XXlaunchingXX": False,` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8092 tools/mutmut_grafana.py:626 diff=`"terminal": False, "launching": False,`->`"terminal": False, "launching": True,` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
+- 8093 tools/mutmut_grafana.py:627 diff=`"prev_done": prev_shards.get(`->`"XXprev_doneXX": prev_shards.get(` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8094 tools/mutmut_grafana.py:629 diff=`"done": None, "progress_age_s": None,`->`"XXdoneXX": None, "progress_age_s": None,` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8095 tools/mutmut_grafana.py:629 diff=`"done": None, "progress_age_s": None,`->`"done": None, "XXprogress_age_sXX": None,` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8096 tools/mutmut_grafana.py:630 diff=`"worker": "unavailable:deadline",`->`"XXworkerXX": "unavailable:deadline",` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8097 tools/mutmut_grafana.py:630 diff=`"worker": "unavailable:deadline",`->`"worker": "XXunavailable:deadlineXX",` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8098 tools/mutmut_grafana.py:631 diff=`"state": "unavailable:deadline"})`->`"XXstateXX": "unavailable:deadline"})` result=equivalent evidence=proof -- renamed/unread key or value; downstream default supplies the same value
+- 8099 tools/mutmut_grafana.py:631 diff=`"state": "unavailable:deadline"})`->`"state": "XXunavailable:deadlineXX"})` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8101 tools/mutmut_grafana.py:633 diff=`f"shard{rest}-counts"] = "deadline"`->`f"XXshard{rest}-countsXX"] = "deadline"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8102 tools/mutmut_grafana.py:633 diff=`f"shard{rest}-counts"] = "deadline"`->`f"shard{rest}-counts"] = "XXdeadlineXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8103 tools/mutmut_grafana.py:633 diff=`f"shard{rest}-counts"] = "deadline"`->`f"shard{rest}-counts"] = None` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8105 tools/mutmut_grafana.py:635 diff=`f"shard{rest}-age"] = "deadline"`->`f"XXshard{rest}-ageXX"] = "deadline"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8106 tools/mutmut_grafana.py:635 diff=`f"shard{rest}-age"] = "deadline"`->`f"shard{rest}-age"] = "XXdeadlineXX"` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8108 tools/mutmut_grafana.py:636 diff=`break`->`continue` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8116 tools/mutmut_grafana.py:645 diff=`launching = False`->`launching = True` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8117 tools/mutmut_grafana.py:645 diff=`launching = False`->`launching = None` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 8119 tools/mutmut_grafana.py:646 diff=`if launched and not terminal:`->`if launched or not terminal:` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone
+- 8120 tools/mutmut_grafana.py:648 diff=`launched_age = max(0, int(now - float(`->`launched_age = max(1, int(now - float(` result=killed evidence=test_kill_207_proof52023241288_graf_a_*:red-alone

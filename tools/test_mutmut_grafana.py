@@ -4622,6 +4622,688 @@ def test_diag_worker_liveness_409_exact():
     print("diag worker liveness tests PASS")
 
 
+# Proof 52023241288 survivor kills (main a51777bb): exact tests,
+# each killable mutant red-alone against these tests.
+def _proof_sample(**over):
+    sample = {"group": 0, "ts": 1700000000.0, "elapsed_s": 60,
+              "sampler_ms": 3, "prev_ts": 1699999940.0,
+              "clk_tck": 100, "shards": [], "cpu": {},
+              "cpu_prev": {}, "ram_used_bytes": 50,
+              "ram_total_bytes": 200, "swap_used_bytes": 1,
+              "swap_total_bytes": 2, "load1": 1.0, "load5": 2.0,
+              "load15": 3.0, "procs": [], "backlog_bytes": 0,
+              "backlog_lines": 0, "last_push_ms": 5,
+              "push_fails": 0, "checkpoint_state": "idle",
+              "checkpoint_age_s": 1, "checkpoint_duration_s": 2,
+              "disk_free_bytes": 9, "tmp_bytes": 8,
+              "cache_bytes": 7, "unavailable": {},
+              "sampler_failures": []}
+    sample.update(over)
+    return sample
+
+class _ProofClock:
+    """Fake mg.time: monotonic from a script, then last value."""
+    def __init__(self, values):
+        self.values = list(values); self.calls = 0
+        self._real = mg.time
+    def monotonic(self):
+        self.calls += 1
+        if len(self.values) > 1:
+            return self.values.pop(0)
+        return self.values[0]
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+    def __enter__(self):
+        mg.time = self; return self
+    def __exit__(self, *exc):
+        mg.time = self._real; return False
+
+def _proof_env(**kw):
+    old = {k: os.environ.get(k) for k in kw}
+    for k, v in kw.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    return old
+
+def _proof_env_restore(old):
+    for k, v in old.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+def _proof_proc_entry(root, pid, name="mutmut", state="S",
+                      utime=100, stime=50, start=1000,
+                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      cwd=None, status=True):
+    pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
+    rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \
+        ["0"] * 6 + [str(start)]
+    with open(os.path.join(pdir, "stat"), "w") as fh:
+        fh.write(f"{pid} ({name}) " + " ".join(rest) + "\n")
+    with open(os.path.join(pdir, "status"), "w") as fh:
+        if status:
+            fh.write(f"Name:\t{name}\nVmRSS:\t{rss_kb} kB\n")
+        else:
+            fh.write(f"Name:\t{name}\n")
+    with open(os.path.join(pdir, "cmdline"), "wb") as fh:
+        fh.write(cmdline.replace(b" ", b"\0") + b"\0")
+    if cwd is not None:
+        os.symlink(cwd, os.path.join(pdir, "cwd"))
+    return pdir
+
+def _proof_diag_base(td, now=1700000000.0, state=None,
+                     checkpoint_state=None, timing=None):
+    base = os.path.join(td, "base"); os.makedirs(base)
+    root = os.path.join(td, "proc"); os.makedirs(root)
+    with open(os.path.join(root, "stat"), "w") as fh:
+        fh.write("cpu 100 0 100 800 0 0 0 0 0 0\n"
+                 "cpu0 50 0 50 400 0 0 0 0 0 0\n"
+                 "btime 1699999000\n")
+    with open(os.path.join(root, "meminfo"), "w") as fh:
+        fh.write("MemTotal: 1000 kB\nMemAvailable: 250 kB\n"
+                 "SwapTotal: 200 kB\nSwapFree: 50 kB\n")
+    with open(os.path.join(root, "loadavg"), "w") as fh:
+        fh.write("1.50 0.50 0.25 1/100 999\n")
+    if state is not None:
+        with open(os.path.join(base, "grafana-diag.state"), "w") as fh:
+            json.dump(state, fh)
+    if checkpoint_state is not None:
+        with open(os.path.join(base, "checkpoint.state"), "w") as fh:
+            fh.write(checkpoint_state)
+    if timing is not None:
+        with open(os.path.join(base, "checkpoint.timing"), "w") as fh:
+            fh.write(timing)
+    return base, root
+
+def _proof_shard_dir(base, shard, now=1700000000.0, launched_age=None,
+                     terminal=False, out_age=None, cache_rows=None):
+    sdir = os.path.join(base, f"s{shard}"); os.makedirs(sdir)
+    if launched_age is not None:
+        with open(os.path.join(sdir, "launched"), "w") as fh:
+            fh.write(str(now - launched_age))
+    if terminal:
+        with open(os.path.join(sdir, "rc"), "w") as fh:
+            fh.write("2")
+    if out_age is not None:
+        path = os.path.join(sdir, "out")
+        with open(path, "w") as fh:
+            fh.write("line\n")
+        os.utime(path, (now - out_age, now - out_age))
+    if cache_rows is not None:
+        import sqlite3
+        con = sqlite3.connect(os.path.join(sdir, ".mutmut-cache"))
+        con.execute("CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.executemany("INSERT INTO Mutant VALUES (?,?)",
+                        [(i + 1, s) for i, s in enumerate(cache_rows)])
+        con.commit(); con.close()
+    return sdir
+
+def _proof_diag_env(root, **kw):
+    env = {"MUTMUT_DIAG_PROC_ROOT": root,
+           "MUTMUT_DIAG_BUDGET_MS": "4000",
+           "MUTMUT_DIAG_STALL_S": "180",
+           "MUTMUT_DIAG_LAUNCH_GRACE_S": "90"}
+    env.update(kw)
+    return _proof_env(**env)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_constants_defaults():
+    assert (mg.DIAG_BUDGET_MS, mg.DIAG_STALL_S,
+            mg.DIAG_LAUNCH_GRACE_S, mg.DIAG_TMP_ENTRY_CAP,
+            mg.DIAG_BACKLOG_SCAN_BYTES, mg.DIAG_LINE_MAX) == \
+        (4000, 180, 90, 20000, 262144, 3500)
+    assert mg._diag_reason({}, "cpu") == "missing"
+    assert mg._diag_unavail({}, "cpu") == "unavailable:missing"
+    assert mg._diag_field({}, "x") == "unavailable:missing"
+    # shard token: age/worker defaults exact
+    tok = mg._diag_shard_token(
+        {"ts": 100.0, "unavailable": {}},
+        {"shard": 3, "done": None})
+    assert tok == ("3:counts=unavailable:missing,"
+                   "age_s=unavailable:out-missing,"
+                   "rate_min=unavailable:missing,"
+                   "eta_s=unavailable:missing,"
+                   "worker=unavailable:worker-missing,state=ok"), tok
+    tok = mg._diag_shard_token(
+        {"ts": 100.0,
+         "unavailable": {"shard3-age": "age-reason",
+                         "shard3-counts": "counts-reason"}},
+        {"shard": 3, "done": None, "worker": "dead",
+         "state": "dead-worker"})
+    assert tok == ("3:counts=unavailable:counts-reason,"
+                   "age_s=unavailable:age-reason,"
+                   "rate_min=unavailable:counts-reason,"
+                   "eta_s=unavailable:counts-reason,"
+                   "worker=dead,state=dead-worker"), tok
+    # rate boundary: prev 1s ago computes, prev_done without
+    # prev_ts (and vice versa) is sampling
+    shard = {"shard": 0, "done": 10, "total": 20, "killed": 9,
+             "survived": 1, "suspicious": 0, "timeout": 0,
+             "skipped": 0, "untested": 10, "progress_age_s": 1,
+             "prev_done": 4, "worker": "terminal",
+             "state": "terminal"}
+    tok = mg._diag_shard_token(
+        {"ts": 100.0, "prev_ts": 99.0, "unavailable": {}}, shard)
+    assert "rate_min=360.0" in tok and "eta_s=2" in tok, tok
+    for sample in ({"ts": 100.0, "prev_ts": None,
+                    "unavailable": {}},
+                   {"ts": 100.0, "prev_ts": 40.0,
+                    "unavailable": {}}):
+        s2 = dict(shard)
+        if sample["prev_ts"] is not None:
+            s2["prev_done"] = None
+        tok = mg._diag_shard_token(sample, s2)
+        assert "rate_min=unavailable:sampling" in tok, tok
+    # cpu text: 33 cpus capped at 32, pct formula, empty
+    cpu = {f"cpu{i}": [1000, 500] for i in range(33)}
+    prev = {f"cpu{i}": [0, 0] for i in range(33)}
+    text = mg._diag_cpu_text({"cpu": cpu, "cpu_prev": prev,
+                              "unavailable": {}})
+    assert text == ",".join(f"cpu{i}:50" for i in range(32)), text
+    text = mg._diag_cpu_text(
+        {"cpu": {"cpu0": [300, 100]},
+         "cpu_prev": {"cpu0": [100, 50]}, "unavailable": {}})
+    assert text == "cpu0:75", text
+    assert mg._diag_cpu_text({"cpu": {}, "cpu_prev": {},
+                              "unavailable": {}}) == \
+        "unavailable:cpu-empty"
+    # proc cpu: 1s interval, started==prev_ts, delta exact
+    sample = {"ts": 100.0, "prev_ts": 99.0, "clk_tck": 100,
+              "btime": 0}
+    assert mg._diag_proc_cpu(sample, {"ticks": 50,
+                                      "prev_ticks": 0,
+                                      "start_ticks": 0}) == 50.0
+    sample = {"ts": 160.0, "prev_ts": 100.0, "clk_tck": 100,
+              "btime": 0}
+    assert mg._diag_proc_cpu(sample, {"ticks": 600,
+                                      "prev_ticks": 99999,
+                                      "start_ticks": 10000}) == 10.0
+    assert mg._diag_proc_cpu(sample, {"ticks": 700,
+                                      "prev_ticks": 100,
+                                      "start_ticks": 0}) == 10.0
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_diag_line_exact():
+    # two stalled shards join exact; ram_pct formula exact
+    shard = {"done": 1, "total": 2, "killed": 1, "survived": 0,
+             "suspicious": 0, "timeout": 0, "skipped": 0,
+             "untested": 1, "progress_age_s": 9, "prev_done": 1,
+             "worker": "alive", "worker_pid": 7,
+             "worker_age_s": 3, "state": "stalled"}
+    sample = _proof_sample(shards=[dict(shard, shard=1),
+                                   dict(shard, shard=2)],
+                           ram_used_bytes=1, ram_total_bytes=3)
+    line = mg.heartbeat_diag_line(sample)
+    assert "verdict=shard-stalled:1,2 " in line, line
+    assert " ram_pct=33 " in line, line
+    # top_other capped at 3, ranked exact
+    procs = [{"pid": 10 + i, "name": f"p{i}", "state": "R",
+              "rss_bytes": 100 - i, "ticks": 0, "prev_ticks": 0,
+              "ours": False} for i in range(5)]
+    line = mg.heartbeat_diag_line(_proof_sample(procs=procs))
+    assert "top_other=p0:0.0:100,p1:0.0:99,p2:0.0:98 " in line, line
+    # unavailable reason keys + defaults exact in whole line
+    sample = _proof_sample(
+        swap_used_bytes=None, swap_total_bytes=None,
+        load5=None, load15=None, backlog_lines=None,
+        cache_bytes=None, checkpoint_age_s=None,
+        unavailable={"swap": "swap-reason", "load": "load-reason",
+                     "backlog": "backlog-reason",
+                     "cache": "cache-reason",
+                     "checkpoint": "ckpt-reason"})
+    del sample["push_fails"]; del sample["checkpoint_state"]
+    line = mg.heartbeat_diag_line(sample)
+    for frag in ("swap_used_bytes=unavailable:swap-reason",
+                 "swap_total_bytes=unavailable:swap-reason",
+                 "load5=unavailable:load-reason",
+                 "load15=unavailable:load-reason",
+                 "backlog_lines=unavailable:backlog-reason",
+                 "cache_bytes=unavailable:cache-reason",
+                 "checkpoint_age_s=unavailable:ckpt-reason",
+                 "push_fails=0", "checkpoint_state=idle"):
+        assert frag in line, (frag, line)
+    # checkpoint_age default when no reason recorded
+    sample = _proof_sample(checkpoint_age_s=None)
+    line = mg.heartbeat_diag_line(sample)
+    assert "checkpoint_age_s=unavailable:no-checkpoint-yet" in line
+    # line exactly at bound is not truncated
+    sample = _proof_sample(checkpoint_state="")
+    base = mg.heartbeat_diag_line(sample)
+    pad = mg.DIAG_LINE_MAX - len(base)
+    sample["checkpoint_state"] = "x" * pad
+    line = mg.heartbeat_diag_line(sample)
+    assert len(line) == mg.DIAG_LINE_MAX, len(line)
+    assert "top_other=none" in line, line[-200:]
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_shard_counts():
+    import sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "cache.db")
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.executemany("INSERT INTO Mutant VALUES (?,?)",
+                        [(1, "ok_killed"), (2, "bad_killed"),
+                         (3, "bad_survived_x"), (4, "ok_survived"),
+                         (5, ""), (6, None), (7, "skipped")])
+        con.commit(); con.close()
+        counts, reason = mg._diag_shard_counts(path)
+        assert reason is None, reason
+        assert counts == {"killed": 2, "survived": 1,
+                          "suspicious": 0, "timeout": 0,
+                          "skipped": 1, "untested": 3,
+                          "done": 3, "total": 6}, counts
+        # deadline equality names deadline
+        with _ProofClock([100.0]):
+            assert mg._diag_shard_counts(path, deadline=100.0) == \
+                (None, "deadline")
+        # busy_timeout exact, deadline-bounded exact
+        seen = []
+        class FakeCon:
+            def set_progress_handler(self, fn, n):
+                seen.append(("handler", n))
+            def execute(self, sql):
+                seen.append(sql)
+                class Cur:
+                    def __iter__(self_inner):
+                        return iter(self_inner.fetchall())
+                    def fetchall(self_inner):
+                        if "sqlite_master" in sql:
+                            return [("Mutant",)]
+                        if "table_info" in sql:
+                            return [(0, "id"), (1, "status")]
+                        return [("ok_killed", 3), ("bad_killed", 4)]
+                return Cur()
+            def close(self):
+                seen.append("close")
+        real_connect = mg.sqlite3.connect
+        mg.sqlite3.connect = lambda *a, **k: FakeCon()
+        try:
+            counts, reason = mg._diag_shard_counts(path)
+            assert counts["killed"] == 7, counts
+            assert "PRAGMA busy_timeout=250" in seen, seen
+            seen.clear()
+            with _ProofClock([100.0, 100.0001]):
+                counts, reason = mg._diag_shard_counts(
+                    path, deadline=100.2)
+            # remaining 0.1999s -> busy 200ms exact
+            assert "PRAGMA busy_timeout=200" in seen, seen
+        finally:
+            mg.sqlite3.connect = real_connect
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_mutmut_parent():
+    f = mg._diag_is_mutmut_parent
+    assert f("mutmut run --runner python3 /tmp/mutmut_runner.py")
+    assert f("mutmut run --runner=/tmp/mutmut_runner.py")
+    # runner marker before the mutmut run pair is not the parent
+    assert not f("--runner /tmp/mutmut_runner.py mutmut run")
+    # runner value is the immediate next token
+    assert f("mutmut run --runner mutmut_runner")
+    assert not f("mutmut run --runner other --flag mutmut_runner")
+    assert not f("bash -c mutmut run --runner mutmut_runner")
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_sample_procs():
+    with tempfile.TemporaryDirectory() as td:
+        root = os.path.join(td, "proc"); base = os.path.join(td, "base")
+        os.makedirs(root); os.makedirs(os.path.join(base, "s0", "sub"))
+        with open(os.path.join(root, "stat"), "w") as fh:
+            fh.write("cpu 1 2 3\nbtime 1700000000\n")
+        # malformed + non-digit entries first, then valid ones
+        os.makedirs(os.path.join(root, "111"))
+        with open(os.path.join(root, "111", "stat"), "w") as fh:
+            fh.write("garbage\n")
+        os.makedirs(os.path.join(root, "notapid"))
+        os.makedirs(os.path.join(root, "0abc"))
+        _proof_proc_entry(root, 222, cwd=os.path.join(base, "s0", "sub"))
+        _proof_proc_entry(root, 333, name="grafana", state="R",
+                          utime=10, stime=5, start=2000,
+                          rss_kb=1024,
+                          cmdline=b"python3 mutmut_grafana.py ship",
+                          cwd=td)
+        _proof_proc_entry(root, 444, name="other", state="Z",
+                          utime=1, stime=2, start=3000, status=False,
+                          cmdline=b"other --flag", cwd=td)
+        procs, parents, btime, reason = mg._diag_sample_procs(
+            root, base, [0], {"222": 100})
+        assert reason is None and btime == 1700000000, (reason, btime)
+        by_pid = {p["pid"]: p for p in procs}
+        assert sorted(by_pid) == [222, 333, 444], by_pid
+        p = by_pid[222]
+        assert (p["name"], p["state"], p["ticks"], p["start_ticks"],
+                p["rss_bytes"], p["prev_ticks"], p["ours"],
+                p["shard"]) == ("mutmut", "S", 150, 1000,
+                                2048 * 1024, 100, True, 0), p
+        assert parents[0]["pid"] == 222, parents
+        # mutmut_grafana cmdline is not ours; no VmRSS -> 0
+        assert by_pid[333]["ours"] is False, by_pid[333]
+        assert by_pid[333]["rss_bytes"] == 1024 * 1024
+        assert by_pid[444]["rss_bytes"] == 0, by_pid[444]
+        assert by_pid[444]["state"] == "Z"
+        # deadline equality aborts by name
+        with _ProofClock([50.0]):
+            assert mg._diag_sample_procs(
+                root, base, [0], {}, deadline=50.0) == \
+                (None, {}, None, "deadline")
+        # invalid utf8 cmdline decodes with replace, entry kept;
+        # missing cwd symlink is not a crash and not ours-by-cwd
+        _proof_proc_entry(root, 555, name="bad", cmdline=b"bad \xff\xfe")
+        procs, parents, btime, reason = mg._diag_sample_procs(
+            root, base, [0], {})
+        assert 555 in {p["pid"] for p in procs}, procs
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_sample_system():
+    with tempfile.TemporaryDirectory() as td:
+        root = os.path.join(td, "proc"); os.makedirs(root)
+        with open(os.path.join(root, "stat"), "w") as fh:
+            fh.write("cpu 100 0 100 800 0 0 0 0 0 0\n"
+                     "cpu0 50 0 50 400 0 0 0 0 0 0\n"
+                     "cpu1 50 0 50 300 100 0 0 0 0 0\n")
+        with open(os.path.join(root, "meminfo"), "w") as fh:
+            fh.write("MemTotal: 1000 kB\nMemAvailable: 250 kB\n"
+                     "SwapTotal: 200 kB\nSwapFree: 50 kB\n")
+        with open(os.path.join(root, "loadavg"), "w") as fh:
+            fh.write("1.50 0.50 0.25 1/100 999\n")
+        sample = {"unavailable": {}, "sampler_failures": []}
+        mg._diag_sample_system(root, sample)
+        assert sample == {
+            "unavailable": {}, "sampler_failures": [],
+            "cpu": {"cpu0": [500, 400], "cpu1": [500, 400]},
+            "ram_total_bytes": 1000 * 1024,
+            "ram_used_bytes": 750 * 1024,
+            "swap_total_bytes": 200 * 1024,
+            "swap_used_bytes": 150 * 1024,
+            "load1": 1.5, "load5": 0.5, "load15": 0.25}, sample
+        # expired at entry: exact unavailable keys + failure
+        sample = {"unavailable": {}, "sampler_failures": []}
+        with _ProofClock([10.0]):
+            mg._diag_sample_system(root, sample, deadline=10.0)
+        assert sample == {
+            "unavailable": {"cpu": "deadline", "ram": "deadline",
+                            "swap": "deadline", "load": "deadline"},
+            "sampler_failures": ["deadline"]}, sample
+        # cpu ok, then expired before ram: ram/swap/load named
+        sample = {"unavailable": {}, "sampler_failures": []}
+        with _ProofClock([0.0, 10.0]):
+            mg._diag_sample_system(root, sample, deadline=10.0)
+        assert sample["unavailable"] == {
+            "ram": "deadline", "swap": "deadline",
+            "load": "deadline"}, sample
+        assert "cpu" in sample and "ram_total_bytes" not in sample
+        # expired before load only
+        sample = {"unavailable": {}, "sampler_failures": []}
+        with _ProofClock([0.0, 0.0, 10.0]):
+            mg._diag_sample_system(root, sample, deadline=10.0)
+        assert sample["unavailable"] == {"load": "deadline"}, sample
+        assert sample["ram_total_bytes"] == 1000 * 1024
+        # failures: no cpu lines, meminfo incomplete, load missing
+        empty = os.path.join(td, "empty"); os.makedirs(empty)
+        with open(os.path.join(empty, "stat"), "w") as fh:
+            fh.write("intr 1\n")
+        with open(os.path.join(empty, "meminfo"), "w") as fh:
+            fh.write("MemTotal: 1000 kB\n")
+        sample = {"unavailable": {}, "sampler_failures": []}
+        mg._diag_sample_system(empty, sample)
+        assert sample["unavailable"] == {
+            "cpu": "proc-stat-missing",
+            "ram": "meminfo-incomplete",
+            "swap": "meminfo-incomplete",
+            "load": "loadavg-missing"}, sample
+        assert sample["sampler_failures"] == \
+            ["cpu", "ram", "swap", "load"], sample
+        assert "swap_total_bytes" not in sample
+        # _diag_expired equality
+        sample = {"unavailable": {}, "sampler_failures": []}
+        with _ProofClock([7.0]):
+            assert mg._diag_expired(sample, 7.0, ["cpu"]) is True
+        assert sample == {"unavailable": {"cpu": "deadline"},
+                          "sampler_failures": ["deadline"]}
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_tmp_bytes():
+    with tempfile.TemporaryDirectory() as td:
+        for name, size in (("a", 3), ("b", 4)):
+            with open(os.path.join(td, name), "wb") as fh:
+                fh.write(b"x" * size)
+        with _ProofClock([0.0]):
+            assert mg._diag_tmp_bytes(td, 100.0) == (7, False, None)
+        # deadline equality at walk start
+        with _ProofClock([100.0]):
+            assert mg._diag_tmp_bytes(td, 100.0) == \
+                (0, True, "deadline")
+        # deadline equality on first file
+        with _ProofClock([0.0, 100.0]):
+            assert mg._diag_tmp_bytes(td, 100.0) == \
+                (0, True, "deadline")
+        # deadline equality after walk (final recheck)
+        with _ProofClock([0.0, 0.0, 0.0, 100.0]):
+            assert mg._diag_tmp_bytes(td, 100.0) == \
+                (7, True, "deadline")
+        # entry cap exact: cap=2, third file truncates by cap;
+        # entries counted from 1 per file, cap is strict >
+        with open(os.path.join(td, "c"), "wb") as fh:
+            fh.write(b"y" * 5)
+        old = mg.DIAG_TMP_ENTRY_CAP
+        mg.DIAG_TMP_ENTRY_CAP = 2
+        try:
+            with _ProofClock([0.0]):
+                got = mg._diag_tmp_bytes(td, 100.0)
+            assert got[1:] == (True, "cap"), got
+            assert got[0] in (7, 8, 9), got  # two of 3/4/5 bytes
+            mg.DIAG_TMP_ENTRY_CAP = 3
+            with _ProofClock([0.0]):
+                assert mg._diag_tmp_bytes(td, 100.0) == \
+                    (12, False, None)
+        finally:
+            mg.DIAG_TMP_ENTRY_CAP = old
+        # break on cap: files after cap not counted even in
+        # later dirs
+        sub = os.path.join(td, "sub"); os.makedirs(sub)
+        with open(os.path.join(sub, "d"), "wb") as fh:
+            fh.write(b"z" * 100)
+        mg.DIAG_TMP_ENTRY_CAP = 1
+        try:
+            with _ProofClock([0.0]):
+                got = mg._diag_tmp_bytes(td, 100.0)
+            assert got[1:] == (True, "cap") and got[0] < 100, got
+        finally:
+            mg.DIAG_TMP_ENTRY_CAP = old
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_diag_for_ship_env():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td, state={"first_ts": now - 60,
+                                                 "prev_ts": now - 60})
+        _proof_shard_dir(base, 0, launched_age=100, out_age=5,
+                         cache_rows=["ok_killed", "bad_survived",
+                                     "skipped", "untested"])
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "push_fails=0" in line, line
+        assert "checkpoint_state=idle" in line, line
+        cache_size = os.path.getsize(
+            os.path.join(base, "s0", ".mutmut-cache"))
+        assert f"cache_bytes={cache_size} " in line, line
+        assert "sampler_ms=0" in line, line
+        # empty checkpoint.state -> idle; long token truncates 32
+        with open(os.path.join(base, "checkpoint.state"), "w") as fh:
+            fh.write("")
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+            assert "checkpoint_state=idle" in line, line
+            with open(os.path.join(base, "checkpoint.state"),
+                      "w") as fh:
+                fh.write("x" * 40)
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+            assert "checkpoint_state=" + "x" * 32 + " " in line, line
+            # stall env name is read: invalid value names diag-env
+            old2 = _proof_env(MUTMUT_DIAG_STALL_S="bogus")
+            try:
+                with _ProofClock([1000.0, 1002.0]):
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                _proof_env_restore(old2)
+            assert "shards=unavailable:diag-env" in line, line
+            assert "sampler_ms=2000" in line, line
+            # stall=0 is a valid bound, not diag-env
+            old2 = _proof_env(MUTMUT_DIAG_STALL_S="0")
+            try:
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                _proof_env_restore(old2)
+            assert "diag-env" not in line, line
+            # budget=0: deadline equality at start names deadline
+            old2 = _proof_env(MUTMUT_DIAG_BUDGET_MS="0")
+            try:
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                _proof_env_restore(old2)
+            assert "shards=unavailable:deadline" in line, line
+            assert "cpu=unavailable:deadline" in line, line
+        finally:
+            _proof_env_restore(old)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_diag_deadline_rows():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        _proof_shard_dir(base, 0, launched_age=100, out_age=5,
+                         cache_rows=["ok_killed"])
+        _proof_shard_dir(base, 1, launched_age=100, out_age=5,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # started=1000, start-check 1000, shard-loop 1001 ==
+            # deadline: both shards named deadline exactly once
+            with _ProofClock([1000.0, 1000.0, 1001.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1], base, now, {0: ([], 5), 1: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        for sid in (0, 1):
+            token = (f"{sid}:counts=unavailable:deadline,"
+                     "age_s=unavailable:deadline,"
+                     "rate_min=unavailable:deadline,"
+                     "eta_s=unavailable:deadline,"
+                     "worker=unavailable:deadline,"
+                     "state=unavailable:deadline")
+            assert line.count(token) == 1, (token, line)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_diag_launching():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        # not launched: counts named not-started, no starting
+        _proof_shard_dir(base, 0)
+        # terminal with fresh launched marker, no cache:
+        # launching must stay False (terminal earns no grace)
+        _proof_shard_dir(base, 1, launched_age=0, terminal=True)
+        # launching within grace=1 at age 0
+        _proof_shard_dir(base, 2, launched_age=0)
+        old = _proof_diag_env(root, MUTMUT_DIAG_LAUNCH_GRACE_S="1")
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1, 2], base, now,
+                    {0: ([], None), 1: ([], None), 2: ([], None)})
+        finally:
+            _proof_env_restore(old)
+        assert "0:counts=unavailable:not-started" in line, line
+        assert "1:counts=unavailable:cache-missing" in line, line
+        assert "2:counts=unavailable:starting" in line, line
+        # out mtime == now: progress age 0 exact
+        _proof_shard_dir(base, 3, launched_age=100, out_age=0,
+                         cache_rows=["ok_killed", "untested"])
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [3], base, now,
+                                         {3: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "age_s=0," in line, line
+        # counts deadline while launching names deadline, not
+        # starting: clock crosses deadline inside shard_counts
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # started, start-check, shard-check, counts-check
+            with _ProofClock([1000.0, 1000.0, 1000.0, 1001.0]):
+                line = mg._diag_for_ship(0, [2], base, now,
+                                         {2: ([], None)})
+        finally:
+            _proof_env_restore(old)
+        assert "2:counts=unavailable:deadline" in line, line
+
+
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_a_partition_exact():
+    # Lane A partition gate: doc section exact, 133 rows =
+    # 103 killed + 30 equivalent, ids unique, evidence token
+    # per result; altered counts reject (control below).
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52023241288 lane graf-a "
+              "(133 = 103 killed + 30 equivalent)")
+    assert marker in text, \
+        "proof 52023241288 graf-a partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) tools/mutmut_grafana\.py:(\d+) "
+        r"diff=`[^`]+`->`[^`]+` result=(killed|equivalent) "
+        r"evidence=(\S+)", section)
+    assert len(rows) == 133, len(rows)
+    assert len({r[0] for r in rows}) == 133, "duplicate ids"
+    killed = [r for r in rows if r[2] == "killed"]
+    equiv = [r for r in rows if r[2] == "equivalent"]
+    assert len(killed) == 103 and len(equiv) == 30, \
+        (len(killed), len(equiv))
+    assert all(r[3] == "test_kill_207_proof52023241288_"
+               "graf_a_*:red-alone" for r in killed)
+    assert all(r[3] == "proof" for r in equiv)
+    assert all(int(r[1]) < 650 for r in rows)
+    # exact row pin: any fabricated/altered id, line, diff,
+    # result or evidence token changes this hash
+    import hashlib
+    row_lines = [l for l in section.splitlines()
+                 if l.startswith("- ")]
+    assert hashlib.sha256(
+        "\n".join(row_lines).encode()).hexdigest() == \
+        "d5bcba033f2f47920b7b71b2c122844fbbf5725365b6318c3c015319336893e3"
+    # made-to-fail control: one swapped result breaks counts
+    swapped = section.replace("result=killed",
+                              "result=equivalent", 1)
+    bad = re.findall(r"result=(killed|equivalent)", swapped)
+    assert (bad.count("killed"), bad.count("equivalent")) \
+        != (103, 30)
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -4651,3 +5333,14 @@ if __name__ == "__main__":
     test_kill_207_smoke_52009530632_partition_exact()
     test_heartbeat_diag_409_exact()
     test_diag_worker_liveness_409_exact()
+    test_kill_207_proof52023241288_graf_a_constants_defaults()
+    test_kill_207_proof52023241288_graf_a_diag_line_exact()
+    test_kill_207_proof52023241288_graf_a_shard_counts()
+    test_kill_207_proof52023241288_graf_a_mutmut_parent()
+    test_kill_207_proof52023241288_graf_a_sample_procs()
+    test_kill_207_proof52023241288_graf_a_sample_system()
+    test_kill_207_proof52023241288_graf_a_tmp_bytes()
+    test_kill_207_proof52023241288_graf_a_diag_for_ship_env()
+    test_kill_207_proof52023241288_graf_a_diag_deadline_rows()
+    test_kill_207_proof52023241288_graf_a_diag_launching()
+    test_kill_207_proof52023241288_graf_a_partition_exact()
