@@ -6782,6 +6782,8 @@ def test_plan_pytest_install_207_exact():
                 continue
             if job is None:
                 continue
+            if line.lstrip().startswith("#"):
+                continue
             if "pip install" in line and \
                     '"pytest==8.3.4"' in line:
                 installed = True
@@ -6850,6 +6852,15 @@ def test_plan_pytest_install_207_exact():
     assert violations(same_job_unpinned) == [
         "a:tools/test_mutmut_grafana.py"], \
         violations(same_job_unpinned)
+    commented = (
+        "jobs:\n  a:\n    steps:\n"
+        "      - run: |\n"
+        "          # python3 -m pip install --quiet "
+        "\"pytest==8.3.4\"\n"
+        "          python3 tools/test_mutmut_grafana.py\n")
+    assert violations(commented) == [
+        "a:tools/test_mutmut_grafana.py"], \
+        violations(commented)
 
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
