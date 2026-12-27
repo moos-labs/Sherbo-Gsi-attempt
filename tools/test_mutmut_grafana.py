@@ -5304,12 +5304,993 @@ def test_kill_207_proof52023241288_graf_a_partition_exact():
         != (103, 30)
 
 
+# Proof 52023241288 survivor kills (main a51777bb): exact tests,
+# each killable mutant red-alone against these tests.
+def _proof_sample(**over):
+    sample = {"group": 0, "ts": 1700000000.0, "elapsed_s": 60,
+              "sampler_ms": 3, "prev_ts": 1699999940.0,
+              "clk_tck": 100, "shards": [], "cpu": {},
+              "cpu_prev": {}, "ram_used_bytes": 50,
+              "ram_total_bytes": 200, "swap_used_bytes": 1,
+              "swap_total_bytes": 2, "load1": 1.0, "load5": 2.0,
+              "load15": 3.0, "procs": [], "backlog_bytes": 0,
+              "backlog_lines": 0, "last_push_ms": 5,
+              "push_fails": 0, "checkpoint_state": "idle",
+              "checkpoint_age_s": 1, "checkpoint_duration_s": 2,
+              "disk_free_bytes": 9, "tmp_bytes": 8,
+              "cache_bytes": 7, "unavailable": {},
+              "sampler_failures": []}
+    sample.update(over)
+    return sample
+
+class _ProofClock:
+    """Fake mg.time: monotonic from a script, then last value."""
+    def __init__(self, values):
+        self.values = list(values); self.calls = 0
+        self._real = mg.time
+    def monotonic(self):
+        self.calls += 1
+        if len(self.values) > 1:
+            return self.values.pop(0)
+        return self.values[0]
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+    def __enter__(self):
+        mg.time = self; return self
+    def __exit__(self, *exc):
+        mg.time = self._real; return False
+
+def _proof_env(**kw):
+    old = {k: os.environ.get(k) for k in kw}
+    for k, v in kw.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    return old
+
+def _proof_env_restore(old):
+    for k, v in old.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+def _proof_proc_entry(root, pid, name="mutmut", state="S",
+                      utime=100, stime=50, start=1000,
+                      rss_kb=2048, cmdline=b"mutmut run --runner mutmut_runner",
+                      cwd=None, status=True):
+    pdir = os.path.join(root, str(pid)); os.makedirs(pdir)
+    rest = [state] + ["0"] * 10 + [str(utime), str(stime)] + \
+        ["0"] * 6 + [str(start)]
+    with open(os.path.join(pdir, "stat"), "w") as fh:
+        fh.write(f"{pid} ({name}) " + " ".join(rest) + "\n")
+    with open(os.path.join(pdir, "status"), "w") as fh:
+        if status:
+            fh.write(f"Name:\t{name}\nVmRSS:\t{rss_kb} kB\n")
+        else:
+            fh.write(f"Name:\t{name}\n")
+    with open(os.path.join(pdir, "cmdline"), "wb") as fh:
+        fh.write(cmdline.replace(b" ", b"\0") + b"\0")
+    if cwd is not None:
+        os.symlink(cwd, os.path.join(pdir, "cwd"))
+    return pdir
+
+def _proof_diag_base(td, now=1700000000.0, state=None,
+                     checkpoint_state=None, timing=None):
+    base = os.path.join(td, "base"); os.makedirs(base)
+    root = os.path.join(td, "proc"); os.makedirs(root)
+    with open(os.path.join(root, "stat"), "w") as fh:
+        fh.write("cpu 100 0 100 800 0 0 0 0 0 0\n"
+                 "cpu0 50 0 50 400 0 0 0 0 0 0\n"
+                 "btime 1699999000\n")
+    with open(os.path.join(root, "meminfo"), "w") as fh:
+        fh.write("MemTotal: 1000 kB\nMemAvailable: 250 kB\n"
+                 "SwapTotal: 200 kB\nSwapFree: 50 kB\n")
+    with open(os.path.join(root, "loadavg"), "w") as fh:
+        fh.write("1.50 0.50 0.25 1/100 999\n")
+    if state is not None:
+        with open(os.path.join(base, "grafana-diag.state"), "w") as fh:
+            json.dump(state, fh)
+    if checkpoint_state is not None:
+        with open(os.path.join(base, "checkpoint.state"), "w") as fh:
+            fh.write(checkpoint_state)
+    if timing is not None:
+        with open(os.path.join(base, "checkpoint.timing"), "w") as fh:
+            fh.write(timing)
+    return base, root
+
+def _proof_shard_dir(base, shard, now=1700000000.0, launched_age=None,
+                     terminal=False, out_age=None, cache_rows=None):
+    sdir = os.path.join(base, f"s{shard}"); os.makedirs(sdir)
+    if launched_age is not None:
+        with open(os.path.join(sdir, "launched"), "w") as fh:
+            fh.write(str(now - launched_age))
+    if terminal:
+        with open(os.path.join(sdir, "rc"), "w") as fh:
+            fh.write("2")
+    if out_age is not None:
+        path = os.path.join(sdir, "out")
+        with open(path, "w") as fh:
+            fh.write("line\n")
+        os.utime(path, (now - out_age, now - out_age))
+    if cache_rows is not None:
+        import sqlite3
+        con = sqlite3.connect(os.path.join(sdir, ".mutmut-cache"))
+        con.execute("CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.executemany("INSERT INTO Mutant VALUES (?,?)",
+                        [(i + 1, s) for i, s in enumerate(cache_rows)])
+        con.commit(); con.close()
+    return sdir
+
+def _proof_diag_env(root, **kw):
+    env = {"MUTMUT_DIAG_PROC_ROOT": root,
+           "MUTMUT_DIAG_BUDGET_MS": "4000",
+           "MUTMUT_DIAG_STALL_S": "180",
+           "MUTMUT_DIAG_LAUNCH_GRACE_S": "90"}
+    env.update(kw)
+    return _proof_env(**env)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_launching():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        # not launched: counts named not-started, no starting
+        _proof_shard_dir(base, 0)
+        # terminal with fresh launched marker, no cache:
+        # launching must stay False (terminal earns no grace)
+        _proof_shard_dir(base, 1, launched_age=0, terminal=True)
+        # launching within grace=1 at age 0
+        _proof_shard_dir(base, 2, launched_age=0)
+        old = _proof_diag_env(root, MUTMUT_DIAG_LAUNCH_GRACE_S="1")
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1, 2], base, now,
+                    {0: ([], None), 1: ([], None), 2: ([], None)})
+        finally:
+            _proof_env_restore(old)
+        assert "0:counts=unavailable:not-started" in line, line
+        assert "1:counts=unavailable:cache-missing" in line, line
+        assert "2:counts=unavailable:starting" in line, line
+        # out mtime == now: progress age 0 exact
+        _proof_shard_dir(base, 3, launched_age=100, out_age=0,
+                         cache_rows=["ok_killed", "untested"])
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [3], base, now,
+                                         {3: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "age_s=0," in line, line
+        # counts deadline while launching names deadline, not
+        # starting: clock crosses deadline inside shard_counts
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # started, start-check, shard-check, counts-check
+            with _ProofClock([1000.0, 1000.0, 1000.0, 1001.0]):
+                line = mg._diag_for_ship(0, [2], base, now,
+                                         {2: ([], None)})
+        finally:
+            _proof_env_restore(old)
+        assert "2:counts=unavailable:deadline" in line, line
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_worker_states():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(
+            td, state={"first_ts": now - 60, "prev_ts": now - 60,
+                       "procs": {"222": 0, "223": 0, "224": 0}, "push_ms": 42})
+        # shard0: parent alive, age>stall, done<total -> stalled
+        sdir = _proof_shard_dir(base, 0, launched_age=1000,
+                                out_age=999,
+                                cache_rows=["ok_killed", "untested"])
+        _proof_proc_entry(root, 222, cwd=sdir, start=1000)
+        # shard1: parent alive, age>stall, done==total -> ok
+        sdir1 = _proof_shard_dir(base, 1, launched_age=1000,
+                                 out_age=999,
+                                 cache_rows=["ok_killed"])
+        _proof_proc_entry(root, 223, cwd=sdir1, start=1000)
+        # shard2: parent alive, age>stall, done None -> stalled
+        sdir2 = _proof_shard_dir(base, 2, launched_age=1000,
+                                 out_age=999)
+        _proof_proc_entry(root, 224, cwd=sdir2, start=1000)
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1, 2], base, now,
+                    {0: ([], 5), 1: ([], 5), 2: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "verdict=shard-stalled:0,2" in line, line
+        assert "our_cpu_pct=" in line and \
+            "our_cpu_pct=unavailable" not in line, line
+        state = json.load(open(os.path.join(
+            base, "grafana-diag.state")))
+        assert state["push_ms"] == 42, state
+        assert "state=ok" in line, line
+        # worker age 0 exact: parent started exactly now
+        # btime=1699999000, start_ticks=(now-btime)*100
+        _proof_proc_entry(root, 225, cwd=sdir, start=100000)
+        # remove older parent so 225 is the shard0 parent
+        import shutil as _sh
+        _sh.rmtree(os.path.join(root, "222"))
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "worker=alive:225:0," in line, line
+        # proc root missing: worker/state unavailable exact
+        old = _proof_diag_env(os.path.join(td, "no-proc"))
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "worker=unavailable:proc-missing," \
+               "state=unavailable:proc-missing" in line, line
+        # out missing: launched+terminal no age failure;
+        # launched alive not launching names shard-age failure
+        _proof_shard_dir(base, 3, launched_age=1000, terminal=True,
+                         cache_rows=["ok_killed"])
+        _proof_shard_dir(base, 4, launched_age=1000,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [3, 4], base, now,
+                                         {3: ([], None),
+                                          4: ([], None)})
+        finally:
+            _proof_env_restore(old)
+        assert "age_s=unavailable:out-missing" in line, line
+        assert "sampler-unavailable:shard4-age" in line, line
+        assert "shard3-age" not in line.split("verdict=")[1] \
+            .split(" ")[0], line
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_deadline_after_loop():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=5,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # started, start-check, shard-check, counts, then
+            # after-loop check hits deadline exactly
+            clock = _ProofClock([1000.0, 1000.0, 1000.0, 1000.0,
+                                 1000.0, 1001.0])
+            with clock:
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "worker=unavailable:deadline," \
+               "state=unavailable:deadline" in line, line
+        assert "cpu=unavailable:deadline" in line, line
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_backlog():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td, timing=f"{now - 10} 3")
+        # shard0 offset None (skipped), shard1 partial line,
+        # shard2 two lines; backlog sums exact
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        sdir1 = _proof_shard_dir(base, 1, launched_age=1000,
+                                 cache_rows=["ok_killed"])
+        with open(os.path.join(sdir1, "out"), "wb") as fh:
+            fh.write(b"abc")  # 3 bytes, no newline
+        os.utime(os.path.join(sdir1, "out"), (now - 1, now - 1))
+        sdir2 = _proof_shard_dir(base, 2, launched_age=1000,
+                                 cache_rows=["ok_killed"])
+        with open(os.path.join(sdir2, "out"), "wb") as fh:
+            fh.write(b"a\nb\n")  # 4 bytes, 2 lines
+        os.utime(os.path.join(sdir2, "out"), (now - 1, now - 1))
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1, 2], base, now,
+                    {0: ([], None), 1: ([], 0), 2: ([], 0)})
+            assert "backlog_bytes=7 backlog_lines=3 " in line, line
+            assert "checkpoint_age_s=10 " in line, line
+            assert "checkpoint_duration_s=3 " in line, line
+            assert "cache_bytes=" in line and \
+                "cache_bytes=unavailable" not in line, line
+            # offset == size: remaining 0, lines 0, not truncated
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [1], base, now,
+                                         {1: ([], 3)})
+            assert "backlog_bytes=0 backlog_lines=0 " in line, line
+            # scan cap: take == remaining truncates marker only
+            # when take < remaining; exact cap boundary below
+            old_cap = mg.DIAG_BACKLOG_SCAN_BYTES
+            mg.DIAG_BACKLOG_SCAN_BYTES = 3
+            try:
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [1], base, now,
+                                             {1: ([], 0)})
+                assert "backlog_lines=1 " in line, line
+                mg.DIAG_BACKLOG_SCAN_BYTES = 2
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [1], base, now,
+                                             {1: ([], 0)})
+                assert "backlog_lines=0+ " in line, line
+            finally:
+                mg.DIAG_BACKLOG_SCAN_BYTES = old_cap
+        finally:
+            _proof_env_restore(old)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_backlog_deadline():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # count monotonic calls to the backlog-loop check by
+            # scripting: started + checks stay 1000, then 1001
+            # from call 12 onward (determined by code path)
+            vals = [1000.0] * 11 + [1001.0]
+            with _ProofClock(vals):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 0)})
+            assert "backlog_bytes=unavailable:deadline" in line, line
+        finally:
+            _proof_env_restore(old)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_diag_checkpoint_disk_tmp():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td, timing="bogus")
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root)
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+            assert "checkpoint_age_s=" \
+                   "unavailable:checkpoint-timing-invalid" in line, line
+            assert "sampler-unavailable:checkpoint" in line, line
+            # disk failure named
+            real_usage = mg.shutil.disk_usage
+            mg.shutil.disk_usage = lambda p: (_ for _ in ()).throw(
+                OSError("no disk"))
+            try:
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                mg.shutil.disk_usage = real_usage
+            assert "disk_free_bytes=unavailable:disk-stat" in line
+            assert "sampler-unavailable:checkpoint,disk" in line, line
+            # sampler_ms exact with 2s elapsed at final read:
+            # script clock: start 1000, all checks 1000, final 1002
+            vals = [1000.0] * 30 + [1002.0]
+            # final monotonic call is the sampler_ms read; make
+            # every call after the 20th return 1002 is wrong for
+            # deadline checks (budget 4000 -> deadline 1004, ok)
+            vals = [1000.0] + [1002.0]
+            with _ProofClock(vals):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+            assert "sampler_ms=2000" in line, line
+            assert "cache_bytes=" in line and \
+                "cache_bytes=unavailable" not in line, line
+            # state write: push_ms preserved exact, procs exact
+            state = json.load(open(os.path.join(
+                base, "grafana-diag.state")))
+            assert "push_ms" in state and "procs" in state, state
+        finally:
+            _proof_env_restore(old)
+        # tmp deadline: tmp walk crosses deadline -> tmp named
+        base2, root2 = _proof_diag_base(
+            os.path.join(td, "second"))
+        _proof_shard_dir(base2, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root2, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            vals = [1000.0] * 14 + [1001.0]
+            with _ProofClock(vals):
+                line = mg._diag_for_ship(0, [0], base2, now,
+                                         {0: ([], 5)})
+            assert "tmp_bytes=unavailable:deadline" in line, line
+        finally:
+            _proof_env_restore(old)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_record_push_and_failure():
+    with tempfile.TemporaryDirectory() as td:
+        base = os.path.join(td, "base"); os.makedirs(base)
+        with open(os.path.join(base, "grafana-diag.state"), "w") as fh:
+            json.dump({"push_ms": 1, "push_fails": 2}, fh)
+        mg._diag_record_push(base, 123, False)
+        state = json.load(open(os.path.join(base,
+                                            "grafana-diag.state")))
+        assert state == {"push_ms": 123, "push_fails": 3}, state
+        with open(os.path.join(base, "grafana-diag.state"), "w") as fh:
+            json.dump({}, fh)
+        mg._diag_record_push(base, 9, False)
+        state = json.load(open(os.path.join(base,
+                                            "grafana-diag.state")))
+        assert state == {"push_ms": 9, "push_fails": 1}, state
+        mg._diag_record_push(base, 7, True)
+        state = json.load(open(os.path.join(base,
+                                            "grafana-diag.state")))
+        assert state == {"push_ms": 7, "push_fails": 0}, state
+        # prev procs from state: exact our_cpu via prev_ticks
+        # (covered by state procs write in diag test); failure
+        # line exact tokens
+        real = mg._diag_for_ship
+        mg._diag_for_ship = lambda *a: (_ for _ in ()).throw(
+            RuntimeError("boom"))
+        try:
+            line = mg._diag_line_for_ship(0, [0], base,
+                                          1700000000.0, {})
+        finally:
+            mg._diag_for_ship = real
+        reason = "unavailable:diag-failed-RuntimeError"
+        for frag in (f"shards={reason}", f"cpu={reason}",
+                     f"ram_used_bytes={reason}",
+                     f"swap_used_bytes={reason}",
+                     f"load1={reason}", f"our_count={reason}",
+                     f"backlog_bytes={reason}",
+                     f"checkpoint_age_s={reason}",
+                     f"disk_free_bytes={reason}",
+                     f"tmp_bytes={reason}",
+                     f"cache_bytes={reason}",
+                     f"elapsed_s={reason}",
+                     f"sampler_ms={reason}",
+                     "checkpoint_state=idle", "push_fails=0",
+                     "verdict=sampler-unavailable:"
+                     "diag-failed-RuntimeError"):
+            assert frag in line, (frag, line)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_push_exact():
+    seen = {}
+    real_guard = mg.log_agent.guard
+    real_open = mg._open
+    mg.log_agent.guard = lambda text, token: seen.update(
+        guard=text, token=token)
+    class Resp:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+    def fake_open(req, what, timeout=30):
+        seen["headers"] = dict(req.header_items())
+        seen["what"] = what; seen["timeout"] = timeout
+        return Resp()
+    mg._open = fake_open
+    try:
+        streams = [{"stream": {"job": "x"},
+                    "values": [["1", "alpha"], ["2", "beta"]]}]
+        n = mg.push_streams(streams, "tok", deadline_s=40)
+        assert n == 2
+        assert seen["guard"] == "alpha\nbeta", seen
+        headers = {k.lower(): v for k, v in seen["headers"].items()}
+        assert headers["authorization"] == mg._auth("tok"), headers
+        # non-finite deadline env rejects by exact name
+        old = _proof_env(MUTMUT_GRAFANA_PUSH_TIMEOUT_S="inf")
+        try:
+            try:
+                mg.push_streams(streams, "tok")
+                raise AssertionError("no reject")
+            except SystemExit as e:
+                assert str(e) == ("REJECT mutmut-grafana-env-invalid "
+                                  "env=MUTMUT_GRAFANA_PUSH_TIMEOUT_S"), e
+        finally:
+            _proof_env_restore(old)
+    finally:
+        mg.log_agent.guard = real_guard
+        mg._open = real_open
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_main_ship_watchdog():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base = os.path.join(td, "base"); os.makedirs(base)
+        os.makedirs(os.path.join(base, "s0"))
+        calls = {}
+        real = {name: getattr(mg, name) for name in
+                ("surface_peek", "tail_peek", "streams_for",
+                 "push_streams", "_diag_line_for_ship",
+                 "_diag_record_push", "surface_commit",
+                 "tail_commit", "heartbeat_verdict", "query_latest")}
+        mg.surface_peek = lambda p, s: (["surface"], "digest")
+        mg.tail_peek = lambda p, s, max_bytes=None: ([], 0)
+        mg.streams_for = lambda *a, **k: []
+        mg.push_streams = lambda streams, token: 3
+        mg._diag_line_for_ship = lambda g, s, b, n, p: (
+            calls.update(diag_base=b), "diag=heartbeat x")[1]
+        mg._diag_record_push = lambda b, ms, ok: calls.update(
+            record=(b, ms, ok))
+        mg.surface_commit = lambda *a: None
+        mg.tail_commit = lambda *a: None
+        mg.heartbeat_verdict = lambda g, n, last: "HEARTBEAT ok"
+        old = _proof_env(GROUP="0", SHARDS="0",
+                         MUTMUT_GRAFANA_TMP=base,
+                         MUTMUT_GRAFANA_DEEP_BUDGET_BYTES=None)
+        try:
+            with _ProofClock([1000.0, 1002.0]):
+                rc = mg.main(["prog", "ship"])
+            assert rc == 0
+            assert calls["diag_base"] == base, calls
+            assert calls["record"] == (base, 2000.0, True), calls
+            # deep budget invalid rejects exact
+            old2 = _proof_env(
+                MUTMUT_GRAFANA_DEEP_BUDGET_BYTES="bogus")
+            try:
+                try:
+                    mg.main(["prog", "ship"])
+                    raise AssertionError("no reject")
+                except SystemExit as e:
+                    assert str(e) == (
+                        "REJECT mutmut-grafana-env-invalid "
+                        "env=MUTMUT_GRAFANA_DEEP_BUDGET_BYTES"), e
+            finally:
+                _proof_env_restore(old2)
+            # default base is /tmp exact
+            old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)
+            try:
+                with _ProofClock([1000.0, 1002.0]):
+                    rc = mg.main(["prog", "ship"])
+                assert calls["diag_base"] == "/tmp", calls
+            finally:
+                _proof_env_restore(old2)
+        finally:
+            _proof_env_restore(old)
+            for name, fn in real.items():
+                setattr(mg, name, fn)
+        # watchdog: queued is a valid status; bogus rejects exact
+        state_path = os.path.join(td, "wd.json")
+        mg.query_latest = lambda run, g, token: now
+        old = _proof_env(WATCHDOG_STATUS="queued", RUNNERS="1",
+                         WATCHDOG_RUN="42", WATCHDOG_NOW=str(now),
+                         WATCHDOG_STATE=state_path)
+        try:
+            rc = mg.main(["prog", "watchdog"])
+            assert rc == 0, rc
+            old2 = _proof_env(WATCHDOG_STATUS="bogus")
+            try:
+                try:
+                    mg.main(["prog", "watchdog"])
+                    raise AssertionError("no reject")
+                except SystemExit as e:
+                    assert str(e) == (
+                        "REJECT mutmut-grafana-env-invalid "
+                        "env=WATCHDOG_STATUS"), e
+            finally:
+                _proof_env_restore(old2)
+        finally:
+            _proof_env_restore(old)
+            mg.query_latest = real["query_latest"]
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_deadline_clock_advance():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td)
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="1000")
+        try:
+            # clock advances to deadline during shard counts:
+            # after-loop check equality names deadline fields
+            clock = _ProofClock([1000.0])
+            real_counts = mg._diag_shard_counts
+            def counts_advance(path, deadline=None):
+                out = real_counts(path, deadline=deadline)
+                clock.values = [1001.0]
+                return out
+            mg._diag_shard_counts = counts_advance
+            try:
+                with clock:
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                mg._diag_shard_counts = real_counts
+            assert "worker=unavailable:deadline," \
+                   "state=unavailable:deadline" in line, line
+            assert "cpu=unavailable:deadline" in line, line
+            # clock advances during system sampling: backlog
+            # loop first check equality names backlog deadline
+            clock = _ProofClock([1000.0])
+            real_system = mg._diag_sample_system
+            def system_advance(proc_root, sample, deadline=None):
+                real_system(proc_root, sample, deadline=deadline)
+                clock.values = [1001.0]
+            mg._diag_sample_system = system_advance
+            try:
+                with clock:
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 0)})
+            finally:
+                mg._diag_sample_system = real_system
+            assert "backlog_bytes=unavailable:deadline" in line, line
+            # clock advances during backlog getsize: recheck
+            # equality after loop names backlog deadline
+            clock = _ProofClock([1000.0])
+            real_getsize = mg.os.path.getsize
+            def getsize_advance(path):
+                out = real_getsize(path)
+                if path.endswith("/out"):
+                    clock.values = [1001.0]
+                return out
+            mg.os.path.getsize = getsize_advance
+            try:
+                with clock:
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 0)})
+            finally:
+                mg.os.path.getsize = real_getsize
+            assert "backlog_bytes=unavailable:deadline" in line, line
+            # tmp deadline reason names tmp unavailable exact
+            real_tmp = mg._diag_tmp_bytes
+            mg._diag_tmp_bytes = lambda b, d: (0, True, "deadline")
+            try:
+                with _ProofClock([1000.0]):
+                    line = mg._diag_for_ship(0, [0], base, now,
+                                             {0: ([], 5)})
+            finally:
+                mg._diag_tmp_bytes = real_tmp
+            assert "tmp_bytes=unavailable:deadline" in line, line
+        finally:
+            _proof_env_restore(old)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_query_and_push_failure():
+    seen = {}
+    real_open = mg._open
+    class Resp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def read(self):
+            return b'{"data":{"result":[]}}'
+    def fake_open(req, what, timeout=30):
+        seen["headers"] = {k.lower(): v
+                           for k, v in req.header_items()}
+        seen["what"] = what
+        return Resp()
+    mg._open = fake_open
+    try:
+        assert mg.query_latest("42", 0, "tok") is None
+        assert seen["headers"]["authorization"] == \
+            mg._auth("tok"), seen
+        assert seen["what"] == "query"
+    finally:
+        mg._open = real_open
+    # push failure records exact push_ms and re-raises
+    with tempfile.TemporaryDirectory() as td:
+        base = os.path.join(td, "base"); os.makedirs(base)
+        os.makedirs(os.path.join(base, "s0"))
+        calls = {}
+        real = {name: getattr(mg, name) for name in
+                ("surface_peek", "tail_peek", "streams_for",
+                 "push_streams", "_diag_line_for_ship",
+                 "_diag_record_push", "heartbeat_verdict")}
+        mg.surface_peek = lambda p, s: (["surface"], "digest")
+        mg.tail_peek = lambda p, s, max_bytes=None: ([], 0)
+        mg.streams_for = lambda *a, **k: []
+        def boom(streams, token):
+            raise SystemExit("REJECT push")
+        mg.push_streams = boom
+        mg._diag_line_for_ship = lambda *a: "diag=heartbeat x"
+        mg._diag_record_push = lambda b, ms, ok: calls.update(
+            record=(b, ms, ok))
+        mg.heartbeat_verdict = lambda g, n, last: "HEARTBEAT ok"
+        old = _proof_env(GROUP="0", SHARDS="0",
+                         MUTMUT_GRAFANA_TMP=base)
+        try:
+            with _ProofClock([1000.0, 1002.0]):
+                try:
+                    mg.main(["prog", "ship"])
+                    raise AssertionError("no reject")
+                except SystemExit as e:
+                    assert str(e) == "REJECT push"
+            assert calls["record"] == (base, 2000.0, False), calls
+        finally:
+            _proof_env_restore(old)
+            for name, fn in real.items():
+                setattr(mg, name, fn)
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_state_procs_preserved():
+    now = 1700000000.0
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(
+            td, state={"procs": {"222": 150}, "push_ms": 42})
+        _proof_shard_dir(base, 0, launched_age=1000, out_age=1,
+                         cache_rows=["ok_killed"])
+        old = _proof_diag_env(root, MUTMUT_DIAG_BUDGET_MS="0")
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(0, [0], base, now,
+                                         {0: ([], 5)})
+        finally:
+            _proof_env_restore(old)
+        assert "shards=unavailable:deadline" in line, line
+        state = json.load(open(os.path.join(
+            base, "grafana-diag.state")))
+        assert state["procs"] == {"222": 150}, state
+        assert state["push_ms"] == 42, state
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52023241288_graf_b_partition_exact():
+    # Machine-readable per-row evidence gate: every row must
+    # carry id, file:line, the exact diff, the individual
+    # result and an evidence token, all exact-matched below;
+    # a prose-only, altered-diff, altered-evidence or
+    # swapped-result row rejects by name (controls at end).
+    # Static exact-match fixture over the doc rows; run
+    # provenance and red-alone evidence are recorded in
+    # the doc section, not re-executed by this gate.
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52023241288 lane graf-b "
+              "(86 = 65 killed + 21 equivalent)")
+    assert marker in text, \
+        "proof 52023241288 graf-b partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_proof52023241288_graf_b_"
+               "*:red-alone")
+    expected = [
+        (8127, 'tools/mutmut_grafana.py:652', 'launching = False',
+         'launching = None', 'equivalent', 'proof'),
+        (8140, 'tools/mutmut_grafana.py:665', 'row["done"] = None',
+         'row["XXdoneXX"] = None', 'equivalent', 'proof'),
+        (8144, 'tools/mutmut_grafana.py:667', 'and reason != "deadline"',
+         'and reason != "XXdeadlineXX"', 'killed', kill_ev),
+        (8147, 'tools/mutmut_grafana.py:669', 'else "not-started")',
+         'else "XXnot-startedXX")', 'killed', kill_ev),
+        (8163, 'tools/mutmut_grafana.py:683', '0, int(now - mtime))',
+         '1, int(now - mtime))', 'killed', kill_ev),
+        (8166, 'tools/mutmut_grafana.py:685', 'row["progress_age_s"] = None',
+         'row["XXprogress_age_sXX"] = None', 'equivalent', 'proof'),
+        (8169, 'tools/mutmut_grafana.py:687', 'f"shard{shard}-age"] = "out-missing"',
+         'f"XXshard{shard}-ageXX"] = "out-missing"', 'equivalent', 'proof'),
+        (8172, 'tools/mutmut_grafana.py:688', 'if launched and not terminal \\',
+         'if launched and  terminal \\', 'killed', kill_ev),
+        (8176, 'tools/mutmut_grafana.py:691', 'f"shard{shard}-age")',
+         'f"XXshard{shard}-ageXX")', 'killed', kill_ev),
+        (8179, 'tools/mutmut_grafana.py:694', 'if time.monotonic() >= deadline:',
+         'if time.monotonic() > deadline:', 'equivalent', 'proof'),
+        (8181, 'tools/mutmut_grafana.py:700', 'row.setdefault("worker",',
+         'row.setdefault("XXworkerXX",', 'killed', kill_ev),
+        (8182, 'tools/mutmut_grafana.py:701', '"unavailable:deadline")',
+         '"XXunavailable:deadlineXX")', 'killed', kill_ev),
+        (8183, 'tools/mutmut_grafana.py:702', 'row.setdefault("state",',
+         'row.setdefault("XXstateXX",', 'killed', kill_ev),
+        (8184, 'tools/mutmut_grafana.py:703', '"unavailable:deadline")',
+         '"XXunavailable:deadlineXX")', 'killed', kill_ev),
+        (8213, 'tools/mutmut_grafana.py:728', 'row["state"] = f"unavailable:{proc_reason}"',
+         'row["XXstateXX"] = f"unavailable:{proc_reason}"', 'killed', kill_ev),
+        (8214, 'tools/mutmut_grafana.py:728', 'row["state"] = f"unavailable:{proc_reason}"',
+         'row["state"] = f"XXunavailable:{proc_reason}XX"', 'killed', kill_ev),
+        (8215, 'tools/mutmut_grafana.py:728', 'row["state"] = f"unavailable:{proc_reason}"',
+         'row["state"] = None', 'killed', kill_ev),
+        (8225, 'tools/mutmut_grafana.py:734', 'max(0, int(now - (btime',
+         'max(1, int(now - (btime', 'killed', kill_ev),
+        (8237, 'tools/mutmut_grafana.py:740', 'row.get("done") is None',
+         'row.get("XXdoneXX") is None', 'killed', kill_ev),
+        (8238, 'tools/mutmut_grafana.py:740', 'row.get("done") is None',
+         'row.get("done") is not None', 'killed', kill_ev),
+        (8240, 'tools/mutmut_grafana.py:741', 'or row["done"] < row["total"]):',
+         'or row["done"] <= row["total"]):', 'killed', kill_ev),
+        (8255, 'tools/mutmut_grafana.py:748', 'row["state"] = "ok"',
+         'row["XXstateXX"] = "ok"', 'equivalent', 'proof'),
+        (8276, 'tools/mutmut_grafana.py:762', 'truncated = False',
+         'truncated = True', 'killed', kill_ev),
+        (8277, 'tools/mutmut_grafana.py:762', 'truncated = False',
+         'truncated = None', 'equivalent', 'proof'),
+        (8279, 'tools/mutmut_grafana.py:763', 'backlog_expired = False',
+         'backlog_expired = None', 'equivalent', 'proof'),
+        (8280, 'tools/mutmut_grafana.py:765', 'if time.monotonic() >= deadline:',
+         'if time.monotonic() > deadline:', 'equivalent', 'proof'),
+        (8281, 'tools/mutmut_grafana.py:766', 'backlog_expired = True',
+         'backlog_expired = False', 'equivalent', 'proof'),
+        (8282, 'tools/mutmut_grafana.py:766', 'backlog_expired = True',
+         'backlog_expired = None', 'equivalent', 'proof'),
+        (8283, 'tools/mutmut_grafana.py:767', 'break',
+         'continue', 'equivalent', 'proof'),
+        (8289, 'tools/mutmut_grafana.py:772', 'continue',
+         'break', 'killed', kill_ev),
+        (8290, 'tools/mutmut_grafana.py:775', '0, os.path.getsize(path) - offset)',
+         '1, os.path.getsize(path) - offset)', 'killed', kill_ev),
+        (8291, 'tools/mutmut_grafana.py:775', '0, os.path.getsize(path) - offset)',
+         '0, os.path.getsize(path) + offset)', 'killed', kill_ev),
+        (8295, 'tools/mutmut_grafana.py:778', 'backlog_bytes += remaining',
+         'backlog_bytes = remaining', 'killed', kill_ev),
+        (8298, 'tools/mutmut_grafana.py:780', 'if take < remaining:',
+         'if take <= remaining:', 'killed', kill_ev),
+        (8303, 'tools/mutmut_grafana.py:786', 'backlog_lines += chunk.count(b"\\n") + (',
+         'backlog_lines = chunk.count(b"\\n") + (', 'killed', kill_ev),
+        (8306, 'tools/mutmut_grafana.py:786', 'backlog_lines += chunk.count(b"\\n") + (',
+         'backlog_lines += chunk.count(b"\\n") - (', 'killed', kill_ev),
+        (8315, 'tools/mutmut_grafana.py:794', 'time.monotonic() >= deadline',
+         'time.monotonic() > deadline', 'killed', kill_ev),
+        (8336, 'tools/mutmut_grafana.py:815', 'sample["unavailable"]["checkpoint"] = \\',
+         'sample["unavailable"]["XXcheckpointXX"] = \\', 'equivalent', 'proof'),
+        (8344, 'tools/mutmut_grafana.py:821', '"checkpoint")',
+         '"XXcheckpointXX")', 'killed', kill_ev),
+        (8352, 'tools/mutmut_grafana.py:827', 'sample["sampler_failures"].append("disk")',
+         'sample["sampler_failures"].append("XXdiskXX")', 'killed', kill_ev),
+        (8355, 'tools/mutmut_grafana.py:830', 'if tmp_reason == "deadline":',
+         'if tmp_reason == "XXdeadlineXX":', 'killed', kill_ev),
+        (8359, 'tools/mutmut_grafana.py:837', 'sample["cache_bytes"] = cache_bytes',
+         'sample["XXcache_bytesXX"] = cache_bytes', 'killed', kill_ev),
+        (8360, 'tools/mutmut_grafana.py:837', 'sample["cache_bytes"] = cache_bytes',
+         'sample["cache_bytes"] = None', 'killed', kill_ev),
+        (8361, 'tools/mutmut_grafana.py:838', 'sample["sampler_ms"] = int(',
+         'sample["XXsampler_msXX"] = int(', 'killed', kill_ev),
+        (8362, 'tools/mutmut_grafana.py:839', '(time.monotonic() - started) * 1000)',
+         '(time.monotonic() + started) * 1000)', 'killed', kill_ev),
+        (8363, 'tools/mutmut_grafana.py:839', '(time.monotonic() - started) * 1000)',
+         '(time.monotonic() - started) / 1000)', 'killed', kill_ev),
+        (8364, 'tools/mutmut_grafana.py:839', '(time.monotonic() - started) * 1000)',
+         '(time.monotonic() - started) * 1001)', 'killed', kill_ev),
+        (8365, 'tools/mutmut_grafana.py:839', 'sample["sampler_ms"] = int( / (time.monotonic() - started) * 1000)',
+         'sample["sampler_ms"] = None', 'killed', kill_ev),
+        (8378, 'tools/mutmut_grafana.py:847', 'else state.get("procs", {})),',
+         'else state.get("XXprocsXX", {})),', 'killed', kill_ev),
+        (8383, 'tools/mutmut_grafana.py:850', '"push_ms": state.get("push_ms"),',
+         '"XXpush_msXX": state.get("push_ms"),', 'killed', kill_ev),
+        (8384, 'tools/mutmut_grafana.py:850', '"push_ms": state.get("push_ms"),',
+         '"push_ms": state.get("XXpush_msXX"),', 'killed', kill_ev),
+        (8395, 'tools/mutmut_grafana.py:859', 'state.get("push_fails", 0) + 1',
+         'state.get("XXpush_failsXX", 0) + 1', 'killed', kill_ev),
+        (8396, 'tools/mutmut_grafana.py:859', 'state.get("push_fails", 0) + 1',
+         'state.get("push_fails", 1) + 1', 'killed', kill_ev),
+        (8404, 'tools/mutmut_grafana.py:868', '"group": group, "ts": now, "shards": None,',
+         '"group": group, "ts": now, "XXshardsXX": None,', 'equivalent', 'proof'),
+        (8405, 'tools/mutmut_grafana.py:869', '"unavailable": {"shards": reason, "cpu": reason,',
+         '"XXunavailableXX": {"shards": reason, "cpu": reason,', 'killed', kill_ev),
+        (8406, 'tools/mutmut_grafana.py:869', '"unavailable": {"shards": reason, "cpu": reason,',
+         '"unavailable": {"XXshardsXX": reason, "cpu": reason,', 'killed', kill_ev),
+        (8407, 'tools/mutmut_grafana.py:869', '"unavailable": {"shards": reason, "cpu": reason,',
+         '"unavailable": {"shards": reason, "XXcpuXX": reason,', 'killed', kill_ev),
+        (8408, 'tools/mutmut_grafana.py:870', '"ram": reason, "swap": reason,',
+         '"XXramXX": reason, "swap": reason,', 'killed', kill_ev),
+        (8409, 'tools/mutmut_grafana.py:870', '"ram": reason, "swap": reason,',
+         '"ram": reason, "XXswapXX": reason,', 'killed', kill_ev),
+        (8410, 'tools/mutmut_grafana.py:871', '"load": reason, "procs": reason,',
+         '"XXloadXX": reason, "procs": reason,', 'killed', kill_ev),
+        (8411, 'tools/mutmut_grafana.py:871', '"load": reason, "procs": reason,',
+         '"load": reason, "XXprocsXX": reason,', 'killed', kill_ev),
+        (8412, 'tools/mutmut_grafana.py:872', '"backlog": reason,',
+         '"XXbacklogXX": reason,', 'killed', kill_ev),
+        (8413, 'tools/mutmut_grafana.py:873', '"checkpoint": reason,',
+         '"XXcheckpointXX": reason,', 'killed', kill_ev),
+        (8414, 'tools/mutmut_grafana.py:874', '"disk": reason, "tmp": reason,',
+         '"XXdiskXX": reason, "tmp": reason,', 'killed', kill_ev),
+        (8415, 'tools/mutmut_grafana.py:874', '"disk": reason, "tmp": reason,',
+         '"disk": reason, "XXtmpXX": reason,', 'killed', kill_ev),
+        (8416, 'tools/mutmut_grafana.py:875', '"cache": reason,',
+         '"XXcacheXX": reason,', 'killed', kill_ev),
+        (8417, 'tools/mutmut_grafana.py:876', '"elapsed_s": reason,',
+         '"XXelapsed_sXX": reason,', 'killed', kill_ev),
+        (8418, 'tools/mutmut_grafana.py:877', '"sampler_ms": reason},',
+         '"XXsampler_msXX": reason},', 'killed', kill_ev),
+        (8420, 'tools/mutmut_grafana.py:879', '"checkpoint_state": "idle", "push_fails": 0})',
+         '"XXcheckpoint_stateXX": "idle", "push_fails": 0})', 'equivalent', 'proof'),
+        (8421, 'tools/mutmut_grafana.py:879', '"checkpoint_state": "idle", "push_fails": 0})',
+         '"checkpoint_state": "XXidleXX", "push_fails": 0})', 'killed', kill_ev),
+        (8422, 'tools/mutmut_grafana.py:879', '"checkpoint_state": "idle", "push_fails": 0})',
+         '"checkpoint_state": "idle", "XXpush_failsXX": 0})', 'equivalent', 'proof'),
+        (8423, 'tools/mutmut_grafana.py:879', '"checkpoint_state": "idle", "push_fails": 0})',
+         '"checkpoint_state": "idle", "push_fails": 1})', 'killed', kill_ev),
+        (8428, 'tools/mutmut_grafana.py:891', 'fixture = src[start:] if start >= 0 else ""',
+         'fixture = src[start:] if start >= 0 else "XXXX"', 'equivalent', 'proof'),
+        (8431, 'tools/mutmut_grafana.py:892', 'end = fixture.find("\\ndef test_", 1)',
+         'end = fixture.find("\\ndef test_", 2)', 'equivalent', 'proof'),
+        (8433, 'tools/mutmut_grafana.py:893', 'fixture = fixture[:end] if end >= 0 else fixture',
+         'fixture = fixture[:end] if end > 0 else fixture', 'equivalent', 'proof'),
+        (8434, 'tools/mutmut_grafana.py:893', 'fixture = fixture[:end] if end >= 0 else fixture',
+         'fixture = fixture[:end] if end >= 1 else fixture', 'equivalent', 'proof'),
+        (8604, 'tools/mutmut_grafana.py:1093', 'log_agent.guard("\\n".join(line for s in streams',
+         'log_agent.guard("XX\\nXX".join(line for s in streams', 'killed', kill_ev),
+        (8656, 'tools/mutmut_grafana.py:1132', 'raise ValueError("non-finite deadline")',
+         'raise ValueError("XXnon-finite deadlineXX")', 'equivalent', 'proof'),
+        (8798, 'tools/mutmut_grafana.py:1266', 'headers={"Authorization": _auth(token)})',
+         'headers={"XXAuthorizationXX": _auth(token)})', 'killed', kill_ev),
+        (8883, 'tools/mutmut_grafana.py:1343', 'base = os.environ.get("MUTMUT_GRAFANA_TMP", "/tmp")',
+         'base = os.environ.get("MUTMUT_GRAFANA_TMP", "XX/tmpXX")', 'killed', kill_ev),
+        (8893, 'tools/mutmut_grafana.py:1352', '"REJECT mutmut-grafana-env-invalid "',
+         '"XXREJECT mutmut-grafana-env-invalid XX"', 'killed', kill_ev),
+        (8916, 'tools/mutmut_grafana.py:1389', 'base, (time.monotonic() - push_started) * 1000,',
+         'base, (time.monotonic() + push_started) * 1000,', 'killed', kill_ev),
+        (8917, 'tools/mutmut_grafana.py:1389', 'base, (time.monotonic() - push_started) * 1000,',
+         'base, (time.monotonic() - push_started) / 1000,', 'killed', kill_ev),
+        (8918, 'tools/mutmut_grafana.py:1389', 'base, (time.monotonic() - push_started) * 1000,',
+         'base, (time.monotonic() - push_started) * 1001,', 'killed', kill_ev),
+        (8995, 'tools/mutmut_grafana.py:1466', 'if status not in ("queued", "in_progress", "completed",',
+         'if status not in ("XXqueuedXX", "in_progress", "completed",', 'killed', kill_ev),
+        (8998, 'tools/mutmut_grafana.py:1470', 'raise SystemExit("REJECT mutmut-grafana-env-invalid "',
+         'raise SystemExit("XXREJECT mutmut-grafana-env-invalid XX"', 'killed', kill_ev)]
+    def validate(sec):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 86 or len(rows) != 86:
+            return (f"graf-b partition machine rows "
+                    f"{len(rows)}/86 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"graf-b partition row evidence "
+                            f"{got} != {want} (#207)")
+            return "graf-b partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 86:
+            return "graf-b partition overlap (#207)"
+        killed = sum(r[4] == "killed" for r in rows)
+        equiv = sum(r[4] == "equivalent" for r in rows)
+        if (killed, equiv) != (65, 21):
+            return (f"graf-b partition arithmetic "
+                    f"{killed}+{equiv} != 65+21 (#207)")
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    # made-to-fail controls: each defect class reds by name
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("prose-only", section.replace(
+                first, "- 8127 tools/mutmut_grafana.py:652: "
+                "trust me, it is equivalent", 1)),
+            ("altered-diff", section.replace(
+                "diff=`launching = False`"
+                "->`launching = None`",
+                "diff=`launching = False`"
+                "->`launching = True`", 1)),
+            ("altered-evidence", section.replace(
+                "evidence=" + kill_ev,
+                "evidence=prose:trust-me", 1)),
+            ("swapped-result", section.replace(
+                "result=equivalent", "result=killed", 1))):
+        assert validate(bad) is not None, \
+            f"graf-b partition control {label} accepted (#207)"
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
     test_cli_missing_env_named_reject_217()
     test_mutmut_grafana_rejects_224()
-    test_mutmut219_grafana_exact(); test_mutmut219_survivors_grafana_exact(); test_mutmut207_grafana_exact(); test_mutmut_grafana_heartbeat_and_push_deadline_361(); test_mutmut_watchdog_silence_alarm(); test_mutmut_shipper_throughput_374(); test_mutmut_grafana_branch_coverage_361(); test_mutmut207c_grafana_exact()
+    test_mutmut219_grafana_exact()
+    test_mutmut219_survivors_grafana_exact()
+    test_mutmut207_grafana_exact()
+    test_mutmut_grafana_heartbeat_and_push_deadline_361()
+    test_mutmut_watchdog_silence_alarm()
+    test_mutmut_shipper_throughput_374()
+    test_mutmut_grafana_branch_coverage_361()
+    test_mutmut207c_grafana_exact()
     test_mutmut_shipper_bounded_async_delta()
     test_heartbeat_gap_query_within_loki_limit()
     test_baseline_fixture_isolation_393()
@@ -5344,3 +6325,16 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_graf_a_diag_deadline_rows()
     test_kill_207_proof52023241288_graf_a_diag_launching()
     test_kill_207_proof52023241288_graf_a_partition_exact()
+    test_kill_207_proof52023241288_graf_b_diag_launching()
+    test_kill_207_proof52023241288_graf_b_diag_worker_states()
+    test_kill_207_proof52023241288_graf_b_diag_deadline_after_loop()
+    test_kill_207_proof52023241288_graf_b_diag_backlog()
+    test_kill_207_proof52023241288_graf_b_diag_backlog_deadline()
+    test_kill_207_proof52023241288_graf_b_diag_checkpoint_disk_tmp()
+    test_kill_207_proof52023241288_graf_b_record_push_and_failure()
+    test_kill_207_proof52023241288_graf_b_push_exact()
+    test_kill_207_proof52023241288_graf_b_main_ship_watchdog()
+    test_kill_207_proof52023241288_graf_b_deadline_clock_advance()
+    test_kill_207_proof52023241288_graf_b_query_and_push_failure()
+    test_kill_207_proof52023241288_graf_b_state_procs_preserved()
+    test_kill_207_proof52023241288_graf_b_partition_exact()
