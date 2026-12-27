@@ -151,7 +151,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set +e; set -uo pipefail
-          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" || exit 1
+          python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" "pytest-cov==6.0.0" "PyYAML==6.0.2" || exit 1
           timeout 600 python3 -u -m pytest -q -p no:cacheprovider --cov=clean --cov=tools --cov=mutmut_config --cov=mutmut_merge --cov-context=test clean/test_log_agent.py tools/test_mutmut_parallel_plan.py tools/test_governance_gate.py tools/test_tools.py tools/test_mutmut_grafana.py 2>&1 | tee /tmp/baseline.out
           exit $?
       - name: mutmut parallel shards (live progress + util + checkpoints)
@@ -342,30 +342,30 @@ jobs:
             local MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}
             local MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}
             mg_out=$(SHARDS="$SHARDS" SHARD_ROOT="${SHARD_ROOT:-/tmp}" MEM_GUARD_PROC_ROOT="${MEM_GUARD_PROC_ROOT:-/proc}" timeout 10 python3 -c '
-import os
-proc = os.environ["MEM_GUARD_PROC_ROOT"]
-root = os.environ["SHARD_ROOT"]
-dirs = [os.path.join(root, "s" + s)
-        for s in os.environ["SHARDS"].split()]
-mem = {}
-for line in open(os.path.join(proc, "meminfo")):
-    k, _sep, rest = line.partition(":")
-    if rest.split():
-        mem[k] = int(rest.split()[0])
-ram = -(-100 * (mem["MemTotal"] - mem["MemAvailable"])
-        // mem["MemTotal"]) if mem.get("MemTotal") else 0
-count = 0
-for entry in os.listdir(proc):
-    if not entry.isdigit():
-        continue
-    try:
-        cwd = os.readlink(os.path.join(proc, entry, "cwd"))
-    except OSError:
-        continue
-    if any(cwd == d or cwd.startswith(d + "/") for d in dirs):
-        count += 1
-print(ram, count)
-' 2>/dev/null) || mg_out=""
+          import os
+          proc = os.environ["MEM_GUARD_PROC_ROOT"]
+          root = os.environ["SHARD_ROOT"]
+          dirs = [os.path.join(root, "s" + s)
+                  for s in os.environ["SHARDS"].split()]
+          mem = {}
+          for line in open(os.path.join(proc, "meminfo")):
+              k, _sep, rest = line.partition(":")
+              if rest.split():
+                  mem[k] = int(rest.split()[0])
+          ram = -(-100 * (mem["MemTotal"] - mem["MemAvailable"])
+                  // mem["MemTotal"]) if mem.get("MemTotal") else 0
+          count = 0
+          for entry in os.listdir(proc):
+              if not entry.isdigit():
+                  continue
+              try:
+                  cwd = os.readlink(os.path.join(proc, entry, "cwd"))
+              except OSError:
+                  continue
+              if any(cwd == d or cwd.startswith(d + "/") for d in dirs):
+                  count += 1
+          print(ram, count)
+          ' 2>/dev/null) || mg_out=""
             if [ -z "$mg_out" ]; then echo "REJECT mutmut-memory-guard reason=sampler-unavailable"; return 1; fi
             mg_ram=${mg_out% *}; mg_count=${mg_out#* }
             if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ]; then

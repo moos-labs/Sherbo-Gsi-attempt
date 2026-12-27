@@ -5067,6 +5067,60 @@ def test_memory_guard_422_exact():
     assert "- #422 " in plan, "422 gap line missing from PLAN"
 
 
+
+# [utest->req~req-058~1]
+def test_memory_guard_yaml_dispatch_422_exact():
+    # #422 follow-up: the memory-guard embedded python sat at
+    # column 0 inside the run: | block scalar, so the workflow
+    # YAML was invalid on main, GitHub dropped workflow_dispatch
+    # (dispatch 422, workflow name became its path) and static
+    # text tests still passed. Every workflow file: non-empty
+    # lines are top-level keys/comments or indented; embedded
+    # code inside a block scalar must carry the block indent.
+    import glob as _glob
+    import re as _re
+    bad = []
+    for path in sorted(_glob.glob(os.path.join(
+            ROOT, ".github", "workflows", "*.yml"))):
+        for i, line in enumerate(open(path), 1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            if line[0].isspace():
+                continue
+            if _re.match(r"^[A-Za-z_][\w-]*:", line):
+                continue
+            bad.append(f"{os.path.basename(path)}:{i}:{line.strip()}")
+    assert not bad, \
+        "test_memory_guard_yaml_dispatch_422_exact: " \
+        f"column-0 non-key lines break workflow YAML: {bad}"
+    wf = _wf("mutmut-parallel.yml")
+    assert "\n  workflow_dispatch:\n" in wf, \
+        "test_memory_guard_yaml_dispatch_422_exact: " \
+        "workflow_dispatch trigger missing"
+    # embedded sampler lines carry the 10-space block indent so
+    # YAML strips it and shell/python see the original program
+    for needle in ("          import os\n",
+                   "          print(ram, count)\n",
+                   "          ' 2>/dev/null) || mg_out=\"\"\n"):
+        assert needle in wf, needle
+    # required CI gate and mutmut baseline pin PyYAML so the
+    # real parse below runs there (cubic P2 on PR #427); other
+    # runners without it still get the structural gate above
+    for wf_name in ("ci.yml", "mutmut-parallel.yml"):
+        assert '"PyYAML==6.0.2"' in _wf(wf_name), wf_name
+    try:
+        import yaml as _yaml
+    except ImportError:
+        _yaml = None
+    if _yaml is not None:
+        for path in sorted(_glob.glob(os.path.join(
+                ROOT, ".github", "workflows", "*.yml"))):
+            doc = _yaml.safe_load(open(path))
+            assert isinstance(doc, dict) and "jobs" in doc, path
+        doc = _yaml.safe_load(wf)
+        triggers = doc.get(True) or doc.get("on") or {}
+        assert "workflow_dispatch" in triggers, triggers
+
 # Proof 52023241288 survivor kills (main a51777bb).
 # [utest->req~req-058~1]
 def test_kill_207_proof52023241288_other_watchdog_exact():
@@ -5202,6 +5256,7 @@ if __name__ == "__main__":
     test_kill_207_g3_watchdog_survivors_exact()
     test_kill_207_preflight_partition_closure_exact()
     test_memory_guard_422_exact()
+    test_memory_guard_yaml_dispatch_422_exact()
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
     print("tools tests PASS")
