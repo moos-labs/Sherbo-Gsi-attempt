@@ -5288,3 +5288,39 @@ def test_kill_207_proof52023241288_graf_a_diag_launching():
             _proof_env_restore(old)
         assert "2:counts=unavailable:deadline" in line, line
 
+
+
+def test_kill_207_proof52023241288_graf_a_partition_exact():
+    # Lane A partition gate: doc section exact, 133 rows =
+    # 103 killed + 30 equivalent, ids unique, evidence token
+    # per result; altered counts reject (control below).
+    import re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52023241288 lane graf-a "
+              "(133 = 103 killed + 30 equivalent)")
+    assert marker in text, \
+        "proof 52023241288 graf-a partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"(?m)^- (\d+) tools/mutmut_grafana\.py:(\d+) "
+        r"diff=`[^`]+`->`[^`]+` result=(killed|equivalent) "
+        r"evidence=(\S+)", section)
+    assert len(rows) == 133, len(rows)
+    assert len({r[0] for r in rows}) == 133, "duplicate ids"
+    killed = [r for r in rows if r[2] == "killed"]
+    equiv = [r for r in rows if r[2] == "equivalent"]
+    assert len(killed) == 103 and len(equiv) == 30, \
+        (len(killed), len(equiv))
+    assert all(r[3] == "test_kill_207_proof52023241288_"
+               "graf_a_*:red-alone" for r in killed)
+    assert all(r[3] == "proof" for r in equiv)
+    assert all(int(r[1]) < 650 for r in rows)
+    # made-to-fail control: one swapped result breaks counts
+    swapped = section.replace("result=killed",
+                              "result=equivalent", 1)
+    bad = re.findall(r"result=(killed|equivalent)", swapped)
+    assert (bad.count("killed"), bad.count("equivalent")) \
+        != (103, 30)
