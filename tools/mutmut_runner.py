@@ -102,6 +102,7 @@ _active_file = [None]
 # orphan sweep kills only marker/session-owned processes,
 # never an unrelated process sharing the shard cwd (#433)
 _shard_marker = [None]
+_cli_entry = [False]  # True only via __main__ (re-exec gate)
 
 
 def _ensure_shard_marker():
@@ -1077,6 +1078,17 @@ def main(argv):
             print(str(e), flush=True)
             return 1
     if argv and argv[0] == "--enhanced":
+        if _cli_entry[0] and \
+                "ENHANCED_SHARD_MARKER" not in os.environ:
+            # re-exec once with the ownership marker in the
+            # initial environment: a runtime-added marker is
+            # invisible in fork-only descendants' /proc
+            # environ, an initial-env marker is inherited by
+            # every fork descendant (cubic #433 P1)
+            _ensure_shard_marker()
+            os.execv(sys.executable,
+                     [sys.executable,
+                      os.path.abspath(__file__)] + sys.argv[1:])
         try:
             return main_enhanced(argv[1:])
         except RuntimeError as e:
@@ -1122,4 +1134,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    _cli_entry[0] = True
     sys.exit(main(sys.argv[1:]))

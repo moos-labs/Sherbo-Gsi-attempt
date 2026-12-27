@@ -2626,7 +2626,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 831,
-        "tools/mutmut_runner.py": 669,
+        "tools/mutmut_runner.py": 674,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -5707,9 +5707,15 @@ def test_enhanced_python_mutant_engine_exact():
     # non-finite / non-positive baseline rejects by name before
     # any work (nan would reach select with a NaN timeout)
     for bad_baseline in ("nan", "inf", "-inf", "0", "-1"):
-        assert mr.main(["--enhanced", "--baseline-s", bad_baseline,
-                        "--paths-to-mutate", "t.py"]) == 1, \
-            bad_baseline
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc_bad = mr.main(
+                ["--enhanced", "--baseline-s", bad_baseline,
+                 "--paths-to-mutate", "t.py"])
+        assert rc_bad == 1, bad_baseline
+        assert "REJECT enhanced-arg baseline-s" in \
+            buf.getvalue(), (bad_baseline, buf.getvalue())
     # dependency install precedes every fixture command in the
     # audit + generated handoff workflows: coverage_gate runs
     # this test, which imports mutmut/pytest (CodeRabbit #433)
@@ -6569,6 +6575,85 @@ def test_enhanced_python_mutant_engine_exact():
             try:
                 os.kill(child_pid, 0)
                 raise AssertionError("exceptional worker alive")
+            except ProcessLookupError:
+                pass
+    # CLI re-exec unit: marker absent + cli entry execs once
+    # with the marker in the environment
+    saved_marker = mr._shard_marker[0]
+    saved_env_marker = os.environ.pop(
+        "ENHANCED_SHARD_MARKER", None)
+    mr._shard_marker[0] = None; mr._cli_entry[0] = True
+    real_execv = os.execv
+    exec_calls = []
+    def _execv_planted(path, argv):
+        exec_calls.append((path, argv,
+                           os.environ.get("ENHANCED_SHARD_MARKER")))
+        raise RuntimeError("execv planted")
+    os.execv = _execv_planted
+    try:
+        try:
+            mr.main(["--enhanced", "--paths-to-mutate", "t.py"])
+            raise AssertionError("re-exec accepted")
+        except RuntimeError as e:
+            assert "execv planted" in str(e), e
+    finally:
+        os.execv = real_execv
+        mr._cli_entry[0] = False
+        mr._shard_marker[0] = saved_marker
+        if saved_env_marker is None:
+            os.environ.pop("ENHANCED_SHARD_MARKER", None)
+        else:
+            os.environ["ENHANCED_SHARD_MARKER"] = saved_env_marker
+    assert exec_calls and exec_calls[0][2], exec_calls
+    # fork-only detached descendant (no exec, own session,
+    # shard cwd) is swept: the engine re-execs once with the
+    # ownership marker in its initial environment, so the
+    # marker is kernel-visible in every fork descendant's
+    # /proc environ, not only exec'd ones (cubic #433 P1)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "calc.py"), "w").write(
+            "def f():\n    return 1\n")
+        open(os.path.join(td, "test_calc.py"), "w").write(
+            "import os, time\nfrom calc import f\n"
+            "def test_f():\n"
+            "    if f() != 1:\n"
+            "        if os.fork() == 0:\n"
+            "            os.setsid()\n"
+            "            open('detached.pid', 'w').write("
+            "str(os.getpid()))\n"
+            "            time.sleep(30); os._exit(0)\n"
+            "    assert f() == 1\n")
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k != "ENHANCED_SHARD_MARKER"}
+        proc = subprocess.Popen(
+            [sys.executable, os.path.join(
+                ROOT, "tools", "mutmut_runner.py"),
+             "--enhanced", "--paths-to-mutate", "calc.py",
+             "--tests-dir", ".", "--test-files", "test_calc.py",
+             "--baseline-s", "10"],
+            cwd=td, env=clean_env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            detached_out, _ = proc.communicate(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.kill(); proc.communicate()
+        assert os.path.exists(os.path.join(td, "detached.pid")), \
+            detached_out
+        detached_pid = int(open(os.path.join(
+            td, "detached.pid")).read())
+        try:
+            os.kill(detached_pid, 0)
+            # zombie reparented to init may linger; live keeps
+            # a readable cmdline
+            assert not open(
+                f"/proc/{detached_pid}/cmdline", "rb").read(), \
+                f"fork-detached {detached_pid} still alive"
+        except ProcessLookupError:
+            pass
+        finally:
+            try:
+                os.kill(detached_pid, 9)
             except ProcessLookupError:
                 pass
 
