@@ -4939,7 +4939,7 @@ def test_memory_guard_422_exact():
             os.makedirs(os.path.join(td, "s21"))
             os.makedirs(proc)
             total_kb = 16759398400 // 1024
-            avail_kb = total_kb * (100 - ram_pct) // 100
+            avail_kb = int(total_kb * (100 - ram_pct) / 100)
             open(os.path.join(proc, "meminfo"), "w").write(
                 f"MemTotal: {total_kb} kB\n"
                 f"MemAvailable: {avail_kb} kB\n")
@@ -4975,6 +4975,27 @@ def test_memory_guard_422_exact():
     got = run_case(30, 140)
     assert "REJECT mutmut-memory-guard" in got and \
         "our_count=140" in got and "rc=1" in got, got
+    # fractional ram past bound trips (ceil, never floor to
+    # bound while diag names memory-pressure)
+    got = run_case(85.5, 32)
+    assert "REJECT mutmut-memory-guard" in got and \
+        "ram_pct=86" in got and "rc=1" in got, got
+    # sampler failure rejects by name, never healthy
+    with tempfile.TemporaryDirectory() as td:
+        proc = os.path.join(td, "proc")
+        os.makedirs(os.path.join(td, "s16"))
+        os.makedirs(proc)
+        script = (
+            "SHARDS='16'; SHARD_ROOT=%s; "
+            "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+            "memory_guard; echo rc=$?\n" % (td, proc, func))
+        r = subprocess.run(["bash", "-c", script],
+                           capture_output=True, text=True,
+                           timeout=60)
+        got = r.stdout + r.stderr
+    assert "REJECT mutmut-memory-guard " \
+        "reason=sampler-unavailable" in got and \
+        "rc=1" in got, got
     # rejection branch executed with stubbed deps: checkpoint
     # retry/lost named, ship sequence preserved
     def branch_case(fail_until):
@@ -5025,7 +5046,8 @@ def test_memory_guard_422_exact():
         "load1": 3.81, "load5": 2.8, "load15": 3.56,
         "procs": [{"pid": 1000 + i, "name": "python3",
                    "state": "S", "rss_bytes": 1000000,
-                   "ticks": 0, "prev_ticks": 0, "ours": True}
+                   "ticks": 0, "prev_ticks": 0, "ours": True,
+                   "shard": 16}
                   for i in range(438)],
         "backlog_bytes": 51978, "backlog_lines": 1,
         "last_push_ms": 3858, "push_fails": 0,

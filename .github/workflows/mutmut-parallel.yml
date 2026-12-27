@@ -352,8 +352,8 @@ for line in open(os.path.join(proc, "meminfo")):
     k, _sep, rest = line.partition(":")
     if rest.split():
         mem[k] = int(rest.split()[0])
-ram = int(100 * (mem["MemTotal"] - mem["MemAvailable"])
-          / mem["MemTotal"]) if mem.get("MemTotal") else 0
+ram = -(-100 * (mem["MemTotal"] - mem["MemAvailable"])
+        // mem["MemTotal"]) if mem.get("MemTotal") else 0
 count = 0
 for entry in os.listdir(proc):
     if not entry.isdigit():

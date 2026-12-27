@@ -1517,7 +1517,8 @@ def _diag_pressure(sample):
     return bool((total and used is not None
                  and 100.0 * used / total > 85)
                 or (procs is not None and sum(
-                    1 for p in procs if p.get("ours")) > 128))
+                    1 for p in procs
+                    if p.get("shard") is not None) > 128))
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
