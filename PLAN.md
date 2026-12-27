@@ -387,7 +387,7 @@ Runtime: controls, planted, exact/interleaving/accounting, 900s; every behaviour
 ### REQ-056 Covering-test selection, survivors rerun-all
 `req~req-056~1`
 Verification: demonstration
-Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: mutmut mutates every shipped python file, all ten coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
+Covering-test selection (coverage contexts are 1-based, mutation line_number 0-based — lookup +1, #185) by exact nodeid in the covering test file (#219: enhanced engine mutates every shipped python file, all eleven coverage-gate targets, not the controller alone; a bare -k name against the clean file would select no tools test and manufacture kills), survivors rerun-all against every build test file; the runner wrapper (tools/mutmut_runner.py) maps every nonzero pytest exit to 1 because mutmut 2.5.1 counts returncode != 1 as survived (pytest 2 collection / 4 usage / 5 no-tests manufactured survivors, #185); long steps tee live pipefail; no /tmp hidden output.
 
 ### REQ-057 Live-progress comment before launch or reject
 `req~req-057~1`
@@ -1210,12 +1210,12 @@ are never embedded in the template.
    1dbfcdb8 measurement; AST denominator pin 952 (grown by select_chronology_test, #377 multi-lane chronology, the #361 reconstructed-record bound in PR #364, chronology_base_sha fork-point selection and its malformed-entry validation plus merge-first recovery, #406; merged AST statement-line count recomputed exact)), mutmut_parallel_plan 72/72 = 100%,
    validate_dispatch_inputs 59/59 = 100%,
    mutmut_grafana 1169/1173 = 99.66% (ratchet 99.31, #363 heartbeat verdict + #374 bounded-delta/async shipper + #362 silence watchdog + #393 baseline isolation guard + #409 diagnostic heartbeat sampler/formatter with in-sampler deadline enforcement, launch grace and live-argv worker-liveness probe measured 2026-12-26 on the diag worker-liveness head over main 0a99ebb1 (coverage_gate run tests=287 targets=10, every target above ratchet; runtime-evidence API check requires the CI token), AST denominator pin 851 after #422 per-shard bound in _diag_pressure and #431 enhanced-argv worker-liveness probe, coverage.py measured 874/875 = 99.89% 2026-12-27 over test_mutmut_grafana+test_tools, ratchet 99.31 unchanged),
-   mutmut_runner 49/50 = 98.00% (ratchet 97.99, AST denominator pin 44 after the #398 SIGTERM/SIGINT pytest-group termination handler and the #431 --enhanced delegation),
+   mutmut_runner 56/57 = 98.25% (ratchet 97.99, AST denominator pin 44 after the #398 SIGTERM/SIGINT pytest-group termination handler and the #431 --enhanced delegation, measured 2026-12-27 on the #431 head),
    mutmut_silence_watchdog 185/186 = 99.46% (ratchet 99.45,
    AST denominator pin 146),
-   mutmut_runner_enh (#431 enhanced engine, ratchet 90.0 pending
-   fresh measured-minus-epsilon on the #431 head, AST denominator
-   pin 551). Each target's
+   mutmut_runner_enh 664/720 = 92.22% (#431 enhanced engine,
+   ratchet 91.5 measured-minus-epsilon 2026-12-27 on the #431
+   head, AST denominator pin 570). Each target's
  Each target's
    statement-line denominator is pinned in DENOMINATORS (AST
    statement lines, version-stable where co_lines is not: log_agent
@@ -1243,7 +1243,8 @@ are never embedded in the template.
    required args or required env likewise rejects by name with
    exit 1, never a traceback (#217). Independent cross-check (#71, Muhammad's order):
    coverage.py --branch over every shipped python file (#218: all
-   ten targets, not the controller alone), fixtures via every
+   eleven targets, not the controller alone; #431 enhanced
+   engine eleventh), fixtures via every
    build test file's script entrypoint with --append (which
    includes test_seq_lock — four explicit processes released by a
    Barrier, each claiming 10 seqs, because Pool.map can hand all
@@ -1251,11 +1252,13 @@ are never embedded in the template.
    distinct-pids assert though seq() is correct, proven
    2026-12-24; the pinned gate excludes it, the one named delta
    between the two measurements). Fresh measurement with the
-   #373 watchdog target (2026-12-26, prior nine-target figures
-   3143 statements/1614 branches on 2026-12-25 main plus the
-   watchdog measured 143 statements/48 branches): 3286 statements,
-   24 missed, 1662 branches, 44 partial = 98.63% branch coverage over the ten shipped
-   files, consistent with the settrace gate table above; the
+   #431 enhanced-engine target (2026-12-27, eleven shipped files,
+   every build test file --append, local coverage.py 7.6.4):
+   4874 statements, 86 missed, 2310 branches, 53 partial =
+   97.87% branch coverage over the eleven shipped files
+   (mutmut_runner_enh 91.42% branch, fork-child lines unmeasured
+   by coverage.py in the parent), consistent with the settrace
+   gate table above; the
    missed/partial lines are chiefly the live command exits named
    above. (Earlier controller-only cross-checks: #137 run
    51590437607 and run 51481187008, superseded by the all-shipped
@@ -1264,7 +1267,7 @@ are never embedded in the template.
    settrace ratchet step whose output it compares against):
    per-file and total branch ratchets pinned in
    docs/coverage-branch-ratchets.json (measured minus epsilon,
-   total 98.19), each file's branch line-pct within 2.00 of its
+   total 97.43), each file's branch line-pct within 2.00 of its
    settrace pct (the test_seq_lock exclusion is the one named
    delta, printed on the total line), rejecting by name
    coverage-branch-below-90, coverage-branch-below-ratchet,
@@ -1274,8 +1277,8 @@ are never embedded in the template.
    coverage-branch-input-invalid; report/json failures exit
    nonzero, never swallowed. The branch-ratchet total stated
    here is the pinned total in docs/coverage-branch-ratchets.json
-   itself (98.19, measured minus epsilon against the fresh
-   98.63% branch measurement above), never a second hand-copied
+   itself (97.43, measured minus epsilon against the fresh
+   97.87% branch measurement above), never a second hand-copied
    figure: test_tpkg_tpkg_test_05_complete extracts this total
    from PLAN.md and asserts it equals the json total exactly,
    so the plan text, the pinned ratchets, the functionalities

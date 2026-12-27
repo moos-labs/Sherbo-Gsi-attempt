@@ -337,7 +337,7 @@ def test_coverage_scope_137():
         "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 97.99,
         "tools/mutmut_silence_watchdog.py": 99.45,
-        "tools/mutmut_runner_enh.py": 90.0,
+        "tools/mutmut_runner_enh.py": 91.5,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -1155,7 +1155,7 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/mutmut_grafana.py", 99.31),
         ("tools/mutmut_runner.py", 97.99),
         ("tools/mutmut_silence_watchdog.py", 99.45),
-        ("tools/mutmut_runner_enh.py", 90.0)]
+        ("tools/mutmut_runner_enh.py", 91.5)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -2362,10 +2362,10 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_runner.py": 91.29,
             "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
-            "tools/mutmut_runner_enh.py": 90.0,
+            "tools/mutmut_runner_enh.py": 91.0,
         },
         "max_settrace_delta": 2.0,
-        "total": 98.19,
+        "total": 97.43,
     }, ratchets
     assert set(ratchets["files"]) == set(gate.TARGETS)
     # extract and EXECUTE the gate script from both workflows
@@ -2410,7 +2410,7 @@ def test_tpkg_tpkg_test_05_complete():
         for name in ratchets["files"])
     rc, out = run_gate(cov_obj(), settrace_text)
     assert rc == 0, out
-    assert "COVERAGE-BRANCH total pct=99.00 ratchet=98.19 " \
+    assert "COVERAGE-BRANCH total pct=99.00 ratchet=97.43 " \
         "exclusion=test_seq_lock-settrace-only" in out, out
     assert out.count("COVERAGE-BRANCH ") == 12, out
     # made-to-fail: each defect reds by its own name
@@ -2421,7 +2421,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-below-90" in out, out
     rc, out = run_gate(cov_obj(total=90.0), settrace_text)
     assert rc == 1 and "coverage-branch-total-below-ratchet " \
-        "pct=90.00 ratchet=98.19" in out, out
+        "pct=90.00 ratchet=97.43" in out, out
     rc, out = run_gate(cov_obj(line_cov=90), settrace_text)
     assert rc == 1 and "coverage-branch-settrace-delta" in out, out
     rc, out = run_gate(cov_obj(drop="mutmut_merge.py"), settrace_text)
@@ -2436,8 +2436,8 @@ def test_tpkg_tpkg_test_05_complete():
     assert rc == 1 and "coverage-branch-settrace-missing" in out, out
     # PLAN folds the fresh branch measurement + every-build gate
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("3286 statements", "24 missed", "1662 branches",
-                   "44 partial", "98.63%",
+    for needle in ("4874 statements", "86 missed", "2310 branches",
+                   "53 partial", "97.87%",
                    "branch gate runs in CI on every pull request and "
                    "push to main",
                    "docs/coverage-branch-ratchets.json",
@@ -2581,7 +2581,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 97.99,
         "tools/mutmut_silence_watchdog.py": 99.45,
-        "tools/mutmut_runner_enh.py": 90.0,
+        "tools/mutmut_runner_enh.py": 91.5,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
@@ -2594,7 +2594,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_grafana.py": 851,
         "tools/mutmut_runner.py": 44,
         "tools/mutmut_silence_watchdog.py": 146,
-        "tools/mutmut_runner_enh.py": 551,
+        "tools/mutmut_runner_enh.py": 570,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -2677,7 +2677,8 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
-                   "49/50 = 98.00%", "ratchet 97.99",
+                   "56/57 = 98.25%", "ratchet 97.99",
+                   "664/720 = 92.22%", "ratchet 91.5",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
         assert needle in plan, needle
@@ -5535,6 +5536,9 @@ def test_enhanced_python_mutant_engine_exact():
     assert rc == 2, (rc, out)
     assert open(os.path.join(td, "calc.py")).read() == calc
     assert "enhanced 2/2" in out, out
+    # parent imported pytest once per shard; children inherit
+    # it across fork instead of re-importing per mutant
+    assert "pytest" in sys.modules
     # cache resume: second run reuses verdicts, same accounting
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -5576,15 +5580,18 @@ def test_enhanced_python_mutant_engine_exact():
         test_files=["test_calc.py"], baseline_override=0.01)
     assert statuses == ["bad_timeout"], (statuses, out)
     assert rc == 4, (rc, out)
-    # suspicious verdict: killed but slower than baseline*2
+    # suspicious verdict: killed but slower than baseline*2;
+    # margins wide both ways (elapsed > 1.0, deadline 5.0) so
+    # settrace/load cannot flip it to bad_timeout (2.509s vs
+    # the old 2.5s deadline under the coverage gate tracer)
     _td, rc, statuses, out = tiny(
         {"calc.py": "def f():\n    return 1\n",
          "test_calc.py": ("import time\nfrom calc import f\n"
                           "def test_f():\n"
-                          "    if f() != 1:\n        time.sleep(0.6)\n"
+                          "    if f() != 1:\n        time.sleep(1.2)\n"
                           "    assert f() == 1\n")},
         paths=["calc.py"], tests_dirs=["."],
-        test_files=["test_calc.py"], baseline_override=0.25)
+        test_files=["test_calc.py"], baseline_override=0.5)
     assert statuses == ["ok_suspicious"], (statuses, out)
     assert rc == 8, (rc, out)
     # coverage selection: uncovered line mutants excluded from
@@ -5622,11 +5629,23 @@ def test_enhanced_python_mutant_engine_exact():
     with contextlib.redirect_stdout(buf):
         assert enh.main([]) == 1
     assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
-    # runner delegation: --enhanced reaches the engine usage reject
+    # runner delegation: --enhanced reaches the engine usage
+    # reject; tools/ stripped from sys.path first so the
+    # delegation's own insert (the shard /tmp-copy shape)
+    # executes -- it was the uncovered line dropping
+    # mutmut_runner.py to 55/57 = 96.49% under its 97.99
+    # ratchet (fixtures run 52089873347)
     import mutmut_runner as runner_mod
+    _saved_path = list(sys.path)
+    sys.path[:] = [p for p in sys.path
+                   if os.path.basename(p.rstrip("/")) != "tools"]
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        assert runner_mod.main(["--enhanced"]) == 1
+    try:
+        with contextlib.redirect_stdout(buf):
+            assert runner_mod.main(["--enhanced"]) == 1
+        assert os.path.join(ROOT, "tools") in sys.path, sys.path
+    finally:
+        sys.path[:] = _saved_path
     assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
     # held-AST exclusion shapes exact vs mutmut enumeration:
     # pragma, uncovered, unmeasured file, no trailing newline,
@@ -5659,6 +5678,21 @@ def test_enhanced_python_mutant_engine_exact():
                         covered_lines={2}).sites == []
     assert len(enh.HeldFile("e.py", "x = 1\n",
                             covered_lines={1}).sites) == 2
+    # complete-universe enumeration identity vs mutmut 2.5.1
+    # over every shipped target (cubic P1, PR #432): the
+    # checker runs on the real universe, not only synthetic
+    # rows; ids/order exact per file
+    sys.path.insert(0, os.path.join(ROOT, "clean"))
+    import coverage_gate as _gate
+    for _fn in _gate.TARGETS:
+        _src = open(os.path.join(ROOT, _fn)).read()
+        _held = enh.HeldFile(_fn, _src)
+        _ids = _lm(_Ctx(source=_src, filename=_fn))
+        enh.check_enumeration_identity(
+            [(_fn, s.line_number, s.index, s.line)
+             for s in _held.sites],
+            [(_fn, i.line_number, i.index, i.line)
+             for i in _ids])
     # hash_of_tests: no test files named, exact mutmut sentinel
     empty_td = tempfile.mkdtemp(prefix="enh431-empty-")
     assert enh.hash_of_tests([empty_td]) == "NO TESTS FOUND"
@@ -5700,8 +5734,22 @@ def test_enhanced_python_mutant_engine_exact():
     try:
         with open(src_path, "w") as fh:
             fh.write("z = 0\na = 1\nb = 9\nd = 4\n")
+        # source edit: update_line_numbers + register must
+        # register the NEW sites (hash marked current only by
+        # register; cubic P1, PR #432) and update_status on a
+        # new site must find its row, never dereference None
+        held_new = enh.HeldFile(
+            "m.py", "z = 0\na = 1\nb = 9\nd = 4\n")
         cache.update_line_numbers("m.py")
-        cache.register("m.py", held_m.sites)
+        cache.register("m.py", held_new.sites)
+        for _site in held_new.sites:
+            # moved a = 1 sites keep their ok_killed row;
+            # genuinely new sites start untested
+            assert cache.cached_status(_site, "h") in (
+                "untested", "ok_killed"), _site
+        cache.update_status(held_new.sites[-1], "ok_killed", "h")
+        assert cache.cached_status(
+            held_new.sites[-1], "h") == "ok_killed"
         with open(src_path, "w") as fh:
             fh.write("q = 5\n")
         try:
@@ -5721,6 +5769,7 @@ def test_enhanced_python_mutant_engine_exact():
         paths=["calc.py"], tests_dirs=["."],
         test_files=["test_calc.py"])
     assert rc == 1 and "REJECT enhanced-worker-crash" in out, out
+    assert "enhanced child output tail:" in out, out
     assert statuses == ["untested"], statuses
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -5847,6 +5896,18 @@ def test_enhanced_python_mutant_engine_exact():
         "python3 /tmp/other.py --enhanced")
     assert not graf._diag_is_mutmut_parent(
         "bash -c python3 /tmp/mutmut_runner.py --enhanced")
+    # foreign argv merely naming the pair is not the parent
+    assert not graf._diag_is_mutmut_parent(
+        "python3 -m pytest tools/mutmut_runner.py --enhanced")
+    assert not graf._diag_is_mutmut_parent(
+        "python3 /tmp/mutmut_runner.py other --enhanced")
+    # fork window: signals blocked across fork + child-pid
+    # publication, restored in child and parent (cubic P1)
+    enh_src = open(os.path.join(
+        ROOT, "tools", "mutmut_runner_enh.py")).read()
+    assert enh_src.count("pthread_sigmask") >= 3, "fork mask"
+    assert enh_src.index("SIG_BLOCK") < enh_src.index(
+        "pid = os.fork()") < enh_src.index("self._child_pid = pid")
 
 if __name__ == "__main__":
     test_mutmut207_other_watchdog_survivors_exact()

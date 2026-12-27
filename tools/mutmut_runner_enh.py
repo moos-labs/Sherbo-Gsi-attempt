@@ -310,8 +310,19 @@ class ForkPool:
     def run(self, fn, timeout):
         self.check_bound()
         read_fd, write_fd = os.pipe()
-        pid = os.fork()
+        # block delivery across fork + _child_pid publication:
+        # a SIGTERM landing in that window would run the engine
+        # handler with _child_pid still None and orphan the
+        # child session (cubic P1, PR #432)
+        mask = signal.pthread_sigmask(
+            signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+        try:
+            pid = os.fork()
+        except BaseException:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            raise
         if pid == 0:  # child
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             try:
                 os.close(read_fd)
                 os.setsid()
@@ -327,6 +338,7 @@ class ForkPool:
         self.live += 1
         self.max_live_seen = max(self.max_live_seen, self.live)
         self._child_pid = pid
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         deadline = time.monotonic() + timeout
         timed_out = False
         status = None
@@ -482,9 +494,10 @@ class Cache:
                         'INSERT INTO "Line" (sourcefile, line, '
                         'line_number) VALUES (?, ?, ?)',
                         (sf_id, existing[b1 + off], b1 + off))
-        self.con.execute(
-            'UPDATE "SourceFile" SET hash=? WHERE id=?',
-            (file_hash, sf_id))
+        # hash stays stale until register() inserts the new
+        # sites and marks it current; marking it here made
+        # register() return early after a source edit, leaving
+        # new sites unregistered (cubic P1, PR #432)
         self.con.commit()
 
     def register(self, filename, sites):
@@ -606,11 +619,37 @@ def _child_pytest(cwd, args, purge_paths):
     fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     os.dup2(fd, 1)
     os.dup2(fd, 2)
+    # rebind: a redirected parent sys.stdout (StringIO in
+    # tests) would otherwise swallow pytest output in the
+    # child and the output file would stay empty
+    sys.stdout = open(1, "w", closefd=False)
+    sys.stderr = open(2, "w", closefd=False)
     rc = pytest.main(
         ["-x", "-q", "-p", "no:cacheprovider"] + list(args),
         plugins=[plugin])
+    # fork child exits via os._exit: flush or the pytest
+    # summary stays in the buffered writer and the child
+    # output file holds only the progress dot
+    sys.stdout.flush()
+    sys.stderr.flush()
     os.fsync(fd)
     return {"rc": int(rc), "durations": plugin.durations}
+
+
+def _dump_child_out(cwd):
+    # per-mutant pytest output stays in .enhanced-child.out
+    # (inherited stdout would flood the shard log); surface
+    # its tail when a child crashes or baseline fails so
+    # collection errors/tracebacks reach the live log
+    # (cubic P2, PR #432)
+    try:
+        with open(os.path.join(cwd, ".enhanced-child.out"),
+                  errors="replace") as fh:
+            tail = fh.read()[-4000:]
+    except OSError:
+        return
+    if tail.strip():
+        print("enhanced child output tail:\n" + tail, flush=True)
 
 
 def _selection(mutmut_config, site, coverage_data, shard_env):
@@ -684,6 +723,10 @@ def _run(pool, state, paths, tests_dirs, cwd, use_coverage,
         import mutmut_config
     except ImportError:
         mutmut_config = None
+    # parent imports pytest once per shard; forked children
+    # inherit it instead of repeating pytest startup per
+    # mutant (#431 acceptance; cubic P2, PR #432)
+    import pytest  # noqa: F401
     coverage_data = None
     if use_coverage:
         if not os.path.exists(os.path.join(cwd, ".coverage")):
@@ -728,6 +771,7 @@ def _run(pool, state, paths, tests_dirs, cwd, use_coverage,
               f"crash={crash} timed_out={timed_out} "
               f"rc={None if result is None else result['rc']}",
               flush=True)
+        _dump_child_out(cwd)
         return 1
     costs = dict(result["durations"])
     if baseline_override is not None:
@@ -858,6 +902,7 @@ def _run_tests(pool, cwd, args, purge_paths, costs, baseline,
               f"mutant={site.filename}:{site.line_number + 1}:"
               f"{site.index} crash={crash} verdict=ok_killed",
               flush=True)
+        _dump_child_out(cwd)
         return False, False
     costs.update(result["durations"])
     return result["rc"] == 0, False

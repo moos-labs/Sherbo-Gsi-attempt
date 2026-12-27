@@ -8922,12 +8922,19 @@ def test_plan_current_numbers_208():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     plan = open(os.path.join(root, "PLAN.md")).read()
     flat = " ".join(plan.split())
+    # target list/count derived from coverage_gate.TARGETS,
+    # never a bare pinned number (cubic P2, PR #432)
+    sys.path.insert(0, os.path.join(root, "clean"))
+    import coverage_gate as _cg
+    assert f"targets={len(_cg.TARGETS)}" in flat, len(_cg.TARGETS)
+    for _target in _cg.TARGETS:
+        assert _target in flat, _target
     for needle in (
             "2192/2194 = 99.91%",
-            "targets=11",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
             "tools/mutmut_silence_watchdog.py",
+            "tools/mutmut_runner_enh.py",
             "total 3723 = killed 3675 + survived 48",
             "suspicious 0",
             "51681323692",
@@ -8960,7 +8967,7 @@ def test_coverage_branch_all_shipped_218():
     assert "coverage report --data-file=/tmp/cov-branch.data -m" in wf
     plan = " ".join(open(os.path.join(root, "PLAN.md")).read().split())
     for needle in ("coverage.py --branch over every shipped python file",
-                   "3286 statements", "1662 branches"):
+                   "4874 statements", "2310 branches"):
         assert needle in plan, needle
 
 
