@@ -825,14 +825,17 @@ def test_known_gaps_435_fold_exact():
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "- #435 " not in gaps, \
+    import re as _re
+    assert not _re.search(r"(?m)^-\s+#435(?:\s|$)", gaps), \
         "test_known_gaps_435_fold_exact #435 still listed"
+    assert _re.search(r"(?m)^-\s+#435(?:\s|$)", "-  #435 x"), \
+        "test_known_gaps_435_fold_exact whitespace control"
     # fold record lives in the non-gap prose (chronology plan_chars
     # excludes gap lines, so a gap-line-only fold rejects
     # governance-tdd-gap-not-folded): restoration, smoke record and
     # survivor partition are on main, manual transition follows merge
     prose = "\n".join(line for line in gaps.splitlines()
-                      if not line.startswith("- #"))
+                      if not _re.match(r"-\s+#\d+", line))
     for phrase in ("#435", "PR #436", "52138399275",
                    "docs/live-log-records/52138399275.md",
                    "19 = 17 killed + 2 equivalent",
