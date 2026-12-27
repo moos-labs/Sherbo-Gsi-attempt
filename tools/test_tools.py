@@ -5392,6 +5392,7 @@ def test_kill_207_proof52023241288_other_coverage_runner():
         _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
 
 
+# [utest->req~req-058~1]
 def test_enhanced_python_mutant_engine_exact():
     # #431 enhanced Python mutant execution (Muhammad 2026-12-27
     # switch): fork-worker fixed pool bound 1, cheapest-test-first,
