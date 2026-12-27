@@ -337,6 +337,7 @@ def test_coverage_scope_137():
         "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 97.99,
         "tools/mutmut_silence_watchdog.py": 99.45,
+        "tools/mutmut_runner_enh.py": 90.0,
     }, coverage_gate.TARGETS
     for wf in (".github/workflows/ci.yml",
                ".github/workflows/clean-audit.yml"):
@@ -589,13 +590,13 @@ def test_mutmut_parallel_guard_160():
     assert launch == [
         '( cd "/tmp/s$shard" && exec setsid env '
         'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
-        "bash -c 'ulimit -v 3145728; mutmut run "
+        "bash -c 'ulimit -v 3145728; python3 /tmp/mutmut_runner.py --enhanced "
         "--paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,"
         "mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,"
         "tools/mutmut_parallel_plan.py,"
         "tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,"
-        "tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools "
-        '--runner "python3 /tmp/mutmut_runner.py" '
+        "tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py,"
+        "tools/mutmut_runner_enh.py --tests-dir clean,tools "
         "--use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &"
     ], ("per-shard guard launch command missing", launch)
     progress = [line for line in lines
@@ -619,7 +620,7 @@ def test_mutmut_parallel_guard_160():
     # The runner wrapper starts pytest in its own session and
     # kills the whole process group on timeout.
     runner = open(os.path.join(ROOT, "tools/mutmut_runner.py")).read()
-    assert "cp tools/mutmut_runner.py /tmp/mutmut_runner.py" in wf
+    assert "cp tools/mutmut_runner.py tools/mutmut_runner_enh.py /tmp/" in wf
     assert "start_new_session=True" in runner, "runner session missing"
     assert "os.killpg(p.pid, signal.SIGTERM)" in runner, \
         "runner group TERM missing"
@@ -879,7 +880,7 @@ def test_mutmut_tools_cli_missing_args_named_reject_217():
 # [demonstration: req-056]
 # [utest->req~req-058~1]
 def test_mutmut_all_shipped_219():
-    # #219: mutmut mutated clean/log_agent.py only (1 of 10 shipped
+    # #219: mutmut mutated clean/log_agent.py only (1 of 11 shipped
     # files). The parallel workflow must mutate every shipped python
     # file (coverage_gate.TARGETS, derived not hard-coded), baseline
     # coverage contexts must cover all of them from every build test
@@ -895,12 +896,13 @@ def test_mutmut_all_shipped_219():
     import coverage_gate as gate
     shipped = list(gate.TARGETS)
     test_files = list(gate.TEST_FILES)
-    assert len(shipped) == 10, shipped
+    assert len(shipped) == 11, shipped
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
     merge_wf = open(os.path.join(
         ROOT, ".github/workflows/coverage-mutmut-merge.yml")).read()
-    launch = [line for line in wf.splitlines() if "mutmut run " in line]
+    launch = [line for line in wf.splitlines()
+              if "mutmut_runner.py --enhanced" in line]
     assert len(launch) == 1, launch
     m = re.search(r"--paths-to-mutate (\S+)", launch[0])
     assert m and m.group(1).split(",") == shipped, launch
@@ -1152,7 +1154,8 @@ def test_mutmut219_coverage_gate_exact():
         ("tools/validate_dispatch_inputs.py", 100.0),
         ("tools/mutmut_grafana.py", 99.31),
         ("tools/mutmut_runner.py", 97.99),
-        ("tools/mutmut_silence_watchdog.py", 99.45)]
+        ("tools/mutmut_silence_watchdog.py", 99.45),
+        ("tools/mutmut_runner_enh.py", 90.0)]
     assert gate.TEST_FILES == (
         "clean/test_log_agent.py",
         "tools/test_mutmut_parallel_plan.py",
@@ -2359,6 +2362,7 @@ def test_tpkg_tpkg_test_05_complete():
             "tools/mutmut_runner.py": 91.29,
             "tools/mutmut_silence_watchdog.py": 98.42,
             "tools/validate_dispatch_inputs.py": 100.0,
+            "tools/mutmut_runner_enh.py": 90.0,
         },
         "max_settrace_delta": 2.0,
         "total": 98.19,
@@ -2577,6 +2581,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_grafana.py": 99.31,
         "tools/mutmut_runner.py": 97.99,
         "tools/mutmut_silence_watchdog.py": 99.45,
+        "tools/mutmut_runner_enh.py": 90.0,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
         "clean/log_agent.py": 1802,
@@ -2586,9 +2591,10 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 850,
-        "tools/mutmut_runner.py": 38,
+        "tools/mutmut_grafana.py": 852,
+        "tools/mutmut_runner.py": 44,
         "tools/mutmut_silence_watchdog.py": 146,
+        "tools/mutmut_runner_enh.py": 551,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
         actual = gate.ast_denominator(os.path.join(ROOT, rel))
@@ -5487,14 +5493,14 @@ def test_enhanced_python_mutant_engine_exact():
         lambda: time.sleep(5), timeout=0.2)
     assert result is None and timed_out is True and crash is None
     assert pool.live == 0
-    pool._live = 1
+    pool.live = 1
     try:
         pool.run(lambda: {"rc": 0}, timeout=10)
     except ValueError as e:
         assert "REJECT enhanced-fork-pool-accumulation" in str(e), e
     else:
         raise AssertionError("fork-pool accumulation not rejected")
-    pool._live = 0
+    pool.live = 0
     result, timed_out, crash = pool.run(
         lambda: os._exit(3), timeout=10)
     assert result is None and timed_out is False and crash is not None
@@ -5577,7 +5583,7 @@ def test_enhanced_python_mutant_engine_exact():
                           "    if f() != 1:\n        time.sleep(0.6)\n"
                           "    assert f() == 1\n")},
         paths=["calc.py"], tests_dirs=["."],
-        test_files=["test_calc.py"], baseline_override=0.1)
+        test_files=["test_calc.py"], baseline_override=0.25)
     assert statuses == ["ok_suspicious"], (statuses, out)
     assert rc == 8, (rc, out)
     # coverage selection: uncovered line mutants excluded from
@@ -5614,6 +5620,198 @@ def test_enhanced_python_mutant_engine_exact():
     with contextlib.redirect_stdout(buf):
         assert enh.main([]) == 1
     assert "REJECT enhanced-usage" in buf.getvalue(), buf.getvalue()
+    # held-AST exclusion shapes exact vs mutmut enumeration:
+    # pragma, uncovered, unmeasured file, no trailing newline,
+    # dunder whitelist, imports, __import__, bare annassign,
+    # return annotation, augassign alternates reversed
+    edge_src = ("import os\n"
+                "from x import y\n"
+                "__all__ = ['a']\n"
+                "x: int\n"
+                "def h(a: int) -> int:\n"
+                "    v = __import__('os')\n"
+                "    w = a + 1  # pragma: no mutate\n"
+                "    a += 2\n"
+                "    return a")
+    edge = enh.HeldFile("edge.py", edge_src)
+    from mutmut import Context as _Ctx, list_mutations as _lm, \
+        mutate as _mut
+    edge_ids = _lm(_Ctx(source=edge_src + "\n", filename="edge.py"))
+    assert [(s.line_number, s.index) for s in edge.sites] == \
+        [(i.line_number, i.index) for i in edge_ids], \
+        ([(s.line_number, s.index) for s in edge.sites], edge_ids)
+    for site, mid in zip(edge.sites, edge_ids):
+        single, _n = _mut(_Ctx(source=edge_src + "\n",
+                               filename="edge.py", mutation_id=mid))
+        assert edge.mutated_source(site) + "\n" == single, \
+            (site.line_number, site.index)
+    assert enh.HeldFile("e.py", edge_src,
+                        covered_lines=False).sites == []
+    assert enh.HeldFile("e.py", "x = 1\n",
+                        covered_lines={2}).sites == []
+    assert len(enh.HeldFile("e.py", "x = 1\n",
+                            covered_lines={1}).sites) == 2
+    # hash_of_tests: no test files named, exact mutmut sentinel
+    empty_td = tempfile.mkdtemp(prefix="enh431-empty-")
+    assert enh.hash_of_tests([empty_td]) == "NO TESTS FOUND"
+    # cache: out-of-date version cleared, changed-file line
+    # update (equal-shift/delete/insert/replace), register
+    # null-line reject, cached-status hash rules
+    cache_td = tempfile.mkdtemp(prefix="enh431-cache-")
+    cache_path = os.path.join(cache_td, ".mutmut-cache")
+    con = sqlite3.connect(cache_path)
+    con.execute('CREATE TABLE "MiscData" (key TEXT, value TEXT)')
+    con.execute("INSERT INTO MiscData VALUES ('version', '3')")
+    con.commit(); con.close()
+    cache = enh.Cache(cache_path)
+    assert cache.get_misc("version") == "4"
+    assert cache.get_misc("absent") is None
+    src_path = os.path.join(cache_td, "m.py")
+    with open(src_path, "w") as fh:
+        fh.write("a = 1\nb = 2\nc = 3\n")
+    held_m = enh.HeldFile("m.py", "a = 1\nb = 2\nc = 3\n")
+    old_cwd = os.getcwd()
+    os.chdir(cache_td)
+    try:
+        cache.update_line_numbers("m.py")
+        cache.register("m.py", held_m.sites)
+    finally:
+        os.chdir(old_cwd)
+    site0 = held_m.sites[0]
+    assert cache.cached_status(site0, "h") == "untested"
+    cache.update_status(site0, "bad_survived", "h1")
+    assert cache.cached_status(site0, "h1") == "bad_survived"
+    assert cache.cached_status(site0, "h2") == "untested"
+    cache.update_status(site0, "ok_killed", "h1")
+    assert cache.cached_status(site0, "h2") == "ok_killed"
+    ghost = enh.Site(filename="m.py", line="nope", line_number=99,
+                     index=0, node=None, key="value", old="1",
+                     new="2", stack=(), alt_pos=0, mutation=None)
+    assert cache.cached_status(ghost, "h") == "untested"
+    os.chdir(cache_td)
+    try:
+        with open(src_path, "w") as fh:
+            fh.write("z = 0\na = 1\nb = 9\nd = 4\n")
+        cache.update_line_numbers("m.py")
+        cache.register("m.py", held_m.sites)
+        with open(src_path, "w") as fh:
+            fh.write("q = 5\n")
+        try:
+            cache.register("m.py", [ghost])
+        except ValueError as e:
+            assert "null line" in str(e), e
+        else:
+            raise AssertionError("register null line not rejected")
+    finally:
+        os.chdir(old_cwd)
+    cache.con.close()
+    # baseline failure rejects by name, never manufactures
+    # verdicts; coverage missing rejects by name
+    _td, rc, statuses, out = tiny(
+        {"calc.py": "def f():\n    return 1\n",
+         "test_calc.py": "def test_f():\n    assert False\n"},
+        paths=["calc.py"], tests_dirs=["."],
+        test_files=["test_calc.py"])
+    assert rc == 1 and "REJECT enhanced-worker-crash" in out, out
+    assert statuses == ["untested"], statuses
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = enh.run_engine(cwd=empty_td, paths=["calc.py"],
+                            tests_dirs=["."], use_coverage=True)
+    assert rc == 1 and "REJECT enhanced-coverage-missing" \
+        in buf.getvalue(), buf.getvalue()
+    # CLI full parse: tiny project through main() in its cwd,
+    # unknown arg and missing paths reject by name
+    cli_td = tempfile.mkdtemp(prefix="enh431-cli-")
+    with open(os.path.join(cli_td, "calc.py"), "w") as fh:
+        fh.write("def f(a):\n    return a + 1\n")
+    with open(os.path.join(cli_td, "test_calc.py"), "w") as fh:
+        fh.write("from calc import f\n"
+                 "def test_f():\n    assert f(1) == 2\n")
+    os.chdir(cli_td)
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = enh.main(["--paths-to-mutate", "calc.py",
+                           "--tests-dir", ".", "--rerun-all",
+                           "--dict-synonyms", "mydict",
+                           "--test-time-multiplier", "2.0",
+                           "--test-time-base", "0.0",
+                           "--test-files", "test_calc.py"])
+        assert rc == 0, buf.getvalue()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert enh.main(["--bogus"]) == 1
+        assert "REJECT enhanced-usage" in buf.getvalue()
+    finally:
+        os.chdir(old_cwd)
+    # runner --enhanced delegation through the real file
+    runner = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "tools",
+                                      "mutmut_runner.py"),
+         "--enhanced"], capture_output=True, text=True, cwd=cli_td)
+    assert runner.returncode == 1, runner.stdout + runner.stderr
+    assert "REJECT enhanced-usage" in runner.stdout, runner.stdout
+    # kill_child with no child and with a dead pid is a no-op;
+    # selection without mutmut_config is unselected, never skip
+    pool.kill_child()
+    pool._child_pid = 999999
+    pool.kill_child()
+    pool._child_pid = None
+    assert enh._selection(None, site0, None, "") == (False, [])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert enh.main(["--use-coverage"]) == 1
+    assert "REJECT enhanced-usage" in buf.getvalue()
+    # stale .coverage filepath rejects by name before any mutant
+    stale_td = tempfile.mkdtemp(prefix="enh431-stale-")
+    with open(os.path.join(stale_td, "calc.py"), "w") as fh:
+        fh.write("def f():\n    return 1\n")
+    from coverage import Coverage as _Cov
+    _cov = _Cov(os.path.join(stale_td, ".coverage"))
+    _cov.start()
+    exec(compile("x = 1\n", os.path.join(stale_td, "gone.py"),
+                 "exec"))
+    _cov.stop()
+    _cov.save()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = enh.run_engine(cwd=stale_td, paths=["calc.py"],
+                            tests_dirs=["."], use_coverage=True,
+                            test_files=["test_calc.py"])
+    assert rc == 1 and "REJECT enhanced-coverage-filepaths" \
+        in buf.getvalue(), buf.getvalue()
+    # SIGTERM to the engine kills the child group, restores the
+    # mutated file and exits 1 (#398 shape for the fork pool)
+    term_td = tempfile.mkdtemp(prefix="enh431-term-")
+    with open(os.path.join(term_td, "calc.py"), "w") as fh:
+        fh.write("def f():\n    return 1\n")
+    with open(os.path.join(term_td, "test_calc.py"), "w") as fh:
+        fh.write("import time\nfrom calc import f\n"
+                 "def test_f():\n"
+                 "    if f() != 1:\n        time.sleep(30)\n"
+                 "    assert f() == 1\n")
+    proc = subprocess.Popen(
+        [sys.executable, os.path.join(ROOT, "tools",
+                                      "mutmut_runner.py"),
+         "--enhanced", "--paths-to-mutate", "calc.py",
+         "--tests-dir", ".", "--test-files", "test_calc.py"],
+        cwd=term_td, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True)
+    deadline = time.time() + 30
+    mutated_seen = False
+    while time.time() < deadline:
+        if open(os.path.join(term_td, "calc.py")).read() \
+                != "def f():\n    return 1\n":
+            mutated_seen = True
+            break
+        time.sleep(0.05)
+    assert mutated_seen, "mutant never written"
+    proc.terminate()
+    term_out, _ = proc.communicate(timeout=30)
+    assert proc.returncode == 1, (proc.returncode, term_out)
+    assert open(os.path.join(term_td, "calc.py")).read() == \
+        "def f():\n    return 1\n"
     # workflow launch + guards preserved pins
     wf = open(os.path.join(
         ROOT, ".github/workflows/mutmut-parallel.yml")).read()
