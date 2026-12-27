@@ -337,16 +337,28 @@ jobs:
           # 128 (normal maxima ram31/our55 across g0/g1/g3)
           # rejects by name; caller kills shard groups first
           # to free RAM, then final checkpoint + ship.
+          # Proof 52057864855 group2 tripped ram33/our136:
+          # diag our36 -> 96 in 60s (ram13 -> 25, rss 1.52 ->
+          # 4.28GB) proves explosion, not legitimate peak
+          # (maxima our55/ram31 both proofs, ~6-7 per shard
+          # tree; shipper/checkpoint/diag cwds never count).
+          # Aggregate 128 (2.3x peak) and ram85 stay; a
+          # per-shard bound 32 (~5x legitimate tree) trips
+          # the exploding shard at our~68/ram~18 instead of
+          # waiting for aggregate 136, and the REJECT names
+          # the culprit shard with per-shard counts.
           memory_guard() {
-            local mg_out mg_ram mg_count
+            local mg_out mg_ram mg_count mg_shard mg_worst mg_counts
             local MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}
             local MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}
+            local MEM_GUARD_SHARD_COUNT_MAX=${MEM_GUARD_SHARD_COUNT_MAX:-32}
             mg_out=$(SHARDS="$SHARDS" SHARD_ROOT="${SHARD_ROOT:-/tmp}" MEM_GUARD_PROC_ROOT="${MEM_GUARD_PROC_ROOT:-/proc}" timeout 10 python3 -c '
           import os
           proc = os.environ["MEM_GUARD_PROC_ROOT"]
           root = os.environ["SHARD_ROOT"]
-          dirs = [os.path.join(root, "s" + s)
-                  for s in os.environ["SHARDS"].split()]
+          dirs = {os.path.join(root, "s" + s): s
+                  for s in os.environ["SHARDS"].split()}
+          counts = {s: 0 for s in dirs.values()}
           mem = {}
           for line in open(os.path.join(proc, "meminfo")):
               k, _sep, rest = line.partition(":")
@@ -354,7 +366,6 @@ jobs:
                   mem[k] = int(rest.split()[0])
           ram = -(-100 * (mem["MemTotal"] - mem["MemAvailable"])
                   // mem["MemTotal"]) if mem.get("MemTotal") else 0
-          count = 0
           for entry in os.listdir(proc):
               if not entry.isdigit():
                   continue
@@ -362,14 +373,18 @@ jobs:
                   cwd = os.readlink(os.path.join(proc, entry, "cwd"))
               except OSError:
                   continue
-              if any(cwd == d or cwd.startswith(d + "/") for d in dirs):
-                  count += 1
-          print(ram, count)
+              for d, s in dirs.items():
+                  if cwd == d or cwd.startswith(d + "/"):
+                      counts[s] += 1
+                      break
+          worst = max(counts, key=lambda s: counts[s])
+          print(ram, sum(counts.values()), worst, counts[worst],
+                ",".join(f"{s}:{counts[s]}" for s in counts))
           ' 2>/dev/null) || mg_out=""
             if [ -z "$mg_out" ]; then echo "REJECT mutmut-memory-guard reason=sampler-unavailable"; return 1; fi
-            mg_ram=${mg_out% *}; mg_count=${mg_out#* }
-            if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ]; then
-              echo "REJECT mutmut-memory-guard ram_pct=$mg_ram ram_bound=$MEM_GUARD_RAM_PCT_MAX our_count=$mg_count count_bound=$MEM_GUARD_OUR_COUNT_MAX"
+            set -- $mg_out; mg_ram=$1; mg_count=$2; mg_shard=$3; mg_worst=$4; mg_counts=$5
+            if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ] || [ "$mg_worst" -gt "$MEM_GUARD_SHARD_COUNT_MAX" ]; then
+              echo "REJECT mutmut-memory-guard ram_pct=$mg_ram ram_bound=$MEM_GUARD_RAM_PCT_MAX our_count=$mg_count count_bound=$MEM_GUARD_OUR_COUNT_MAX shard=$mg_shard worst_count=$mg_worst shard_bound=$MEM_GUARD_SHARD_COUNT_MAX counts=$mg_counts"
               return 1
             fi
             return 0

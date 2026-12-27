@@ -1509,16 +1509,24 @@ def _diag_pressure(sample):
     """#422 aggregate bounds, same values as the workflow
     memory_guard (ram_pct past 85 or our_count past 128):
     diag verdict names memory-pressure, never verdict=ok
-    at ram89/our438 (proof 52023241288 group2). Defined
-    late so survivor-cited line numbers above never shift."""
+    at ram89/our438 (proof 52023241288 group2). Per-shard
+    bound 32 too (proof 52057864855 group2 elapsed3301:
+    our96/ram25, one shard tree ~61, verdict was ok a
+    minute before the guard tripped at our136/ram33;
+    legitimate maxima our55/ram31, ~6-7 per shard tree).
+    Defined late so survivor-cited line numbers above
+    never shift."""
     total = sample.get("ram_total_bytes")
     used = sample.get("ram_used_bytes")
     procs = sample.get("procs")
+    counts = {}
+    for p in procs or []:
+        if p.get("shard") is not None:
+            counts[p["shard"]] = counts.get(p["shard"], 0) + 1
     return bool((total and used is not None
                  and 100.0 * used / total > 85)
-                or (procs is not None and sum(
-                    1 for p in procs
-                    if p.get("shard") is not None) > 128))
+                or sum(counts.values()) > 128
+                or max(counts.values(), default=0) > 32)
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
