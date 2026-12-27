@@ -6419,6 +6419,415 @@ def test_kill_207_proof52057864855_partition_exact():
             f"accepted (#207)"
 
 
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_52138399275_survivors_exact():
+    # Enhanced smoke 52138399275 (shards 0-1) killable survivors,
+    # keyed by exact file:line+diff in docs/mutmut-survivors-207.md:
+    # grafana 8256/8258/8409, runner 9195/9196/9273/9309/9310/
+    # 9338/9374/9411/9414/9525/9547/9576/9713/9866. Each mutant
+    # applied alone reds this test; green unmutated. Equivalents
+    # 8040/9651 are documented with proof + differential probe:
+    # the diag-env line below is identical either way (8040), and
+    # the stubbed enhanced run below survives identically with
+    # nodeids None or "" (9651, both falsy at both reads).
+    import collections, contextlib, importlib.util, io, types
+    _Mid = collections.namedtuple(
+        "_Mid", "line_number index line")
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_smoke19",
+        os.path.join(root, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    # 8409: fixture region starting at offset 0 is found exact
+    src0 = ("def test_mutmut207_grafana_exact():\n"
+            "    tmp207 = tempfile.mkdtemp()\n"
+            "    env = 'MUTMUT_GRAFANA_TMP=tmp207'\n")
+    assert mg.baseline_isolation_guard(src0) is True
+    assert mg.baseline_isolation_guard("x\n" + src0) is True
+    assert mg.baseline_isolation_guard("no fixture\n") is False
+    # 8256/8258 (+8040 probe): untruncated, unexpired backlog
+    # exact; diag-env line names shards unavailable exact
+    with tempfile.TemporaryDirectory() as td:
+        sdir = os.path.join(td, "s0"); os.makedirs(sdir)
+        open(os.path.join(sdir, "out"), "w").write("a\nb\nc\n")
+        saved_env = dict(os.environ)
+        for key in ("MUTMUT_DIAG_BUDGET_MS", "MUTMUT_DIAG_STALL_S",
+                    "MUTMUT_DIAG_LAUNCH_GRACE_S",
+                    "MUTMUT_DIAG_PROC_ROOT"):
+            os.environ.pop(key, None)
+        try:
+            line = mg._diag_for_ship(0, [0], td, 1767225600,
+                                     {0: ([], 0)})
+            assert "backlog_bytes=6 backlog_lines=3 " in line, line
+            os.environ["MUTMUT_DIAG_BUDGET_MS"] = "bad"
+            line = mg._diag_for_ship(0, [0], td, 1767225600,
+                                     {0: ([], 0)})
+            assert "shards=unavailable:diag-env " in line, line
+        finally:
+            os.environ.clear(); os.environ.update(saved_env)
+    # 9195/9196: ancestor walk includes 2 and 1, never 0
+    with tempfile.TemporaryDirectory() as td:
+        chain = {os.getpid(): 2, 2: 1, 1: 0}
+        for pid, ppid in chain.items():
+            os.makedirs(os.path.join(td, str(pid)))
+            open(os.path.join(td, str(pid), "stat"), "w").write(
+                f"{pid} (x) S {ppid} 0 0")
+        assert mr._ancestor_pids(td) == {os.getpid(), 2, 1}
+    # 9273: orphan-sweep reject names remaining/killed exact
+    with tempfile.TemporaryDirectory() as td:
+        proc = os.path.join(td, "proc"); root_dir = os.path.join(
+            td, "shard"); os.makedirs(root_dir)
+        entry = os.path.join(proc, "424242"); os.makedirs(entry)
+        os.symlink(root_dir, os.path.join(entry, "cwd"))
+        open(os.path.join(entry, "environ"), "wb").write(
+            b"ENHANCED_SHARD_MARKER=m19\0")
+        saved_marker = mr._shard_marker[0]
+        mr._shard_marker[0] = "m19"
+        real_kill = os.kill; kills = []
+        os.kill = lambda pid, sig: kills.append((pid, sig))
+        try:
+            try:
+                mr.sweep_orphans(root=root_dir, proc_root=proc,
+                                 deadline_s=0)
+                raise AssertionError("sweep accepted dirty shard")
+            except RuntimeError as e:
+                assert str(e) == (
+                    f"REJECT enhanced-orphan-sweep root={root_dir} "
+                    "remaining=[424242] killed=[424242]"), e
+        finally:
+            os.kill = real_kill; mr._shard_marker[0] = saved_marker
+        assert kills and kills[0][0] == 424242, kills
+    # 9309/9310: credential URL userinfo redacted exact
+    with tempfile.TemporaryDirectory() as td:
+        tail_path = os.path.join(td, "tail")
+        open(tail_path, "w").write(
+            "push https://user:pass@host.example/x done\n")
+        assert mr._child_tail(tail_path) == (
+            "push https://[redacted]@host.example/x done\n")
+    # 9411/9414: enhanced option defaults exact by key
+    assert mr._parse_enhanced(
+            ["--paths-to-mutate", "target.py"]) == {
+        "paths": ["target.py"], "tests_dirs": ["clean", "tools"],
+        "test_files": list(mr.TEST_FILES), "use_coverage": False,
+        "rerun_all": False, "baseline_s": None,
+        "config": "mutmut_config.py", "config_explicit": False}
+    opts = mr._parse_enhanced(
+        ["--paths-to-mutate", "target.py", "--rerun-all",
+         "--config", "c.py"])
+    assert opts["rerun_all"] is True and opts["config"] == "c.py"
+    assert opts["config_explicit"] is True
+    # 9338/9374: payload ready exactly at the deadline is a
+    # timeout (remaining == 0), cap expiry returns rc 1 exact
+    real_fork, real_read = os.fork, os.read
+    real_waitpid = os.waitpid
+    real_select = mr.select.select
+    real_mono = mr.time.monotonic
+    real_kill_group, real_sweep = mr._kill_group, mr.sweep_orphans
+    clock = [100.0]
+    os.fork = lambda: 424243
+    os.read = lambda fd, n: json.dumps(
+        {"rc": 0, "durations": {}}).encode()
+    os.waitpid = lambda pid, flags: (pid, 0)
+    mr.select.select = lambda r, w, x, t: (list(r), [], [])
+    mr.time.monotonic = lambda: clock[0]
+    mr._kill_group = lambda pid: None
+    mr.sweep_orphans = lambda *a, **k: []
+    try:
+        # start=100, deadline_s=min(10, 5)=5; first loop read
+        # is exactly at start+deadline after start is taken
+        calls = [0]
+        def fake_mono():
+            calls[0] += 1
+            return 100.0 if calls[0] == 1 else 105.0
+        mr.time.monotonic = fake_mono
+        rc, durations, _elapsed = mr.run_tests_forked(
+            ["t::x"], timeout_s=10.0, cap_s=5.0)
+        assert rc == 1 and durations == {}, (rc, durations)
+    finally:
+        os.fork, os.read, os.waitpid = (
+            real_fork, real_read, real_waitpid)
+        mr.select.select = real_select
+        mr.time.monotonic = real_mono
+        mr._kill_group, mr.sweep_orphans = (
+            real_kill_group, real_sweep)
+    # 9525/9547/9576/9713 (+9651 probe): stubbed enhanced run
+    # inserts cwd, globs tests dirs recursive, reads the exact
+    # costs file, clears _active_file, survivor verdict exact
+    with tempfile.TemporaryDirectory() as td:
+        for rel in ("a/b", "a/x/b", "a/x/y/b"):
+            os.makedirs(os.path.join(td, rel))
+        open(os.path.join(td, "target.py"), "w").write("x = 1\n")
+        open(os.path.join(td, ".enhanced-costs.json"), "w").write(
+            json.dumps({"t::x": 0.5}))
+        captured = {}
+        fake_cache = types.ModuleType("mutmut.cache")
+        class _Pool:
+            @property
+            def filename(self):
+                return os.path.abspath(".mutmut-cache")
+        fake_cache.db = types.SimpleNamespace(
+            provider=types.SimpleNamespace(pool=_Pool()))
+        def fake_hash(dirs):
+            captured["tests_dirs"] = list(dirs)
+            return "hash19"
+        fake_cache.hash_of_tests = fake_hash
+        fake_cache.cached_hash_of_tests = lambda: "hash19"
+        fake_cache.cached_test_time = lambda: 1.0
+        fake_cache.set_cached_test_time = lambda *a: None
+        fake_cache.get_cached_mutation_statuses = (
+            lambda f, ids, h: {})
+        fake_cache.update_mutant_status = lambda **kw: None
+        fake_cache.update_line_numbers = lambda f: None
+        fake_mutmut = types.ModuleType("mutmut")
+        fake_mutmut.cache = fake_cache
+        fake_mutmut.Config = lambda **kw: types.SimpleNamespace(
+            **kw)
+        fake_mutmut.mutations_by_type = {}
+        def fake_add(by_file, filename, synonyms, config):
+            by_file[filename] = [_Mid(0, 0, "x = 1")]
+        fake_mutmut.add_mutations_by_file = fake_add
+        saved_modules = {k: sys.modules.get(k) for k in
+                         ("mutmut", "mutmut.cache")}
+        saved_cwd = os.getcwd()
+        saved_path = list(sys.path)
+        real_capture, real_mutated = (
+            mr.capture_sites, mr.mutated_source)
+        real_run = mr.run_tests_forked
+        sys.modules["mutmut"] = fake_mutmut
+        sys.modules["mutmut.cache"] = fake_cache
+        mr.capture_sites = lambda f, s, c=None: (
+            None, [(0, 0, "x = 1", None, None, None, None)])
+        mr.mutated_source = lambda tree, site, rm=False: "x = 2\n"
+        mr.run_tests_forked = lambda nodeids, timeout_s, cap_s=300.0: (
+            captured.__setitem__("nodeids", list(nodeids))
+            or (0, {}, 0.01))
+        buf = io.StringIO()
+        try:
+            os.chdir(td)
+            while td in sys.path:
+                sys.path.remove(td)
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main_enhanced(
+                    ["--paths-to-mutate", "target.py",
+                     "--tests-dir", "a/**/b",
+                     "--test-files", "test_target.py",
+                     "--rerun-all"])
+            assert sys.path[0] == td, sys.path[:3]
+        finally:
+            os.chdir(saved_cwd)
+            sys.path[:] = saved_path
+            mr.capture_sites, mr.mutated_source = (
+                real_capture, real_mutated)
+            mr.run_tests_forked = real_run
+            for key, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = mod
+        out = buf.getvalue()
+        assert rc == 2, out
+        assert "enhanced-baseline cached_s=1.000 costs=1" in out, out
+        assert set(captured["tests_dirs"]) == {
+            "a/b", "a/x/b", "a/x/y/b"}, captured
+        assert captured["nodeids"] == ["test_target.py"], captured
+        assert mr._active_file == [None], mr._active_file
+        assert open(os.path.join(td, "target.py")).read() == "x = 1\n"
+    # 9866: verdict-identity reject label exact on hash mismatch
+    with tempfile.TemporaryDirectory() as td:
+        fake_cache = types.ModuleType("mutmut.cache")
+        class _Pool2:
+            @property
+            def filename(self):
+                return os.path.abspath(".mutmut-cache")
+        fake_cache.db = types.SimpleNamespace(
+            provider=types.SimpleNamespace(pool=_Pool2()))
+        fake_cache.update_line_numbers = lambda f: None
+        fake_mutmut = types.ModuleType("mutmut")
+        fake_mutmut.cache = fake_cache
+        fake_mutmut.mutmut_config = None
+        fake_mutmut.Config = lambda **kw: types.SimpleNamespace(
+            **kw)
+        fake_mutmut.Context = lambda **kw: types.SimpleNamespace(
+            **kw)
+        fake_mutmut.mutations_by_type = {}
+        fake_mutmut.add_mutations_by_file = (
+            lambda by_file, filename, synonyms, config:
+            by_file.__setitem__(filename, [
+                _Mid(i, 0, "x")
+                for i in range(101)]))
+        fake_mutmut.run_mutation = lambda ctx, cb: "ok_killed"
+        saved_modules = {k: sys.modules.get(k) for k in
+                         ("mutmut", "mutmut.cache")}
+        real_main_enhanced = mr.main_enhanced
+        real_rows = mr._verdict_identity_rows
+        real_hash = mr.enumeration_hash
+        def fake_main_enhanced(argv):
+            import sqlite3
+            con = sqlite3.connect(".mutmut-cache")
+            con.execute("CREATE TABLE Mutant (id INTEGER, "
+                        "status TEXT)")
+            con.executemany(
+                "INSERT INTO Mutant VALUES (?, 'ok_killed')",
+                [(i,) for i in range(101)])
+            con.commit(); con.close()
+            return 0
+        sys.modules["mutmut"] = fake_mutmut
+        sys.modules["mutmut.cache"] = fake_cache
+        mr.main_enhanced = fake_main_enhanced
+        mr._verdict_identity_rows = lambda ref, st: ref
+        mr.enumeration_hash = lambda rows: "actual19"
+        try:
+            try:
+                mr.verdict_identity_gate(expected_hash="wrong19")
+                raise AssertionError("verdict gate accepted hash")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT enhanced-verdict-identity "
+                    "expected=wrong19 actual=actual19"), e
+        finally:
+            mr.main_enhanced = real_main_enhanced
+            mr._verdict_identity_rows = real_rows
+            mr.enumeration_hash = real_hash
+            for key, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = mod
+
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke_52138399275_partition_exact():
+    # Machine-readable gate for the 19-row smoke 52138399275
+    # partition section (17 killed + 2 equivalent): exact
+    # id/file:line/diff/result/evidence rows plus row-block
+    # sha256 and exact cited source-line fragments; fabricated,
+    # swapped-result, altered-diff, prose-only, fabricated-
+    # fragment and stale-line controls must reject by name.
+    import hashlib, re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52138399275 smoke partition "
+              "(19 = 17 killed + 2 equivalent)")
+    assert marker in text, \
+        "smoke 52138399275 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_smoke_52138399275_"
+               "survivors_exact:red-alone")
+    expected = [(8040, 'tools/mutmut_grafana.py:577', 'sample["shards"] = None', 'sample["XXshardsXX"] = None', 'equivalent', 'proof'),
+                 (8256, 'tools/mutmut_grafana.py:737', 'truncated = False', 'truncated = True', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (8258, 'tools/mutmut_grafana.py:738', 'backlog_expired = False', 'backlog_expired = True', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (8409, 'tools/mutmut_grafana.py:866', 'fixture = src[start:] if start >= 0 else ""', 'fixture = src[start:] if start > 0 else ""', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9195, 'tools/mutmut_runner.py:257', 'while pid > 1:', 'while pid >= 1:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9196, 'tools/mutmut_runner.py:257', 'while pid > 1:', 'while pid > 2:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9273, 'tools/mutmut_runner.py:354', 'f"remaining={found} killed={sorted(killed)}")', 'f"XXremaining={found} killed={sorted(killed)}XX")', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9309, 'tools/mutmut_runner.py:418', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"XX://[^/@\\s]+@XX", "://[redacted]@", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9310, 'tools/mutmut_runner.py:418', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"://[^/@\\s]+@", "XX://[redacted]@XX", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9338, 'tools/mutmut_runner.py:514', 'if remaining <= 0:', 'if remaining < 0:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9374, 'tools/mutmut_runner.py:577', 'return 1, {}, time.monotonic() - start', 'return 2, {}, time.monotonic() - start', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9411, 'tools/mutmut_runner.py:609', '"rerun_all": False, "baseline_s": None,', '"XXrerun_allXX": False, "baseline_s": None,', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9414, 'tools/mutmut_runner.py:610', '"config": "mutmut_config.py", "config_explicit": False}', '"XXconfigXX": "mutmut_config.py", "config_explicit": False}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9525, 'tools/mutmut_runner.py:706', 'if os.getcwd() not in sys.path:', 'if os.getcwd()  in sys.path:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9547, 'tools/mutmut_runner.py:738', 'tests_dirs.extend(glob.glob(path, recursive=True))', 'tests_dirs.extend(glob.glob(path, recursive=False))', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9576, 'tools/mutmut_runner.py:769', 'open(".enhanced-costs.json")).items()}', 'open("XX.enhanced-costs.jsonXX")).items()}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9651, 'tools/mutmut_runner.py:833', 'nodeids = None', 'nodeids = ""', 'equivalent', 'proof'),
+                 (9713, 'tools/mutmut_runner.py:898', '_active_file[0] = None', '_active_file[1] = None', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9866, 'tools/mutmut_runner.py:1058', 'check_identity("verdict",', 'check_identity("XXverdictXX",', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone')]
+    expected = [(i, loc, old, new, res,
+                 kill_ev if res == "killed" else ev)
+                for i, loc, old, new, res, ev in expected]
+    def validate(sec):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 19 or len(rows) != 19:
+            return (f"smoke52138399275 partition machine rows "
+                    f"{len(rows)}/19 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"smoke52138399275 partition row "
+                            f"evidence {got} != {want} (#207)")
+            return "smoke52138399275 partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 19:
+            return "smoke52138399275 partition overlap (#207)"
+        killed = sum(r[4] == "killed" for r in rows)
+        equiv = sum(r[4] == "equivalent" for r in rows)
+        if (killed, equiv) != (17, 2):
+            return (f"smoke52138399275 partition arithmetic "
+                    f"{killed}+{equiv} != 17+2 (#207)")
+        block = "\n".join(
+            ln for ln in sec.splitlines()
+            if ln.startswith("- ")) + "\n"
+        digest = hashlib.sha256(block.encode()).hexdigest()
+        if digest != "5009c97cf69a8ef0189a0c21c56a0af1e16ab10c682bbf449eac3da16e159d1e":
+            return (f"smoke52138399275 partition row-block "
+                    f"sha256 {digest} (#207)")
+        return None
+    def source_reject(rows):
+        cache = {}
+        for i, loc, old_frag, new_frag, result, ev in rows:
+            rel, _, lineno = loc.rpartition(":")
+            if rel not in cache:
+                cache[rel] = open(os.path.join(
+                    root, rel)).read().splitlines()
+            lines = cache[rel]
+            if not 1 <= int(lineno) <= len(lines) \
+                    or old_frag not in lines[int(lineno) - 1]:
+                return (f"smoke52138399275 partition source "
+                        f"line mismatch {i} {loc} (#207)")
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    rows = [(int(i), loc, old_f, new_f, result, ev)
+            for i, loc, old_f, new_f, result, ev
+            in row_re.findall(section)]
+    reject = source_reject(rows)
+    assert reject is None, reject
+    assert source_reject([(
+        999999, "tools/mutmut_runner.py:257",
+        "no such fragment xyzzy", "y", "killed",
+        kill_ev)]) is not None, \
+        "smoke52138399275 partition control " \
+        "fabricated-fragment accepted (#207)"
+    assert source_reject([(
+        999998, "tools/mutmut_runner.py:258",
+        "while pid > 1:", "y", "killed",
+        kill_ev)]) is not None, \
+        "smoke52138399275 partition control " \
+        "stale-line accepted (#207)"
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("fabricated", section + "\n- 999999 "
+             "tools/mutmut_runner.py:257 diff=`x`->`y` "
+             "result=killed evidence=" + kill_ev),
+            ("swapped-result", section.replace(
+                "result=equivalent", "result=killed", 1)),
+            ("altered-diff", section.replace(
+                "diff=`truncated = False`",
+                "diff=`truncated = None`", 1)),
+            ("altered-evidence", section.replace(
+                "evidence=" + kill_ev,
+                "evidence=prose:trust-me", 1)),
+            ("prose-only", section.replace(
+                first, "- 8040 tools/mutmut_grafana.py:577: "
+                "trust me, it is equivalent", 1))):
+        assert validate(bad) is not None, \
+            f"smoke52138399275 partition control {label} " \
+            f"accepted (#207)"
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -6481,3 +6890,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_graf_b_partition_exact()
     test_kill_207_proof52057864855_diag_pressure_disk_exact()
     test_kill_207_proof52057864855_partition_exact()
+    test_kill_207_smoke_52138399275_survivors_exact()
+    test_kill_207_smoke_52138399275_partition_exact()
