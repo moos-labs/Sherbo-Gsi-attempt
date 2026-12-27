@@ -6745,6 +6745,17 @@ def test_kill_207_smoke_52138399275_partition_exact():
                  kill_ev if res == "killed" else ev)
                 for i, loc, old, new, res, ev in expected]
     def validate(sec):
+        meta = ("Enhanced smoke run 52138399275 on main "
+                "6a4f46774e142fd11a7000c15fdc9e3c51af39c6, "
+                "shards 0-1 survivors-only: universe 10213, "
+                "killed 660 in shards 0-1, survived 19, "
+                "guards pass. Survivors shard0: 8040, 8256, "
+                "9195, 9196, 9374, 9411, 9576, 9651; shard1: "
+                "8258, 8409, 9273, 9309, 9310, 9338, 9414, "
+                "9525, 9547, 9713, 9866.")
+        if meta not in sec:
+            return ("smoke52138399275 partition run "
+                    "metadata mismatch (#207)")
         rows = [(int(i), loc, old, new, result, ev)
                 for i, loc, old, new, result, ev
                 in row_re.findall(sec)]
@@ -6820,6 +6831,11 @@ def test_kill_207_smoke_52138399275_partition_exact():
             ("altered-evidence", section.replace(
                 "evidence=" + kill_ev,
                 "evidence=prose:trust-me", 1)),
+            ("altered-metadata", section.replace(
+                "universe 10213", "universe 10214", 1)),
+            ("altered-main-sha", section.replace(
+                "6a4f46774e142fd11a7000c15fdc9e3c51af39c6",
+                "6a4f46774e142fd11a7000c15fdc9e3c51af39c7", 1)),
             ("prose-only", section.replace(
                 first, "- 8040 tools/mutmut_grafana.py:577: "
                 "trust me, it is equivalent", 1))):
