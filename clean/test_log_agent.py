@@ -366,8 +366,11 @@ def test_mutmut207_log_agent_suspicious_exact():
                 if self.target.__name__ == "reader":
                     self.target()
             def join(self): pass
+        queues = []
         class FakeQueue:
-            def __init__(self): self.items, self.gets = [], 0
+            def __init__(self):
+                self.items, self.gets = [], 0
+                queues.append(self)
             def put(self, x): self.items.append(x)
             def get(self, timeout=None):
                 self.gets += 1
@@ -400,7 +403,14 @@ def test_mutmut207_log_agent_suspicious_exact():
         log_agent.sys.stdin = io.StringIO("work line 0\n")
         with contextlib.redirect_stdout(io.StringIO()):
             log_agent.tee("tok", "none", heartbeat_s=60)
-            threads[0].target()  # heartbeat loop, bounded Event
+            threads[0].target()  # heartbeat scheduler, bounded Event
+            # #441: EOF sentinel was queued during tee before the
+            # fake scheduler ran; real order stops the scheduler
+            # first, so due tokens precede the sentinel. Pin the
+            # queued shape, restore that order, then drain.
+            assert queues[0].items == [None, True, True], queues[0].items
+            queues[0].items = [True, True, None]
+            threads[1].target()  # emitter drains queued beats + sentinel
         beats = [l for l in pushes if "HEARTBEAT" in l]
         assert len(beats) == 3, pushes
         assert events[0].waits == [60, 120, 180], events[0].waits
@@ -4972,7 +4982,9 @@ def test_mutmut101_tee_plant_challenge_retry():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             log_agent.tee("wtok", "plant-off", heartbeat_s=60)
-        assert len(threads) == 2 and all(t.daemon is True for t in threads), \
+        assert [t.target.__name__ for t in threads] == \
+            ["heartbeat", "heartbeat_emitter", "reader"] \
+            and all(t.daemon is True for t in threads), \
             [(t.target.__name__, t.daemon) for t in threads]
         assert "hello-101 seq=7" in out.getvalue(), out.getvalue()
         assert "LOG TEE lines=1 pushed=1 control=plant-off" in out.getvalue()
@@ -9046,7 +9058,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
