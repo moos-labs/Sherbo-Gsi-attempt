@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -821,7 +821,7 @@ def test_known_gaps_435_fold_exact():
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -913,7 +913,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1089,7 +1089,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1184,7 +1184,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -2172,6 +2172,23 @@ def test_tpkg_tpkg_gov_01_complete():
     assert "governance-live-close-not-completed:#259" in mut(
         lambda b: b["closed_issues"][0].update(
             state_reason="not_planned"))
+    # #443 duplicate audit copy closed not_planned deadlocked every
+    # governance run: a Moos Duplicate-of closing comment is the only
+    # not_planned shape accepted; any other author/marker still reds
+    assert mut(lambda b: b["closed_issues"][0].update(
+        state_reason="not_planned", closing_comment={
+            "author": "moos-sherbo",
+            "body": "Duplicate of #441; #441 is the single owner"})) == []
+    assert "governance-live-close-not-completed:#259" in mut(
+        lambda b: b["closed_issues"][0].update(
+            state_reason="not_planned", closing_comment={
+                "author": "someone-else",
+                "body": "Duplicate of #441"}))
+    assert "governance-live-close-not-completed:#259" in mut(
+        lambda b: b["closed_issues"][0].update(
+            state_reason="not_planned", closing_comment={
+                "author": "moos-sherbo",
+                "body": "Duplicate of the other issue"}))
     assert "governance-live-evidence-stale" in mut(
         lambda b: b.update(fetched_at="2026-12-20T16:00:00Z"))
     assert gov.check_live_governance({}, now) != []

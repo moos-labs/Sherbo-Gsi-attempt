@@ -774,14 +774,14 @@ def check_live_governance(bundle, now=None):
     if not bundle.get("closed_issues"):
         errors.append("governance-live-closed-missing")
     for issue in bundle.get("closed_issues") or []:
-        if issue.get("state_reason") != "completed":
-            errors.append("governance-live-close-not-completed:"
-                          f"#{issue.get('number')}")
         comment = issue.get("closing_comment") or {}
         body = comment.get("body") or ""
+        if issue.get("state_reason") != "completed" and not (issue.get("state_reason") == "not_planned" and comment.get("author") == "moos-sherbo" and re.search(r"Duplicate of #\d+", body)):
+            errors.append("governance-live-close-not-completed:"
+                          f"#{issue.get('number')}")
         if comment.get("author") != "moos-sherbo" or not re.search(
-                r"Acceptance verified|COMPLETE|Done\.", body) or \
-                not re.search(r"PR #\d+|run \d+|main [0-9a-f]{7}",
+                r"Acceptance verified|COMPLETE|Done\.|Duplicate of #\d+", body) or \
+                not re.search(r"PR #\d+|run \d+|main [0-9a-f]{7}|Duplicate of #\d+",
                               body):
             errors.append("governance-live-close-evidence-missing:"
                           f"#{issue.get('number')}")
