@@ -6265,6 +6265,160 @@ def test_kill_207_proof52023241288_graf_b_partition_exact():
         assert validate(bad) is not None, \
             f"graf-b partition control {label} accepted (#207)"
 
+# [utest->req~req-062~1]
+def test_kill_207_proof52057864855_diag_pressure_disk_exact():
+    # Proof 52057864855 killable survivors, keyed by file:line+diff,
+    # re-enumerated on main 1fe928d (runner-calibrated ids
+    # 8324, 9021-9026, 9035, 9038, 9039, 9041, 9042):
+    # tools/mutmut_grafana.py:798 sample["disk_free_bytes"] key
+    # rename; :1494-1502 _diag_pressure total/used/procs reads,
+    # counts + 1 -> + 2, 100.0 factor, * -> /, > 85 -> >= 85 / > 86.
+    # Each mutant applied alone reds this test; green unmutated.
+    p = mg._diag_pressure
+    # ram leg: past 85 true, at 85 false, 85.5 true, 84.5 false
+    assert p({"ram_total_bytes": 100, "ram_used_bytes": 90,
+              "procs": []}) is True
+    assert p({"ram_total_bytes": 100, "ram_used_bytes": 85,
+              "procs": []}) is False
+    assert p({"ram_total_bytes": 1000, "ram_used_bytes": 855,
+              "procs": []}) is True
+    assert p({"ram_total_bytes": 1000, "ram_used_bytes": 845,
+              "procs": []}) is False
+    # procs leg: 129 shard procs true, 65 false, non-shard ignored
+    assert p({"procs": [{"shard": i} for i in range(129)]}) is True
+    assert p({"procs": [{"shard": i} for i in range(65)]}) is False
+    assert p({"procs": [{"shard": None}] * 200}) is False
+    assert p({}) is False
+    # disk_free_bytes sampled value reaches the diag line exact
+    import collections
+    orig_disk = mg.shutil.disk_usage
+    mg.shutil.disk_usage = lambda path: collections.namedtuple(
+        "usage", "total used free")(1000, 576, 424)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            line = mg._diag_line_for_ship(
+                0, [0], td, 1767225600, {0: ([], 0)})
+    finally:
+        mg.shutil.disk_usage = orig_disk
+    assert "disk_free_bytes=424" in line, line
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52057864855_partition_exact():
+    # Machine-readable gate for the 20-row proof 52057864855
+    # partition section (12 killed + 8 equivalent): exact
+    # id/file:line/diff/result/evidence rows plus row-block
+    # sha256; fabricated, swapped-result, altered-diff and
+    # prose-only controls must reject by name.
+    import hashlib, re
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    text = open(os.path.join(
+        root, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52057864855 partition "
+              "(20 = 12 killed + 8 equivalent)")
+    assert marker in text, \
+        "proof 52057864855 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    kill_ev = ("test_kill_207_proof52057864855_"
+               "diag_pressure_disk_exact:red-alone")
+    expected = [(1517, 'clean/log_agent.py:1018', 'for a in range(3):', 'for a in range(4):', 'equivalent', 'proof'), (2445, 'clean/log_agent.py:1748', 'return True', 'return False', 'equivalent', 'proof'), (2507, 'clean/log_agent.py:1778', 'done = False', 'done = None', 'equivalent', 'proof'), (2604, 'clean/log_agent.py:1850', 'echo_n = 0', 'echo_n = None', 'equivalent', 'proof'), (3097, 'clean/log_agent.py:2065', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 2):', 'equivalent', 'proof'), (3194, 'clean/log_agent.py:2140', 'for attempt in range(6):', 'for attempt in range(7):', 'equivalent', 'proof'), (3447, 'clean/log_agent.py:2362', 'result["expected_seq"] = cutoff', 'result["XXexpected_seqXX"] = cutoff', 'equivalent', 'proof'), (5852, 'tools/governance_gate.py:806', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "")', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "XXXX")', 'equivalent', 'proof'), (8324, 'tools/mutmut_grafana.py:798', 'sample["disk_free_bytes"] = \\', 'sample["XXdisk_free_bytesXX"] = \\', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9021, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = sample.get("XXram_total_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9022, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9023, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = sample.get("XXram_used_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9024, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9025, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = sample.get("XXprocsXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9026, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9035, 'tools/mutmut_grafana.py:1500', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 1', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 2', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9038, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 101.0 * used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9039, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 / used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9041, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total >= 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9042, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total > 86)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone')]
+    # normalise kill evidence token in expected rows
+    expected = [(i, loc, old, new, res,
+                 kill_ev if res == "killed" else ev)
+                for i, loc, old, new, res, ev in expected]
+    def validate(sec):
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 20 or len(rows) != 20:
+            return (f"proof52057864855 partition machine rows "
+                    f"{len(rows)}/20 bullets {len(bullets)} "
+                    f"(#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"proof52057864855 partition row "
+                            f"evidence {got} != {want} (#207)")
+            return "proof52057864855 partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 20:
+            return "proof52057864855 partition overlap (#207)"
+        killed = sum(r[4] == "killed" for r in rows)
+        equiv = sum(r[4] == "equivalent" for r in rows)
+        if (killed, equiv) != (12, 8):
+            return (f"proof52057864855 partition arithmetic "
+                    f"{killed}+{equiv} != 12+8 (#207)")
+        block = "\n".join(
+            ln for ln in sec.splitlines()
+            if ln.startswith("- ")) + "\n"
+        digest = hashlib.sha256(block.encode()).hexdigest()
+        if digest != "0626bd06a1b476cb1242dd2a0100df421f8b862101ea78f7e40f4c7211f09bc5":
+            return (f"proof52057864855 partition row-block "
+                    f"sha256 {digest} (#207)")
+        return None
+    def source_reject(rows):
+        # Cubic P2, completed at rebase onto main 1fe928d:
+        # exact doc rows alone could be jointly altered
+        # with the fixture, so each cited old fragment
+        # must occur on the exact cited source line.
+        # No exemptions: the proof-head sum(1 for p in
+        # procs) row is re-keyed to its current analogue
+        # counts.get(p["shard"], 0) + 1 -> + 2.
+        cache = {}
+        for i, loc, old_frag, new_frag, result, ev in rows:
+            rel, _, lineno = loc.rpartition(":")
+            if rel not in cache:
+                cache[rel] = open(os.path.join(
+                    root, rel)).read().splitlines()
+            frag = old_frag.replace("\\u0060", "`")
+            lines = cache[rel]
+            if not 1 <= int(lineno) <= len(lines) \
+                    or frag not in lines[int(lineno) - 1]:
+                return (f"proof52057864855 partition source "
+                        f"line mismatch {i} {loc} (#207)")
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    rows = [(int(i), loc, old_f, new_f, result, ev)
+            for i, loc, old_f, new_f, result, ev
+            in row_re.findall(section)]
+    reject = source_reject(rows)
+    assert reject is None, reject
+    assert source_reject([(
+        999999, "tools/mutmut_grafana.py:1",
+        "no such fragment xyzzy", "y", "killed",
+        kill_ev)]) is not None, \
+        "proof52057864855 partition control " \
+        "fabricated-fragment accepted (#207)"
+    assert source_reject([(
+        999998, "tools/mutmut_grafana.py:799",
+        'sample["disk_free_bytes"] = \\', "y", "killed",
+        kill_ev)]) is not None, \
+        "proof52057864855 partition control " \
+        "stale-line accepted (#207)"
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("fabricated", section + "\n- 999999 "
+             "tools/mutmut_grafana.py:1 diff=`x`->`y` "
+             "result=killed evidence=" + kill_ev),
+            ("swapped-result", section.replace(
+                "result=equivalent", "result=killed", 1)),
+            ("altered-diff", section.replace(
+                "diff=`for a in range(3):`",
+                "diff=`for a in range(5):`", 1)),
+            ("prose-only", section.replace(
+                first, "- 1517 clean/log_agent.py:1018: "
+                "trust me, it is equivalent", 1))):
+        assert validate(bad) is not None, \
+            f"proof52057864855 partition control {label} " \
+            f"accepted (#207)"
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -6325,3 +6479,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_graf_b_query_and_push_failure()
     test_kill_207_proof52023241288_graf_b_state_procs_preserved()
     test_kill_207_proof52023241288_graf_b_partition_exact()
+    test_kill_207_proof52057864855_diag_pressure_disk_exact()
+    test_kill_207_proof52057864855_partition_exact()
