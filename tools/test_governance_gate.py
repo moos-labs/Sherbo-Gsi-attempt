@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 412, 417)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 412, 417]
+                363, 374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 412, 417]
+                374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -813,14 +813,16 @@ def test_known_gaps_357_359_fold_exact():
 
 # [utest->req~req-051~1]
 def test_known_gaps_412_fold_exact():
-    # #412: Known-gaps fold owner test. PLAN carries the exact live
-    # open set including 412, and the terminal subset smoke
-    # 51969568699 record exists and passes the live-record gate.
-    # Red on base+test: PLAN there lacks 412 and the record does
-    # not exist, so this asserts by name before the fold lands.
+    # #412: Known-gaps removal fold owner test. The terminal subset
+    # smoke 51969568699 record is on main, so PLAN carries the exact
+    # remaining open set without 412/417 and with 420, and the record
+    # still passes the live-record gate exact. Red on base+test:
+    # base PLAN still lists 412/417 and lacks 420, so the exact-set
+    # check asserts by name before this fold lands; manual completed
+    # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 412, 417]
+                363, 374, 377, 398, 406, 409, 420]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -978,6 +980,188 @@ def test_known_gaps_412_fold_exact():
             raise AssertionError(
                 "test_known_gaps_412_fold_exact corrupted control "
                 "passed exact pin")
+
+# [utest->req~req-051~1]
+def test_known_gaps_417_fold_exact():
+    # #417: Known-gaps removal fold owner test. The terminal subset
+    # smoke 51991224147 record is on main (PR #416), so PLAN carries
+    # the exact remaining open set without 412/417 and with 420.
+    # Red on base+test: base PLAN still lists 417 and lacks 420, so
+    # the exact-set check asserts by name before this fold lands;
+    # manual completed transition for 417 follows merge.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (412, 417):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_417_fold_exact #{n} still listed"
+    assert re.search(r"(?m)^- #420 ", gaps), \
+        "test_known_gaps_417_fold_exact #420 unlisted"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    record = open(os.path.join(
+        ROOT, "docs", "live-log-records", "51991224147.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+
+
+# [utest->req~req-051~1]
+def test_live_log_record_51991224147_417_exact():
+    # #417: terminal subset smoke 51991224147 record exact, folded
+    # out of Known gaps in this motion. Red on base+test: base PLAN
+    # still lists 417, so the folded-out assert fails by name.
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "51991224147.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_51991224147_417_exact record absent"
+    record = open(path).read()
+    lines = record.splitlines()
+    for header in ("Run: 51991224147",
+                   "Head: 0a99ebb1dd00c9dc1823b50b2a619bbe596d4943",
+                   "Started: 2026-12-26T18:39:15Z",
+                   "Terminal: 2026-12-26T19:41:29Z",
+                   "Conclusion: failure",
+                   "Surface-Gap-Max-S: 63"):
+        assert lines.count(header) == 1, header
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    checks = [ln for ln in lines if ln.startswith("- 2026-")]
+    assert len(checks) == 14, len(checks)
+    # cubic P2: pin every check exact (timestamp, phase, lines_read,
+    # rate, eta, cpu_ram, browser), not only terminal substrings, so
+    # altered intermediate evidence cannot pass the fold
+    import re as _re
+    _check_re = _re.compile(
+        r'^- (\S+) phase=(\S+) lines_read="(.*)" rate=(\S+) '
+        r'eta=(\S+) cpu_ram="(.*)" browser=(\S+)$', _re.M)
+    expected_checks = [
+        ('2026-12-26T18:42:31Z', 'launch', 'subset smoke run in_progress step mutmut parallel shards, loki_rows=19 ship_age_s=6 sources runner-0-surface=16 runner-0-deep=3 diag_lines=4, diag heartbeat elapsed_s=0 verdict=ok shards 0 and 1 counts unavailable:not-started worker=not-started ram_pct=8 our_count=4', 'unknown', 'unknown', 'no sampler reporting cpu in this check (cpu unavailable:sampling, ram_pct=8)', 'none-reconstructed'),
+        ('2026-12-26T18:44:16Z', 'baseline', 'loki_rows=37 ship_age_s=50 surface=32 deep=5 diag_n=3 elapsed_s=60 shards not-started age_s=2 and 61, checkpoint idle unavailable:no-checkpoint-yet backlog=0B push_fails=0 guard_lines=11', 'unknown', 'unknown', 'cpu0=8% cpu1=10% cpu2=10% cpu3=10% ram=9%', 'none-reconstructed'),
+        ('2026-12-26T18:49:20Z', 'baseline', 'loki_rows=194 ship_age_s=54 surface=112 deep=82 diag_n=13 elapsed_s=360 shards 0/0 and 0/0 worker=starting state=starting, checkpoint idle unavailable:no-checkpoint-yet backlog=0B push_fails=0 guard_lines=41', 'unknown', 'unknown', 'cpu0=21% cpu1=21% cpu2=16% cpu3=25% ram=7%', 'none-reconstructed'),
+        ('2026-12-26T18:50:42Z', 'mutants', 'ship_age_s=16 surf_rows=144 diag_n=17 elapsed_s=480 shard0 52/7327 killed52 survived0 skipped1969 untested7275 eta_s=11187 worker=dead state=dead-worker, shard1 43/7316 killed43 survived0 skipped1980 untested7273 eta_s=16154 worker=dead state=dead-worker, deep progress 1179/9296 killed28 survived0 skipped1151, heartbeat verdict=ok age_s=56 bound_s=120; worker=dead false while progress advancing (diag defect)', 'unknown', 'unknown', 'cpu0=34% cpu1=31% cpu2=35% cpu3=32% ram=9%', 'none-reconstructed'),
+        ('2026-12-26T18:55:47Z', 'mutants', 'ship_age_s=21 surf_rows=224 diag_n=27 elapsed_s=780 shard0 62/6889 killed60 survived2 skipped2407, shard1 99/6275 killed99 survived0 skipped3021, checkpoint done/196 backlog=0B push_fails=0, heartbeat verdict=ok age_s=59', 'unknown', 'unknown', 'cpu0=14% cpu1=17% cpu2=18% cpu3=16% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:00:54Z', 'mutants', 'ship_age_s=27 surf_rows=304 diag_n=37 elapsed_s=1080 shard0 110/5114 killed106 survived4 skipped4182, shard1 131/4927 killed129 survived2 skipped4369, checkpoint done/195, heartbeat verdict=ok age_s=59', 'unknown', 'unknown', 'cpu0=18% cpu1=16% cpu2=19% cpu3=17% ram=9%', 'none-reconstructed'),
+        ('2026-12-26T19:05:59Z', 'mutants', 'ship_age_s=33 surf_rows=384 diag_n=47 elapsed_s=1380 shard0 154/3904 killed149 survived5 skipped5392, shard1 226/2260 killed224 survived2 skipped7036, checkpoint done/194, heartbeat verdict=ok age_s=56', 'unknown', 'unknown', 'cpu0=14% cpu1=11% cpu2=14% cpu3=18% ram=10%', 'none-reconstructed'),
+        ('2026-12-26T19:11:04Z', 'mutants', 'ship_age_s=37 surf_rows=464 diag_n=57 elapsed_s=1680 shard0 176/3448 killed169 survived7 skipped5848, shard1 232/2082 killed229 survived3 skipped7214, checkpoint done/194, heartbeat verdict=ok age_s=59', 'unknown', 'unknown', 'cpu0=14% cpu1=13% cpu2=13% cpu3=11% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:16:09Z', 'mutants', 'ship_age_s=42 surf_rows=544 diag_n=67 elapsed_s=1980 shard0 196/3151 killed187 survived9 skipped6145, shard1 239/1994 killed233 survived6 skipped7302, checkpoint done/192, heartbeat verdict=ok age_s=59', 'unknown', 'unknown', 'cpu0=14% cpu1=9% cpu2=14% cpu3=11% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:21:14Z', 'mutants', 'ship_age_s=48 surf_rows=624 diag_n=77 elapsed_s=2280 shard0 228/2263 killed216 survived12 skipped7033, shard1 252/1749 killed244 survived8 skipped7547, checkpoint done/192, heartbeat verdict=ok age_s=57', 'unknown', 'unknown', 'cpu0=10% cpu1=11% cpu2=8% cpu3=9% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:26:18Z', 'mutants', 'ship_age_s=52 surf_rows=704 diag_n=87 elapsed_s=2580 shard0 239/1914 killed226 survived13 skipped7382, shard1 257/1645 killed246 survived11 skipped7651, checkpoint done/196, heartbeat verdict=ok age_s=58', 'unknown', 'unknown', 'cpu0=18% cpu1=11% cpu2=13% cpu3=10% ram=9%', 'none-reconstructed'),
+        ('2026-12-26T19:31:23Z', 'mutants', 'ship_age_s=-3 surf_rows=784 diag_n=97 elapsed_s=2880 shard0 246/1695 killed230 survived16 skipped7601, shard1 268/1387 killed255 survived13 skipped7909, checkpoint done/195, heartbeat verdict=ok age_s=57', 'unknown', 'unknown', 'cpu0=19% cpu1=12% cpu2=15% cpu3=13% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:36:29Z', 'mutants', 'ship_age_s=3 surf_rows=880 diag_n=109 elapsed_s=3240 shard0 256/1586 killed237 survived19 skipped7710, shard1 292/606 killed276 survived16 skipped8690, checkpoint done/255, heartbeat verdict=ok age_s=57', 'unknown', 'unknown', 'cpu0=13% cpu1=9% cpu2=14% cpu3=10% ram=8%', 'none-reconstructed'),
+        ('2026-12-26T19:41:34Z', 'terminal', 'completed failure exit2 survivors only, full job log 160749929091 (1033 lines): shard0 baseline exit=0 287 passed, shard1 baseline exit=0 287 passed, shard0 rows=9296 killed275 timeout0 suspicious0 survived21 skipped9000 rc=2, shard1 rows=9296 killed287 timeout0 suspicious0 survived16 skipped8993 rc=2, survivors37 = 13 recurring equivalents (2468,2469,2470,3121,3780,4007,5418,5675,6022,6025,6298,6342,6710) plus 24 new tools/mutmut_grafana.py diag survivors shard0 7261,7304,7622,7623,7847,7848,7849,7850,8016,8098 shard1 7263,7447,7448,7496,7542,7543,7800,7907,7908,7909,8019,8178,8264,8299, killed 8411/8617/8641 did not survive, GRAFANA-PROVE group=0 surface=5 deep=10 shards=0:5,1:5, HEARTBEAT-VERDICT hb_max_gap_s=61 heartbeats=179 verdict=pass and surface hb_max_gap_s=63 verdict=pass, shipper stopped surface_gap_max_s=63, checkpoint pushed fails=0, no REJECT guard line in shipped output; diag defects: verdict=shard-dead-worker:0,1 in 92/113 Loki diag lines while progress advancing (worker=dead false), our_cpu_pct=unavailable:sampling in 101/113, eta_s absurd from tested-rate against untested including future skipped; guards-only exact-proof-not-established', 'done', '0m', 'cpu0=15% cpu1=12% cpu2=12% cpu3=13% ram=6%', 'none-reconstructed'),]
+    def checks_exact_ok(text):
+        return _check_re.findall(text) == expected_checks
+    assert checks_exact_ok(record), \
+        "test_live_log_record_51991224147_417_exact checks exact"
+    intermediate = record.replace(
+        "shard0 52/7327 killed52", "shard0 53/7327 killed52", 1)
+    assert intermediate != record
+    assert not checks_exact_ok(intermediate), \
+        "test_live_log_record_51991224147_417_exact intermediate control"
+    terminal = checks[-1]
+    field = terminal.split('lines_read="', 1)
+    assert len(field) == 2
+    lines_read = field[1].split('" rate=', 1)[0]
+    for token in ("shard0 rows=9296 killed275",
+                   "shard1 rows=9296 killed287",
+                   "GRAFANA-PROVE group=0 surface=5 deep=10",
+                   "HEARTBEAT-VERDICT hb_max_gap_s=61"):
+        assert token in lines_read, token
+    assert terminal.endswith("browser=none-reconstructed")
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #417 " not in "\n" + gaps, \
+        "test_live_log_record_51991224147_417_exact 417 still listed"
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_420_fold_exact():
+    # #420: Known-gaps fold owner test. PLAN carries the exact open
+    # set including 420 and excluding folded 412/417, and the
+    # terminal dispatch 52022947066 record exists and passes the
+    # live-record gate. Red on base+test: base PLAN lacks 420 and
+    # still lists 412/417, and the record is absent on base, so
+    # this asserts by name before the prep fold lands.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert re.search(r"(?m)^- #420 ", gaps), \
+        "test_known_gaps_420_fold_exact #420 unlisted"
+    for n in (412, 417):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_420_fold_exact #{n} still listed"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    record = open(os.path.join(
+        ROOT, "docs", "live-log-records", "52022947066.md")).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+
+
+# [utest->req~req-051~1]
+def test_live_log_record_52022947066_420_exact():
+    # #420: terminal dispatch 52022947066 record exact. Red on
+    # base+test: docs/live-log-records/52022947066.md absent on
+    # main a51777bb, so this asserts by name before the record
+    # lands. The plan-step failure, zero Grafana lines and the
+    # skipped mutmut job must sit in the terminal check lines_read,
+    # not only in reconstruction prose (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52022947066.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52022947066_420_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    def record_exact_ok(text):
+        lines = text.splitlines()
+        for header in (
+                "Run: 52022947066",
+                "Workflow: mutmut-parallel",
+                "Issue: #420",
+                "Head: a51777bbdcae816dcc7cba1b0f5b676ce983eb18",
+                "Started: 2026-12-26T23:10:34Z",
+                "Terminal: 2026-12-26T23:11:12Z",
+                "Conclusion: failure",
+                "Run-Attempt: 1"):
+            if lines.count(header) != 1:
+                return False
+        checks = [ln for ln in lines if ln.startswith("- 2026-")]
+        if len(checks) != 1:
+            return False
+        terminal = checks[-1]
+        if " phase=terminal " not in terminal:
+            return False
+        field = terminal.split('lines_read="', 1)
+        if len(field) != 2:
+            return False
+        lines_read = field[1].split('" rate=', 1)[0]
+        return all(token in lines_read for token in (
+            "plan job 160851373291 completed/failure",
+            "REJECT mutmut-parallel-plan capacity-exceeded",
+            "exit code 1",
+            "mutmut job 160851526791 completed/skipped",
+            "grafana streams=0 lines=0")) \
+            and terminal.endswith("browser=none-reconstructed")
+    assert record_exact_ok(record), \
+        "test_live_log_record_52022947066_420_exact exact lines"
+    prose_only = record.replace(
+        "REJECT mutmut-parallel-plan capacity-exceeded", "GONE")
+    assert not record_exact_ok(prose_only), \
+        "test_live_log_record_52022947066_420_exact prose control"
+    broken = record.replace("Terminal: 2026-12-26T23:11:12Z\n", "")
+    assert gov.check_live_log_record(broken) == [
+        "live-log-record-field:Terminal"], \
+        "test_live_log_record_52022947066_420_exact control"
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #420 " in "\n" + gaps, \
+        "test_live_log_record_52022947066_420_exact 420 unlisted"
+
 
 # [utest->req~req-051~1]
 def test_chronology_377_multi_lane_exact():
@@ -4400,7 +4584,8 @@ def test_live_log_record_51969568699_412_exact():
         "test_live_log_record_51969568699_412_exact control"
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #412 " in "\n" + gaps, "412 known-gaps line absent"
+    assert "\n- #412 " not in "\n" + gaps, \
+        "test_live_log_record_51969568699_412_exact 412 still listed"
 
 
 if __name__ == "__main__":
@@ -4440,4 +4625,6 @@ if __name__ == "__main__":
     test_kill_207_g3_governance_survivors_exact()
     test_mutmut_207_g3_kill_partition_exact()
     test_live_log_record_51969568699_412_exact()
+    test_known_gaps_417_fold_exact(); test_live_log_record_51991224147_417_exact()
+    test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
     print("governance fixtures ok")
