@@ -3245,7 +3245,12 @@ def test_pr_agent_reviewer_acting_live():
     assert len(attempts) == 2, wf
     for block in attempts:
         env = block.split("github_action_config.auto_review")[0]
-        ordered = [env.index(s) for s in (
+
+        def _idx(sub):
+            assert sub in env, f"missing config fragment: {sub}"
+            return env.index(sub)
+
+        ordered = [_idx(s) for s in (
             "secrets.GROQ_API_KEY", "GROQ__KEY",
             "OPENAI__API_BASE: https://api.groq.com/openai/v1",
             "OPENAI__KEY:", "secrets.COHERE_API_KEY",
@@ -3267,6 +3272,13 @@ def test_pr_agent_reviewer_acting_live():
     assert "local prompt-budget" in wf, wf
     assert "upstream quota" not in wf, wf
     assert "pr-agent-provider-probe" in wf, wf
+    # cubic P3 on PR #459: the github-api-rate-limit path skips both
+    # provider probes, so PLAN REQ-002 must qualify the probe claim
+    # with the named skip instead of promising provider evidence.
+    assert "skipped-github-rate-limit" in wf, wf
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "skipped-github-rate-limit" in plan, \
+        "PLAN REQ-002 probe claim unqualified for rate-limit path"
     assert "trial-monthly-cap" in wf, wf
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
