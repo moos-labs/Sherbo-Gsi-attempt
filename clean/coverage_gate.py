@@ -232,18 +232,25 @@ def denominator_verdict(name, denom, pinned):
     return None
 
 
+# #451: selective local tracer -- non-target frames return None at
+# the call event, so settrace delivers no line events inside test or
+# stdlib code; target frames keep the local tracer and record the
+# identical hit set (a target call from any frame still gets its
+# call event). Returning the tracer for every frame made the ratchet
+# step trace the whole suite line by line (245-304 s, 5 m timeout
+# kill on main run 52229413561).
 def make_tracer(targets, hits):
     cache = {}
 
     def tracer(frame, event, arg):
+        rel = cache.get(frame.f_code.co_filename, False)
+        if rel is False:
+            rel = targets.get(os.path.abspath(frame.f_code.co_filename))
+            cache[frame.f_code.co_filename] = rel
+        if rel is None:
+            return None
         if event == "line":
-            filename = frame.f_code.co_filename
-            rel = cache.get(filename, False)
-            if rel is False:
-                rel = targets.get(os.path.abspath(filename))
-                cache[filename] = rel
-            if rel is not None:
-                hits[rel].add(frame.f_lineno)
+            hits[rel].add(frame.f_lineno)
         return tracer
 
     return tracer
