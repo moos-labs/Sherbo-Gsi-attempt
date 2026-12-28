@@ -9085,6 +9085,7 @@ def test_kill_207_smoke52266220316_partition_exact():
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
     # killed rows only: source-pinning equivalent lines
+    # (9698/10022/10095/10096 proven, not meta-killed)
     # would kill them meta-textually in a mutmut run
     for ln_no, fragment in (
             (673, "os.waitpid(pid, 0)"),
