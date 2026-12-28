@@ -8725,9 +8725,27 @@ def test_idle_pr_watch_456_exact():
     out, _ = run_case([(4568, head)], {head: running},
                       commit_min_ago=20)
     assert out.startswith("SILENT "), out
+    # stuck measures running-check age, not head age: a check
+    # started 50m ago wakes stuck; the same old head with a check
+    # started 5m ago (running above, commit 50m) stays silent
     out, _ = run_case([(4568, head)], {head: running},
                       commit_min_ago=50)
+    assert out.startswith("SILENT "), out
+    stuck = [dict(check("fixtures", None, 0, status="in_progress"),
+                  started_at=ts(now - 50 * 60)),
+             check("governance", "success", 30)]
+    out, _ = run_case([(4568, head)], {head: stuck},
+                      commit_min_ago=55)
     assert "PR#4568 stuck idle=50m" in out, out
+    # fetch-failure blind wakes immediately even on a fresh head;
+    # missing-required blind keeps the 15m creation grace
+    out, _ = run_case([(4569, head)], {head: None},
+                      commit_min_ago=2, updated_min_ago=2)
+    assert "PR#4569 blind" in out, out
+    out, _ = run_case([(4569, head)],
+                      {head: [check("fixtures", "success", 1)]},
+                      commit_min_ago=2, updated_min_ago=2)
+    assert out.startswith("SILENT "), out
 
     # no open PRs: silent, no state
     out, state = run_case([], {})
