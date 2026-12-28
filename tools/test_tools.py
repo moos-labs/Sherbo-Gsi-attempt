@@ -9084,18 +9084,17 @@ def test_kill_207_smoke52266220316_partition_exact():
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
+    # killed rows only: source-pinning equivalent lines
+    # would kill them meta-textually in a mutmut run
     for ln_no, fragment in (
             (673, "os.waitpid(pid, 0)"),
             (737, '"REJECT enhanced-arg baseline-s "'),
             (738, 'f"value={argv[i]!r}")'),
-            (833, "swallow_output=True,"),
             (961, 'counts["skipped"] += 1'),
             (994, "timeout_s=baseline * 10.0, cap_s=300.0)"),
             (1089, "len(reference) < 100"),
-            (1153, "source=source, index=0)"),
             (1185, 'f"hash={enumeration_hash(rows)}", '
-                   "flush=True)"),
-            (1249, "rc = 1")):
+                   "flush=True)")):
         assert fragment in runner[ln_no - 1], (
             ln_no, runner[ln_no - 1])
     # made-to-fail: a doctored row must not match
