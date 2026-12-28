@@ -114,7 +114,7 @@ jobs:
                                "AppleWebKit/537.36 Chrome/131.0 "
                                "Safari/537.36"})
                   with urllib.request.urlopen(
-                          req, timeout=30) as resp:
+                          req, timeout=10) as resp:
                       return f"{name}={resp.status}"
               except urllib.error.HTTPError as exc:
                   detail = exc.read().decode("utf-8", "replace")
@@ -130,7 +130,8 @@ jobs:
               except Exception as exc:
                   return f"{name}=probe-failed:{type(exc).__name__}"
           import urllib.error
-          probes = " ".join((
+          probes = "skipped-github-rate-limit" if \
+              reason == "github-api-rate-limit" else " ".join((
               probe("groq",
                     "https://api.groq.com/openai/v1/"
                     "chat/completions",
