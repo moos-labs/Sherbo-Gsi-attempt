@@ -497,16 +497,6 @@ def check_docs(root="."):
     return errors
 
 
-# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
-# phrase rejects by name.
-PATH1_PINS = (
-    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
-    ("frozen pinned head", "pinned-head"),
-    ("Mutation testing is out of step acceptance", "mutation-out"),
-    ("non-blocking weekly report", "mutation-weekly"),
-    ("two monitors maximum", "two-monitor-max"),
-)
-
 
 def _check_docs_governance(root, wf):
     """#266/#268/#269 docs-side pins: plan in place, reviewers on,
@@ -1727,3 +1717,13 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
+# phrase rejects by name.
+PATH1_PINS = (
+    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
+    ("frozen pinned head", "pinned-head"),
+    ("Mutation testing is out of step acceptance", "mutation-out"),
+    ("non-blocking weekly report", "mutation-weekly"),
+    ("two monitors maximum", "two-monitor-max"),
+)
