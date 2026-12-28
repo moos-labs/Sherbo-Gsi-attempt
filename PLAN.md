@@ -1000,6 +1000,8 @@ and `clean-owner` is the only owner path.
 This step is complete when a runner does all of the above and runs
 continuously for at least 15 minutes (900 s, `control=none`), running nothing but Grafana, heartbeats and the random tests — with the exact-line, interleaving and accounting proof green on that same run, and the controls red by name on the same head before it.
 
+Path 1 acceptance (Muhammad, 2026-12-28 22:18 EET): step acceptance is one clean controls + 900s end-to-end sequence at a frozen pinned head — the nine controls red by name, then the 900s `control=none` run, both dispatched at that pinned SHA; a later record/docs commit does not invalidate acceptance evidence bound to the pinned SHA, and no merge lands between freeze and the sequence. Mutation testing is out of step acceptance: it continues as a non-blocking weekly report, its packages and issues stay open and honestly INCOMPLETE until done, and no mutation result gates, delays or reopens this step's acceptance. Next phase design rule: two monitors maximum — one monitor watches the product, the second independently checks the first monitor's verdicts against raw evidence, each watches the other's liveness, disagreement stops the run; no third monitor layer. Open mutation PRs #471/#472 are parked explicitly until this acceptance sequence completes.
+
 Historical proof 2026-12-23: controls red by name (runs
 51255141164, 51255997260, 51256725790), 900 s run 51257752843
 PASS — 3/3 challenges exact, `identical=true`, `interleaved=true`,
@@ -1156,6 +1158,8 @@ smoke. Re-smoke 52161891498 on main 4f6e30e6 terminal completed/failure 2026-12-
 - #467 Proof 52321739960 group0 dead: shard4 process-exit mid-execution at 2026-12-28T17:06Z, no traceback/memory-guard/crash line, 5 shards incomplete at group exit; root-cause from full group0 job log + Grafana deep stream before any redispatch, failing test first for the named cause or a named REJECT carrying exit code/signal + last-progress, terminal accounting in the 52321739960 live-log record; folded into Known gaps in PR #466 motion so governance matches the live open set, fix owned by its own lane
 
 
+
+- #473 Path 1 acceptance: controls+900s at pinned head, mutation non-blocking weekly report, two-monitor-max next phase (Muhammad 2026-12-28); amendment + gate pins in its PR, then freeze head and dispatch the sequence once, record result, close only fully done
 
 ## Tests — two types, both necessary, 90% coverage
 
