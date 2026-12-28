@@ -94,7 +94,15 @@ jobs:
                       url, data=json.dumps(payload).encode(),
                       headers={"Authorization": f"Bearer {key}",
                                "Content-Type":
-                                   "application/json"})
+                                   "application/json",
+                               # Groq Cloudflare bans the
+                               # Python-urllib UA (403/1010);
+                               # a browser UA is the proven
+                               # route (2026-12-03 diagnosis)
+                               "User-Agent": "Mozilla/5.0 "
+                               "(X11; Linux x86_64) "
+                               "AppleWebKit/537.36 Chrome/131.0 "
+                               "Safari/537.36"})
                   with urllib.request.urlopen(
                           req, timeout=30) as resp:
                       return f"{name}={resp.status}"
