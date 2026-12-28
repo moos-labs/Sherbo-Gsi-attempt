@@ -588,7 +588,8 @@ def test_mutmut_parallel_guard_160():
               if "exec setsid" in line and "MUTMUT_SHARD=" in line]
     assert launch == [
         '( cd "/tmp/s$shard" && exec setsid env '
-        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
+        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" '
+        'MUTMUT_BASELINE_SLOTS=2 PYTHONUNBUFFERED=1 '
         "bash -c 'ulimit -v 3145728; python3 "
         "/tmp/mutmut_runner.py --enhanced "
         "--paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,"
@@ -2625,8 +2626,8 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 831,
-        "tools/mutmut_runner.py": 674,
+        "tools/mutmut_grafana.py": 832,
+        "tools/mutmut_runner.py": 716,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -6908,7 +6909,8 @@ def test_mutmut_baseline_slots_444_exact():
     with tempfile.TemporaryDirectory() as td:
         # slot held by another process: acquire waits, calls
         # progress, then rejects by name at its bound
-        held = open(os.path.join(td, "slot-0.lock"), "w")
+        held = open(os.path.join(
+            td, "enhanced-baseline-slot-0.lock"), "w")
         fcntl.flock(held, fcntl.LOCK_EX)
         seen = []
         try:

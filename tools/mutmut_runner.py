@@ -46,6 +46,7 @@ Verdict identity is an executable gate, not PR-body evidence:
 --verdict-identity-gate runs 100+ synthetic mutants through
 both this engine and mutmut 2.5.1 run_mutation and hash-checks
 the per-mutant statuses against the committed hash."""
+import fcntl
 import hashlib
 import json
 import math
@@ -416,7 +417,17 @@ def _child_tail(out_path, limit=4000):
                  "AUTH", "CREDENTIAL", "LOKI", "URL")):
             tail = tail.replace(value, "[redacted]")
     tail = re.sub(r"://[^/@\s]+@", "://[redacted]@", tail)
-    return tail[-limit:]
+    bounded = tail[-limit:]
+    # #444: the bounded tail alone lost the failing test name
+    # (shard7 rc=1, 1 failed/275 passed, no name surfaced);
+    # keep pytest FAILED/ERROR summary lines from the wider
+    # redacted window ahead of the tail, still bounded
+    summary = [line for line in tail.splitlines()
+               if line.startswith(("FAILED ", "ERROR "))
+               and line not in bounded]
+    if summary:
+        bounded = "\n".join(summary[:5]) + "\n" + bounded
+    return bounded[-(limit + 600):]
 
 
 def _dump_child_tail(out_path=None):
@@ -426,7 +437,46 @@ def _dump_child_tail(out_path=None):
     return tail
 
 
-def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
+def _acquire_baseline_slot(slots, slot_dir, wait_s=3600.0,
+                           progress=None):
+    """Bound concurrent enhanced baselines (#444): all 8
+    shards launching full-suite baselines at once on a
+    4-core runner failed shard7 under contention while
+    parallel 2 was clean. flock slot files in a shared dir;
+    the held fd is the slot, released by closing it (or by
+    process death). A nested baseline inside a baseline
+    child (ENHANCED_BASELINE_ACTIVE) never waits: its parent
+    already holds the slot and waiting would deadlock.
+    Waiting is bounded and progress-reported, never silent."""
+    if slots <= 0 or os.environ.get("ENHANCED_BASELINE_ACTIVE"):
+        return None
+    started = time.monotonic()
+    last_progress = None
+    while True:
+        for index in range(slots):
+            fd = os.open(os.path.join(
+                slot_dir, f"enhanced-baseline-slot-{index}.lock"),
+                os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                os.close(fd)
+        waited = time.monotonic() - started
+        if waited >= wait_s:
+            raise RuntimeError(
+                f"REJECT enhanced-baseline-slot-timeout "
+                f"slots={slots} waited_s={waited:.0f}")
+        if progress is not None and (
+                last_progress is None
+                or waited - last_progress >= 60):
+            progress(waited)
+            last_progress = waited
+        time.sleep(min(0.25, max(0.01, wait_s - waited)))
+
+
+def run_tests_forked(nodeids, timeout_s, cap_s=300.0,
+                     progress_label=None):
     """Fork one worker (pytest already imported in the parent,
     startup paid once per shard); the child runs pytest.main
     in-process fail-fast and reports rc + measured per-test
@@ -508,8 +558,24 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0):
     deadline_s = min(timeout_s, cap_s)
     payload = b""
     timed_out = False
+    # #444: a long phase (baseline) names itself in the shard
+    # out while it runs, so diag age / silence watchdog see
+    # progress instead of a cache-clearing last line
+    try:
+        progress_s = float(os.environ.get(
+            "MUTMUT_PHASE_PROGRESS_S", "60"))
+    except ValueError:
+        progress_s = 60.0
+    last_progress = start
     try:
         while True:
+            if progress_label and progress_s > 0 and \
+                    time.monotonic() - last_progress \
+                    >= progress_s:
+                last_progress = time.monotonic()
+                print(f"enhanced-phase {progress_label} "
+                      f"elapsed_s={last_progress - start:.0f}",
+                      flush=True)
             remaining = start + deadline_s - time.monotonic()
             if remaining <= 0:
                 timed_out = True
@@ -772,13 +838,39 @@ def _main_enhanced(argv):
         print(f"enhanced-baseline cached_s={baseline:.3f} "
               f"costs={len(costs)}", flush=True)
     else:
+        # #444: bound concurrent full-suite baselines across
+        # shards (workflow pins MUTMUT_BASELINE_SLOTS=2, the
+        # proven-clean parallel-2 shape) and name the phase
+        # in the shard out from the start, waiting included
+        try:
+            slots = int(os.environ.get(
+                "MUTMUT_BASELINE_SLOTS", "0"))
+        except ValueError:
+            raise RuntimeError(
+                "REJECT enhanced-baseline-slots value="
+                f"{os.environ.get('MUTMUT_BASELINE_SLOTS')!r}")
+        print(f"enhanced-phase baseline-start slots={slots}",
+              flush=True)
+        slot_fd = _acquire_baseline_slot(
+            slots,
+            os.environ.get("MUTMUT_BASELINE_SLOT_DIR", "/tmp"),
+            progress=lambda waited: print(
+                f"enhanced-phase baseline-waiting "
+                f"waited_s={waited:.0f} slots={slots}",
+                flush=True))
+        os.environ["ENHANCED_BASELINE_ACTIVE"] = "1"
         try:
             rc, costs, baseline = run_tests_forked(
-                opts["test_files"], timeout_s=600.0, cap_s=600.0)
+                opts["test_files"], timeout_s=600.0, cap_s=600.0,
+                progress_label="baseline")
         except (EnhancedCrash, EnhancedTimeout) as e:
             print(f"REJECT enhanced-baseline phase=baseline {e}",
                   flush=True)
             return 1
+        finally:
+            del os.environ["ENHANCED_BASELINE_ACTIVE"]
+            if slot_fd is not None:
+                os.close(slot_fd)
         if rc != 0:
             print(f"REJECT enhanced-baseline rc={rc}", flush=True)
             _dump_child_tail()
@@ -789,6 +881,7 @@ def _main_enhanced(argv):
         print(f"enhanced-baseline elapsed_s={baseline:.3f} "
               f"costs={len(costs)}", flush=True)
     config.baseline_time_elapsed = baseline
+    print("enhanced-phase enumeration-start", flush=True)
     # enumeration: mutmut registers cache rows in its own order;
     # held-AST sites must match that universe exact or reject
     mutations_by_file = {}
