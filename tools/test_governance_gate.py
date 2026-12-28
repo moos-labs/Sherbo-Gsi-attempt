@@ -3204,6 +3204,21 @@ def test_pr_agent_reviewer_acting_live():
     assert wf.count("if: steps.attempt1.outcome == 'failure'") == 2
     assert "if: steps.attempt2.outcome == 'failure'" in wf
     assert "exit 1" in wf.split("pr-agent-failed named reject")[1]
+    # #457: Cohere Trial monthly cap (1000 calls/month) exhausted
+    # 2026-12-28 and both models shared that key, so the fallback
+    # could not save either attempt. Primary must be a different
+    # provider (Groq, already-provisioned secret), fallbacks must
+    # cross providers, and the prompt must be capped under the
+    # Groq free 8000 tokens/min bound -- in BOTH attempts.
+    assert wf.count("secrets.GROQ_API_KEY") == 2, wf
+    assert wf.count("secrets.COHERE_API_KEY") == 2, wf
+    assert wf.count(
+        "config.model: groq/openai/gpt-oss-120b") == 2, wf
+    assert "config.model: cohere/" not in wf, wf
+    assert wf.count("groq/qwen/qwen3.8-27b") == 2, wf
+    assert wf.count("cohere/command-a-03-2025") == 2, wf
+    assert wf.count("config.max_model_tokens: 6000") == 2, wf
+    assert wf.count("config.max_output_tokens: 1500") == 2, wf
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
