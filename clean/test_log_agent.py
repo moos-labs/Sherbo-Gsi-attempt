@@ -8452,7 +8452,7 @@ def test_tpkg_tpkg_trace_01_complete():
         f"extra {sorted(tagged - testable)}")
     assert demo == expected, demo
     linked = set().union(*demo.values())
-    assert linked == {"req-056", "req-057", "req-059"}, linked
+    assert linked == {"req-044", "req-056", "req-057", "req-059"}, linked
     assert linked <= demonstration
     for req in linked:
         assert sum(req in v for v in demo.values()) >= 2, req
