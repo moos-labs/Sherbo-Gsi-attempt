@@ -17,8 +17,12 @@ name: PR-Agent
 # fallbacks cross providers (Groq qwen, then Cohere command-a for
 # after the monthly reset), and max_model_tokens caps the prompt
 # under the Groq free tokens/min bound so a large diff truncates
-# instead of 429ing. One provider's exhausted quota must never
-# again take the whole reviewer lane down unnamed.
+# instead of 429ing (prompt 3500 + output floor 4096 stays
+# under 8000; PR-Agent raises max_output_tokens below 4096 to
+# 4096, and the Groq models need custom_model_max_tokens as
+# they are absent from its token-limit table). One provider's
+# exhausted quota must never again take the reviewer lane
+# down unnamed.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -46,8 +50,9 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
-          config.max_model_tokens: 6000
-          config.max_output_tokens: 1500
+          config.max_model_tokens: 3500
+          config.max_output_tokens: 4096
+          config.custom_model_max_tokens: 131072
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -94,8 +99,9 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
-          config.max_model_tokens: 6000
-          config.max_output_tokens: 1500
+          config.max_model_tokens: 3500
+          config.max_output_tokens: 4096
+          config.custom_model_max_tokens: 131072
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
