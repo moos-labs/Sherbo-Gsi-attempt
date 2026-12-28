@@ -6752,7 +6752,7 @@ def test_plan_pytest_install_207_exact():
     # #207 re-smoke 52161891498: plan job grafana step ran
     # tools/test_mutmut_grafana.py with no pytest installed; its
     # kill test calls mr.run_tests_forked, which imports pytest
-    # (tools/mutmut_runner.py:443), so plan died
+    # (tools/mutmut_runner.py:544), so plan died
     # ModuleNotFoundError and mutmut was skipped, zero shards.
     # Structural gate, not one step: every workflow job that runs
     # a test file needing pytest (direct import, -m pytest, or
@@ -6941,15 +6941,16 @@ def test_mutmut_baseline_slots_444_exact():
         tail = mr._child_tail(tail_path)
         assert "FAILED tools/test_x.py::test_boom" in tail, tail
         assert "1 failed, 275 passed" in tail, tail
-        assert len(tail) <= 4600, len(tail)
+        assert len(tail) <= 4000, len(tail)
     # engine phase lines: baseline start + progress while the
     # forked baseline runs, enumeration named after it
     with tempfile.TemporaryDirectory() as td:
         open(os.path.join(td, "target.py"), "w").write(
             "def add(a, b):\n    return a + b\n")
         open(os.path.join(td, "test_target.py"), "w").write(
-            "import time\n"
-            "def test_slow():\n    time.sleep(2.2)\n")
+            "import time, target\n"
+            "def test_slow():\n    time.sleep(2.2)\n"
+            "    assert target.add(2, 3) == 5\n")
         saved = os.getcwd(); os.chdir(td)
         os.environ["MUTMUT_PHASE_PROGRESS_S"] = "1"
         try:
@@ -6964,6 +6965,7 @@ def test_mutmut_baseline_slots_444_exact():
         finally:
             os.chdir(saved)
             del os.environ["MUTMUT_PHASE_PROGRESS_S"]
+        assert rc == 0, (rc, out)
         assert "enhanced-phase baseline-start" in out, out
         assert "enhanced-phase baseline elapsed_s=" in out, out
         assert "enhanced-enumeration" in out, out

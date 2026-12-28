@@ -426,8 +426,9 @@ def _child_tail(out_path, limit=4000):
                if line.startswith(("FAILED ", "ERROR "))
                and line not in bounded]
     if summary:
-        bounded = "\n".join(summary[:5]) + "\n" + bounded
-    return bounded[-(limit + 600):]
+        head = "\n".join(summary[:5]) + "\n"
+        bounded = head + bounded[-(limit - len(head)):]
+    return bounded[-limit:]
 
 
 def _dump_child_tail(out_path=None):
@@ -858,6 +859,7 @@ def _main_enhanced(argv):
                 f"enhanced-phase baseline-waiting "
                 f"waited_s={waited:.0f} slots={slots}",
                 flush=True))
+        prior_active = os.environ.get("ENHANCED_BASELINE_ACTIVE")
         os.environ["ENHANCED_BASELINE_ACTIVE"] = "1"
         try:
             rc, costs, baseline = run_tests_forked(
@@ -868,7 +870,10 @@ def _main_enhanced(argv):
                   flush=True)
             return 1
         finally:
-            del os.environ["ENHANCED_BASELINE_ACTIVE"]
+            if prior_active is None:
+                del os.environ["ENHANCED_BASELINE_ACTIVE"]
+            else:
+                os.environ["ENHANCED_BASELINE_ACTIVE"] = prior_active
             if slot_fd is not None:
                 os.close(slot_fd)
         if rc != 0:

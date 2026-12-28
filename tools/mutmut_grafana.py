@@ -199,22 +199,13 @@ def heartbeat_diag_line(sample):
         shards_text = ";".join(
             _diag_shard_token(sample, s)
             for s in shard_list) or "none"
-    dead = [str(s["shard"]) for s in shard_list
-            if s.get("state") == "dead-worker"]
-    # #444: a stalled shard with no rows at all is
-    # zero-progress (baseline/enumeration never landed),
-    # named distinctly from a progressing shard gone quiet
-    zero = [str(s["shard"]) for s in shard_list
-            if s.get("state") == "stalled"
-            and s.get("done") == 0 and s.get("total") == 0]
-    stalled = [str(s["shard"]) for s in shard_list
-               if s.get("state") == "stalled"
-               and str(s["shard"]) not in zero]
+    dead = [str(s["shard"]) for s in shard_list if s.get("state") == "dead-worker"]
+    zero = [str(s["shard"]) for s in shard_list if s.get("state") == "stalled" and s.get("done") == 0 and s.get("total") == 0]  # #444 zero-progress
+    stalled = [str(s["shard"]) for s in shard_list if s.get("state") == "stalled" and str(s["shard"]) not in zero]
     verdict_parts = (
         (["memory-pressure"] if _diag_pressure(sample) else [])
         + ([f"shard-dead-worker:{','.join(dead)}"] if dead else [])
-        + ([f"shard-zero-progress:{','.join(zero)}"]
-           if zero else [])
+        + ([f"shard-zero-progress:{','.join(zero)}"] if zero else [])
         + ([f"shard-stalled:{','.join(stalled)}"] if stalled else [])
         + ([f"sampler-unavailable:"
             f"{','.join(sample.get('sampler_failures', []))}"]
@@ -722,12 +713,8 @@ def _diag_for_ship(group, shards, base, now, peeks):
                     age = row.get("progress_age_s")
                     if age is not None and age > stall_s and (
                             row.get("done") is None
-                            or row["done"] < row["total"]
-                            or row["total"] == 0):
-                        # #444: 0/0 is zero-progress, never ok;
-                        # done<total alone left a launched
-                        # shard with no rows unnamed forever
-                        row["state"] = "stalled"
+                            or row["done"] < row["total"] or row["total"] == 0):
+                        row["state"] = "stalled"  # #444: 0/0 too, never ok
                     elif row.get("done") is None:
                         row["state"] = "unavailable:" + \
                             sample["unavailable"][

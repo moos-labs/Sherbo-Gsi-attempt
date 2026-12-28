@@ -6726,21 +6726,21 @@ def test_kill_207_smoke_52138399275_partition_exact():
                  (8256, 'tools/mutmut_grafana.py:737', 'truncated = False', 'truncated = True', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
                  (8258, 'tools/mutmut_grafana.py:738', 'backlog_expired = False', 'backlog_expired = True', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
                  (8409, 'tools/mutmut_grafana.py:866', 'fixture = src[start:] if start >= 0 else ""', 'fixture = src[start:] if start > 0 else ""', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9195, 'tools/mutmut_runner.py:257', 'while pid > 1:', 'while pid >= 1:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9196, 'tools/mutmut_runner.py:257', 'while pid > 1:', 'while pid > 2:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9273, 'tools/mutmut_runner.py:354', 'f"remaining={found} killed={sorted(killed)}")', 'f"XXremaining={found} killed={sorted(killed)}XX")', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9309, 'tools/mutmut_runner.py:418', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"XX://[^/@\\s]+@XX", "://[redacted]@", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9310, 'tools/mutmut_runner.py:418', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"://[^/@\\s]+@", "XX://[redacted]@XX", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9338, 'tools/mutmut_runner.py:514', 'if remaining <= 0:', 'if remaining < 0:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9374, 'tools/mutmut_runner.py:577', 'return 1, {}, time.monotonic() - start', 'return 2, {}, time.monotonic() - start', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9411, 'tools/mutmut_runner.py:609', '"rerun_all": False, "baseline_s": None,', '"XXrerun_allXX": False, "baseline_s": None,', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9414, 'tools/mutmut_runner.py:610', '"config": "mutmut_config.py", "config_explicit": False}', '"XXconfigXX": "mutmut_config.py", "config_explicit": False}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9525, 'tools/mutmut_runner.py:706', 'if os.getcwd() not in sys.path:', 'if os.getcwd()  in sys.path:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9547, 'tools/mutmut_runner.py:738', 'tests_dirs.extend(glob.glob(path, recursive=True))', 'tests_dirs.extend(glob.glob(path, recursive=False))', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9576, 'tools/mutmut_runner.py:769', 'open(".enhanced-costs.json")).items()}', 'open("XX.enhanced-costs.jsonXX")).items()}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9651, 'tools/mutmut_runner.py:833', 'nodeids = None', 'nodeids = ""', 'equivalent', 'proof'),
-                 (9713, 'tools/mutmut_runner.py:898', '_active_file[0] = None', '_active_file[1] = None', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9866, 'tools/mutmut_runner.py:1058', 'check_identity("verdict",', 'check_identity("XXverdictXX",', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone')]
+                 (9195, 'tools/mutmut_runner.py:258', 'while pid > 1:', 'while pid >= 1:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9196, 'tools/mutmut_runner.py:258', 'while pid > 1:', 'while pid > 2:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9273, 'tools/mutmut_runner.py:355', 'f"remaining={found} killed={sorted(killed)}")', 'f"XXremaining={found} killed={sorted(killed)}XX")', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9309, 'tools/mutmut_runner.py:419', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"XX://[^/@\\s]+@XX", "://[redacted]@", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9310, 'tools/mutmut_runner.py:419', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"://[^/@\\s]+@", "XX://[redacted]@XX", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9338, 'tools/mutmut_runner.py:581', 'if remaining <= 0:', 'if remaining < 0:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9374, 'tools/mutmut_runner.py:644', 'return 1, {}, time.monotonic() - start', 'return 2, {}, time.monotonic() - start', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9411, 'tools/mutmut_runner.py:676', '"rerun_all": False, "baseline_s": None,', '"XXrerun_allXX": False, "baseline_s": None,', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9414, 'tools/mutmut_runner.py:677', '"config": "mutmut_config.py", "config_explicit": False}', '"XXconfigXX": "mutmut_config.py", "config_explicit": False}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9525, 'tools/mutmut_runner.py:773', 'if os.getcwd() not in sys.path:', 'if os.getcwd()  in sys.path:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9547, 'tools/mutmut_runner.py:805', 'tests_dirs.extend(glob.glob(path, recursive=True))', 'tests_dirs.extend(glob.glob(path, recursive=False))', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9576, 'tools/mutmut_runner.py:836', 'open(".enhanced-costs.json")).items()}', 'open("XX.enhanced-costs.jsonXX")).items()}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9651, 'tools/mutmut_runner.py:931', 'nodeids = None', 'nodeids = ""', 'equivalent', 'proof'),
+                 (9713, 'tools/mutmut_runner.py:996', '_active_file[0] = None', '_active_file[1] = None', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9866, 'tools/mutmut_runner.py:1156', 'check_identity("verdict",', 'check_identity("XXverdictXX",', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone')]
     expected = [(i, loc, old, new, res,
                  kill_ev if res == "killed" else ev)
                 for i, loc, old, new, res, ev in expected]
@@ -6782,7 +6782,7 @@ def test_kill_207_smoke_52138399275_partition_exact():
             ln for ln in sec.splitlines()
             if ln.startswith("- ")) + "\n"
         digest = hashlib.sha256(block.encode()).hexdigest()
-        if digest != "5009c97cf69a8ef0189a0c21c56a0af1e16ab10c682bbf449eac3da16e159d1e":
+        if digest != "d35f1a07aef0e7853c1406ac606366cb7bce004824d457657af9781a400d09da":
             return (f"smoke52138399275 partition row-block "
                     f"sha256 {digest} (#207)")
         return None
@@ -6807,13 +6807,13 @@ def test_kill_207_smoke_52138399275_partition_exact():
     reject = source_reject(rows)
     assert reject is None, reject
     assert source_reject([(
-        999999, "tools/mutmut_runner.py:257",
+        999999, "tools/mutmut_runner.py:258",
         "no such fragment xyzzy", "y", "killed",
         kill_ev)]) is not None, \
         "smoke52138399275 partition control " \
         "fabricated-fragment accepted (#207)"
     assert source_reject([(
-        999998, "tools/mutmut_runner.py:258",
+        999998, "tools/mutmut_runner.py:259",
         "while pid > 1:", "y", "killed",
         kill_ev)]) is not None, \
         "smoke52138399275 partition control " \
@@ -6821,7 +6821,7 @@ def test_kill_207_smoke_52138399275_partition_exact():
     first = row_re.search(section).group(0)
     for label, bad in (
             ("fabricated", section + "\n- 999999 "
-             "tools/mutmut_runner.py:257 diff=`x`->`y` "
+             "tools/mutmut_runner.py:258 diff=`x`->`y` "
              "result=killed evidence=" + kill_ev),
             ("swapped-result", section.replace(
                 "result=equivalent", "result=killed", 1)),
@@ -6922,6 +6922,7 @@ def test_mutmut_zero_progress_444_exact():
                                      {0: ([], 2)})
             assert "shard-zero-progress" not in line, line
             assert "shard-stalled" not in line, line
+            assert "verdict=ok" in line, line
             # rows exist but silent: stalled, not zero-progress
             con = sqlite3.connect(
                 os.path.join(sdir, ".mutmut-cache"))
