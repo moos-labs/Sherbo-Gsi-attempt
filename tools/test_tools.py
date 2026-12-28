@@ -9140,6 +9140,80 @@ def test_record_207_run52306235164_exact():
     assert text.count("phase=terminal") == 1
 
 
+
+# [utest->req~req-058~1]
+def test_464_shard_death_dead_rows_root_exact():
+    # #464 proof 52321739960 group3: shard 26/27 baselines
+    # died in test_mutmut_shard_death_watchdog_exact, count
+    # 1 != 3, no checkpoint-lost. Root cause: that harness
+    # redirected only the out path, so dead_rows read the
+    # LIVE /tmp/s26/.mutmut-cache; at baseline it held 0
+    # rows, so the skipped-shard leg accepted the skip at
+    # attempt 1. The branch must resolve out/cache under
+    # ${SHARD_ROOT:-/tmp} like shard_liveness, so an
+    # isolated root fully determines the verdict: empty
+    # cache skip accepted at exactly 1 attempt, rows>0 or
+    # missing cache skip retries exactly 3 and rejects
+    # checkpoint-lost by name. No substring weakening.
+    wf = _wf("mutmut-parallel.yml")
+    dead = wf[wf.index("if [ $lv_rc -eq 1 ]; then"):]
+    dead = dead[:dead.index("exit 1; fi") + len("exit 1; fi")]
+    assert "${SHARD_ROOT:-/tmp}/s$shard/.mutmut-cache" in dead, \
+        "test_464_shard_death_dead_rows_root_exact: dead_rows " \
+        "cache path not under SHARD_ROOT (#464)"
+    assert "/tmp/s$shard/" not in dead, dead
+    def dead_case(rows):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s26"))
+            if rows is not None:
+                con = sqlite3.connect(os.path.join(
+                    td, "s26", ".mutmut-cache"))
+                con.execute("CREATE TABLE Mutant "
+                            "(id INTEGER, status TEXT)")
+                con.executemany(
+                    "INSERT INTO Mutant VALUES (?, ?)",
+                    [(i, "untested") for i in range(rows)])
+                con.commit(); con.close()
+            script = (
+                "shard=26; lv_rc=1; pids=''; "
+                "SHARD_ROOT=%s MUTMUT_CKPT_TMP=%s\n"
+                "sleep() { :; }\n"
+                "checkpoint_wait() { echo checkpoint_wait; }\n"
+                "checkpoint_all() { n=$(cat %s/count 2>/dev/null "
+                "|| echo 0); n=$((n+1)); echo $n > %s/count; "
+                "echo 26 > %s/checkpoint.skips; "
+                "echo checkpoint_all-$n; }\n"
+                "shipper_stop() { echo shipper_stop; }\n"
+                "progress_body() { echo progress_body; }\n"
+                "ship_patch() { echo ship_patch; }\n"
+                "%s\n" % (td, td, td, td, td, dead))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            count = open(os.path.join(td, "count")).read().strip()
+            out = open(os.path.join(
+                td, "s26", "out")).read()
+            return r.returncode, count, r.stdout + r.stderr, out
+    rc, count, got, out = dead_case(0)
+    assert rc == 1 and count == "1" and \
+        "checkpoint-lost" not in got, (count, got)
+    assert out == "REJECT mutmut-shard-dead shard=26\n", out
+    for rows in (3, None):
+        rc, count, got, out = dead_case(rows)
+        assert rc == 1 and count == "3" and \
+            "REJECT checkpoint-lost shard-death shard=26 " \
+            "attempts=3" in got, (rows, count, got)
+        assert out == (
+            "REJECT mutmut-shard-dead shard=26\n"
+            "REJECT checkpoint-lost shard-death shard=26 "
+            "attempts=3\n"), (rows, out)
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #464 " in "\n" + gaps, \
+        "test_464_shard_death_dead_rows_root_exact " \
+        "#464 gap line missing from PLAN"
+
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_enhanced_warm_bytecode_431_exact()
@@ -9180,5 +9254,6 @@ if __name__ == "__main__":
     test_kill_207_smoke52266220316_partition_exact()
     test_idle_pr_watch_456_exact()
     test_record_207_run52306235164_exact()
+    test_464_shard_death_dead_rows_root_exact()
     print("tools tests PASS")
 
