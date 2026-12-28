@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 451, 452)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
