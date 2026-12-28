@@ -5834,13 +5834,28 @@ def test_kill_207_proof52023241288_graf_b_main_ship_watchdog():
                         "env=MUTMUT_GRAFANA_DEEP_BUDGET_BYTES"), e
             finally:
                 _proof_env_restore(old2)
-            # default base is /tmp exact
+            # default base is /tmp exact (#465: push sentinel
+            # raises before any status/state commit, so this
+            # leg never writes live /tmp heartbeat files;
+            # executing ship to completion overwrote the
+            # live shipper status with fixture strings on
+            # proof 52321739960)
+            class _ShipSentinel465(Exception):
+                pass
+            def _sentinel_465(streams, token):
+                raise _ShipSentinel465
             old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)
             try:
-                with _ProofClock([1000.0, 1002.0]):
-                    rc = mg.main(["prog", "ship"])
+                mg.push_streams = _sentinel_465
+                try:
+                    with _ProofClock([1000.0, 1002.0]):
+                        mg.main(["prog", "ship"])
+                    raise AssertionError("no sentinel")
+                except _ShipSentinel465:
+                    pass
                 assert calls["diag_base"] == "/tmp", calls
             finally:
+                mg.push_streams = lambda streams, token: 3
                 _proof_env_restore(old2)
         finally:
             _proof_env_restore(old)
@@ -7037,6 +7052,72 @@ def test_kill_207_proof52176997157_grafana_exact():
             "_run": "42", "0": {"alarmed": True},
             "1": {"alarmed": False}}
 
+# [utest->req~req-062~1]
+def test_465_default_base_ship_isolation_exact():
+    # #465 proof 52321739960: live diag masked by fixture
+    # placeholder diag=heartbeat x in all groups. Root
+    # cause: the default-base leg of
+    # test_kill_207_proof52023241288_graf_b_main_ship_watchdog
+    # unset MUTMUT_GRAFANA_TMP and ran ship for real, so a
+    # covering-test run in a shard worker overwrote the
+    # live shipper /tmp heartbeat.status,
+    # heartbeat-diag.status and grafana-heartbeat.state
+    # with fixture strings. The leg must assert base /tmp
+    # exact via a push sentinel raising before any
+    # status/state commit; a covering-test run leaves the
+    # live files without fixture bytes, and the
+    # region-scoped guard reds if the sentinel leaves the
+    # default-base leg (#393 false-green class).
+    diag_path = "/tmp/heartbeat-diag.status"
+    hb_path = "/tmp/heartbeat.status"
+    test_kill_207_proof52023241288_graf_b_main_ship_watchdog()
+    diag = open(diag_path).read() if os.path.exists(
+        diag_path) else ""
+    hb = open(hb_path).read() if os.path.exists(hb_path) else ""
+    assert diag != "diag=heartbeat x\n", \
+        "test_465_default_base_ship_isolation_exact: " \
+        "fixture diag written to live /tmp (#465)"
+    assert hb != "HEARTBEAT ok deep_lines=0 " \
+        "surface_lines=1\n", \
+        "test_465_default_base_ship_isolation_exact: " \
+        "fixture heartbeat written to live /tmp (#465)"
+    src = open(__file__).read()
+    assert mg.default_base_ship_guard(src), \
+        "test_465_default_base_ship_isolation_exact: " \
+        "default-base sentinel missing (#465)"
+    fixture = (
+        "def test_kill_207_proof52023241288_graf_b_"
+        "main_ship_watchdog():\n"
+        "    old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)\n"
+        "    mg.push_streams = _sentinel_465\n"
+        "\ndef test_other():\n    pass\n")
+    assert mg.default_base_ship_guard(fixture)
+    assert mg.default_base_ship_guard(
+        fixture[:fixture.index("\ndef test_other")])
+    deisolated = fixture.replace(
+        "    mg.push_streams = _sentinel_465\n", "")
+    assert not mg.default_base_ship_guard(
+        deisolated + "\n# mg.push_streams = _sentinel_465\n"), \
+        "literal outside region satisfied guard (#465)"
+    early = fixture.replace(
+        "    old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)\n"
+        "    mg.push_streams = _sentinel_465\n",
+        "    mg.push_streams = _sentinel_465\n"
+        "    old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)\n")
+    assert not mg.default_base_ship_guard(early), \
+        "sentinel before default-base leg satisfied guard"
+    assert not mg.default_base_ship_guard(
+        "# mg.push_streams = _sentinel_465\n"), \
+        "missing fixture region satisfied guard (#465)"
+    plan = open(os.path.join(
+        os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #465 " in "\n" + gaps, \
+        "test_465_default_base_ship_isolation_exact " \
+        "#465 gap line missing from PLAN"
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -7103,3 +7184,4 @@ if __name__ == "__main__":
     test_kill_207_smoke_52138399275_partition_exact()
     test_mutmut_zero_progress_444_exact()
     test_kill_207_proof52176997157_grafana_exact()
+    test_465_default_base_ship_isolation_exact()
