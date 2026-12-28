@@ -476,6 +476,24 @@ def _acquire_baseline_slot(slots, slot_dir, wait_s=3600.0,
         time.sleep(min(0.25, max(0.01, wait_s - waited)))
 
 
+def _invalidate_bytecode(filename):
+    """#431 warm bytecode: delete ONLY the mutated module's
+    .pyc entries. Test/unmutated modules keep warm bytecode
+    (baseline pre-warms); deleting the whole tree + no-write
+    made every fork child recompile/rewrite huge test files
+    per mutant (98% of cycle). A same-size same-mtime mutant
+    can never be masked: its .pyc is gone before the fork."""
+    import glob
+    directory, base = os.path.split(os.path.abspath(filename))
+    stem = base[:-3] if base.endswith(".py") else base
+    for pyc in glob.glob(os.path.join(
+            directory, "__pycache__", stem + ".*.pyc")):
+        try:
+            os.unlink(pyc)
+        except OSError:
+            pass
+
+
 def run_tests_forked(nodeids, timeout_s, cap_s=300.0,
                      progress_label=None):
     """Fork one worker (pytest already imported in the parent,
@@ -529,10 +547,10 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0,
                     durations[report.nodeid] = durations.get(
                         report.nodeid, 0.0) + report.duration
 
-            # stale .pyc (same size, same mtime second) must
-            # never mask a mutant: no bytecode write, and pyc
-            # lookup redirected to an empty per-child prefix
-            # fresh imports only: evict parent modules loaded
+            # warm bytecode (#431): test/unmutated .pyc reused;
+            # the mutated module's .pyc was invalidated by the
+            # parent before fork, so no stale mask. Fresh
+            # imports only: evict parent modules loaded
             # from the shard cwd (mutated files must re-import)
             # and stale modules whose file is gone
             cwd = os.getcwd()
@@ -541,7 +559,7 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0,
                 if _file and (os.path.abspath(_file).startswith(
                         cwd + "/") or not os.path.exists(_file)):
                     del sys.modules[_name]
-            sys.dont_write_bytecode = True
+            sys.dont_write_bytecode = False
             args = ["-x", "-q", "-p", "no:cacheprovider"] + list(nodeids)
             sys.argv = ["pytest"] + args
             rc = int(pytest.main(args, plugins=[_Durations()]))
@@ -734,6 +752,7 @@ def _enhanced_term_handler(signum, frame):
         if _active_file[0] is not None:
             with open(_active_file[0][0], "w") as fh:
                 fh.write(_active_file[0][1])
+            _invalidate_bytecode(_active_file[0][0])
         try:
             sweep_orphans()
         except RuntimeError:
@@ -757,19 +776,11 @@ def _main_enhanced(argv):
     import glob
     import shlex
     opts = _parse_enhanced(argv)
-    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    sys.dont_write_bytecode = True
-    # stale .pyc (same size, same mtime second) must never mask
-    # a mutant: drop shard bytecode once; children write none.
-    # (An empty pycache_prefix would recompile the world.)
-    import shutil
-    for _root, _dirs, _files in os.walk(os.getcwd()):
-        if _root.count(os.sep) - os.getcwd().count(os.sep) > 1:
-            _dirs[:] = []
-        if "__pycache__" in _dirs:
-            shutil.rmtree(os.path.join(_root, "__pycache__"),
-                          ignore_errors=True)
-            _dirs.remove("__pycache__")
+    # warm bytecode (#431): baseline pre-warms test/unmutated
+    # .pyc; per mutant only the mutated module is invalidated
+    # (_invalidate_bytecode), never a whole-tree drop.
+    os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+    sys.dont_write_bytecode = False
     if os.getcwd() not in sys.path:
         sys.path.insert(0, os.getcwd())
     import mutmut
@@ -963,6 +974,7 @@ def _main_enhanced(argv):
                 # partial write failure restores too (#433)
                 with open(filename, "w") as fh:
                     fh.write(mutated)
+                _invalidate_bytecode(filename)
                 try:
                     rc, durations, _e = run_tests_forked(
                         ordered, timeout_s=baseline * 10.0,
@@ -993,6 +1005,8 @@ def _main_enhanced(argv):
             finally:
                 with open(filename, "w") as fh:
                     fh.write(source)
+                # mutant .pyc must not outlive the restore
+                _invalidate_bytecode(filename)
                 _active_file[0] = None
             costs.update(durations)
             counts[status] += 1
