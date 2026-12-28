@@ -1246,17 +1246,45 @@ def test_known_gaps_461_fold_exact():
                 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
-    for run, conclusion in (("52258587312", "cancelled"),
-                            ("52266220316", "failure")):
+    # pin complete record identity, not shape only: a
+    # validly shaped record with a different head, issue,
+    # timing, partition or heartbeat evidence must red
+    expected_records = {
+        "52258587312": (
+            "Issue: #207\n",
+            "Head: ceb23d3f13e179d015713ac0b6c7d90873905d64\n",
+            "Started: 2026-12-28T08:39:44Z\n",
+            "Terminal: 2026-12-28T09:27:03Z\n",
+            "Conclusion: cancelled\n",
+            "heartbeat cycle43 ts 2026-12-28T09:26:36Z "
+            "surface_gap_max_s=61 verdict=pass",
+            "killed404 survived1 suspicious0 timeout0",
+            "superseded by re-smoke 52266220316"),
+        "52266220316": (
+            "Issue: #207\n",
+            "Head: c6a71f73ee0583f9389b66aff0bbc08b6d66cb2d\n",
+            "Started: 2026-12-28T09:28:14Z\n",
+            "Terminal: 2026-12-28T11:38:35Z\n",
+            "Conclusion: failure\n",
+            "heartbeat cycle128 ts 2026-12-28T11:38:26Z "
+            "surface_gap_max_s=61 verdict=pass",
+            "universe10387 owned658 killed643 survived15",
+            "survivors all tools/mutmut_runner.py "
+            "hang-class elapsed221-305s"),
+    }
+    for run, needles in expected_records.items():
         record = open(os.path.join(
             ROOT, "docs", "live-log-records", run + ".md")).read()
         assert gov.check_live_log_record(record) == [], \
             gov.check_live_log_record(record)
         for needle in (f"# Live-log record run {run}\n",
-                       f"Run: {run}\n",
-                       f"Conclusion: {conclusion}\n"):
+                       f"Run: {run}\n") + needles:
             assert needle in record, \
                 f"test_known_gaps_461_fold_exact {run} {needle!r}"
+        # made-to-fail: doctored identity must not pass
+        doctored = record.replace(needles[1], "Head: " + "0" * 40 + "\n", 1)
+        assert not all(n in doctored for n in needles), \
+            f"test_known_gaps_461_fold_exact {run} doctored"
 
 
 # [utest->req~req-051~1]
