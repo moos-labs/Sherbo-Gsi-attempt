@@ -6853,6 +6853,92 @@ def test_kill_207_smoke_52138399275_partition_exact():
             f"accepted (#207)"
 
 
+# [utest->req~req-058~1,req~req-062~1]
+def test_mutmut_zero_progress_444_exact():
+    # #444 proof 52176997157 group0: launched shards sat at
+    # 0/0 rows with no phase line past cache-clearing and the
+    # diag verdict stayed ok because stalled required
+    # done<total (0<0 false). A launched, non-terminal shard
+    # with 0/0 and out age past the stall bound must name
+    # shard-zero-progress in the verdict, never ok; fresh
+    # zero-progress and progressing stalled shards keep their
+    # own verdicts.
+    import sqlite3
+    ts = 1700000000.0
+    saved_env = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            open(os.path.join(proc, "stat"), "w").write(
+                "cpu  1 0 1 8 0 0 0 0 0 0\n"
+                "cpu0 10 20 30 40 50 60 0 0 0 0\n"
+                f"btime {int(ts - 10000)}\n")
+            open(os.path.join(proc, "meminfo"), "w").write(
+                "MemTotal:       1000 kB\n"
+                "MemAvailable:   400 kB\n"
+                "SwapTotal:      200 kB\n"
+                "SwapFree:       50 kB\n")
+            open(os.path.join(proc, "loadavg"), "w").write(
+                "1.25 2.50 3.75 1/100 999\n")
+            sdir = os.path.join(td, "s0")
+            os.makedirs(sdir)
+            open(os.path.join(sdir, "launched"), "w").write(
+                str(int(ts - 600)))
+            out = os.path.join(sdir, "out")
+            open(out, "w").write(
+                "mutmut cache is out of date, clearing it...\n")
+            con = sqlite3.connect(
+                os.path.join(sdir, ".mutmut-cache"))
+            con.execute("CREATE TABLE Mutant (id INTEGER, "
+                        "status TEXT)")
+            con.commit(); con.close()
+            pdir = os.path.join(proc, "111")
+            os.makedirs(pdir)
+            open(os.path.join(pdir, "stat"), "w").write(
+                "111 (mutmut) S 1 111 111 0 -1 0 0 0 0 0 "
+                "1000 0 0 0 20 0 1 0 6000 0 0\n")
+            open(os.path.join(pdir, "status"), "w").write(
+                "VmRSS:\t1000 kB\n")
+            open(os.path.join(pdir, "cmdline"), "wb").write(
+                b"python3\0/tmp/mutmut_runner.py\0--enhanced\0")
+            os.symlink(sdir, os.path.join(pdir, "cwd"))
+            os.environ["MUTMUT_DIAG_PROC_ROOT"] = proc
+            for key in ("MUTMUT_DIAG_BUDGET_MS",
+                        "MUTMUT_DIAG_STALL_S",
+                        "MUTMUT_DIAG_LAUNCH_GRACE_S"):
+                os.environ.pop(key, None)
+            # zero rows, out silent past stall bound: named
+            os.utime(out, (ts - 999, ts - 999))
+            line = mg._diag_for_ship(0, [0], td, ts,
+                                     {0: ([], 2)})
+            assert "0:0/0" in line, line
+            assert "age_s=999" in line, line
+            assert "verdict=shard-zero-progress:0" in line, line
+            assert "verdict=ok" not in line, line
+            # zero rows but fresh phase line: not stalled
+            os.utime(out, (ts - 30, ts - 30))
+            line = mg._diag_for_ship(0, [0], td, ts,
+                                     {0: ([], 2)})
+            assert "shard-zero-progress" not in line, line
+            assert "shard-stalled" not in line, line
+            # rows exist but silent: stalled, not zero-progress
+            con = sqlite3.connect(
+                os.path.join(sdir, ".mutmut-cache"))
+            con.executemany(
+                "INSERT INTO Mutant VALUES (?, ?)",
+                [(0, "ok_killed"), (1, "untested")])
+            con.commit(); con.close()
+            os.utime(out, (ts - 999, ts - 999))
+            line = mg._diag_for_ship(0, [0], td, ts,
+                                     {0: ([], 2)})
+            assert "verdict=shard-stalled:0" in line, line
+            assert "shard-zero-progress" not in line, line
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -6917,3 +7003,4 @@ if __name__ == "__main__":
     test_kill_207_proof52057864855_partition_exact()
     test_kill_207_smoke_52138399275_survivors_exact()
     test_kill_207_smoke_52138399275_partition_exact()
+    test_mutmut_zero_progress_444_exact()
