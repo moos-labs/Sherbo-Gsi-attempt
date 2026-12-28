@@ -5570,7 +5570,7 @@ def test_path1_acceptance_exact():
                 src = os.path.join(ROOT, rel)
                 text = open(src).read() if os.path.exists(src) else ""
                 if rel == "PLAN.md":
-                    text = text.replace(needle, "removed", 1)
+                    text = text.replace(needle, "removed")
                 open(path, "w").write(text)
             errors = gov.check_docs(td)
             assert f"governance-path1-missing:{slug}" in errors, (
