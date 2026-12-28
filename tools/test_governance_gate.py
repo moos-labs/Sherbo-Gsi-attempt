@@ -3228,6 +3228,8 @@ def test_pr_agent_reviewer_acting_live():
             "config.custom_model_max_tokens: 131072")]
         assert ordered == sorted(ordered), env
         assert "config.model: cohere/" not in env, env
+    assert "pr-agent-provider-probe" in wf, wf
+    assert "trial-monthly-cap" in wf, wf
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
