@@ -3220,8 +3220,10 @@ def test_pr_agent_reviewer_acting_live():
         env = block.split("github_action_config.auto_review")[0]
         ordered = [env.index(s) for s in (
             "secrets.GROQ_API_KEY", "GROQ__KEY",
-            "secrets.COHERE_API_KEY",
-            "config.model: groq/openai/gpt-oss-120b",
+            "OPENAI__API_BASE: https://api.groq.com/openai/v1",
+            "OPENAI__KEY", "secrets.COHERE_API_KEY",
+            "config.model: openai/openai/gpt-oss-120b",
+            "config.custom_model_max_tokens: 131072",
             "config.fallback_models:",
             "cohere/command-a-03-2025")]
         assert ordered == sorted(ordered), env
