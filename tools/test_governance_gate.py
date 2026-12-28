@@ -5497,6 +5497,7 @@ if __name__ == "__main__":
     test_known_gaps_417_fold_exact(); test_live_log_record_51991224147_417_exact()
     test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
     test_known_gaps_445_fold_exact()
+    test_known_gaps_461_fold_exact()
     test_kill_207_proof52023241288_other_governance_exact()
     test_kill_207_proof52023241288_other_governance_docs()
     test_kill_207_proof52023241288_other_live_record_gaps()
