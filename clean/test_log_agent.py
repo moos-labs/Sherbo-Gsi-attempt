@@ -1693,6 +1693,12 @@ def test_accounting():
     assert c3["uncovered"] == 2 and c3["uncovered_sample"] == [
         "shell: /usr/bin/bash -e {0}", "    FAKE_ENV: not-echo"], c3
     assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
+    # #207 smoke 52230224604 survivor 2769: endgroup reset is
+    # pinned exact in both accounting and its recount; a
+    # truthy reset value would reclassify shell/FAKE_ENV as
+    # step_echo and break recount_exact by name
+    assert c3["recount_exact"] is True, c3
+    assert c3["step_echo"] == 1 + 15 + 1 + 1 + 8, c3
     # live regression (run 51594916709): the fixtures script echo grew
     # past the 15-line cap (#137/#152 test lines) and its last two
     # ANSI-wrapped echo lines red prove as uncovered. Runner script
@@ -7833,10 +7839,51 @@ def test_coverage_ratchet_bound_451_exact():
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     # #451/#452 fold: fix merged in PR #453 (main 0d5e24be),
-    # issues closed completed, Known gaps lines leave here
+    # main ci 52242685698 success 2026-12-28T07:01:58Z, so
+    # their Known gaps lines leave in this motion and manual
+    # completed transitions follow merge
     for n in (451, 452):
         assert not re.search(rf"(?m)^- #{n} ", gaps), \
             f"test_coverage_ratchet_bound_451_exact #{n} listed"
+    smoke = open(os.path.join(
+        root, "docs/live-log-records/52230224604.md")).read()
+    assert governance_gate.check_live_log_record(smoke) == [], \
+        governance_gate.check_live_log_record(smoke)
+    for needle in ("# Live-log record run 52230224604",
+                   "Conclusion: failure", "Reconstructed:",
+                   "Head: 48aeef1de0b0488f41c2d884db01530178f48ab2",
+                   "Terminal: 2026-12-28T06:33:30Z",
+                   "Surface-Gap-Max-S: 64"):
+        assert needle in smoke, \
+            ("test_coverage_ratchet_bound_451_exact smoke", needle)
+
+
+# [utest->req~req-029~1,req~req-031~1]
+def test_kill_207_smoke_52230224604_survivors_exact():
+    # #207 smoke 52230224604 survivors: mutant2769 equivalent
+    # False reset restructured to 0 (recount pin in
+    # test_accounting), mutant9461 elapsed format integer-exact
+    # (pin in tools/test_tools.py), record carried exact and
+    # #451/#452 gaps folded out. Red on base+test files: record
+    # absent and gaps still listed there.
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    record = open(os.path.join(
+        root, "docs/live-log-records/52230224604.md")).read()
+    for needle in ("reconstructed counts tested662 killed660 "
+                   "survived2",
+                   "no exact-line identity or interleaving claim",
+                   "mutant2769", "mutant9461"):
+        assert needle in record, \
+            ("test_kill_207_smoke_52230224604_survivors_exact",
+             needle)
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (451, 452):
+        assert not re.search(rf"(?m)^- #{n} ", gaps), \
+            f"test_kill_207_smoke_52230224604_survivors_exact #{n}"
+    src = open(os.path.join(root, "clean/log_agent.py")).read()
+    assert "recount_exact" in src
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -19363,7 +19410,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
-    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_coverage_ratchet_bound_451_exact()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_coverage_ratchet_bound_451_exact(); test_kill_207_smoke_52230224604_survivors_exact()
     test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()

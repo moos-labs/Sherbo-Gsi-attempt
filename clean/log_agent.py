@@ -1861,17 +1861,17 @@ def _accounting_recount(joblog, streamlines):
     path disagrees by name instead of closing tautologically."""
     stream = Counter(l for l in streamlines if not is_result(l))
     counts = Counter()
-    seen_run = in_echo = in_env = post = action_step = False
+    seen_run = in_echo = in_env = post = action_step = 0
     echo_n = 0
     for raw in joblog:
         s = re.sub(r"^\S+Z ", "", raw)
         if s.startswith("##[group]Run "):
-            seen_run, in_echo, in_env, echo_n = True, True, False, 0
+            seen_run, in_echo, in_env, echo_n = True, True, 0, 0
             action_step = s.startswith("##[group]Run actions/")
             counts["action_output" if action_step else "step_echo"] += 1
             continue
         if s.startswith("##[endgroup]"):
-            in_echo = in_env = False; counts["group_headers"] += 1; continue
+            in_echo = in_env = 0; counts["group_headers"] += 1; continue
         if s.startswith("##[group]"):
             counts["group_headers"] += 1; continue
         if s.startswith("##[error]Process completed"):
@@ -1911,15 +1911,15 @@ def accounting(joblog, streamlines):
     result_stream = sum(1 for l in streamlines if is_result(l))
     streamlines = [l for l in streamlines if not is_result(l)]
     stream = Counter(streamlines)  # exact-line: no stripping either side
-    c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False
+    c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0
     for l in joblog:
         s = re.sub(r"^\S+Z ", "", l)
         if s.startswith("##[group]Run "):
-            seen_run, in_echo, in_env, echo_n = True, True, False, 0
+            seen_run, in_echo, in_env, echo_n = True, True, 0, 0
             action_step = s.startswith("##[group]Run actions/")
             c["action_output" if action_step else "step_echo"] += 1; continue
         if s.startswith("##[endgroup]"):
-            in_echo = in_env = False; c["group_headers"] += 1; continue
+            in_echo = in_env = 0; c["group_headers"] += 1; continue
         if s.startswith("##[group]"):
             c["group_headers"] += 1; continue
         if s.startswith("##[error]Process completed"):
