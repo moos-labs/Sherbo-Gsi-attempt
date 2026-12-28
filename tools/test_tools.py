@@ -8536,4 +8536,50 @@ if __name__ == "__main__":
     test_kill_207_proof52176997157_runner_exact()
     test_kill_207_proof52176997157_partition_exact()
     test_cubic448_207_fixture_bounds_exact()
+    test_kill_207_smoke52230224604_partition_exact()
     print("tools tests PASS")
+
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke52230224604_partition_exact():
+    # Machine-readable gate for the 2-row smoke 52230224604
+    # partition (2 killed + 0 equivalent): exact rows, counts,
+    # row-block sha256, declared-hash equality and cited
+    # source lines exact, so the 9461 sign-flip kill does not
+    # depend on monotonic-clock origin (cubic P2).
+    import hashlib
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52230224604 subset smoke survivors "
+              "(2 = 2 killed + 0 equivalent)")
+    assert text.count(marker) == 1, marker
+    section = text.split(marker, 1)[1]
+    rows = [ln for ln in section.splitlines()
+            if ln.startswith("- 2769 ") or
+            ln.startswith("- 9461 ")]
+    expected = [
+        '- 2769 clean/log_agent.py:1922 diff=`in_echo = '
+        'in_env = 0; c["group_headers"] += 1; continue`->'
+        '`in_echo = in_env = 1; c["group_headers"] += 1; '
+        'continue` result=killed '
+        'evidence=test_accounting:red-alone',
+        '- 9461 tools/mutmut_runner.py:604 diff=`f"elapsed_s='
+        '{last_progress - start:.0f}",`->`f"elapsed_s='
+        '{last_progress + start:.0f}",` result=killed '
+        'evidence=test_mutmut_baseline_slots_444_exact:'
+        'red-alone']
+    assert rows == expected, rows
+    digest = hashlib.sha256(
+        ("\n".join(rows) + "\n").encode()).hexdigest()
+    assert digest == ("3bf43eb9010bc8b010cf37baa76efa32ecc145"
+                      "6b8e79cc0b92710dec9e1dfeef"), digest
+    assert f"Row-block sha256={digest}" in section
+    runner = open(os.path.join(
+        ROOT, "tools/mutmut_runner.py")).read().splitlines()
+    assert runner[603].strip() == \
+        'f"elapsed_s={last_progress - start:.0f}",', runner[603]
+    agent = open(os.path.join(
+        ROOT, "clean/log_agent.py")).read().splitlines()
+    assert agent[1921].strip() == \
+        'in_echo = in_env = 0; c["group_headers"] += 1; ' \
+        'continue', agent[1921]
