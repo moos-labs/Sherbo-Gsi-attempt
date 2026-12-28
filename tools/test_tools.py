@@ -590,6 +590,7 @@ def test_mutmut_parallel_guard_160():
         '( cd "/tmp/s$shard" && exec setsid env '
         'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" '
         'ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-$GROUP-$shard" '
+        'MUTMUT_BASELINE_SLOTS=2 '
         'PYTHONUNBUFFERED=1 '
         "bash -c 'ulimit -v 3145728; python3 "
         "/tmp/mutmut_runner.py --enhanced "
@@ -2627,8 +2628,8 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/governance_gate.py": 952,
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
-        "tools/mutmut_grafana.py": 831,
-        "tools/mutmut_runner.py": 674,
+        "tools/mutmut_grafana.py": 832,
+        "tools/mutmut_runner.py": 720,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -7038,6 +7039,189 @@ def test_plan_pytest_install_207_exact():
         "a:tools/test_mutmut_grafana.py"], \
         violations(same_job_unpinned)
 
+# [utest->req~req-058~1]
+def test_mutmut_baseline_slots_444_exact():
+    # #444 proof 52176997157 group0: sequential workflow
+    # baselines took ~28min inside step 5, then all 8 shards
+    # launched their enhanced full-suite baselines at once on
+    # a 4-core runner; shard7 baseline failed 1/275 under
+    # contention ~5min after launch, exit-incomplete rc=1
+    # with no failure name in the bounded tail, and the
+    # zero-row cache skip was misreported checkpoint-lost.
+    # Subset smoke at parallel 2 on the same head was clean.
+    # Controls: baseline concurrency is slot-bounded (workflow
+    # pins 2), waiting/running phases emit progress lines,
+    # child-tail surfacing keeps the FAILED summary line, the
+    # dead-shard branch prints the shard out tail, and a
+    # zero-row checkpoint skip is not checkpoint-lost.
+    import fcntl, importlib.util, time
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_444",
+        os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    wf = _wf("mutmut-parallel.yml")
+    assert "MUTMUT_BASELINE_SLOTS=2" in wf, \
+        "test_mutmut_baseline_slots_444_exact: workflow does " \
+        "not bound enhanced baseline concurrency (#444)"
+    with tempfile.TemporaryDirectory() as td:
+        # slot held by another process: acquire waits, calls
+        # progress, then rejects by name at its bound
+        held = open(os.path.join(
+            td, "enhanced-baseline-slot-0.lock"), "w")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        seen = []
+        try:
+            mr._acquire_baseline_slot(
+                1, td, wait_s=0.35,
+                progress=lambda waited: seen.append(waited))
+            raise AssertionError("full baseline slot acquired")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-baseline-slot-timeout"), e
+        assert seen, "no waiting progress callback"
+        # nested baseline inside a baseline child never waits
+        os.environ["ENHANCED_BASELINE_ACTIVE"] = "1"
+        try:
+            assert mr._acquire_baseline_slot(
+                1, td, wait_s=0.1) is None
+        finally:
+            del os.environ["ENHANCED_BASELINE_ACTIVE"]
+        fcntl.flock(held, fcntl.LOCK_UN); held.close()
+        # slots=0 is the unbounded local default; negative is
+        # a config error and rejects by name, never unbounded
+        assert mr._acquire_baseline_slot(0, td) is None
+        try:
+            mr._acquire_baseline_slot(-1, td)
+            raise AssertionError("negative baseline slots accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-baseline-slots"), e
+        fd = mr._acquire_baseline_slot(1, td, wait_s=1)
+        assert fd is not None
+        os.close(fd)
+        # child tail keeps the FAILED summary past the window
+        tail_path = os.path.join(td, "child.out")
+        open(tail_path, "w").write(
+            "FAILED tools/test_x.py::test_boom - assert 1 == 2\n"
+            + "y" * 9000 + "\n1 failed, 275 passed in 300s\n")
+        tail = mr._child_tail(tail_path)
+        assert "FAILED tools/test_x.py::test_boom" in tail, tail
+        assert "1 failed, 275 passed" in tail, tail
+        assert len(tail) <= 4000, len(tail)
+    # engine phase lines: baseline start + progress while the
+    # forked baseline runs, enumeration named after it
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import time, target\n"
+            "def test_slow():\n    time.sleep(2.2)\n"
+            "    assert target.add(2, 3) == 5\n")
+        saved = os.getcwd(); os.chdir(td)
+        os.environ["MUTMUT_PHASE_PROGRESS_S"] = "1"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main(
+                    ["--enhanced", "--paths-to-mutate",
+                     "target.py", "--tests-dir", ".",
+                     "--test-files", "test_target.py"])
+            out = buf.getvalue()
+        finally:
+            os.chdir(saved)
+            del os.environ["MUTMUT_PHASE_PROGRESS_S"]
+        assert rc == 0, (rc, out)
+        assert "enhanced-phase baseline-start" in out, out
+        assert "enhanced-phase baseline elapsed_s=" in out, out
+        assert "enhanced-enumeration" in out, out
+    # invalid slot config rejects by name before any baseline;
+    # a nested baseline restores the inherited active marker
+    # instead of deleting it (cubic P0 on this PR)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n"
+            "    assert target.add(2, 3) == 5\n")
+        saved = os.getcwd(); os.chdir(td)
+        os.environ["MUTMUT_BASELINE_SLOTS"] = "not-a-number"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main(
+                    ["--enhanced", "--paths-to-mutate",
+                     "target.py", "--tests-dir", ".",
+                     "--test-files", "test_target.py"])
+            assert rc == 1, (rc, buf.getvalue())
+            assert ("REJECT enhanced-baseline-slots "
+                    "value='not-a-number'") in buf.getvalue(), \
+                buf.getvalue()
+        finally:
+            del os.environ["MUTMUT_BASELINE_SLOTS"]
+        os.environ["ENHANCED_BASELINE_ACTIVE"] = "outer"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main(
+                    ["--enhanced", "--paths-to-mutate",
+                     "target.py", "--tests-dir", ".",
+                     "--test-files", "test_target.py"])
+            assert rc == 0, (rc, buf.getvalue())
+            assert os.environ.get(
+                "ENHANCED_BASELINE_ACTIVE") == "outer", \
+                "inherited baseline marker not restored"
+        finally:
+            os.chdir(saved)
+            del os.environ["ENHANCED_BASELINE_ACTIVE"]
+    # dead-shard branch: out tail surfaced in the job log and
+    # zero-row checkpoint skip accepted, rows>0 skip still lost
+    dead = wf[wf.index("if [ $lv_rc -eq 1 ]; then"):]
+    dead = dead[:dead.index("exit 1; fi") + len("exit 1; fi")]
+    assert "shard $shard out tail" in dead, dead
+    def dead_case(rows):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "s26"))
+            open(os.path.join(td, "s26", "out"), "w").write(
+                "cache-clearing\nFAILED x::test_boom\n")
+            if rows is not None:
+                con = sqlite3.connect(os.path.join(
+                    td, "s26", ".mutmut-cache"))
+                con.execute("CREATE TABLE Mutant "
+                            "(id INTEGER, status TEXT)")
+                con.executemany(
+                    "INSERT INTO Mutant VALUES (?, ?)",
+                    [(i, "untested") for i in range(rows)])
+                con.commit(); con.close()
+            branch = dead.replace("/tmp/s$shard/", td + "/s26/")
+            script = (
+                "shard=26; lv_rc=1; pids=''; "
+                "MUTMUT_CKPT_TMP=%s\n"
+                "sleep() { :; }\n"
+                "checkpoint_wait() { echo checkpoint_wait; }\n"
+                "checkpoint_all() { echo 26 > "
+                "%s/checkpoint.skips; echo checkpoint_all; }\n"
+                "shipper_stop() { echo shipper_stop; }\n"
+                "progress_body() { echo progress_body; }\n"
+                "ship_patch() { echo ship_patch; }\n"
+                "%s\n" % (td, td, branch))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            return r.returncode, r.stdout + r.stderr
+    rc, got = dead_case(0)
+    assert rc == 1 and "FAILED x::test_boom" in got, got
+    assert "checkpoint-lost" not in got, got
+    rc, got = dead_case(3)
+    assert rc == 1 and "FAILED x::test_boom" in got, got
+    assert "REJECT checkpoint-lost shard-death shard=26" \
+        in got, got
+
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_mutmut207_other_watchdog_survivors_exact()
@@ -7067,4 +7251,5 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
     test_plan_pytest_install_207_exact()
+    test_mutmut_baseline_slots_444_exact()
     print("tools tests PASS")

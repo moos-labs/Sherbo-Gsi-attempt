@@ -515,7 +515,10 @@ jobs:
             # so one allocating mutant is bounded in its shard
             # process (group0 death, run 51604536279) and a hanging
             # mutant is detected in 300s, not ~33min (shard17)
-            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-$GROUP-$shard" PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; python3 /tmp/mutmut_runner.py --enhanced --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
+            # #444: enhanced full-suite baselines slot-bounded
+            # to 2 concurrent (parallel-8 baseline contention
+            # failed shard7; parallel-2 smoke was clean)
+            ( cd "/tmp/s$shard" && exec setsid env MUTMUT_SHARD="$shard/$TOTAL_SHARDS" ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-$GROUP-$shard" MUTMUT_BASELINE_SLOTS=2 PYTHONUNBUFFERED=1 bash -c 'ulimit -v 3145728; python3 /tmp/mutmut_runner.py --enhanced --paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,mutmut_config.py,mutmut_merge.py,tools/governance_gate.py,tools/mutmut_parallel_plan.py,tools/validate_dispatch_inputs.py,tools/mutmut_grafana.py,tools/mutmut_runner.py,tools/mutmut_silence_watchdog.py --tests-dir clean,tools --use-coverage --rerun-all > out 2>&1; echo $? > rc' ) &
             pids="$pids $!"; shard_pid[$shard]=$!
           done
           cycles=0; ckpt_fails=0; ckpt_seen_rc=""; guard_contained=""
@@ -550,7 +553,7 @@ jobs:
               case " $shard_done " in *" $shard "*) continue;; esac
               shard_liveness $shard ${shard_pid[$shard]} $now $start_ts; lv_rc=$?
               if [ $lv_rc -eq 2 ]; then shard_done="$shard_done $shard"; echo "shard $shard terminal rc=$(cat /tmp/s$shard/rc 2>/dev/null)"; continue; fi
-              if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; ckpt_rc=1; for ckpt_try in 1 2 3; do if checkpoint_all && ! grep -qx "$shard" "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips" 2>/dev/null; then ckpt_rc=0; break; fi; sleep 10; done; if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3"; echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3" >> "/tmp/s$shard/out"; fi; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
+              if [ $lv_rc -eq 1 ]; then echo "REJECT mutmut-shard-dead shard=$shard" >> "/tmp/s$shard/out"; echo "== shard $shard out tail =="; tail -c 2000 "/tmp/s$shard/out" 2>/dev/null | tr '\r' '\n' | tail -40; for p in $pids; do kill -TERM -$p 2>/dev/null || kill -TERM $p 2>/dev/null; done; checkpoint_wait; ckpt_rc=1; dead_rows=$(timeout 30 python3 -c "import sqlite3; c=sqlite3.connect('file:/tmp/s$shard/.mutmut-cache?mode=ro',uri=True); c.execute('PRAGMA busy_timeout=5000'); t=[r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\") if {'id','status'} <= {r[1] for r in c.execute('PRAGMA table_info(\"%s\")'%r[0])}]; print(c.execute('SELECT COUNT(*) FROM \"%s\"'%t[0]).fetchone()[0] if t else -1)" 2>/dev/null || echo -1); for ckpt_try in 1 2 3; do if checkpoint_all && { ! grep -qx "$shard" "${MUTMUT_CKPT_TMP:-/tmp}/checkpoint.skips" 2>/dev/null || [ "${dead_rows:--1}" -eq 0 ]; }; then ckpt_rc=0; break; fi; sleep 10; done; if [ $ckpt_rc -ne 0 ]; then echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3"; echo "REJECT checkpoint-lost shard-death shard=$shard attempts=3" >> "/tmp/s$shard/out"; fi; shipper_stop; progress_body; for attempt in 1 2 3; do ship_patch && break; sleep 5; done; exit 1; fi
             done
             # loop ends only after the sweep above validated
             # every shard: all pids gone AND every shard marked
