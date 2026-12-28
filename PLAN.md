@@ -1166,6 +1166,19 @@ package: 98/115 COMPLETE = 85.2%
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
+Mutmut survivor partitions are exact records, never summaries:
+every subset-smoke/proof survivor is one machine-readable row
+(id, file:line, exact diff, killed/equivalent, evidence token)
+in `docs/mutmut-survivors-207.md`, row-block sha256 exact-matched
+by its partition gate; killed rows are red-alone against their
+named kill test (fast unit seams for hang-class survivors, no
+full-suite waits), equivalent rows carry per-row proof and are
+never source-pinned by the gate. Latest: re-smoke 52266220316
+partition 15 = 11 killed + 4 equivalent (row-block sha256
+be7dad1828d93092875ff80ac87c8d8155c7c7ef750641371ea6ad7c4519e0ba),
+subset smoke then fresh proof on the settled head sequenced by
+the coordinator, equivalents-only survivors required.
+
 Where each type lives (Muhammad, 2026-12-24): the template embeds
 its OWN runtime/operation tests in its `runtime_tests` field
 (folder-readback, heartbeat-liveness, challenge-last5,
