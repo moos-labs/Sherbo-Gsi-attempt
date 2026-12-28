@@ -588,7 +588,9 @@ def test_mutmut_parallel_guard_160():
               if "exec setsid" in line and "MUTMUT_SHARD=" in line]
     assert launch == [
         '( cd "/tmp/s$shard" && exec setsid env '
-        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" PYTHONUNBUFFERED=1 '
+        'MUTMUT_SHARD="$shard/$TOTAL_SHARDS" '
+        'ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-$GROUP-$shard" '
+        'PYTHONUNBUFFERED=1 '
         "bash -c 'ulimit -v 3145728; python3 "
         "/tmp/mutmut_runner.py --enhanced "
         "--paths-to-mutate clean/log_agent.py,clean/coverage_gate.py,"
@@ -4953,7 +4955,7 @@ def test_memory_guard_422_exact():
     wait = wait[:wait.index("wait $pids")]
     assert wait.index("memory_guard") < \
         wait.index("shard_liveness $shard"), wait
-    branch = wait[wait.index("if ! memory_guard; then"):]
+    branch = wait[wait.index("memory_guard; mg_rc=$?"):]
     branch = branch[:branch.index("exit 1; fi") + len("exit 1; fi")]
     order = ("kill -TERM -$p", "checkpoint_wait",
              "checkpoint_all", "shipper_stop", "progress_body",
@@ -5200,14 +5202,16 @@ def test_memory_guard_shard_bound_422_exact():
         "worst_count=17" in got and "rc=1" in got, got
     # observed explosion shape elapsed3301: our96 ram25 with
     # one shard tree 61 must reject by name naming the shard,
-    # a minute before the aggregate 136/33 trip
+    # a minute before the aggregate 136/33 trip; aggregate
+    # intact, so rc=2 per-shard containment class (#422
+    # shard15 follow-up), not kill-all rc=1
     got = run_case(25, [61, 5, 5, 5, 5, 5, 5, 5])
     assert "REJECT mutmut-memory-guard" in got and \
         "ram_pct=25" in got and "our_count=96" in got and \
         "shard=16" in got and "worst_count=61" in got and \
         "shard_bound=32" in got and \
         "counts=16:61,17:5,18:5,19:5,20:5,21:5,22:5,23:5" \
-        in got and "rc=1" in got, got
+        in got and "rc=2" in got, got
     # observed guard trip 136/33 names the exploding shard
     got = run_case(33, [101, 5, 5, 5, 5, 5, 5, 5])
     assert "REJECT mutmut-memory-guard" in got and \
