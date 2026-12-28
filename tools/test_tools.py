@@ -7887,9 +7887,8 @@ def _kill_207_proof52176997157_runner_exact_body():
                 os.WEXITSTATUS = real_wexitstatus
         finally:
             os.chdir(saved_cwd)
-    # pycache depth tree + config-missing reject exact:
-    # depth<=1 pycache removed, deeper kept, a pycache
-    # regular file is ignored, never an error
+    # warm bytecode (#431) + config-missing reject exact:
+    # pycache tree kept whole, never deleted at engine start
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "a", "b", "__pycache__"))
         os.makedirs(os.path.join(td, "c", "__pycache__"))
@@ -7914,8 +7913,8 @@ def _kill_207_proof52176997157_runner_exact_body():
                     "path='no-such-config.py'"), e
         finally:
             os.chdir(saved_cwd)
-        assert not os.path.exists(
-            os.path.join(td, "c", "__pycache__"))
+        assert os.path.exists(
+            os.path.join(td, "c", "__pycache__", "x"))
         assert os.path.islink(
             os.path.join(td, "a", "__pycache__"))
         assert os.path.exists(os.path.join(
