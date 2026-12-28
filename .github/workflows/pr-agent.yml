@@ -109,7 +109,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
-          wait, reason = 30, "upstream-or-model"
+          # 65 s floor: attempt 2 must start outside the Groq
+          # 8000 tokens/min window attempt 1 may have consumed
+          # (input <= 6000 per attempt; two cannot share a minute)
+          wait, reason = 65, "upstream-or-model"
           try:
               req = urllib.request.Request(
                   "https://api.github.com/rate_limit",
@@ -122,7 +125,7 @@ jobs:
                     f"{core['remaining']} reset={core['reset']}")
               if core["remaining"] == 0:
                   reason = "github-api-rate-limit"
-                  wait = min(600, max(30, core["reset"]
+                  wait = min(600, max(65, core["reset"]
                                       - int(time.time()) + 5))
           except Exception as exc:  # probe failure is named, bounded
               print(f"pr-agent-retry rate probe failed: {exc!r}")

@@ -3280,6 +3280,15 @@ def test_pr_agent_reviewer_acting_live():
     assert "skipped-github-rate-limit" in plan, \
         "PLAN REQ-002 probe claim unqualified for rate-limit path"
     assert "trial-monthly-cap" in wf, wf
+    # cubic P2 on PR #459: per-attempt cap (7000 total, input
+    # <= 6000) plus a 30 s retry could put attempt 2 inside the
+    # same Groq 8000 tokens/min window attempt 1 consumed, so
+    # the retry would rate-limit itself. The wait floor is 65 s
+    # on both paths, pinned in workflow and PLAN.
+    assert "wait, reason = 65" in wf, wf
+    assert "max(65," in wf, wf
+    assert "default retry wait is 65 s" in plan, \
+        "PLAN REQ-002 retry-wait floor unpinned"
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
