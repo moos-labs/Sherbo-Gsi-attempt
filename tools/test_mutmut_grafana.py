@@ -6785,6 +6785,15 @@ def test_kill_207_smoke_52138399275_partition_exact():
         if digest != "d35f1a07aef0e7853c1406ac606366cb7bce004824d457657af9781a400d09da":
             return (f"smoke52138399275 partition row-block "
                     f"sha256 {digest} (#207)")
+        # declared hash in the section prose must equal the
+        # recomputed digest (#444 cubic: loc-ref shift updated
+        # the pin but not the declaration, gate stayed green)
+        declared = re.findall(
+            r"Row-block sha256=([0-9a-f]{64})", sec)
+        if declared != [digest]:
+            return (f"smoke52138399275 partition declared "
+                    f"row-block sha256 {declared} != "
+                    f"{digest} (#207)")
         return None
     def source_reject(rows):
         cache = {}
@@ -6836,6 +6845,10 @@ def test_kill_207_smoke_52138399275_partition_exact():
             ("altered-main-sha", section.replace(
                 "6a4f46774e142fd11a7000c15fdc9e3c51af39c6",
                 "6a4f46774e142fd11a7000c15fdc9e3c51af39c7", 1)),
+            ("altered-declared-hash", section.replace(
+                "Row-block sha256=d35f1a07aef0e7853c1406ac606366"
+                "cb7bce004824d457657af9781a400d09da",
+                "Row-block sha256=" + "0" * 64, 1)),
             ("duplicate-metadata", section + "\n" + (
                 "Enhanced smoke run 52138399275 on main "
                 "6a4f46774e142fd11a7000c15fdc9e3c51af39c6, "

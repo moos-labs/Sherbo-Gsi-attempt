@@ -2627,7 +2627,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 832,
-        "tools/mutmut_runner.py": 716,
+        "tools/mutmut_runner.py": 720,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -6752,7 +6752,7 @@ def test_plan_pytest_install_207_exact():
     # #207 re-smoke 52161891498: plan job grafana step ran
     # tools/test_mutmut_grafana.py with no pytest installed; its
     # kill test calls mr.run_tests_forked, which imports pytest
-    # (tools/mutmut_runner.py:544), so plan died
+    # (tools/mutmut_runner.py:443), so plan died
     # ModuleNotFoundError and mutmut was skipped, zero shards.
     # Structural gate, not one step: every workflow job that runs
     # a test file needing pytest (direct import, -m pytest, or
