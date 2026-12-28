@@ -1585,3 +1585,23 @@ Subset smoke run 52230224604 on main 48aeef1de0b0488f41c2d884db01530178f48ab2, s
 
 - 2769 clean/log_agent.py:1922 diff=`in_echo = in_env = 0; c["group_headers"] += 1; continue`->`in_echo = in_env = 1; c["group_headers"] += 1; continue` result=killed evidence=test_accounting:red-alone
 - 9461 tools/mutmut_runner.py:604 diff=`f"elapsed_s={last_progress - start:.0f}",`->`f"elapsed_s={last_progress + start:.0f}",` result=killed evidence=test_mutmut_baseline_slots_444_exact:red-alone
+
+## Run 52266220316 subset re-smoke survivors (15 = 11 killed + 4 equivalent)
+
+Subset re-smoke run 52266220316 on main c6a71f73ee0583f9389b66aff0bbc08b6d66cb2d, shards 0-1 resume=false: universe 10387, owned 658 = 643 killed + 15 survived, all tools/mutmut_runner.py undocumented, hang-class elapsed 221-305s, guards/diag pass, record docs/live-log-records/52266220316.md. Rows below are exact file:line+diff on that head (mutmut_runner.py unchanged by PR #459/#460, lines re-verified on settled main). Killed rows: each mutant applied alone is red against test_kill_207_smoke52266220316_runner_exact, green unmutated (verified 2026-12-28, 11/11 red-alone, fast unit seams, no 221-305s waits). Equivalent rows carry their proof after `--`. Row-block sha256=be7dad1828d93092875ff80ac87c8d8155c7c7ef750641371ea6ad7c4519e0ba.
+
+- 9531 tools/mutmut_runner.py:673 diff=`_done, status = os.waitpid(pid, 0)`->`_done, status = os.waitpid(pid, 1)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9639 tools/mutmut_runner.py:737 diff=`"REJECT enhanced-arg baseline-s "`->`"XXREJECT enhanced-arg baseline-s XX"` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9640 tools/mutmut_runner.py:738 diff=`f"value={argv[i]!r}")`->`f"XXvalue={argv[i]!r}XX")` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9698 tools/mutmut_runner.py:833 diff=`swallow_output=True,`->`swallow_output=False,` result=equivalent evidence=proof -- swallow_output True->False in enhanced Config: read only on mutmut pre/post_mutation callback branches and run_mutation_tests progress, both None/never called by the enhanced engine (own fork worker, add_mutations_by_file only); unread
+- 9827 tools/mutmut_runner.py:961 diff=`counts["skipped"] += 1`->`counts["skipped"] = 1` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9855 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline / 10.0, cap_s=300.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9856 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline * 11.0, cap_s=300.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9857 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline * 10.0, cap_s=301.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9975 tools/mutmut_runner.py:1089 diff=`if len(reference) < 100 or len(statuses) != len(reference):`->`if len(reference) <= 100 or len(statuses) != len(reference):` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 9976 tools/mutmut_runner.py:1089 diff=`if len(reference) < 100 or len(statuses) != len(reference):`->`if len(reference) < 101 or len(statuses) != len(reference):` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 10022 tools/mutmut_runner.py:1153 diff=`source=source, index=0)`->`source=source, index=1)` result=equivalent evidence=proof -- Context index 0->1 in verdict-identity reference: mutmut mutate_node resets index=0 on the first line change and the fixture first mutatable node is not on line 0, so the initial index is overwritten before any mutation candidate; identical
+- 10048 tools/mutmut_runner.py:1185 diff=`f"hash={enumeration_hash(rows)}", flush=True)`->`f"XXhash={enumeration_hash(rows)}XX", flush=True)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 10049 tools/mutmut_runner.py:1185 diff=`f"hash={enumeration_hash(rows)}", flush=True)`->`f"hash={enumeration_hash(rows)}", flush=False)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone
+- 10095 tools/mutmut_runner.py:1249 diff=`rc = 1`->`rc = 2` result=equivalent evidence=proof -- rc 1->2 on subprocess timeout: rc is consumed only by map_exit(rc) which maps every nonzero to 1; identical
+- 10096 tools/mutmut_runner.py:1249 diff=`rc = 1`->`rc = None` result=equivalent evidence=proof -- rc 1->None on subprocess timeout: rc is consumed only by map_exit(rc) which maps None (not == 0) to 1; identical

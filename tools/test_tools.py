@@ -8752,6 +8752,359 @@ def test_idle_pr_watch_456_exact():
     assert out.startswith("SILENT "), out
     assert state == "", state
 
+# [utest->req~req-062~1]
+def test_kill_207_smoke52266220316_runner_exact():
+    # Re-smoke 52266220316 survivors (15, all
+    # tools/mutmut_runner.py, hang-class elapsed 221-305s):
+    # 11 killed here by fast unit seams (no 221-305s waits),
+    # 4 equivalent with proof in the partition section
+    # (833 swallow_output, 1153 Context index, 1249 rc=1
+    # both forms). Each killed mutant applied alone is red
+    # against this test, green unmutated (red-alone).
+    import collections, importlib.util, types
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_kill15",
+        os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    # 737/738: baseline-s reject message exact, both halves
+    for bad in ("0", "-1", "nan", "inf", "abc"):
+        try:
+            mr._parse_enhanced(
+                ["--paths-to-mutate", "x",
+                 "--baseline-s", bad])
+            raise AssertionError(
+                f"baseline-s {bad} accepted")
+        except RuntimeError as e:
+            assert str(e) == (
+                "REJECT enhanced-arg baseline-s "
+                f"value={bad!r}"), (bad, e)
+    # 1089 both: exactly 100 reference rows is accepted
+    # (<=100 and <101 mutants both reject at the bound)
+    rows100 = [("f.py", i, 0, "x = 1", "ok_killed")
+               for i in range(100)]
+    out100 = mr._verdict_identity_rows(
+        rows100, ["bad_survived"] * 100)
+    assert len(out100) == 100
+    assert out100[0][-1] == "bad_survived"
+    assert out100[-1][-1] == "bad_survived"
+    for n in (99,):
+        try:
+            mr._verdict_identity_rows(
+                rows100[:n], ["ok_killed"] * n)
+            raise AssertionError(f"{n} rows accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-verdict-identity"), e
+    # 673: final reap is a blocking waitpid(pid, 0), never
+    # WNOHANG (a WNOHANG reap can return (0, 0) and fake a
+    # clean exit / crash-reject a live worker)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_fast15.py"), "w").write(
+            "def test_fast15():\n    assert True\n")
+        saved_cwd = os.getcwd()
+        real_waitpid = os.waitpid
+        waitpid_calls = []
+        def recording_waitpid(pid, flags):
+            waitpid_calls.append((pid, flags))
+            return real_waitpid(pid, flags)
+        os.chdir(td)
+        os.waitpid = recording_waitpid
+        try:
+            rc, _dur, _el = mr.run_tests_forked(
+                ["test_fast15.py::test_fast15"],
+                timeout_s=30.0, cap_s=30.0)
+        finally:
+            os.waitpid = real_waitpid
+            os.chdir(saved_cwd)
+        assert rc == 0, rc
+        worker_calls = [(p, f) for p, f in waitpid_calls
+                        if p > 0]
+        assert worker_calls, waitpid_calls
+        assert worker_calls[-1][1] == 0, (
+            "final reap not blocking", worker_calls)
+    # fake-mutmut harness for _main_enhanced seams
+    # (961 skipped count, 994 rerun-all bound exact)
+    def fake_run(ids, fork_results, config_text):
+        td = tempfile.mkdtemp()
+        open(os.path.join(td, "target.py"), "w").write(
+            "x = 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "def test_ok():\n    assert True\n")
+        open(os.path.join(td, "cfg.py"), "w").write(
+            config_text)
+        fork_calls, updates = [], []
+        fake = types.ModuleType("mutmut")
+        fake.__path__ = []
+        fake_cache = types.ModuleType("mutmut.cache")
+        import importlib.machinery as _mach
+        fake.__spec__ = _mach.ModuleSpec("mutmut", None)
+        fake_cache.__spec__ = _mach.ModuleSpec(
+            "mutmut.cache", None)
+        class FakeConfig:
+            def __init__(self, **kw):
+                self.__dict__.update(kw)
+        class FakeCtx:
+            def __init__(self, **kw):
+                self.__dict__.update(kw)
+                self.skip = False
+                self.current_line_index = 0
+        fake.Config = FakeConfig
+        fake.Context = FakeCtx
+        fake.mutations_by_type = {}
+        fake.add_mutations_by_file = (
+            lambda by_file, filename, synonyms, config:
+            by_file.__setitem__(filename, list(ids)))
+        fake_cache.db = types.SimpleNamespace(provider=None)
+        fake_cache.cached_hash_of_tests = lambda: "h"
+        fake_cache.cached_test_time = lambda: None
+        fake_cache.hash_of_tests = lambda dirs: "h"
+        fake_cache.set_cached_test_time = lambda *a: None
+        fake_cache.update_line_numbers = lambda f: None
+        fake_cache.get_cached_mutation_statuses = (
+            lambda filename, mids, tests_hash: {})
+        fake_cache.update_mutant_status = (
+            lambda **kw: updates.append(kw))
+        fake.cache = fake_cache
+        results = list(fork_results)
+        def fake_forked(nodeids, timeout_s, cap_s=300.0,
+                        progress_label=None):
+            fork_calls.append(
+                (list(nodeids), timeout_s, cap_s))
+            return results.pop(0)
+        saved_modules = {k: sys.modules.get(k) for k in
+                         ("mutmut", "mutmut.cache")}
+        saved_forked = mr.run_tests_forked
+        saved_capture = mr.capture_sites
+        saved_mutated = mr.mutated_source
+        saved_slots = os.environ.get(
+            "MUTMUT_BASELINE_SLOTS")
+        sys.modules["mutmut"] = fake
+        sys.modules["mutmut.cache"] = fake_cache
+        mr.run_tests_forked = fake_forked
+        mr.capture_sites = (
+            lambda filename, source, config=None: (None, [
+                (m.line_number, m.index, m.line, None,
+                 "value", "1", "2") for m in ids]))
+        mr.mutated_source = (
+            lambda tree, site, remove_newline=False:
+            "x = 1\n")
+        os.environ["MUTMUT_BASELINE_SLOTS"] = "0"
+        saved = os.getcwd()
+        os.chdir(td)
+        import contextlib, io
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = mr._main_enhanced([
+                    "--paths-to-mutate", "target.py",
+                    "--tests-dir", ".",
+                    "--test-files", "test_target.py",
+                    "--baseline-s", "10",
+                    "--rerun-all",
+                    "--config", "cfg.py"])
+        finally:
+            os.chdir(saved)
+            mr.run_tests_forked = saved_forked
+            mr.capture_sites = saved_capture
+            mr.mutated_source = saved_mutated
+            for k, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = mod
+            if saved_slots is None:
+                os.environ.pop(
+                    "MUTMUT_BASELINE_SLOTS", None)
+            else:
+                os.environ["MUTMUT_BASELINE_SLOTS"] = \
+                    saved_slots
+        return rc, buf.getvalue(), fork_calls, updates
+    _Mid = collections.namedtuple(
+        "_Mid", "line_number index line")
+    def mid(line, index=0):
+        return _Mid(line, index, "x = 1")
+    # 961: two skipped mutants count skipped=2, never
+    # reset to 1 by the second skip
+    rc, out, fork_calls, updates = fake_run(
+        [mid(0), mid(1)], [],
+        "def pre_mutation(context):\n"
+        "    context.skip = True\n")
+    assert rc == 0, (rc, out)
+    assert "'skipped': 2" in out, out
+    assert [u["status"] for u in updates] == \
+        ["skipped", "skipped"], updates
+    assert fork_calls == [], fork_calls
+    # 994 all three: rerun-all second run bound is
+    # baseline*10.0 with cap 300.0 exact (baseline=10:
+    # /10 gives 1.0, *11 gives 110.0, cap 301 differs)
+    rc, out, fork_calls, updates = fake_run(
+        [mid(0)], [(0, {}, 0.01), (1, {}, 0.01)],
+        "def pre_mutation(context):\n"
+        "    context.config.test_command += "
+        "' \\\"test_target.py::test_ok\\\"'\n")
+    assert rc == 0, (rc, out)
+    assert len(fork_calls) == 2, fork_calls
+    assert fork_calls[0][1] == 100.0, fork_calls
+    assert fork_calls[0][2] == 300.0, fork_calls
+    assert fork_calls[1][0] == ["test_target.py"], \
+        fork_calls
+    assert fork_calls[1][1] == 100.0, fork_calls
+    assert fork_calls[1][2] == 300.0, fork_calls
+    assert updates[0]["status"] == "ok_killed", updates
+    # 1185 both: verdict-identity summary line exact and
+    # flushed (XX-wrapped hash text or flush=False red)
+    ids100 = [mid(i) for i in range(100)]
+    reference = [("target.py", m.line_number, m.index,
+                  m.line, "ok_killed") for m in ids100]
+    expected_hash = mr.enumeration_hash(reference)
+    fake = types.ModuleType("mutmut")
+    fake.__path__ = []
+    fake_cache = types.ModuleType("mutmut.cache")
+    import importlib.machinery as _mach
+    fake.__spec__ = _mach.ModuleSpec("mutmut", None)
+    fake_cache.__spec__ = _mach.ModuleSpec(
+        "mutmut.cache", None)
+    fake.mutmut_config = None
+    fake.mutations_by_type = {}
+    class FakeConfig2:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+    class FakeCtx2:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+    fake.Config = FakeConfig2
+    fake.Context = FakeCtx2
+    fake.add_mutations_by_file = (
+        lambda by_file, filename, synonyms, config:
+        by_file.__setitem__(filename, list(ids100)))
+    fake.run_mutation = lambda ctx, cb: "ok_killed"
+    class _Pool:
+        @property
+        def filename(self):
+            return os.path.abspath(".mutmut-cache")
+    fake_cache.db = types.SimpleNamespace(
+        provider=types.SimpleNamespace(pool=_Pool()))
+    fake_cache.update_line_numbers = lambda f: None
+    fake.cache = fake_cache
+    saved_modules = {k: sys.modules.get(k) for k in
+                     ("mutmut", "mutmut.cache")}
+    saved_main_enhanced = mr.main_enhanced
+    saved_stdout = sys.stdout
+    saved_dwb = os.environ.get("PYTHONDONTWRITEBYTECODE")
+    def fake_main_enhanced(argv):
+        import sqlite3
+        con = sqlite3.connect(".mutmut-cache")
+        con.execute(
+            "CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.executemany(
+            "INSERT INTO Mutant VALUES (?, ?)",
+            [(i, "ok_killed") for i in range(100)])
+        con.commit()
+        con.close()
+        return 0
+    class RecordingStdout:
+        def __init__(self):
+            self.parts = []
+            self.flushes = 0
+        def write(self, text):
+            self.parts.append(text)
+            return len(text)
+        def flush(self):
+            self.flushes += 1
+    recorder = RecordingStdout()
+    sys.modules["mutmut"] = fake
+    sys.modules["mutmut.cache"] = fake_cache
+    mr.main_enhanced = fake_main_enhanced
+    sys.stdout = recorder
+    try:
+        rows = mr.verdict_identity_gate(
+            expected_hash=expected_hash)
+    finally:
+        sys.stdout = saved_stdout
+        mr.main_enhanced = saved_main_enhanced
+        for k, mod in saved_modules.items():
+            if mod is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = mod
+        if saved_dwb is None:
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+        else:
+            os.environ["PYTHONDONTWRITEBYTECODE"] = \
+                saved_dwb
+    assert len(rows) == 100, len(rows)
+    printed = "".join(recorder.parts)
+    assert printed == (
+        "verdict-identity mutants=100 "
+        "counts={'ok_killed': 100} "
+        f"hash={expected_hash}\n"), printed
+    assert recorder.flushes >= 1, recorder.flushes
+
+# [utest->req~req-062~1]
+def test_kill_207_smoke52266220316_partition_exact():
+    # Machine-readable gate for the 15-row re-smoke
+    # 52266220316 partition (11 killed + 4 equivalent):
+    # exact rows, row-block sha256, declared-hash equality
+    # and cited source lines exact.
+    import hashlib
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52266220316 subset re-smoke survivors "
+              "(15 = 11 killed + 4 equivalent)")
+    assert text.count(marker) == 1, marker
+    section = text.split(marker, 1)[1]
+    ids = [9531, 9639, 9640, 9698, 9827, 9855, 9856, 9857,
+           9975, 9976, 10022, 10048, 10049, 10095, 10096]
+    rows = [ln for ln in section.splitlines()
+            if any(ln.startswith(f"- {i} ") for i in ids)]
+    expected = [
+        '- 9531 tools/mutmut_runner.py:673 diff=`_done, status = os.waitpid(pid, 0)`->`_done, status = os.waitpid(pid, 1)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9639 tools/mutmut_runner.py:737 diff=`"REJECT enhanced-arg baseline-s "`->`"XXREJECT enhanced-arg baseline-s XX"` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9640 tools/mutmut_runner.py:738 diff=`f"value={argv[i]!r}")`->`f"XXvalue={argv[i]!r}XX")` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9698 tools/mutmut_runner.py:833 diff=`swallow_output=True,`->`swallow_output=False,` result=equivalent evidence=proof -- swallow_output True->False in enhanced Config: read only on mutmut pre/post_mutation callback branches and run_mutation_tests progress, both None/never called by the enhanced engine (own fork worker, add_mutations_by_file only); unread',
+        '- 9827 tools/mutmut_runner.py:961 diff=`counts["skipped"] += 1`->`counts["skipped"] = 1` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9855 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline / 10.0, cap_s=300.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9856 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline * 11.0, cap_s=300.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9857 tools/mutmut_runner.py:994 diff=`timeout_s=baseline * 10.0, cap_s=300.0)`->`timeout_s=baseline * 10.0, cap_s=301.0)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9975 tools/mutmut_runner.py:1089 diff=`if len(reference) < 100 or len(statuses) != len(reference):`->`if len(reference) <= 100 or len(statuses) != len(reference):` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 9976 tools/mutmut_runner.py:1089 diff=`if len(reference) < 100 or len(statuses) != len(reference):`->`if len(reference) < 101 or len(statuses) != len(reference):` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 10022 tools/mutmut_runner.py:1153 diff=`source=source, index=0)`->`source=source, index=1)` result=equivalent evidence=proof -- Context index 0->1 in verdict-identity reference: mutmut mutate_node resets index=0 on the first line change and the fixture first mutatable node is not on line 0, so the initial index is overwritten before any mutation candidate; identical',
+        '- 10048 tools/mutmut_runner.py:1185 diff=`f"hash={enumeration_hash(rows)}", flush=True)`->`f"XXhash={enumeration_hash(rows)}XX", flush=True)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 10049 tools/mutmut_runner.py:1185 diff=`f"hash={enumeration_hash(rows)}", flush=True)`->`f"hash={enumeration_hash(rows)}", flush=False)` result=killed evidence=test_kill_207_smoke52266220316_runner_exact:red-alone',
+        '- 10095 tools/mutmut_runner.py:1249 diff=`rc = 1`->`rc = 2` result=equivalent evidence=proof -- rc 1->2 on subprocess timeout: rc is consumed only by map_exit(rc) which maps every nonzero to 1; identical',
+        '- 10096 tools/mutmut_runner.py:1249 diff=`rc = 1`->`rc = None` result=equivalent evidence=proof -- rc 1->None on subprocess timeout: rc is consumed only by map_exit(rc) which maps None (not == 0) to 1; identical',
+    ]
+    assert rows == expected, rows
+    assert sum("result=killed" in r for r in rows) == 11
+    assert sum("result=equivalent" in r for r in rows) == 4
+    digest = hashlib.sha256(
+        ("\n".join(rows) + "\n").encode()).hexdigest()
+    assert digest == 'be7dad1828d93092875ff80ac87c8d8155c7c7ef750641371ea6ad7c4519e0ba', digest
+    assert f"Row-block sha256={digest}" in section
+    runner = open(os.path.join(
+        ROOT, "tools/mutmut_runner.py")).read().splitlines()
+    # killed rows only: source-pinning equivalent lines
+    # (9698/10022/10095/10096 proven, not meta-killed)
+    # would kill them meta-textually in a mutmut run
+    for ln_no, fragment in (
+            (673, "os.waitpid(pid, 0)"),
+            (737, '"REJECT enhanced-arg baseline-s "'),
+            (738, 'f"value={argv[i]!r}")'),
+            (961, 'counts["skipped"] += 1'),
+            (994, "timeout_s=baseline * 10.0, cap_s=300.0)"),
+            (1089, "len(reference) < 100"),
+            (1185, 'f"hash={enumeration_hash(rows)}", '
+                   "flush=True)")):
+        assert fragment in runner[ln_no - 1], (
+            ln_no, runner[ln_no - 1])
+    # made-to-fail: a doctored row must not match
+    doctored = list(rows)
+    doctored[0] = doctored[0].replace(
+        "result=killed", "result=equivalent")
+    assert doctored != expected
+
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_enhanced_warm_bytecode_431_exact()
@@ -8788,6 +9141,8 @@ if __name__ == "__main__":
     test_kill_207_proof52176997157_partition_exact()
     test_cubic448_207_fixture_bounds_exact()
     test_kill_207_smoke52230224604_partition_exact()
+    test_kill_207_smoke52266220316_runner_exact()
+    test_kill_207_smoke52266220316_partition_exact()
     test_idle_pr_watch_456_exact()
     print("tools tests PASS")
 
