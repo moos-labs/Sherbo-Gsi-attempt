@@ -2629,7 +2629,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 832,
-        "tools/mutmut_runner.py": 720,
+        "tools/mutmut_runner.py": 725,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -7024,6 +7024,85 @@ def test_enhanced_python_mutant_engine_exact():
         assert e.code == 1, e.code
     finally:
         sys.argv = saved_argv
+
+
+# [utest->req~req-058~1]
+def test_enhanced_warm_bytecode_431_exact():
+    # #431 rate: deleting __pycache__ + dont_write_bytecode made
+    # every fork child recompile/rewrite huge test files per
+    # mutant (98% of cycle, 4.51 vs old 6.95/min/shard). Warm
+    # bytecode for test/unmutated modules, invalidate ONLY the
+    # mutated module: a same-size same-mtime mutant must still
+    # be killed, never masked by a stale .pyc.
+    import glob
+    import importlib.util
+    import py_compile
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_warm", os.path.join(
+            ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    with tempfile.TemporaryDirectory() as td:
+        target = os.path.join(td, "target.py")
+        open(target, "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n")
+        # warm both .pyc, then same-size mutant, mtime restored
+        # to the .pyc header second: stale mask shape exact
+        stamp = int(os.stat(target).st_mtime)
+        py_compile.compile(target, doraise=True)
+        py_compile.compile(os.path.join(td, "test_target.py"),
+                           doraise=True)
+        open(target, "w").write(
+            "def add(a, b):\n    return a - b\n")
+        os.utime(target, (stamp, stamp))
+        saved = os.getcwd()
+        os.chdir(td)
+        try:
+            mr._invalidate_bytecode("target.py")
+            assert not glob.glob(os.path.join(
+                td, "__pycache__", "target.*.pyc")), \
+                "mutated module .pyc not invalidated"
+            assert glob.glob(os.path.join(
+                td, "__pycache__", "test_target.*.pyc")), \
+                "test module warm .pyc deleted"
+            rc, _d, _e = mr.run_tests_forked(
+                ["test_target.py::test_add"],
+                timeout_s=30.0, cap_s=30.0)
+        finally:
+            os.chdir(saved)
+        assert rc != 0, "same-size same-mtime mutant masked"
+    # end-to-end: engine run leaves warm test bytecode behind
+    # (baseline pre-warms) and still kills
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n    assert target.add(2, 3) == 5\n")
+        import contextlib, io
+        buf = io.StringIO(); saved = os.getcwd(); os.chdir(td)
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc_main = mr.main(
+                    ["--enhanced", "--paths-to-mutate", "target.py",
+                     "--tests-dir", ".",
+                     "--test-files", "test_target.py",
+                     "--baseline-s", "10"])
+        finally:
+            os.chdir(saved)
+        assert rc_main in (0, 2), (rc_main, buf.getvalue())
+        con = sqlite3.connect(os.path.join(td, ".mutmut-cache"))
+        rows = dict(con.execute(
+            "SELECT status, COUNT(*) FROM Mutant "
+            "GROUP BY status").fetchall())
+        con.close()
+        assert rows.get("ok_killed", 0) >= 1, rows
+        assert glob.glob(os.path.join(
+            td, "__pycache__", "test_target.*.pyc")), \
+            "no warm test bytecode after engine run"
 
 
 # [utest->req~req-058~1]
