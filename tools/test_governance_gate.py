@@ -3206,19 +3206,28 @@ def test_pr_agent_reviewer_acting_live():
     assert "exit 1" in wf.split("pr-agent-failed named reject")[1]
     # #457: Cohere Trial monthly cap (1000 calls/month) exhausted
     # 2026-12-28 and both models shared that key, so the fallback
-    # could not save either attempt. Primary must be a different
-    # provider (Groq, already-provisioned secret), fallbacks must
-    # cross providers, and the prompt must be capped under the
-    # Groq free 8000 tokens/min bound -- in BOTH attempts.
-    assert wf.count("secrets.GROQ_API_KEY") == 2, wf
-    assert wf.count("secrets.COHERE_API_KEY") == 2, wf
-    assert wf.count(
-        "config.model: groq/openai/gpt-oss-120b") == 2, wf
-    assert "config.model: cohere/" not in wf, wf
-    assert wf.count("groq/qwen/qwen3.8-27b") == 2, wf
-    assert wf.count("cohere/command-a-03-2025") == 2, wf
-    assert wf.count("config.max_model_tokens: 6000") == 2, wf
-    assert wf.count("config.max_output_tokens: 1500") == 2, wf
+    # could not save either attempt. Each attempt block, parsed
+    # separately, must carry the identical ordered configuration:
+    # Groq primary on its own secret, fallbacks crossing providers
+    # in order, prompt+output budget under the Groq free 8000
+    # tokens/min bound (3500+4096; PR-Agent raises output caps
+    # below 4096 to 4096), custom token limit for the Groq models
+    # absent from its table. Global counts would pass with one
+    # attempt broken, so they are not used here.
+    attempts = wf.split("the-pr-agent/pr-agent@")[1:]
+    assert len(attempts) == 2, wf
+    for block in attempts:
+        env = block.split("github_action_config.auto_review")[0]
+        ordered = [env.index(s) for s in (
+            "secrets.GROQ_API_KEY", "secrets.COHERE_API_KEY",
+            "config.model: groq/openai/gpt-oss-120b",
+            "config.fallback_models:",
+            "groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025",
+            "config.max_model_tokens: 3500",
+            "config.max_output_tokens: 4096",
+            "config.custom_model_max_tokens: 131072")]
+        assert ordered == sorted(ordered), env
+        assert "config.model: cohere/" not in env, env
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
