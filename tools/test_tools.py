@@ -7405,8 +7405,7 @@ def test_207_444_baseline_slots_inherited_env_exact():
                 os.environ[k] = v
 
 
-# [utest->req~req-062~1]
-def test_kill_207_proof52176997157_runner_exact():
+def _kill_207_proof52176997157_runner_exact_body():
     # Proof 52176997157 killable runner survivors (92, keyed by
     # exact file:line+diff in docs/mutmut-survivors-207.md,
     # re-keyed to main fc9fb499): marker/order/capture exact,
@@ -7750,7 +7749,7 @@ def test_kill_207_proof52176997157_runner_exact():
             try:
                 mr.run_tests_forked(
                     ["test_hang3.py::test_hang3"],
-                    timeout_s=6.0, cap_s=10.0)
+                    timeout_s=12.0, cap_s=15.0)
                 raise AssertionError("hang accepted")
             except mr.EnhancedTimeout:
                 pass
@@ -8154,6 +8153,22 @@ def test_kill_207_proof52176997157_runner_exact():
         "verdict-identity", gate_config
 
 
+# [utest->req~req-062~1]
+def test_kill_207_proof52176997157_runner_exact():
+    # outer finally: the generated shard marker must not
+    # leak into later tests/subprocesses on any path,
+    # including an assertion failure inside the body
+    saved_marker_env = os.environ.pop(
+        "ENHANCED_SHARD_MARKER", None)
+    try:
+        _kill_207_proof52176997157_runner_exact_body()
+    finally:
+        if saved_marker_env is None:
+            os.environ.pop("ENHANCED_SHARD_MARKER", None)
+        else:
+            os.environ["ENHANCED_SHARD_MARKER"] = \
+                saved_marker_env
+
 
 # [utest->req~req-062~1]
 def test_kill_207_proof52176997157_partition_exact():
@@ -8289,6 +8304,75 @@ def test_kill_207_proof52176997157_partition_exact():
             f"proof52176997157 partition control {label} " \
             f"accepted (#207)"
 
+
+# [utest->req~req-062~1]
+def test_cubic448_207_fixture_bounds_exact():
+    # PR #448 cubic P2s on the proof52176997157 runner kill
+    # fixture: the timeout-orphan readiness wait must end
+    # before the forced timeout kills the worker (else the
+    # post-timeout spawner.pid read can race a slow start),
+    # and the generated shard marker must be restored to
+    # its pre-fixture env value instead of leaking into
+    # later tests/subprocesses in the shared process.
+    import re
+    src = open(os.path.join(
+        ROOT, "tools/test_tools.py")).read()
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    phrase = (
+        "cubic448 fixture bounds: timeout-orphan "
+        "readiness 10.0s below forced timeout_s=12.0 "
+        "cap_s=15.0 and shard marker env restored in "
+        "outer finally")
+    restore = (
+        "        if saved_marker_env is None:\n"
+        "            os.environ.pop("
+        "\"ENHANCED_SHARD_MARKER\", None)\n"
+        "        else:\n"
+        "            os.environ[\"ENHANCED_SHARD_MARKER\"]"
+        " = \\\n"
+        "                saved_marker_env\n")
+    def check(text, plan_text):
+        hang = text.split(
+            'open("test_hang3.py"', 1)[1].split(
+                "spawner_pid = int", 1)[0]
+        tries = int(re.search(
+            r"for _ in range\((\d+)\):", hang).group(1))
+        pause = float(re.search(
+            r"time\.sleep\(([\d.]+)\)", hang).group(1))
+        bound = re.search(
+            r"timeout_s=([\d.]+), cap_s=([\d.]+)\)", hang)
+        timeout_s, cap_s = float(bound.group(1)), \
+            float(bound.group(2))
+        assert tries * pause < timeout_s <= cap_s, (
+            tries, pause, timeout_s, cap_s)
+        assert (tries, pause, timeout_s, cap_s) == \
+            (200, 0.05, 12.0, 15.0), \
+            (tries, pause, timeout_s, cap_s)
+        runner = text.split(
+            "def test_kill_207_proof52176997157_"
+            "runner_exact():", 1)[1].split(
+                "\ndef test_kill_207_proof52176997157_"
+                "partition_exact():", 1)[0]
+        assert "    finally:\n" + restore in runner, \
+            "marker env not restored in finally"
+        assert phrase in plan_text, \
+            "cubic448 fixture bounds not folded in PLAN"
+    check(src, plan)
+    for label, bad, bad_plan in (
+            ("timeout-bound", src.replace(
+                "timeout_s=12.0, cap_s=15.0",
+                "timeout_s=6.0, cap_s=10.0", 1), plan),
+            ("marker-leak", src.replace(
+                restore, "        pass\n", 1), plan),
+            ("plan-fold", src, plan.replace(phrase, "", 1))):
+        try:
+            check(bad, bad_plan)
+        except AssertionError:
+            continue
+        raise AssertionError(
+            f"cubic448 control {label} accepted (#207)")
+
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_mutmut207_other_watchdog_survivors_exact()
@@ -8322,4 +8406,5 @@ if __name__ == "__main__":
     test_207_444_baseline_slots_inherited_env_exact()
     test_kill_207_proof52176997157_runner_exact()
     test_kill_207_proof52176997157_partition_exact()
+    test_cubic448_207_fixture_bounds_exact()
     print("tools tests PASS")
