@@ -7113,9 +7113,9 @@ def test_465_default_base_ship_isolation_exact():
         os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #465 " in "\n" + gaps, \
+    assert "\n- #465 " not in "\n" + gaps, \
         "test_465_default_base_ship_isolation_exact " \
-        "#465 gap line missing from PLAN"
+        "#465 gap line still listed in PLAN after fold-out"
 
 
 if __name__ == "__main__":
