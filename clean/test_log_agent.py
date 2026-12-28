@@ -7832,9 +7832,11 @@ def test_coverage_ratchet_bound_451_exact():
             ("test_coverage_ratchet_bound_451_exact record", needle)
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    # #451/#452 fold: fix merged in PR #453 (main 0d5e24be),
+    # issues closed completed, Known gaps lines leave here
     for n in (451, 452):
-        assert re.search(rf"(?m)^- #{n} ", gaps), \
-            f"test_coverage_ratchet_bound_451_exact #{n} unlisted"
+        assert not re.search(rf"(?m)^- #{n} ", gaps), \
+            f"test_coverage_ratchet_bound_451_exact #{n} listed"
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -9114,7 +9116,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 451, 452]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
