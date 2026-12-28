@@ -3215,14 +3215,32 @@ def test_pr_agent_reviewer_acting_live():
     # Successor fix (full log run 52274207154): neither attempt
     # carried any numeric cap, so the 131072 custom window let
     # PR-Agent request 16270 tokens against the Groq free 8000
-    # TPM bound. In the pinned v0.51.0 token_budget.py,
-    # max_model_tokens is the TOTAL budget (input capacity =
-    # context window - output reserve), so 7500 total with the
-    # 4096 output floor (positive caps below 4096 are raised to
-    # 4096) bounds input to 3404 and requested to 7500 < 8000.
-    # Repo context (AGENTS.md, 193 lines) is off and description
-    # /commit caps are 200 each so the fixed prompt leaves room
-    # for the diff inside that input bound.
+    # TPM bound. Variant 1 (7500 total, max_output_tokens 4096)
+    # then failed LOCALLY before any provider call (full log
+    # run 52276030970, both attempts, probe groq=200): in pinned
+    # v0.51.0, fit_related_tickets_to_prompt_budget limits the
+    # fixed prompt to max_model_tokens - output reserve -
+    # additional_input_reserve = 7500 - 4096 - 1500
+    # (OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD) = 1904, below the
+    # fixed review prompt, so even the related-ticket omission
+    # marker could not fit. Variant 2, source-verified knobs:
+    # max_output_tokens 0 is the documented unset value
+    # (configuration.toml; _configured_max_output_tokens returns
+    # 0, the request builder then sends no max_tokens, and
+    # get_output_token_reserve falls back to the caller's
+    # default: soft 1500 / hard 1000), so 7000 total gives a
+    # 4000 fixed-prompt limit and input <= 6000, leaving ~2000
+    # of the Groq 8000 TPM window for actual output (the
+    # uncapped head's requested 16270 shows omitted max_tokens
+    # is not charged at the 65536 model ceiling). Ticket
+    # analysis off (pr_reviewer.require_ticket_analysis_review,
+    # extract_and_cache_pr_tickets returns early, so no
+    # related-ticket section or omission marker is rendered)
+    # and previous findings off (max_previous_findings_chars 0
+    # disables the up-to-8000-char context) shrink the fixed
+    # prompt; repo context off, description/commit caps 200.
+    # The named reject must not misattribute a local
+    # prompt-budget failure to upstream quota.
     attempts = wf.split("the-pr-agent/pr-agent@")[1:]
     assert len(attempts) == 2, wf
     for block in attempts:
@@ -3233,16 +3251,21 @@ def test_pr_agent_reviewer_acting_live():
             "OPENAI__KEY:", "secrets.COHERE_API_KEY",
             "config.model: openai/openai/gpt-oss-120b",
             "config.custom_model_max_tokens: 131072",
-            "config.max_model_tokens: 7500",
-            "config.max_output_tokens: 4096",
+            "config.max_model_tokens: 7000",
+            "config.max_output_tokens: 0",
             "config.repo_context_files: '[]'",
             "config.max_description_tokens: 200",
             "config.max_commits_tokens: 200",
+            "pr_reviewer.require_ticket_analysis_review: false",
+            "pr_reviewer.max_previous_findings_chars: 0",
             "config.fallback_models:",
             "cohere/command-a-03-2025")]
         assert ordered == sorted(ordered), env
         assert "config.model: cohere/" not in env, env
         assert "config.max_output_tokens: 1500" not in env, env
+        assert "config.max_output_tokens: 4096" not in env, env
+    assert "local prompt-budget" in wf, wf
+    assert "upstream quota" not in wf, wf
     assert "pr-agent-provider-probe" in wf, wf
     assert "trial-monthly-cap" in wf, wf
     kind = gov.reviewer_act_kind
