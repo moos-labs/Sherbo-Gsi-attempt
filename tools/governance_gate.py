@@ -45,15 +45,6 @@ DOC_FILES = (
 # the plan body), free reviewers configured to act, AGENTS.md
 # explains the log agent in English, README describes the clean path.
 PLAN_MIN_NON_GAP_CHARS = 91092
-# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
-# phrase rejects by name.
-PATH1_PINS = (
-    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
-    ("frozen pinned head", "pinned-head"),
-    ("Mutation testing is out of step acceptance", "mutation-out"),
-    ("non-blocking weekly report", "mutation-weekly"),
-    ("two monitors maximum", "two-monitor-max"),
-)
 REVIEWER_BOTS = ("coderabbitai[bot]", "cubic-dev-ai[bot]",
                  "sourcery-ai[bot]", "deepsource-io[bot]",
                  "github-actions[bot]")
@@ -504,6 +495,17 @@ def check_docs(root="."):
                 errors.append(f"governance-bootstrap-in-workflow:{fn}")
     errors.extend(_check_docs_governance(root, wf))
     return errors
+
+
+# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
+# phrase rejects by name.
+PATH1_PINS = (
+    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
+    ("frozen pinned head", "pinned-head"),
+    ("Mutation testing is out of step acceptance", "mutation-out"),
+    ("non-blocking weekly report", "mutation-weekly"),
+    ("two monitors maximum", "two-monitor-max"),
+)
 
 
 def _check_docs_governance(root, wf):
