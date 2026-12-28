@@ -8329,7 +8329,7 @@ def test_traceability_gate():
         f"extra tags: {sorted(tagged - testable)}")
     demonstration = {s[1] for s in sections
                      if s[2] == "demonstration"}
-    assert demo_linked == {"req-056", "req-057", "req-059"}, \
+    assert demo_linked == {"req-044", "req-056", "req-057", "req-059"}, \
         demo_linked
     assert demo_linked <= demonstration, demo_linked
     # gate runs in every build workflow via the reusable traceability
@@ -8404,6 +8404,8 @@ def test_tpkg_tpkg_trace_01_complete():
         "req-009", "req-043", "req-044", "req-054", "req-055",
         "req-056", "req-057", "req-059"}, demonstration
     expected = {
+        "test_path1_acceptance_exact": {"req-044"},
+        "test_docs_live_state_140": {"req-044"},
         "test_mutmut_config_pre_mutation_137": {"req-056"},
         "test_mutmut_runner_exit_map_185": {"req-056"},
         "test_enhanced_python_mutant_engine_exact": {"req-056"},
@@ -8451,7 +8453,7 @@ def test_tpkg_tpkg_trace_01_complete():
         f"extra {sorted(tagged - testable)}")
     assert demo == expected, demo
     linked = set().union(*demo.values())
-    assert linked == {"req-056", "req-057", "req-059"}, linked
+    assert linked == {"req-044", "req-056", "req-057", "req-059"}, linked
     assert linked <= demonstration
     for req in linked:
         assert sum(req in v for v in demo.values()) >= 2, req
@@ -9147,6 +9149,7 @@ def test_coverage_branch_all_shipped_218():
         assert needle in plan, needle
 
 
+# [demonstration: req-044]
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
@@ -9163,7 +9166,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue

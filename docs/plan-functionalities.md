@@ -11,7 +11,7 @@ and runtime/live where applicable; partial coverage is INCOMPLETE and
 carries a GitHub issue until the package completes.
 
 Coverage audited 2026-12-25 against main `a7787843` (evidence runs cited per package may be from earlier heads where the relevant code is unchanged; stale-head-only proof counts INCOMPLETE), updated per completed package:
-**98/115 packages COMPLETE = 85.2%** (17 incomplete, each with an issue). Recounted 2026-12-25 after the #279 r3 sequence: still 98/115; the eight #279 packages below stay INCOMPLETE because TPKG-DONE-02 requires the final-head controls + 900s re-run after the queue/coverage settles, and main moved shipped files during/after r3 (113dbfb clean/coverage_gate.py + tools/governance_gate.py + governance workflow, c3f5371 mutmut_merge.py), so r3 (controls 8989d66fecaf, 900s 94a146bb0545, docs/test/records-only delta between them, no shipped file) is evidence for its heads, not the final-head proof, and no package flips on it.
+**98/115 packages COMPLETE = 85.2%** (17 incomplete, each with an issue). Path 1 (Muhammad, 2026-12-28): the 9 incomplete Mutmut packages are reclassified non-blocking for step acceptance — still INCOMPLETE, not complete, partial counts incomplete exactly as before; acceptance-blocking incomplete packages are the 8 #279 controls/done/tests packages, to be completed by one controls + 900s sequence at a frozen pinned head. Mutation continues as a non-blocking weekly report. Recounted 2026-12-25 after the #279 r3 sequence: still 98/115; the eight #279 packages below stay INCOMPLETE because TPKG-DONE-02 requires the final-head controls + 900s re-run after the queue/coverage settles, and main moved shipped files during/after r3 (113dbfb clean/coverage_gate.py + tools/governance_gate.py + governance workflow, c3f5371 mutmut_merge.py), so r3 (controls 8989d66fecaf, 900s 94a146bb0545, docs/test/records-only delta between them, no shipped file) is evidence for its heads, not the final-head proof, and no package flips on it.
 Build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion.
 
@@ -27,7 +27,7 @@ recounted in the #266/#268/#269 motion.
 | Done means | 0/3 |
 | Live log watch | 8/8 |
 | Tests | 8/10 |
-| Mutmut | 4/13 |
+| Mutmut (non-blocking, Path 1) | 4/13 |
 | Requirements traceability | 4/4 |
 | **Total** | **98/115 = 85.2%** |
 
@@ -131,7 +131,7 @@ recounted in the #266/#268/#269 motion.
 
 ## Done means
 - Continuous >=900s control=none, only Grafana/heartbeats/random tests, exact/interleaving/accounting green same run, controls red same head before. r3 2026-12-25: controls 9/9 extra=none on 8989d66fecaf before, then 900s control=none run 51838335258 attempt Sherbo-Gsi-279r3-none success on 94a146bb0545, delta between heads verified docs/test/records only (PLAN.md, clean/test_log_agent.py, tools/test_governance_gate.py, live-log records; no shipped file), PROOF PASS identical=true interleaved=true uncovered=0 total=sum=856 compared=526 challenges 3/3 canary=3 seq_max=527 heartbeats=136 hb_max_gap_s=11.317 diag=pass watch_anomalies=0; not the final-head proof (shipped files moved 113dbfb/c3f5371 during/after, TPKG-DONE-02). **[TPKG-DONE-01 · INCOMPLETE · issue #279]**
-- Final head controls + 900s re-run after queue/coverage. Dependency, named plainly: r3 (8989d66fecaf/94a146bb0545) is not final-head because shipped files moved during/after it (113dbfb, c3f5371) and the queue/coverage sequence (#207/#219 mutmut) has not settled; the final-head 9/9 controls + 900s re-run is owed on the settled shipped head, sequenced with #207, and #279 stays open until it lands. **[TPKG-DONE-02 · INCOMPLETE · issue #279]**
+- Final head controls + 900s re-run at a frozen pinned head (Path 1, Muhammad 2026-12-28): mutation queue/coverage no longer sequences or gates this proof; the nine controls each CONTROL-CHECK PASS extra=none then 900s dispatch once at the pinned SHA, no merge lands between freeze and sequence end, later record commits do not invalidate pinned evidence. **[TPKG-DONE-02 · INCOMPLETE · issue #279]**
 
 - Final proof landed 2026-12-25 main a3080a74: 9/9 controls CONTROL-CHECK PASS extra=none, then 900s run success challenges 3/3 exact, DIAG PASS, identical/interleaved/uncovered=0; later gaps in Known gaps (open #207 fresh mutmut stale, #219 mutmut 1/9 files at PLAN head); r3 2026-12-25 is the later proof for its heads (9/9 extra=none 8989d66fecaf, 900s 51838335258 PASS 94a146bb0545, exact fields in TPKG-DONE-01) but shipped files moved after it, so the final-head proof remains TPKG-DONE-02. **[TPKG-DONE-03 · INCOMPLETE · issue #279]**
 

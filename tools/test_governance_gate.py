@@ -487,6 +487,11 @@ def test_mutmut219_governance_exact():
            "governance-token-registry-missing:clean-owner-read",
            "governance-token-registry-missing:clean-owner-write",
            "governance-plan-shortened",
+           "governance-path1-missing:pinned-acceptance",
+           "governance-path1-missing:pinned-head",
+           "governance-path1-missing:mutation-out",
+           "governance-path1-missing:mutation-weekly",
+           "governance-path1-missing:two-monitor-max",
            "governance-agents-log-agent-missing:owner",
            "governance-agents-log-agent-missing:answers-only",
            "governance-agents-log-agent-missing:audit-stream",
@@ -730,7 +735,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +772,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +799,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -821,7 +826,7 @@ def test_known_gaps_435_fold_exact():
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -913,7 +918,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1089,7 +1094,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1184,7 +1189,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1208,7 +1213,7 @@ def test_known_gaps_445_fold_exact():
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1243,7 +1248,7 @@ def test_known_gaps_461_fold_exact():
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -5544,6 +5549,43 @@ def test_kill_207_proof52176997157_governance_exact():
         assert gov.check_duplicate_tests(td) == [
             "governance-duplicate-test:test_c.py:test_dup"]
 
+# [demonstration: req-044]
+# [utest->req~req-051~1]
+def test_path1_acceptance_exact():
+    # #473 Path 1: PLAN pins pinned-head acceptance, mutation out of
+    # acceptance (non-blocking weekly), two-monitor-max; removing any
+    # phrase rejects by name (made-to-fail).
+    assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    assert "98/115 packages COMPLETE" in funcs
+    assert "non-blocking for step acceptance" in funcs
+    assert "still INCOMPLETE, not complete" in funcs
+    expected_pins = (
+        ("step acceptance is one clean controls + 900s",
+         "pinned-acceptance"),
+        ("frozen pinned head", "pinned-head"),
+        ("Mutation testing is out of step acceptance", "mutation-out"),
+        ("non-blocking weekly report", "mutation-weekly"),
+        ("two monitors maximum", "two-monitor-max"),
+    )
+    assert gov.PATH1_PINS == expected_pins, gov.PATH1_PINS
+    for needle, slug in expected_pins:
+        with tempfile.TemporaryDirectory() as td:
+            for rel in gov.DOC_FILES:
+                path = os.path.join(td, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                src = os.path.join(ROOT, rel)
+                text = open(src).read() if os.path.exists(src) else ""
+                if rel == "PLAN.md":
+                    text = text.replace(needle, "removed")
+                open(path, "w").write(text)
+            errors = gov.check_docs(td)
+            assert f"governance-path1-missing:{slug}" in errors, (
+                slug, errors)
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -5594,5 +5636,6 @@ if __name__ == "__main__":
     test_live_log_record_52057864855_207_exact()
     test_live_log_record_52138399275_207_exact()
     test_kill_207_proof52176997157_governance_exact()
+    test_path1_acceptance_exact()
     print("governance fixtures ok")
 
