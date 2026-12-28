@@ -47,6 +47,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # PR-Agent reads the Groq key as [groq] key
+          # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
+          # groq=200 direct, attempts still failed unnamed)
+          GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
@@ -150,6 +154,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # PR-Agent reads the Groq key as [groq] key
+          # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
+          # groq=200 direct, attempts still failed unnamed)
+          GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
