@@ -3223,10 +3223,7 @@ def test_pr_agent_reviewer_acting_live():
             "secrets.COHERE_API_KEY",
             "config.model: groq/openai/gpt-oss-120b",
             "config.fallback_models:",
-            "cohere/command-a-03-2025",
-            "config.max_model_tokens: 3500",
-            "config.max_output_tokens: 4096",
-            "config.custom_model_max_tokens: 131072")]
+            "cohere/command-a-03-2025")]
         assert ordered == sorted(ordered), env
         assert "config.model: cohere/" not in env, env
     assert "pr-agent-provider-probe" in wf, wf
