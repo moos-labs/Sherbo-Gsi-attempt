@@ -4699,11 +4699,23 @@ def test_mutmut_shard_death_watchdog_exact():
     # only the out-file path is redirected into the temp dir.
     def dead_case(fail_until, skip_shard=False):
         with tempfile.TemporaryDirectory() as td:
-            branch = dead.replace('"/tmp/s$shard/out"',
-                                  '"%s/out"' % td)
+            # #464: isolate via SHARD_ROOT with a controlled
+            # rows>0 cache; reading the live /tmp/s26 cache
+            # (0 rows at baseline) accepted the skip at
+            # attempt 1 on proof 52321739960 (count 1 != 3)
+            os.makedirs(os.path.join(td, "s26"))
+            con = sqlite3.connect(os.path.join(
+                td, "s26", ".mutmut-cache"))
+            con.execute("CREATE TABLE Mutant "
+                        "(id INTEGER, status TEXT)")
+            con.executemany(
+                "INSERT INTO Mutant VALUES (?, ?)",
+                [(i, "untested") for i in range(3)])
+            con.commit(); con.close()
+            branch = dead
             script = (
                 "shard=26; lv_rc=1; pids=''; "
-                "MUTMUT_CKPT_TMP=%s\n"
+                "SHARD_ROOT=%s MUTMUT_CKPT_TMP=%s\n"
                 "sleep() { :; }\n"
                 "checkpoint_wait() { echo checkpoint_wait; }\n"
                 "checkpoint_all() { n=$(cat %s/count 2>/dev/null "
@@ -4713,7 +4725,7 @@ def test_mutmut_shard_death_watchdog_exact():
                 "shipper_stop() { echo shipper_stop; }\n"
                 "progress_body() { echo progress_body; }\n"
                 "ship_patch() { echo ship_patch; }\n"
-                "%s\n" % (td, td, td, "26" if skip_shard else "7",
+                "%s\n" % (td, td, td, td, "26" if skip_shard else "7",
                           td, fail_until, branch))
             r = subprocess.run(["bash", "-c", script],
                                capture_output=True, text=True,
@@ -7467,10 +7479,10 @@ def _mutmut_baseline_slots_444_exact_body():
                     "INSERT INTO Mutant VALUES (?, ?)",
                     [(i, "untested") for i in range(rows)])
                 con.commit(); con.close()
-            branch = dead.replace("/tmp/s$shard/", td + "/s26/")
+            branch = dead
             script = (
                 "shard=26; lv_rc=1; pids=''; "
-                "MUTMUT_CKPT_TMP=%s\n"
+                "SHARD_ROOT=%s MUTMUT_CKPT_TMP=%s\n"
                 "sleep() { :; }\n"
                 "checkpoint_wait() { echo checkpoint_wait; }\n"
                 "checkpoint_all() { echo 26 > "
@@ -7478,7 +7490,7 @@ def _mutmut_baseline_slots_444_exact_body():
                 "shipper_stop() { echo shipper_stop; }\n"
                 "progress_body() { echo progress_body; }\n"
                 "ship_patch() { echo ship_patch; }\n"
-                "%s\n" % (td, td, branch))
+                "%s\n" % (td, td, td, branch))
             r = subprocess.run(["bash", "-c", script],
                                capture_output=True, text=True,
                                timeout=60)

@@ -1503,5 +1503,28 @@ def _diag_pressure(sample):
                 or sum(counts.values()) > 128
                 or max(counts.values(), default=0) > 32)
 
+def default_base_ship_guard(src):
+    """#465 region-scoped default-base isolation guard over
+    test source `src`: True only when the
+    test_kill_207_proof52023241288_graf_b_main_ship_watchdog
+    region itself unsets MUTMUT_GRAFANA_TMP and then arms
+    the push sentinel, so the default-base leg raises
+    before any live /tmp status/state commit. A whole-file
+    literal check self-matches and stays green with the
+    leg de-isolated (the #393 false-green class); the
+    literal elsewhere, or armed before the default-base
+    leg, never satisfies this guard."""
+    start = src.find(
+        "def test_kill_207_proof52023241288_graf_b_"
+        "main_ship_watchdog():")
+    region = src[start:] if start >= 0 else ""
+    end = region.find("\ndef test_", 1)
+    region = region[:end] if end >= 0 else region
+    default_at = region.find("MUTMUT_GRAFANA_TMP=None")
+    sentinel_at = region.find(
+        "mg.push_streams = _sentinel_465")
+    return default_at >= 0 and sentinel_at > default_at
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv))

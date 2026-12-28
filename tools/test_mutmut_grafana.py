@@ -5834,13 +5834,28 @@ def test_kill_207_proof52023241288_graf_b_main_ship_watchdog():
                         "env=MUTMUT_GRAFANA_DEEP_BUDGET_BYTES"), e
             finally:
                 _proof_env_restore(old2)
-            # default base is /tmp exact
+            # default base is /tmp exact (#465: push sentinel
+            # raises before any status/state commit, so this
+            # leg never writes live /tmp heartbeat files;
+            # executing ship to completion overwrote the
+            # live shipper status with fixture strings on
+            # proof 52321739960)
+            class _ShipSentinel465(Exception):
+                pass
+            def _sentinel_465(streams, token):
+                raise _ShipSentinel465
             old2 = _proof_env(MUTMUT_GRAFANA_TMP=None)
             try:
-                with _ProofClock([1000.0, 1002.0]):
-                    rc = mg.main(["prog", "ship"])
+                mg.push_streams = _sentinel_465
+                try:
+                    with _ProofClock([1000.0, 1002.0]):
+                        mg.main(["prog", "ship"])
+                    raise AssertionError("no sentinel")
+                except _ShipSentinel465:
+                    pass
                 assert calls["diag_base"] == "/tmp", calls
             finally:
+                mg.push_streams = lambda streams, token: 3
                 _proof_env_restore(old2)
         finally:
             _proof_env_restore(old)
