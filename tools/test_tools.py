@@ -7074,6 +7074,21 @@ def test_enhanced_warm_bytecode_431_exact():
         finally:
             os.chdir(saved)
         assert rc != 0, "same-size same-mtime mutant masked"
+    # dotted source name: invalidating package.module.py must
+    # not delete package.other warm bytecode (cubic P2)
+    with tempfile.TemporaryDirectory() as td:
+        for name in ("package.module.py", "package.other.py"):
+            open(os.path.join(td, name), "w").write("x = 1\n")
+            py_compile.compile(os.path.join(td, name),
+                               doraise=True)
+        mr._invalidate_bytecode(
+            os.path.join(td, "package.module.py"))
+        assert not glob.glob(os.path.join(
+            td, "__pycache__", "package.module.*.pyc")), \
+            "dotted mutated module .pyc not invalidated"
+        assert glob.glob(os.path.join(
+            td, "__pycache__", "package.other.*.pyc")), \
+            "dotted unmutated warm .pyc deleted"
     # end-to-end: engine run leaves warm test bytecode behind
     # (baseline pre-warms) and still kills
     with tempfile.TemporaryDirectory() as td:

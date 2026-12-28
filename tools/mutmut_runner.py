@@ -488,7 +488,7 @@ def _invalidate_bytecode(filename):
     cache = importlib.util.cache_from_source(
         os.path.abspath(filename))
     directory, base = os.path.split(cache)
-    stem = base.split(".")[0]
+    stem = base.rsplit(".", 2)[0]  # keep dotted names
     for pyc in glob.glob(os.path.join(directory, stem + ".*.pyc")):
         try:
             os.unlink(pyc)
