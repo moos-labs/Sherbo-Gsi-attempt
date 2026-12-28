@@ -20,15 +20,32 @@ name: PR-Agent
 # monthly reset). Successor fix: the first Groq head carried
 # no numeric cap at all, so the 131072 custom window let
 # PR-Agent request 16270 tokens against the 8000 TPM bound
-# (full log run 52274207154, both attempts). In pinned
-# v0.51.0 token_budget.py max_model_tokens is the TOTAL
-# budget (input capacity = context - output reserve), so
-# max_model_tokens 7500 + max_output_tokens 4096 (the floor;
-# positive caps below 4096 are raised to 4096) bounds input
-# to 3404 and requested to 7500 < 8000, and a large diff
-# truncates instead of 429ing. Repo context (AGENTS.md, 193
-# lines) is off and description/commit caps are 200 each so
-# the fixed prompt leaves room for the diff. The Groq model
+# (full log run 52274207154, both attempts). Variant 1
+# (max_model_tokens 7500 + max_output_tokens 4096) failed
+# LOCALLY before any provider call (full log run
+# 52276030970, both attempts, probe groq=200 cohere=429):
+# pinned v0.51.0 fit_related_tickets_to_prompt_budget caps
+# the fixed prompt at max_model_tokens - output reserve -
+# additional_input_reserve = 7500 - 4096 - 1500
+# (OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD) = 1904, below the
+# fixed review prompt, so the related-ticket omission
+# marker itself could not fit (FallbackEligibleError).
+# Variant 2: max_output_tokens 0 is the documented unset
+# value (configuration.toml; positive caps below the 4096
+# floor are raised to it, 0 sends no max_tokens and the
+# output reserve falls back to the soft 1500 / hard 1000
+# defaults), so max_model_tokens 7000 gives a 4000
+# fixed-prompt limit and input <= 6000, leaving ~2000 of
+# the 8000 TPM window for actual output; omitted
+# max_tokens is not charged at the 65536 model ceiling
+# (the uncapped head requested 16270). Ticket analysis is
+# off (pr_reviewer.require_ticket_analysis_review=false:
+# extract_and_cache_pr_tickets returns early, no
+# related-ticket section or omission marker) and previous
+# findings are off (max_previous_findings_chars 0 disables
+# the up-to-8000-char context); repo context off and
+# description/commit caps 200 each shrink the fixed
+# prompt further, and a large diff truncates. The Groq model
 # needs custom_model_max_tokens as it is absent from
 # PR-Agent's token-limit table. One provider's
 # exhausted quota must never again take the reviewer lane
@@ -70,11 +87,13 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: openai/openai/gpt-oss-120b
           config.custom_model_max_tokens: 131072
-          config.max_model_tokens: 7500
-          config.max_output_tokens: 4096
+          config.max_model_tokens: 7000
+          config.max_output_tokens: 0
           config.repo_context_files: '[]'
           config.max_description_tokens: 200
           config.max_commits_tokens: 200
+          pr_reviewer.require_ticket_analysis_review: false
+          pr_reviewer.max_previous_findings_chars: 0
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
@@ -187,11 +206,13 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: openai/openai/gpt-oss-120b
           config.custom_model_max_tokens: 131072
-          config.max_model_tokens: 7500
-          config.max_output_tokens: 4096
+          config.max_model_tokens: 7000
+          config.max_output_tokens: 0
           config.repo_context_files: '[]'
           config.max_description_tokens: 200
           config.max_commits_tokens: 200
+          pr_reviewer.require_ticket_analysis_review: false
+          pr_reviewer.max_previous_findings_chars: 0
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
@@ -202,7 +223,8 @@ jobs:
         timeout-minutes: 1
         run: |
           echo "::error title=pr-agent-failed::pr-agent-failed:" \
-            "both attempts failed (github-api-rate-limit or " \
-            "groq/cohere upstream quota; see attempt logs)"
+            "both attempts failed (github-api-rate-limit, " \
+            "groq/cohere upstream, or local prompt-budget/" \
+            "config failure; see attempt logs + probe)"
           exit 1
 
