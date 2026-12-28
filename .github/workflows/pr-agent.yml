@@ -6,6 +6,50 @@ name: PR-Agent
 # (queue: max; GitHub caps pending at 100, beyond that a run is cancelled by name, never a silent success), retry once after a backoff bounded
 # by the live rate-limit reset, and fail by name if both attempts
 # fail, so the check surface never shows an unnamed failure again.
+# #457: 2026-12-28 both attempts failed on every head again, backoff
+# reason=upstream-or-model (not the GitHub quota): direct Cohere
+# probe named it -- Trial key limited to 1000 API calls/month,
+# monthly cap exhausted in ~5 days, and both configured models
+# shared that one key so the fallback could not save the attempt.
+# Primary is now Groq free tier (repo secret GROQ_API_KEY already
+# provisioned; live probe 2026-12-28: openai/gpt-oss-120b and
+# chat 200, 100 requests/day, 8000 tokens/min; qwen/qwen3.8-27b
+# rejected as fallback: its output tokens/min limit is 1000,
+# under PR-Agent's 4096 output floor, live probe 2026-12-28),
+# fallback crosses providers (Cohere command-a, for after the
+# monthly reset). Successor fix: the first Groq head carried
+# no numeric cap at all, so the 131072 custom window let
+# PR-Agent request 16270 tokens against the 8000 TPM bound
+# (full log run 52274207154, both attempts). Variant 1
+# (max_model_tokens 7500 + max_output_tokens 4096) failed
+# LOCALLY before any provider call (full log run
+# 52276030970, both attempts, probe groq=200 cohere=429):
+# pinned v0.51.0 fit_related_tickets_to_prompt_budget caps
+# the fixed prompt at max_model_tokens - output reserve -
+# additional_input_reserve = 7500 - 4096 - 1500
+# (OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD) = 1904, below the
+# fixed review prompt, so the related-ticket omission
+# marker itself could not fit (FallbackEligibleError).
+# Variant 2: max_output_tokens 0 is the documented unset
+# value (configuration.toml; positive caps below the 4096
+# floor are raised to it, 0 sends no max_tokens and the
+# output reserve falls back to the soft 1500 / hard 1000
+# defaults), so max_model_tokens 7000 gives a 4000
+# fixed-prompt limit and input <= 6000, leaving ~2000 of
+# the 8000 TPM window for actual output; omitted
+# max_tokens is not charged at the 65536 model ceiling
+# (the uncapped head requested 16270). Ticket analysis is
+# off (pr_reviewer.require_ticket_analysis_review=false:
+# extract_and_cache_pr_tickets returns early, no
+# related-ticket section or omission marker) and previous
+# findings are off (max_previous_findings_chars 0 disables
+# the up-to-8000-char context); repo context off and
+# description/commit caps 200 each shrink the fixed
+# prompt further, and a large diff truncates. The Groq model
+# needs custom_model_max_tokens as it is absent from
+# PR-Agent's token-limit table. One provider's
+# exhausted quota must never again take the reviewer lane
+# down unnamed.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -29,9 +73,28 @@ jobs:
         timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # PR-Agent reads the Groq key as [groq] key
+          # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
+          # groq=200 direct, attempts still failed unnamed)
+          GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
+          # OpenAI-compatible route to Groq (#457: groq/ prefix
+          # attempts failed unnamed while direct probe groq=200;
+          # docs route for compatible endpoints is openai/ prefix
+          # + OPENAI__API_BASE / OPENAI__KEY)
+          OPENAI__API_BASE: https://api.groq.com/openai/v1
+          OPENAI__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: cohere/command-a-03-2025
-          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          config.model: openai/openai/gpt-oss-120b
+          config.custom_model_max_tokens: 131072
+          config.max_model_tokens: 7000
+          config.max_output_tokens: 0
+          config.repo_context_files: '[]'
+          config.max_description_tokens: 200
+          config.max_commits_tokens: 200
+          pr_reviewer.require_ticket_analysis_review: false
+          pr_reviewer.max_previous_findings_chars: 0
+          config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -41,10 +104,15 @@ jobs:
         timeout-minutes: 11
         env:
           GH_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
-          wait, reason = 30, "upstream-or-model"
+          # 65 s floor: attempt 2 must start outside the Groq
+          # 8000 tokens/min window attempt 1 may have consumed
+          # (input <= 6000 per attempt; two cannot share a minute)
+          wait, reason = 65, "upstream-or-model"
           try:
               req = urllib.request.Request(
                   "https://api.github.com/rate_limit",
@@ -57,13 +125,66 @@ jobs:
                     f"{core['remaining']} reset={core['reset']}")
               if core["remaining"] == 0:
                   reason = "github-api-rate-limit"
-                  wait = min(600, max(30, core["reset"]
+                  wait = min(600, max(65, core["reset"]
                                       - int(time.time()) + 5))
           except Exception as exc:  # probe failure is named, bounded
               print(f"pr-agent-retry rate probe failed: {exc!r}")
+          # #457 provider probe: name each provider's live state
+          # (HTTP status + error code only, never key material or
+          # account ids) in the warning annotation, so a dead
+          # provider is named in the check surface itself.
+          def probe(name, url, key, payload):
+              try:
+                  req = urllib.request.Request(
+                      url, data=json.dumps(payload).encode(),
+                      headers={"Authorization": f"Bearer {key}",
+                               "Content-Type":
+                                   "application/json",
+                               # Groq Cloudflare bans the
+                               # Python-urllib UA (403/1010);
+                               # a browser UA is the proven
+                               # route (2026-12-03 diagnosis)
+                               "User-Agent": "Mozilla/5.0 "
+                               "(X11; Linux x86_64) "
+                               "AppleWebKit/537.36 Chrome/131.0 "
+                               "Safari/537.36"})
+                  with urllib.request.urlopen(
+                          req, timeout=10) as resp:
+                      return f"{name}={resp.status}"
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode("utf-8", "replace")
+                  code = ""
+                  try:
+                      err = json.loads(detail).get("error") or {}
+                      code = err.get("code") or err.get("type") or ""
+                  except Exception:
+                      pass
+                  if "1000 API calls" in detail:
+                      code = "trial-monthly-cap"
+                  return f"{name}={exc.code}:{code}"
+              except Exception as exc:
+                  return f"{name}=probe-failed:{type(exc).__name__}"
+          import urllib.error
+          probes = "skipped-github-rate-limit" if \
+              reason == "github-api-rate-limit" else " ".join((
+              probe("groq",
+                    "https://api.groq.com/openai/v1/"
+                    "chat/completions",
+                    os.environ.get("GROQ_API_KEY", ""),
+                    {"model": "openai/gpt-oss-120b",
+                     "messages": [{"role": "user",
+                                   "content": "OK"}],
+                     "max_tokens": 5}),
+              probe("cohere", "https://api.cohere.com/v2/chat",
+                    os.environ.get("COHERE_API_KEY", ""),
+                    {"model": "command-a-03-2025",
+                     "messages": [{"role": "user",
+                                   "content": "OK"}],
+                     "max_tokens": 5})))
+          print(f"pr-agent-provider-probe {probes}")
           print(f"::warning title=pr-agent-retry::pr-agent-retry:"
                 f"attempt-1-failed reason={reason} wait={wait}s "
-                "bounded-retry=1")
+                f"bounded-retry=1 probe[{probes}]")
           time.sleep(wait)
           PY
       - name: pr-agent attempt 2 (#326)
@@ -74,9 +195,28 @@ jobs:
         timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # PR-Agent reads the Groq key as [groq] key
+          # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
+          # groq=200 direct, attempts still failed unnamed)
+          GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
+          # OpenAI-compatible route to Groq (#457: groq/ prefix
+          # attempts failed unnamed while direct probe groq=200;
+          # docs route for compatible endpoints is openai/ prefix
+          # + OPENAI__API_BASE / OPENAI__KEY)
+          OPENAI__API_BASE: https://api.groq.com/openai/v1
+          OPENAI__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: cohere/command-a-03-2025
-          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          config.model: openai/openai/gpt-oss-120b
+          config.custom_model_max_tokens: 131072
+          config.max_model_tokens: 7000
+          config.max_output_tokens: 0
+          config.repo_context_files: '[]'
+          config.max_description_tokens: 200
+          config.max_commits_tokens: 200
+          pr_reviewer.require_ticket_analysis_review: false
+          pr_reviewer.max_previous_findings_chars: 0
+          config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -86,6 +226,8 @@ jobs:
         timeout-minutes: 1
         run: |
           echo "::error title=pr-agent-failed::pr-agent-failed:" \
-            "both attempts failed (github-api-rate-limit or " \
-            "cohere upstream; see attempt logs)"
+            "both attempts failed (github-api-rate-limit, " \
+            "groq/cohere upstream, or local prompt-budget/" \
+            "config failure; see attempt logs + probe)"
           exit 1
+
