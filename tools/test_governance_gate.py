@@ -3209,11 +3209,20 @@ def test_pr_agent_reviewer_acting_live():
     # could not save either attempt. Each attempt block, parsed
     # separately, must carry the identical ordered configuration:
     # Groq primary on its own secret, fallbacks crossing providers
-    # in order, prompt+output budget under the Groq free 8000
-    # tokens/min bound (3500+4096; PR-Agent raises output caps
-    # below 4096 to 4096), custom token limit for the Groq models
-    # absent from its table. Global counts would pass with one
-    # attempt broken, so they are not used here.
+    # in order, custom token limit for the Groq models absent
+    # from its table. Global counts would pass with one attempt
+    # broken, so they are not used here.
+    # Successor fix (full log run 52274207154): neither attempt
+    # carried any numeric cap, so the 131072 custom window let
+    # PR-Agent request 16270 tokens against the Groq free 8000
+    # TPM bound. In the pinned v0.51.0 token_budget.py,
+    # max_model_tokens is the TOTAL budget (input capacity =
+    # context window - output reserve), so 7500 total with the
+    # 4096 output floor (positive caps below 4096 are raised to
+    # 4096) bounds input to 3404 and requested to 7500 < 8000.
+    # Repo context (AGENTS.md, 193 lines) is off and description
+    # /commit caps are 200 each so the fixed prompt leaves room
+    # for the diff inside that input bound.
     attempts = wf.split("the-pr-agent/pr-agent@")[1:]
     assert len(attempts) == 2, wf
     for block in attempts:
@@ -3224,10 +3233,16 @@ def test_pr_agent_reviewer_acting_live():
             "OPENAI__KEY:", "secrets.COHERE_API_KEY",
             "config.model: openai/openai/gpt-oss-120b",
             "config.custom_model_max_tokens: 131072",
+            "config.max_model_tokens: 7500",
+            "config.max_output_tokens: 4096",
+            "config.repo_context_files: '[]'",
+            "config.max_description_tokens: 200",
+            "config.max_commits_tokens: 200",
             "config.fallback_models:",
             "cohere/command-a-03-2025")]
         assert ordered == sorted(ordered), env
         assert "config.model: cohere/" not in env, env
+        assert "config.max_output_tokens: 1500" not in env, env
     assert "pr-agent-provider-probe" in wf, wf
     assert "trial-monthly-cap" in wf, wf
     kind = gov.reviewer_act_kind
@@ -5417,3 +5432,4 @@ if __name__ == "__main__":
     test_live_log_record_52138399275_207_exact()
     test_kill_207_proof52176997157_governance_exact()
     print("governance fixtures ok")
+
