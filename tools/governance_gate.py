@@ -509,11 +509,10 @@ def _check_docs_governance(root, wf):
     non_gap = len(plan) - sum(
         len(line) + 1 for line in plan.splitlines()
         if re.match(r"^- #\d+ ", line))
-    if non_gap < PLAN_MIN_NON_GAP_CHARS:
-        errors.append("governance-plan-shortened")
-    for needle, slug in PATH1_PINS:
-        if _norm(needle) not in _norm(plan):
-            errors.append(f"governance-path1-missing:{slug}")
+    # Path 1 pins + plan floor, helper at EOF so survivor
+    # partition line pins above/below stay exact (#473).
+    #
+    errors.extend(_path1_errors(plan, non_gap))
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         for fn in sorted(filenames):
@@ -1727,3 +1726,12 @@ PATH1_PINS = (
     ("non-blocking weekly report", "mutation-weekly"),
     ("two monitors maximum", "two-monitor-max"),
 )
+
+def _path1_errors(plan, non_gap):
+    errors = []
+    if non_gap < PLAN_MIN_NON_GAP_CHARS:
+        errors.append("governance-plan-shortened")
+    for needle, slug in PATH1_PINS:
+        if _norm(needle) not in _norm(plan):
+            errors.append(f"governance-path1-missing:{slug}")
+    return errors
