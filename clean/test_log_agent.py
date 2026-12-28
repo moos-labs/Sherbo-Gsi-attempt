@@ -1693,6 +1693,12 @@ def test_accounting():
     assert c3["uncovered"] == 2 and c3["uncovered_sample"] == [
         "shell: /usr/bin/bash -e {0}", "    FAKE_ENV: not-echo"], c3
     assert c3["total"] == c3["sum"] and c3["compared"] == 1, c3
+    # #207 smoke 52230224604 survivor 2769: endgroup reset is
+    # pinned exact in both accounting and its recount; a
+    # truthy reset value would reclassify shell/FAKE_ENV as
+    # step_echo and break recount_exact by name
+    assert c3["recount_exact"] is True, c3
+    assert c3["step_echo"] == 1 + 15 + 1 + 1 + 8, c3
     # live regression (run 51594916709): the fixtures script echo grew
     # past the 15-line cap (#137/#152 test lines) and its last two
     # ANSI-wrapped echo lines red prove as uncovered. Runner script
@@ -7832,9 +7838,24 @@ def test_coverage_ratchet_bound_451_exact():
             ("test_coverage_ratchet_bound_451_exact record", needle)
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    # #451/#452 fold: fix merged in PR #453 (main 0d5e24be),
+    # main ci 52242685698 success 2026-12-28T07:01:58Z, so
+    # their Known gaps lines leave in this motion and manual
+    # completed transitions follow merge
     for n in (451, 452):
-        assert re.search(rf"(?m)^- #{n} ", gaps), \
-            f"test_coverage_ratchet_bound_451_exact #{n} unlisted"
+        assert not re.search(rf"(?m)^- #{n} ", gaps), \
+            f"test_coverage_ratchet_bound_451_exact #{n} listed"
+    smoke = open(os.path.join(
+        root, "docs/live-log-records/52230224604.md")).read()
+    assert governance_gate.check_live_log_record(smoke) == [], \
+        governance_gate.check_live_log_record(smoke)
+    for needle in ("# Live-log record run 52230224604",
+                   "Conclusion: failure", "Reconstructed:",
+                   "Head: 48aeef1de0b0488f41c2d884db01530178f48ab2",
+                   "Terminal: 2026-12-28T06:33:30Z",
+                   "Surface-Gap-Max-S: 64"):
+        assert needle in smoke, \
+            ("test_coverage_ratchet_bound_451_exact smoke", needle)
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -9114,7 +9135,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 451, 452]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
