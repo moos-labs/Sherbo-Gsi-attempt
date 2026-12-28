@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -821,7 +821,7 @@ def test_known_gaps_435_fold_exact():
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -913,7 +913,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1089,7 +1089,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1184,7 +1184,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1208,7 +1208,7 @@ def test_known_gaps_445_fold_exact():
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1227,6 +1227,64 @@ def test_known_gaps_445_fold_exact():
     assert "#445 duplicate-close gate fix merged in PR #442" \
         in plan_text, \
         "test_known_gaps_445_fold_exact fold prose missing"
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_461_fold_exact():
+    # #461: live-log records for terminal dispatches 52258587312
+    # (cancelled, superseded) and 52266220316 (failure, 15
+    # survivors) land with the Known-gaps #461 line and the
+    # pinned open-issue lists in the PR #459 merge motion. Red
+    # on base+test: base PLAN lacks #461 and both records are
+    # absent there, so this asserts by name before the fold.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert re.search(r"(?m)^- #461 ", gaps), \
+        "test_known_gaps_461_fold_exact #461 unlisted"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361,
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 456, 457, 461]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    # pin complete record identity, not shape only: a
+    # validly shaped record with a different head, issue,
+    # timing, partition or heartbeat evidence must red
+    expected_records = {
+        "52258587312": (
+            "Issue: #207\n",
+            "Head: ceb23d3f13e179d015713ac0b6c7d90873905d64\n",
+            "Started: 2026-12-28T08:39:44Z\n",
+            "Terminal: 2026-12-28T09:27:03Z\n",
+            "Conclusion: cancelled\n",
+            "heartbeat cycle43 ts 2026-12-28T09:26:36Z "
+            "surface_gap_max_s=61 verdict=pass",
+            "killed404 survived1 suspicious0 timeout0",
+            "superseded by re-smoke 52266220316"),
+        "52266220316": (
+            "Issue: #207\n",
+            "Head: c6a71f73ee0583f9389b66aff0bbc08b6d66cb2d\n",
+            "Started: 2026-12-28T09:28:14Z\n",
+            "Terminal: 2026-12-28T11:38:35Z\n",
+            "Conclusion: failure\n",
+            "heartbeat cycle128 ts 2026-12-28T11:38:26Z "
+            "surface_gap_max_s=61 verdict=pass",
+            "universe10387 owned658 killed643 survived15",
+            "survivors all tools/mutmut_runner.py "
+            "hang-class elapsed221-305s"),
+    }
+    for run, needles in expected_records.items():
+        record = open(os.path.join(
+            ROOT, "docs", "live-log-records", run + ".md")).read()
+        assert gov.check_live_log_record(record) == [], \
+            gov.check_live_log_record(record)
+        for needle in (f"# Live-log record run {run}\n",
+                       f"Run: {run}\n") + needles:
+            assert needle in record, \
+                f"test_known_gaps_461_fold_exact {run} {needle!r}"
+        # made-to-fail: doctored identity must not pass
+        doctored = record.replace(needles[1], "Head: " + "0" * 40 + "\n", 1)
+        assert not all(n in doctored for n in needles), \
+            f"test_known_gaps_461_fold_exact {run} doctored"
 
 
 # [utest->req~req-051~1]
@@ -3204,6 +3262,91 @@ def test_pr_agent_reviewer_acting_live():
     assert wf.count("if: steps.attempt1.outcome == 'failure'") == 2
     assert "if: steps.attempt2.outcome == 'failure'" in wf
     assert "exit 1" in wf.split("pr-agent-failed named reject")[1]
+    # #457: Cohere Trial monthly cap (1000 calls/month) exhausted
+    # 2026-12-28 and both models shared that key, so the fallback
+    # could not save either attempt. Each attempt block, parsed
+    # separately, must carry the identical ordered configuration:
+    # Groq primary on its own secret, fallbacks crossing providers
+    # in order, custom token limit for the Groq models absent
+    # from its table. Global counts would pass with one attempt
+    # broken, so they are not used here.
+    # Successor fix (full log run 52274207154): neither attempt
+    # carried any numeric cap, so the 131072 custom window let
+    # PR-Agent request 16270 tokens against the Groq free 8000
+    # TPM bound. Variant 1 (7500 total, max_output_tokens 4096)
+    # then failed LOCALLY before any provider call (full log
+    # run 52276030970, both attempts, probe groq=200): in pinned
+    # v0.51.0, fit_related_tickets_to_prompt_budget limits the
+    # fixed prompt to max_model_tokens - output reserve -
+    # additional_input_reserve = 7500 - 4096 - 1500
+    # (OUTPUT_BUFFER_TOKENS_SOFT_THRESHOLD) = 1904, below the
+    # fixed review prompt, so even the related-ticket omission
+    # marker could not fit. Variant 2, source-verified knobs:
+    # max_output_tokens 0 is the documented unset value
+    # (configuration.toml; _configured_max_output_tokens returns
+    # 0, the request builder then sends no max_tokens, and
+    # get_output_token_reserve falls back to the caller's
+    # default: soft 1500 / hard 1000), so 7000 total gives a
+    # 4000 fixed-prompt limit and input <= 6000, leaving ~2000
+    # of the Groq 8000 TPM window for actual output (the
+    # uncapped head's requested 16270 shows omitted max_tokens
+    # is not charged at the 65536 model ceiling). Ticket
+    # analysis off (pr_reviewer.require_ticket_analysis_review,
+    # extract_and_cache_pr_tickets returns early, so no
+    # related-ticket section or omission marker is rendered)
+    # and previous findings off (max_previous_findings_chars 0
+    # disables the up-to-8000-char context) shrink the fixed
+    # prompt; repo context off, description/commit caps 200.
+    # The named reject must not misattribute a local
+    # prompt-budget failure to upstream quota.
+    attempts = wf.split("the-pr-agent/pr-agent@")[1:]
+    assert len(attempts) == 2, wf
+    for block in attempts:
+        env = block.split("github_action_config.auto_review")[0]
+
+        def _idx(sub):
+            assert sub in env, f"missing config fragment: {sub}"
+            return env.index(sub)
+
+        ordered = [_idx(s) for s in (
+            "secrets.GROQ_API_KEY", "GROQ__KEY",
+            "OPENAI__API_BASE: https://api.groq.com/openai/v1",
+            "OPENAI__KEY:", "secrets.COHERE_API_KEY",
+            "config.model: openai/openai/gpt-oss-120b",
+            "config.custom_model_max_tokens: 131072",
+            "config.max_model_tokens: 7000",
+            "config.max_output_tokens: 0",
+            "config.repo_context_files: '[]'",
+            "config.max_description_tokens: 200",
+            "config.max_commits_tokens: 200",
+            "pr_reviewer.require_ticket_analysis_review: false",
+            "pr_reviewer.max_previous_findings_chars: 0",
+            "config.fallback_models:",
+            "cohere/command-a-03-2025")]
+        assert ordered == sorted(ordered), env
+        assert "config.model: cohere/" not in env, env
+        assert "config.max_output_tokens: 1500" not in env, env
+        assert "config.max_output_tokens: 4096" not in env, env
+    assert "local prompt-budget" in wf, wf
+    assert "upstream quota" not in wf, wf
+    assert "pr-agent-provider-probe" in wf, wf
+    # cubic P3 on PR #459: the github-api-rate-limit path skips both
+    # provider probes, so PLAN REQ-002 must qualify the probe claim
+    # with the named skip instead of promising provider evidence.
+    assert "skipped-github-rate-limit" in wf, wf
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "skipped-github-rate-limit" in plan, \
+        "PLAN REQ-002 probe claim unqualified for rate-limit path"
+    assert "trial-monthly-cap" in wf, wf
+    # cubic P2 on PR #459: per-attempt cap (7000 total, input
+    # <= 6000) plus a 30 s retry could put attempt 2 inside the
+    # same Groq 8000 tokens/min window attempt 1 consumed, so
+    # the retry would rate-limit itself. The wait floor is 65 s
+    # on both paths, pinned in workflow and PLAN.
+    assert "wait, reason = 65" in wf, wf
+    assert "max(65," in wf, wf
+    assert "default retry wait is 65 s" in plan, \
+        "PLAN REQ-002 retry-wait floor unpinned"
     kind = gov.reviewer_act_kind
     assert kind("sourcery-ai[bot]",
                 "Sorry, Sourcery didn't review this pull request. "
@@ -5382,6 +5525,7 @@ if __name__ == "__main__":
     test_known_gaps_417_fold_exact(); test_live_log_record_51991224147_417_exact()
     test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
     test_known_gaps_445_fold_exact()
+    test_known_gaps_461_fold_exact()
     test_kill_207_proof52023241288_other_governance_exact()
     test_kill_207_proof52023241288_other_governance_docs()
     test_kill_207_proof52023241288_other_live_record_gaps()
@@ -5391,3 +5535,4 @@ if __name__ == "__main__":
     test_live_log_record_52138399275_207_exact()
     test_kill_207_proof52176997157_governance_exact()
     print("governance fixtures ok")
+
