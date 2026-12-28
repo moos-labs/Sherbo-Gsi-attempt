@@ -3219,7 +3219,8 @@ def test_pr_agent_reviewer_acting_live():
     for block in attempts:
         env = block.split("github_action_config.auto_review")[0]
         ordered = [env.index(s) for s in (
-            "secrets.GROQ_API_KEY", "secrets.COHERE_API_KEY",
+            "secrets.GROQ_API_KEY", "GROQ__KEY",
+            "secrets.COHERE_API_KEY",
             "config.model: groq/openai/gpt-oss-120b",
             "config.fallback_models:",
             "groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025",
