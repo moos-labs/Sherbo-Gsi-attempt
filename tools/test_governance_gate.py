@@ -5545,6 +5545,7 @@ def test_kill_207_proof52176997157_governance_exact():
             "governance-duplicate-test:test_c.py:test_dup"]
 
 
+# [utest->req~req-051~1]
 def test_known_gaps_464_fold_exact():
     # #464: shard-death SHARD_ROOT isolation merged in PR #466
     # (main f4ba438a), proof 52321739960 terminal record merged
@@ -5575,6 +5576,7 @@ def test_known_gaps_464_fold_exact():
         "test_known_gaps_464_fold_exact doctored control passed"
 
 
+# [utest->req~req-051~1]
 def test_known_gaps_465_fold_exact():
     # #465: default-base ship sentinel merged in PR #466 (main
     # f4ba438a), diag-masking intervals recorded in the proof
