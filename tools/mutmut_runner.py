@@ -322,8 +322,8 @@ def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
     (shard22 root; its spawner inherits the marker through
     the fork worker). Returns the sorted killed pids;
     still-dirty past the deadline rejects by name."""
-    root = os.path.abspath(root or os.getcwd())
-    exclude = _ancestor_pids(proc_root)
+    root = os.path.abspath(root if root is not None else os.getcwd())
+    exclude = _protected_pids(proc_root)
     marker = _shard_marker[0] or os.environ.get(
         "ENHANCED_SHARD_MARKER")
     killed = []
@@ -343,7 +343,7 @@ def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):
                     found.append(int(entry))
         if not found:
             return sorted(killed)
-        for pid in found:
+        for pid in [q for q in found if q > 1 and q not in _protected_pids(proc_root)]:
             try:
                 os.kill(pid, signal.SIGKILL)
                 killed.append(pid)
@@ -685,7 +685,7 @@ def run_tests_forked(nodeids, timeout_s, cap_s=300.0,
             _dump_child_tail()
             raise EnhancedCrash(
                 f"REJECT enhanced-worker-crash pid={pid} "
-                f"status={status} payload_bytes={len(payload)}")
+                f"death={_worker_death(status)} status={status} payload_bytes={len(payload)}")
         result = json.loads(payload)
         return result["rc"], result["durations"], elapsed
     finally:
@@ -999,9 +999,9 @@ def _main_enhanced(argv):
                 except EnhancedTimeout:
                     durations = {}
                     status = "bad_timeout"
-                except EnhancedCrash:
+                except EnhancedCrash as crash:
                     # killed, mutmut identity (see module doc):
-                    # same verdict formula as a nonzero exit
+                    print(f"enhanced-worker-crash-detail crash={crash}", flush=True)  # #467 signal+mutant below
                     durations = {}
                     status = verdict(
                         False, time.monotonic() - start, baseline)
@@ -1251,6 +1251,61 @@ def main(argv):
         for sig, old in olds.items():
             signal.signal(sig, old)
     return map_exit(rc)
+
+
+
+def _protected_pids(proc_root="/proc"):
+    """Pids the orphan sweep must never SIGKILL (#467): an
+    independent union, so no single mutant can unprotect
+    the wrapper -- getpid/getppid/getsid/getpgid, the stat
+    ancestor chain (_ancestor_pids), and a second ancestor
+    chain parsed from /proc/<pid>/status PPid lines. The
+    shard4 wrapper died when the stat ppid parse was the
+    sole exclusion and a mutant broke it. Defined after
+    main() so pinned survivor line numbers above do not
+    shift; module load defines it before any sweep runs."""
+    protected = {os.getpid(), os.getppid()}
+    for fn in (os.getsid, os.getpgid):
+        try:
+            protected.add(fn(0))
+        except OSError:
+            pass
+    protected |= _ancestor_pids(proc_root)
+    pid = os.getpid()
+    seen = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        parent = None
+        try:
+            with open(os.path.join(
+                    proc_root, str(pid), "status")) as fh:
+                for line in fh:
+                    if line.startswith("PPid:"):
+                        parent = int(line.split()[1])
+                        break
+        except Exception:
+            break
+        if parent is None:
+            break
+        protected.add(parent)
+        pid = parent
+    protected.discard(0)
+    return protected
+
+
+def _worker_death(status):
+    """Named worker death for REJECT lines (#467): the
+    signal or exit code, never a bare status integer."""
+    if os.WIFSIGNALED(status):
+        num = os.WTERMSIG(status)
+        try:
+            name = signal.Signals(num).name
+        except ValueError:
+            name = f"SIG{num}"
+        return f"signal={name}({num})"
+    if os.WIFEXITED(status):
+        return f"exit={os.WEXITSTATUS(status)}"
+    return f"status={status}"
 
 
 if __name__ == "__main__":
