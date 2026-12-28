@@ -7394,14 +7394,17 @@ def _mutmut_baseline_slots_444_exact_body():
             del os.environ["MUTMUT_PHASE_PROGRESS_S"]
         assert rc == 0, (rc, out)
         assert "enhanced-phase baseline-start" in out, out
-        # #207 smoke 52230224604 survivor 9461: elapsed format
-        # is integer seconds exact; a .1f precision mutant
-        # (elapsed_s=1.0) passed the old substring assert in
-        # the rerun-all full suite (224.281s, Grafana deep)
+        # #207 smoke 52230224604 survivor 9461 exact diff
+        # (checkpoint cache): progress elapsed_s sign flip
+        # last_progress-start -> last_progress+start at
+        # tools/mutmut_runner.py:604; value must be the small
+        # real elapsed seconds, not a monotonic-clock sum
         phase = [ln for ln in out.splitlines() if ln.startswith(
             "enhanced-phase baseline elapsed_s=")]
         assert phase and all(
-            ln.split("=", 1)[1].isdigit() for ln in phase), out
+            ln.split("=", 1)[1].isdigit() and
+            0 <= int(ln.split("=", 1)[1]) <= 120
+            for ln in phase), out
         assert "enhanced-enumeration" in out, out
     # invalid slot config rejects by name before any baseline;
     # a nested baseline restores the inherited active marker
