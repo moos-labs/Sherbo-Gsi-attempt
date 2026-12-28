@@ -359,18 +359,28 @@ jobs:
           # caller contains only the culprit shard. Return
           # 1 for aggregate ram/count or sampler failure:
           # caller keeps the kill-all path. Bounds unchanged.
+          # Containment (rc=2) requires the marker-owned
+          # count of the culprit shard past the bound: a
+          # cwd-only pile-up of unmarked processes stays
+          # kill-all class and never falsely names a shard,
+          # while marker-owned orphans that changed cwd out
+          # of the shard dir still count (cubic #447).
           memory_guard() {
-            local mg_out mg_ram mg_count mg_shard mg_worst mg_counts
+            local mg_out mg_ram mg_count mg_shard mg_worst mg_counts mg_owned_shard mg_owned_worst
             local MEM_GUARD_RAM_PCT_MAX=${MEM_GUARD_RAM_PCT_MAX:-85}
             local MEM_GUARD_OUR_COUNT_MAX=${MEM_GUARD_OUR_COUNT_MAX:-128}
             local MEM_GUARD_SHARD_COUNT_MAX=${MEM_GUARD_SHARD_COUNT_MAX:-32}
-            mg_out=$(SHARDS="$SHARDS" SHARD_ROOT="${SHARD_ROOT:-/tmp}" MEM_GUARD_PROC_ROOT="${MEM_GUARD_PROC_ROOT:-/proc}" timeout 10 python3 -c '
+            mg_out=$(SHARDS="$SHARDS" SHARD_ROOT="${SHARD_ROOT:-/tmp}" MEM_GUARD_PROC_ROOT="${MEM_GUARD_PROC_ROOT:-/proc}" SHARD_MARKER_PREFIX="enh-${GITHUB_RUN_ID:-}-${GROUP:-}-" timeout 10 python3 -c '
           import os
           proc = os.environ["MEM_GUARD_PROC_ROOT"]
           root = os.environ["SHARD_ROOT"]
           dirs = {os.path.join(root, "s" + s): s
                   for s in os.environ["SHARDS"].split()}
           counts = {s: 0 for s in dirs.values()}
+          owned = {s: 0 for s in dirs.values()}
+          markers = {s: ("ENHANCED_SHARD_MARKER=" +
+                         os.environ["SHARD_MARKER_PREFIX"] +
+                         s).encode() for s in dirs.values()}
           mem = {}
           for line in open(os.path.join(proc, "meminfo")):
               k, _sep, rest = line.partition(":")
@@ -384,31 +394,44 @@ jobs:
               try:
                   cwd = os.readlink(os.path.join(proc, entry, "cwd"))
               except OSError:
-                  continue
+                  cwd = ""
               for d, s in dirs.items():
                   if cwd == d or cwd.startswith(d + "/"):
                       counts[s] += 1
                       break
+              try:
+                  env = open(os.path.join(
+                      proc, entry, "environ"), "rb").read()
+              except OSError:
+                  continue
+              parts = env.split(b"\0")
+              for s, marker in markers.items():
+                  if marker in parts:
+                      owned[s] += 1
+                      break
           worst = max(counts, key=lambda s: counts[s])
+          owned_worst = max(owned, key=lambda s: owned[s])
           print(ram, sum(counts.values()), worst, counts[worst],
-                ",".join(f"{s}:{counts[s]}" for s in counts))
+                ",".join(f"{s}:{counts[s]}" for s in counts),
+                owned_worst, owned[owned_worst])
           ' 2>/dev/null) || mg_out=""
             mg_culprit=""
             if [ -z "$mg_out" ]; then echo "REJECT mutmut-memory-guard reason=sampler-unavailable"; return 1; fi
-            set -- $mg_out; mg_ram=$1; mg_count=$2; mg_shard=$3; mg_worst=$4; mg_counts=$5
-            if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ] || [ "$mg_worst" -gt "$MEM_GUARD_SHARD_COUNT_MAX" ]; then
-              echo "REJECT mutmut-memory-guard ram_pct=$mg_ram ram_bound=$MEM_GUARD_RAM_PCT_MAX our_count=$mg_count count_bound=$MEM_GUARD_OUR_COUNT_MAX shard=$mg_shard worst_count=$mg_worst shard_bound=$MEM_GUARD_SHARD_COUNT_MAX counts=$mg_counts"
+            set -- $mg_out; mg_ram=$1; mg_count=$2; mg_shard=$3; mg_worst=$4; mg_counts=$5; mg_owned_shard=$6; mg_owned_worst=$7
+            if [ "$mg_ram" -gt "$MEM_GUARD_RAM_PCT_MAX" ] || [ "$mg_count" -gt "$MEM_GUARD_OUR_COUNT_MAX" ] || [ "$mg_worst" -gt "$MEM_GUARD_SHARD_COUNT_MAX" ] || [ "$mg_owned_worst" -gt "$MEM_GUARD_SHARD_COUNT_MAX" ]; then
+              echo "REJECT mutmut-memory-guard ram_pct=$mg_ram ram_bound=$MEM_GUARD_RAM_PCT_MAX our_count=$mg_count count_bound=$MEM_GUARD_OUR_COUNT_MAX shard=$mg_shard worst_count=$mg_worst shard_bound=$MEM_GUARD_SHARD_COUNT_MAX counts=$mg_counts owned_shard=$mg_owned_shard owned_worst_count=$mg_owned_worst"
               mg_culprit=$mg_shard
-              if [ "$mg_ram" -le "$MEM_GUARD_RAM_PCT_MAX" ] && [ "$mg_count" -le "$MEM_GUARD_OUR_COUNT_MAX" ]; then return 2; fi
+              if [ "$mg_ram" -le "$MEM_GUARD_RAM_PCT_MAX" ] && [ "$mg_count" -le "$MEM_GUARD_OUR_COUNT_MAX" ] && [ "$mg_owned_worst" -gt "$MEM_GUARD_SHARD_COUNT_MAX" ] && { [ "$mg_worst" -le "$MEM_GUARD_SHARD_COUNT_MAX" ] || [ "$mg_shard" = "$mg_owned_shard" ]; }; then mg_culprit=$mg_owned_shard; return 2; fi
               return 1
             fi
             return 0
           }
           # Per-shard containment (#422 shard15): kill only
           # the culprit shard group, then sweep detached
-          # orphans by ownership marker (published at launch,
-          # inherited by every descendant; never cwd alone,
-          # so an unrelated same-cwd process survives).
+          # orphans by ownership marker alone (published at
+          # launch, inherited by every descendant, swept
+          # even after a cwd change; an unrelated same-cwd
+          # process without the marker survives).
           # Sweep failure returns 1 and the caller escalates
           # to the aggregate kill-all path.
           contain_shard() {
@@ -431,15 +454,11 @@ jobs:
                   if not entry.isdigit():
                       continue
                   try:
-                      cwd = os.readlink(
-                          os.path.join("/proc", entry, "cwd"))
                       env = open(os.path.join(
                           "/proc", entry, "environ"), "rb").read()
                   except OSError:
                       continue
-                  if (cwd == root or
-                          cwd.startswith(root + "/")) and \
-                          marker in env.split(b"\0"):
+                  if marker in env.split(b"\0"):
                       found.append(int(entry))
               if not found:
                   break

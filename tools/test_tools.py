@@ -5170,6 +5170,14 @@ def test_memory_guard_shard_bound_422_exact():
                     os.makedirs(pdir)
                     os.symlink(os.path.join(td, f"s{s}"),
                                os.path.join(pdir, "cwd"))
+                    # shard tree processes carry the launch
+                    # ownership marker (containment rc=2
+                    # requires the marker-owned count)
+                    open(os.path.join(pdir, "environ"),
+                         "wb").write(
+                        b"ENHANCED_SHARD_MARKER="
+                        b"enh-52057864855-2-" +
+                        str(s).encode() + b"\0")
             # auxiliaries outside shard cwds never count:
             # checkpoint git tree, shipper/diag workspace cwd
             for aux in ("ckpt", "."):
@@ -5178,9 +5186,12 @@ def test_memory_guard_shard_bound_422_exact():
                     os.makedirs(pdir)
                     os.symlink(os.path.join(td, aux),
                                os.path.join(pdir, "cwd"))
+                    open(os.path.join(pdir, "environ"),
+                         "wb").write(b"PATH=/usr/bin\0")
             script = (
                 "SHARDS='%s'; SHARD_ROOT=%s; "
-                "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+                "MEM_GUARD_PROC_ROOT=%s; "
+                "GITHUB_RUN_ID=52057864855; GROUP=2\n%s\n"
                 "memory_guard; echo rc=$?\n"
                 % (" ".join(map(str, shards)), td, proc, func))
             r = subprocess.run(["bash", "-c", script],
