@@ -6,6 +6,19 @@ name: PR-Agent
 # (queue: max; GitHub caps pending at 100, beyond that a run is cancelled by name, never a silent success), retry once after a backoff bounded
 # by the live rate-limit reset, and fail by name if both attempts
 # fail, so the check surface never shows an unnamed failure again.
+# #457: 2026-12-28 both attempts failed on every head again, backoff
+# reason=upstream-or-model (not the GitHub quota): direct Cohere
+# probe named it -- Trial key limited to 1000 API calls/month,
+# monthly cap exhausted in ~5 days, and both configured models
+# shared that one key so the fallback could not save the attempt.
+# Primary is now Groq free tier (repo secret GROQ_API_KEY already
+# provisioned; live probe 2026-12-28: openai/gpt-oss-120b and
+# qwen/qwen3.8-27b chat 200, 100 requests/day, 8000 tokens/min),
+# fallbacks cross providers (Groq qwen, then Cohere command-a for
+# after the monthly reset), and max_model_tokens caps the prompt
+# under the Groq free tokens/min bound so a large diff truncates
+# instead of 429ing. One provider's exhausted quota must never
+# again take the whole reviewer lane down unnamed.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -29,9 +42,12 @@ jobs:
         timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: cohere/command-a-03-2025
-          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          config.model: groq/openai/gpt-oss-120b
+          config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
+          config.max_model_tokens: 6000
+          config.max_output_tokens: 1500
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -74,9 +90,12 @@ jobs:
         timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: cohere/command-a-03-2025
-          config.fallback_models: '["cohere/command-r7b-12-2024"]'
+          config.model: groq/openai/gpt-oss-120b
+          config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
+          config.max_model_tokens: 6000
+          config.max_output_tokens: 1500
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -87,5 +106,5 @@ jobs:
         run: |
           echo "::error title=pr-agent-failed::pr-agent-failed:" \
             "both attempts failed (github-api-rate-limit or " \
-            "cohere upstream; see attempt logs)"
+            "groq/cohere upstream quota; see attempt logs)"
           exit 1
