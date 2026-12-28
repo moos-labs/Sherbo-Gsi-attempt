@@ -1329,6 +1329,21 @@ def test_live_log_record_52321739960_468_exact():
     doctored = record.replace(needles[4], "Head: " + "0" * 40 + "\n", 1)
     assert not all(n in doctored for n in needles), \
         "test_live_log_record_52321739960_468_exact doctored"
+    # pin the Checks lines themselves, not only reconstruction
+    # prose: corrupting the terminal check accounting must red
+    checks = record.split("Checks:\n", 1)[1]
+    for needle in ("phase=terminal",
+                   "observed survivors145 partition 79 documented "
+                   "equivalent + 66 new = 48 killed + 18 equivalent",
+                   "identical/uncovered/interleaving not established",
+                   'cpu_ram="cpu0=12% cpu1=10% cpu2=16% cpu3=19% '
+                   'ram=7%" browser=none-reconstructed'):
+        assert needle in checks, \
+            f"test_live_log_record_52321739960_468_exact check {needle!r}"
+    corrupted = checks.replace("observed survivors145",
+                               "observed survivors144", 1)
+    assert "observed survivors145" not in corrupted, \
+        "test_live_log_record_52321739960_468_exact check control"
 
 
 # [utest->req~req-051~1]
