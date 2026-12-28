@@ -8404,6 +8404,7 @@ def test_tpkg_tpkg_trace_01_complete():
         "req-009", "req-043", "req-044", "req-054", "req-055",
         "req-056", "req-057", "req-059"}, demonstration
     expected = {
+        "test_path1_acceptance_exact": {"req-044"},
         "test_mutmut_config_pre_mutation_137": {"req-056"},
         "test_mutmut_runner_exit_map_185": {"req-056"},
         "test_enhanced_python_mutant_engine_exact": {"req-056"},
