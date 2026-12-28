@@ -5562,7 +5562,16 @@ def test_path1_acceptance_exact():
     assert "98/115 packages COMPLETE" in funcs
     assert "non-blocking for step acceptance" in funcs
     assert "still INCOMPLETE, not complete" in funcs
-    for needle, slug in gov.PATH1_PINS:
+    expected_pins = (
+        ("step acceptance is one clean controls + 900s",
+         "pinned-acceptance"),
+        ("frozen pinned head", "pinned-head"),
+        ("Mutation testing is out of step acceptance", "mutation-out"),
+        ("non-blocking weekly report", "mutation-weekly"),
+        ("two monitors maximum", "two-monitor-max"),
+    )
+    assert gov.PATH1_PINS == expected_pins, gov.PATH1_PINS
+    for needle, slug in expected_pins:
         with tempfile.TemporaryDirectory() as td:
             for rel in gov.DOC_FILES:
                 path = os.path.join(td, rel)
