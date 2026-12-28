@@ -7169,6 +7169,8 @@ def test_mutmut_baseline_slots_444_exact():
     saved = {k: os.environ.pop(k, None) for k in
              ("ENHANCED_BASELINE_ACTIVE",
               "MUTMUT_BASELINE_SLOTS")}
+    assert "ENHANCED_BASELINE_ACTIVE" not in os.environ
+    assert "MUTMUT_BASELINE_SLOTS" not in os.environ
     try:
         _mutmut_baseline_slots_444_exact_body()
     finally:
