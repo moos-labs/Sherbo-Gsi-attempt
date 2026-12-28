@@ -9221,9 +9221,9 @@ def test_464_shard_death_dead_rows_root_exact():
             "attempts=3\n"), (rows, out)
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #464 " in "\n" + gaps, \
+    assert "\n- #464 " not in "\n" + gaps, \
         "test_464_shard_death_dead_rows_root_exact " \
-        "#464 gap line missing from PLAN"
+        "#464 gap line still listed in PLAN after fold-out"
 
 
 
