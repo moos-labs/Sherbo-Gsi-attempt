@@ -5264,6 +5264,160 @@ def test_memory_guard_shard_bound_422_exact():
         "422 shard-bound follow-up missing from PLAN"
 
 
+
+def test_memory_guard_shard_containment_422_exact():
+    # #422 proof 52176997157 group1: REJECT shard=15
+    # worst_count=34 shard_bound=32 our=47/128 ram=38/85 at
+    # elapsed~6940 killed all 8 shards (9/12 terminal, partial
+    # k2293 surv80). Grafana diag for the group: median
+    # our_count=20, max=28, max ram=36 -- legitimate enhanced
+    # tree is shell+engine+one fork child (~2-3/shard), so 34
+    # in one shard is orphan/spawn accumulation, not a
+    # legitimate fork-worker count, and bound 32 stays. The
+    # flaw is the response: a per-shard-only trip (aggregate
+    # ram85/count128 intact) must contain only the culprit
+    # shard (group kill + ownership-marker orphan sweep,
+    # named REJECT, checkpoint, healthy shards continue to
+    # terminal, final rc nonzero), never kill the group.
+    # Aggregate trips keep the kill-all path unchanged.
+    wf = _wf("mutmut-parallel.yml")
+    lines = wf.splitlines()
+    def extract(name):
+        start = next((i for i, l in enumerate(lines)
+                      if name + "() {" in l), None)
+        assert start is not None, (
+            "test_memory_guard_shard_containment_422_exact: "
+            f"no {name} in mutmut-parallel.yml (#422)")
+        end = next(i for i in range(start + 1, len(lines))
+                   if lines[i].strip() == "}")
+        return "\n".join(
+            l[10:] if l.startswith(" " * 10) else l
+            for l in lines[start:end + 1])
+    guard = extract("memory_guard")
+    contain = extract("contain_shard")
+    # launch publishes the ownership marker the sweep uses
+    assert 'ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-' \
+        '$GROUP-$shard"' in wf
+    shards = list(range(8, 16))
+    def run_case(ram_pct, counts):
+        with tempfile.TemporaryDirectory() as td:
+            proc = os.path.join(td, "proc")
+            os.makedirs(proc)
+            for s in shards:
+                os.makedirs(os.path.join(td, f"s{s}"))
+            total_kb = 16759398400 // 1024
+            avail_kb = int(total_kb * (100 - ram_pct) / 100)
+            open(os.path.join(proc, "meminfo"), "w").write(
+                f"MemTotal: {total_kb} kB\n"
+                f"MemAvailable: {avail_kb} kB\n")
+            pid = 1000
+            for s, n in zip(shards, counts):
+                for _ in range(n):
+                    pdir = os.path.join(proc, str(pid)); pid += 1
+                    os.makedirs(pdir)
+                    os.symlink(os.path.join(td, f"s{s}"),
+                               os.path.join(pdir, "cwd"))
+            script = (
+                "SHARDS='%s'; SHARD_ROOT=%s; "
+                "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+                "memory_guard; echo rc=$? culprit=$mg_culprit\n"
+                % (" ".join(map(str, shards)), td, proc, guard))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            return r.stdout + r.stderr
+    # exact proof shape: per-shard only -> rc=2, culprit named
+    got = run_case(38, [2, 2, 2, 2, 2, 2, 1, 34])
+    assert "REJECT mutmut-memory-guard" in got and \
+        "shard=15" in got and "worst_count=34" in got and \
+        "our_count=47" in got and "rc=2" in got and \
+        "culprit=15" in got, got
+    # aggregate count trip stays rc=1 kill-all class
+    got = run_case(25, [17, 16, 16, 16, 16, 16, 16, 16])
+    assert "our_count=129" in got and "rc=1" in got, got
+    # aggregate ram trip stays rc=1 even with a culprit shard
+    got = run_case(89, [40, 2, 2, 2, 2, 2, 2, 2])
+    assert "ram_pct=89" in got and "rc=1" in got, got
+    # legitimate enhanced peak: no reject
+    got = run_case(36, [4, 4, 4, 4, 3, 3, 3, 3])
+    assert "REJECT" not in got and "rc=0" in got, got
+    # wait loop: rc=2 contains only the culprit, marks it
+    # done, checkpoints and continues; rc=1 keeps kill-all;
+    # a contained shard forces final rc nonzero
+    assert "mg_rc=$?" in wf and '[ "$mg_rc" -eq 2 ]' in wf
+    assert "contain_shard $mg_culprit" in wf
+    assert "guard_contained=" in wf
+    assert '[ -n "$guard_contained" ]' in wf
+    # executable containment: culprit session + detached
+    # marker-owned orphan spawner in the shard cwd die;
+    # unrelated same-cwd and healthy-shard processes survive
+    with tempfile.TemporaryDirectory() as td:
+        for s in (14, 15):
+            os.makedirs(os.path.join(td, f"s{s}"))
+        marker = "enh-52176997157-1-15"
+        env = dict(os.environ, ENHANCED_SHARD_MARKER=marker)
+        culprit = subprocess.Popen(
+            [sys.executable, "-c",
+             "import subprocess,sys,time;"
+             "subprocess.Popen([sys.executable,'-c',"
+             "'import time;time.sleep(30)'],"
+             "start_new_session=True);time.sleep(30)"],
+            cwd=os.path.join(td, "s15"), env=env,
+            start_new_session=True)
+        clean = {k: v for k, v in os.environ.items()
+                 if k != "ENHANCED_SHARD_MARKER"}
+        unrelated = subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(30)"],
+            cwd=os.path.join(td, "s15"), env=clean,
+            start_new_session=True)
+        healthy = subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(30)"],
+            cwd=os.path.join(td, "s14"), env=dict(
+                clean, ENHANCED_SHARD_MARKER="enh-52176997157-1-14"),
+            start_new_session=True)
+        try:
+            import time as _t; _t.sleep(1.0)
+            script = (
+                f"SHARD_ROOT={td}; GITHUB_RUN_ID=52176997157; "
+                f"GROUP=1\n{contain}\n"
+                f"contain_shard 15 {culprit.pid}; echo rc=$?\n")
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=60)
+            got = r.stdout + r.stderr
+            assert "memory-guard-contained shard=15" in got and \
+                "rc=0" in got, got
+            assert culprit.wait(timeout=5) is not None
+            _t.sleep(0.5)
+            left = []
+            for e in os.listdir("/proc"):
+                if not e.isdigit():
+                    continue
+                try:
+                    if os.readlink(f"/proc/{e}/cwd") == \
+                            os.path.join(td, "s15") and \
+                            b"ENHANCED_SHARD_MARKER=" + \
+                            marker.encode() in open(
+                                f"/proc/{e}/environ", "rb").read(
+                            ).split(b"\0"):
+                        left.append(int(e))
+                except OSError:
+                    pass
+            assert left == [], left
+            assert unrelated.poll() is None, "unrelated killed"
+            assert healthy.poll() is None, "healthy shard killed"
+        finally:
+            for p in (culprit, unrelated, healthy):
+                try:
+                    p.kill(); p.wait(timeout=5)
+                except Exception:
+                    pass
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    assert "52176997157" in plan and \
+        "per-shard containment" in plan, \
+        "422 shard-containment follow-up missing from PLAN"
+
+
 # [utest->req~req-058~1]
 def test_memory_guard_yaml_dispatch_422_exact():
     # #422 follow-up: the memory-guard embedded python sat at
@@ -6904,6 +7058,7 @@ if __name__ == "__main__":
     test_kill_207_preflight_partition_closure_exact()
     test_memory_guard_422_exact()
     test_memory_guard_shard_bound_422_exact()
+    test_memory_guard_shard_containment_422_exact()
     test_memory_guard_yaml_dispatch_422_exact()
     test_kill_207_proof52023241288_other_watchdog_exact()
     test_kill_207_proof52023241288_other_coverage_runner()
