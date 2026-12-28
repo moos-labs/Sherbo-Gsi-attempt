@@ -1215,6 +1215,18 @@ def test_known_gaps_445_fold_exact():
         ROOT, "docs", "live-log-records", "52176997157.md")).read()
     assert gov.check_live_log_record(record) == [], \
         gov.check_live_log_record(record)
+    # bind the fixture identity exact: this is the terminal
+    # proof record folded in the same motion, not any record
+    # that merely parses, and the fold prose names the change
+    # already on main that lets the gaps line leave
+    for needle in ("# Live-log record run 52176997157\n",
+                   "Run: 52176997157\n", "Issue: #207\n",
+                   "Conclusion: failure\n"):
+        assert needle in record, \
+            f"test_known_gaps_445_fold_exact record {needle!r}"
+    assert "#445 duplicate-close gate fix merged in PR #442" \
+        in plan_text, \
+        "test_known_gaps_445_fold_exact fold prose missing"
 
 
 # [utest->req~req-051~1]
