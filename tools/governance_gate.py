@@ -1563,6 +1563,25 @@ def check_known_gaps(plan_text, open_issues, exempt=()):
     return errors
 
 
+# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
+# phrase rejects by name.
+PATH1_PINS = (
+    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
+    ("frozen pinned head", "pinned-head"),
+    ("Mutation testing is out of step acceptance", "mutation-out"),
+    ("non-blocking weekly report", "mutation-weekly"),
+    ("two monitors maximum", "two-monitor-max"),
+)
+
+def _path1_errors(plan, non_gap):
+    errors = []
+    if non_gap < PLAN_MIN_NON_GAP_CHARS:
+        errors.append("governance-plan-shortened")
+    for needle, slug in PATH1_PINS:
+        if _norm(needle) not in _norm(plan):
+            errors.append(f"governance-path1-missing:{slug}")
+    return errors
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in (
             "docs", "event", "commits", "live-record", "known-gaps",
@@ -1714,21 +1733,3 @@ def main(argv):
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
 
-# #473 Path 1 acceptance pins (Muhammad 2026-12-28): removing any
-# phrase rejects by name.
-PATH1_PINS = (
-    ("step acceptance is one clean controls + 900s", "pinned-acceptance"),
-    ("frozen pinned head", "pinned-head"),
-    ("Mutation testing is out of step acceptance", "mutation-out"),
-    ("non-blocking weekly report", "mutation-weekly"),
-    ("two monitors maximum", "two-monitor-max"),
-)
-
-def _path1_errors(plan, non_gap):
-    errors = []
-    if non_gap < PLAN_MIN_NON_GAP_CHARS:
-        errors.append("governance-plan-shortened")
-    for needle, slug in PATH1_PINS:
-        if _norm(needle) not in _norm(plan):
-            errors.append(f"governance-path1-missing:{slug}")
-    return errors
