@@ -8545,6 +8545,195 @@ def test_kill_207_smoke52230224604_partition_exact():
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
         'continue', agent[1921]
 
+
+# [utest->req~req-051~1]
+def test_idle_pr_watch_456_exact():
+    # #456 made-to-fail controls for the versioned idle-PR watcher
+    # (tools/idle-pr-watch.sh, the hook script fixed in-repo).
+    # Each hole from the live hook is pinned: (1) idle clock is the
+    # head commit / required-check completion, never PR updated_at,
+    # so a fresh comment cannot mask an idle head; (2) cancelled /
+    # timed_out / action_required are red, not silent "other";
+    # (3) green requires BOTH required checks present + success;
+    # (4) check-runs fetch failure is a blind alert, never silent;
+    # (5) dry runs never write dedupe state; (6) this test is the
+    # made-to-fail control and the logic is versioned in repo.
+    # Acceptance: idle red and idle green-unmerged heads wake named
+    # (PR/head/idle minutes); active heads never false-fire; no
+    # repeat alert for the same head+verdict.
+    import datetime
+
+    script = os.path.join(ROOT, "tools", "idle-pr-watch.sh")
+    assert os.path.isfile(script), "idle-pr-watch-missing:" + script
+    now = 1798450000  # fixed clock, deterministic fixtures
+
+    def ts(epoch):
+        return datetime.datetime.fromtimestamp(
+            epoch, datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
+
+    def check(name, conclusion, done_min_ago, status="completed"):
+        return {"name": name, "status": status,
+                "conclusion": conclusion,
+                "started_at": ts(now - (done_min_ago + 5) * 60),
+                "completed_at": (ts(now - done_min_ago * 60)
+                                 if status == "completed" else None)}
+
+    def run_case(prs, checks_by_head, commit_min_ago=40,
+                 dry=False, state_text="", updated_min_ago=1):
+        # prs: list of (number, head) or None for fetch failure.
+        # checks_by_head: head -> list of check dicts, or None for
+        # fetch failure. Returns (stdout, state_text_after).
+        with tempfile.TemporaryDirectory() as td:
+            fix = os.path.join(td, "fixtures")
+            os.makedirs(fix)
+            if prs is not None:
+                with open(os.path.join(fix, "pulls.json"), "w") as f:
+                    json.dump([{
+                        "number": num,
+                        "head": {"sha": head},
+                        "updated_at": ts(now - updated_min_ago * 60),
+                    } for num, head in prs], f)
+                for num, head in prs:
+                    with open(os.path.join(
+                            fix, "commit-" + head + ".json"), "w") as f:
+                        json.dump({"commit": {"committer": {
+                            "date": ts(now - commit_min_ago * 60)}}}, f)
+                    runs = checks_by_head.get(head)
+                    if runs is not None:
+                        with open(os.path.join(
+                                fix, "checks-" + head + ".json"),
+                                "w") as f:
+                            json.dump({"check_runs": runs}, f)
+            state = os.path.join(td, "alerted.txt")
+            with open(state, "w") as f:
+                f.write(state_text)
+            env = dict(os.environ)
+            env.update({
+                "IDLE_WATCH_FIXTURE_DIR": fix,
+                "IDLE_WATCH_STATE": state,
+                "IDLE_WATCH_NOW": str(now),
+                "HATCH_HOOK_DRY_RUN": "1" if dry else "0",
+            })
+            env.pop("HATCH_HOOK_RUNTIME", None)
+            env.pop("HATCH_HOOK_STATE_DIR", None)
+            proc = subprocess.run(
+                ["bash", script], capture_output=True, text=True,
+                env=env, timeout=60)
+            assert proc.returncode == 0, (proc.returncode,
+                                          proc.stdout, proc.stderr)
+            with open(state) as f:
+                return proc.stdout, f.read()
+
+    head = "a" * 40
+    red = [check("fixtures", "failure", 30),
+           check("governance", "success", 30)]
+    green = [check("fixtures", "success", 30),
+             check("governance", "success", 30)]
+
+    # acceptance red + hole 1: head idle 30m red wakes named even
+    # though updated_at is 1m ago (fresh comment masks nothing)
+    out, state = run_case([(4561, head)], {head: red})
+    assert out.startswith("WAKE "), out
+    assert "PR#4561 red idle=30m head=aaaaaaaa" in out, out
+    assert state == "4561:" + head + ":red\n", state
+    # dedupe: same head+verdict never re-alerts
+    out, state2 = run_case([(4561, head)], {head: red},
+                           state_text=state)
+    assert out.startswith("SILENT "), out
+    assert state2 == state, state2
+
+    # acceptance green: idle green-unmerged wakes named
+    out, state = run_case([(4562, head)], {head: green})
+    assert out.startswith("WAKE "), out
+    assert "PR#4562 green idle=30m head=aaaaaaaa" in out, out
+
+    # no false fire: active head (commit 5m ago, checks done 2m
+    # ago) red stays silent and writes no dedupe state
+    out, state = run_case(
+        [(4563, head)],
+        {head: [check("fixtures", "failure", 2),
+                check("governance", "success", 2)]},
+        commit_min_ago=5, updated_min_ago=5)
+    assert out.startswith("SILENT "), out
+    assert state == "", state
+    # boundary: idle exactly 15m is not over threshold; 16m wakes
+    out, _ = run_case(
+        [(4563, head)],
+        {head: [check("fixtures", "failure", 15),
+                check("governance", "success", 15)]})
+    assert out.startswith("SILENT "), out
+    out, _ = run_case(
+        [(4563, head)],
+        {head: [check("fixtures", "failure", 16),
+                check("governance", "success", 16)]})
+    assert "PR#4563 red idle=16m" in out, out
+
+    # hole 2: every non-success terminal conclusion is red
+    for concl in ("cancelled", "timed_out", "action_required",
+                  "startup_failure", "stale"):
+        out, _ = run_case(
+            [(4564, head)],
+            {head: [check("fixtures", concl, 30),
+                    check("governance", "success", 30)]})
+        assert "PR#4564 red idle=30m" in out, (concl, out)
+
+    # hole 3: one required check missing is blind, never green;
+    # a skipped required check is blind too
+    out, _ = run_case([(4565, head)],
+                      {head: [check("fixtures", "success", 30)]})
+    assert "PR#4565 blind idle=30m" in out, out
+    assert "green" not in out, out
+    out, _ = run_case(
+        [(4565, head)],
+        {head: [check("fixtures", "success", 30),
+                check("governance", "skipped", 30)]})
+    assert "PR#4565 blind idle=30m" in out, out
+    # latest rerun wins: old failure superseded by newer success
+    out, _ = run_case(
+        [(4565, head)],
+        {head: [check("fixtures", "failure", 40),
+                check("fixtures", "success", 30),
+                check("governance", "success", 30)]})
+    assert "PR#4565 green idle=30m" in out, out
+
+    # hole 4: check-runs fetch failure is a blind wake, not silent
+    out, state = run_case([(4566, head)], {head: None})
+    assert out.startswith("WAKE "), out
+    assert "PR#4566 blind" in out, out
+    assert state == "4566:" + head + ":blind\n", state
+    # PR-list fetch failure is blind too, deduped per half hour
+    out, state = run_case(None, {})
+    assert out.startswith("WAKE ") and "BLIND" in out, out
+    out, _ = run_case(None, {}, state_text=state)
+    assert out.startswith("SILENT "), out
+
+    # hole 5: dry run wakes in output but writes no dedupe state,
+    # so the following real run still alerts
+    out, state = run_case([(4567, head)], {head: red}, dry=True)
+    assert "PR#4567 red idle=30m" in out, out
+    assert state == "", state
+    out, state = run_case([(4567, head)], {head: red},
+                          state_text=state)
+    assert "PR#4567 red idle=30m" in out, out
+    assert state == "4567:" + head + ":red\n", state
+
+    # running required checks stay silent while fresh; a head
+    # stuck running past 45m wakes as stuck, never silent forever
+    running = [check("fixtures", None, 0, status="in_progress"),
+               check("governance", "success", 30)]
+    out, _ = run_case([(4568, head)], {head: running},
+                      commit_min_ago=20)
+    assert out.startswith("SILENT "), out
+    out, _ = run_case([(4568, head)], {head: running},
+                      commit_min_ago=50)
+    assert "PR#4568 stuck idle=50m" in out, out
+
+    # no open PRs: silent, no state
+    out, state = run_case([], {})
+    assert out.startswith("SILENT "), out
+    assert state == "", state
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_enhanced_warm_bytecode_431_exact()
@@ -8581,5 +8770,6 @@ if __name__ == "__main__":
     test_kill_207_proof52176997157_partition_exact()
     test_cubic448_207_fixture_bounds_exact()
     test_kill_207_smoke52230224604_partition_exact()
+    test_idle_pr_watch_456_exact()
     print("tools tests PASS")
 
