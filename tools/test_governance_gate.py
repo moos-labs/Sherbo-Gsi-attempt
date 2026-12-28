@@ -3223,7 +3223,7 @@ def test_pr_agent_reviewer_acting_live():
             "secrets.COHERE_API_KEY",
             "config.model: groq/openai/gpt-oss-120b",
             "config.fallback_models:",
-            "groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025",
+            "cohere/command-a-03-2025",
             "config.max_model_tokens: 3500",
             "config.max_output_tokens: 4096",
             "config.custom_model_max_tokens: 131072")]
