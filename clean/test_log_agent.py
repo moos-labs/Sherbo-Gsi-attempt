@@ -7715,7 +7715,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
     import re
     wf = _tpkg_workflows()
     expected = {
-        ".github/workflows/ci.yml": [20, 2, 10, 5, 12],
+        ".github/workflows/ci.yml": [25, 2, 10, 8, 12],
         ".github/workflows/clean-audit.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/clean-owner.yml": [30, 2, 2, 27],
@@ -7749,7 +7749,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         == 25 < 30
     assert seq[".github/workflows/traceability.yml"] == [5, 2, 2, 3]
     assert seq[".github/workflows/governance.yml"] == [15, 2, 2, 6, 4, 2, 4, 10, 4]  # #266/#268/#269 live+chronology, #316 retry waits
-    assert seq[".github/workflows/ci.yml"] == [20, 2, 10, 5, 12]
+    assert seq[".github/workflows/ci.yml"] == [25, 2, 10, 8, 12]
     assert seq[".github/workflows/grafana-effective.yml"] == [10, 2, 2, 5]
 
 
@@ -7777,6 +7777,60 @@ def test_fixtures_step_timeout_bound():
     plan = open("PLAN.md").read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "- #336 " not in gaps, gaps
+
+
+# [utest->req~req-040~1,req~req-052~1]
+def test_coverage_ratchet_bound_451_exact():
+    # #451/#452: ratchet step bound sized from measured durations
+    # (recent successes 232-296 s, main run 52229413561 killed at
+    # the old 300 s bound after 304 s), selective tracer so settrace
+    # delivers no line events inside non-target frames, terminal
+    # record for cancelled dispatch 52226386689 present exact, and
+    # both gaps listed in PLAN Known gaps. Red by name on base:
+    # ci sequence there is [20, 2, 10, 5, 12], the tracer returns
+    # itself for non-target frames, and the record is absent.
+    import re, types
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "clean"))
+    import coverage_gate
+    ci = open(os.path.join(root, ".github/workflows/ci.yml")).read()
+    seq = [int(v) for v in re.findall(r"timeout-minutes: (\d+)", ci)]
+    assert seq == [25, 2, 10, 8, 12], \
+        ("test_coverage_ratchet_bound_451_exact ci timeouts", seq)
+    assert seq[3] * 60 >= 1.5 * 304, seq  # bound vs worst observed
+    assert seq[0] > seq[2] + seq[3], seq  # job bound above fixtures+ratchet
+    target = os.path.join(root, "clean", "log_agent.py")
+    hits = {"clean/log_agent.py": set()}
+    tracer = coverage_gate.make_tracer(
+        {target: "clean/log_agent.py"}, hits)
+    def frame(path, line):
+        return types.SimpleNamespace(
+            f_code=types.SimpleNamespace(co_filename=path),
+            f_lineno=line)
+    assert tracer(frame(target, 10), "call", None) is tracer, \
+        "test_coverage_ratchet_bound_451_exact target frame untraced"
+    assert tracer(frame(os.path.join(root, "clean",
+                                     "test_log_agent.py"), 10),
+                  "call", None) is None, \
+        "test_coverage_ratchet_bound_451_exact non-target traced"
+    assert tracer(frame("/usr/lib/python3.12/os.py", 10),
+                  "call", None) is None, \
+        "test_coverage_ratchet_bound_451_exact stdlib traced"
+    tracer(frame(target, 42), "line", None)
+    assert hits == {"clean/log_agent.py": {42}}, hits
+    record = open(os.path.join(
+        root, "docs/live-log-records/52226386689.md")).read()
+    for needle in ("# Live-log record run 52226386689",
+                   "Conclusion: cancelled", "Reconstructed:",
+                   "Head: 8c6cca81ea76b03311ffad07e85ce97e328569f2",
+                   "Terminal: 2026-12-28T05:13:06Z"):
+        assert needle in record, \
+            ("test_coverage_ratchet_bound_451_exact record", needle)
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (451, 452):
+        assert re.search(rf"(?m)^- #{n} ", gaps), \
+            f"test_coverage_ratchet_bound_451_exact #{n} unlisted"
 
 
 # [utest->req~req-011~1,req~req-012~1,req~req-015~1,req~req-018~1]
@@ -9056,7 +9110,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444]
+    open_issues = [207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 451, 452]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 115 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -19303,7 +19357,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
-    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_coverage_ratchet_bound_451_exact()
     test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()

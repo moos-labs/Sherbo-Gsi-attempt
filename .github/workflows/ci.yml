@@ -14,7 +14,7 @@ jobs:
   fixtures:
     needs: traceability
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       ATTEMPT_CONFIG_JSON: ""
     steps:
@@ -34,7 +34,7 @@ jobs:
           python3 tools/test_governance_gate.py 2>&1 | tee /tmp/governance.out
           python3 tools/test_tools.py 2>&1 | tee /tmp/tools.out
       - name: coverage ratchet gate
-        timeout-minutes: 5
+        timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
