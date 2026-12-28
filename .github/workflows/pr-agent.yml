@@ -53,8 +53,15 @@ jobs:
           # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
           # groq=200 direct, attempts still failed unnamed)
           GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
+          # OpenAI-compatible route to Groq (#457: groq/ prefix
+          # attempts failed unnamed while direct probe groq=200;
+          # docs route for compatible endpoints is openai/ prefix
+          # + OPENAI__API_BASE / OPENAI__KEY)
+          OPENAI__API_BASE: https://api.groq.com/openai/v1
+          OPENAI__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: groq/openai/gpt-oss-120b
+          config.model: openai/openai/gpt-oss-120b
+          config.custom_model_max_tokens: 131072
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
@@ -157,8 +164,15 @@ jobs:
           # (env GROQ__KEY), not GROQ_API_KEY (#457 probe:
           # groq=200 direct, attempts still failed unnamed)
           GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
+          # OpenAI-compatible route to Groq (#457: groq/ prefix
+          # attempts failed unnamed while direct probe groq=200;
+          # docs route for compatible endpoints is openai/ prefix
+          # + OPENAI__API_BASE / OPENAI__KEY)
+          OPENAI__API_BASE: https://api.groq.com/openai/v1
+          OPENAI__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          config.model: groq/openai/gpt-oss-120b
+          config.model: openai/openai/gpt-oss-120b
+          config.custom_model_max_tokens: 131072
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
