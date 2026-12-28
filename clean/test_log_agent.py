@@ -8329,7 +8329,7 @@ def test_traceability_gate():
         f"extra tags: {sorted(tagged - testable)}")
     demonstration = {s[1] for s in sections
                      if s[2] == "demonstration"}
-    assert demo_linked == {"req-056", "req-057", "req-059"}, \
+    assert demo_linked == {"req-044", "req-056", "req-057", "req-059"}, \
         demo_linked
     assert demo_linked <= demonstration, demo_linked
     # gate runs in every build workflow via the reusable traceability
