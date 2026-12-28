@@ -483,17 +483,23 @@ def _invalidate_bytecode(filename):
     made every fork child recompile/rewrite huge test files
     per mutant (98% of cycle). A same-size same-mtime mutant
     can never be masked: its .pyc is gone before the fork."""
-    import glob
     import importlib.util
     cache = importlib.util.cache_from_source(
         os.path.abspath(filename))
     directory, base = os.path.split(cache)
     stem = base.rsplit(".", 2)[0]  # keep dotted names
-    for pyc in glob.glob(os.path.join(directory, stem + ".*.pyc")):
-        try:
-            os.unlink(pyc)
-        except FileNotFoundError:
-            pass
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        names = []
+    for name in names:  # exact stem + one cache tag only
+        parts = name.rsplit(".", 2)
+        if len(parts) == 3 and parts[0] == stem \
+                and parts[2] == "pyc":
+            try:
+                os.unlink(os.path.join(directory, name))
+            except FileNotFoundError:
+                pass
 
 
 def run_tests_forked(nodeids, timeout_s, cap_s=300.0,

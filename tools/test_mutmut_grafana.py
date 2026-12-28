@@ -6731,16 +6731,16 @@ def test_kill_207_smoke_52138399275_partition_exact():
                  (9273, 'tools/mutmut_runner.py:355', 'f"remaining={found} killed={sorted(killed)}")', 'f"XXremaining={found} killed={sorted(killed)}XX")', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
                  (9309, 'tools/mutmut_runner.py:419', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"XX://[^/@\\s]+@XX", "://[redacted]@", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
                  (9310, 'tools/mutmut_runner.py:419', 'tail = re.sub(r"://[^/@\\s]+@", "://[redacted]@", tail)', 'tail = re.sub(r"://[^/@\\s]+@", "XX://[redacted]@XX", tail)', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9338, 'tools/mutmut_runner.py:601', 'if remaining <= 0:', 'if remaining < 0:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9374, 'tools/mutmut_runner.py:664', 'return 1, {}, time.monotonic() - start', 'return 2, {}, time.monotonic() - start', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9411, 'tools/mutmut_runner.py:696', '"rerun_all": False, "baseline_s": None,', '"XXrerun_allXX": False, "baseline_s": None,', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9414, 'tools/mutmut_runner.py:697', '"config": "mutmut_config.py", "config_explicit": False}', '"XXconfigXX": "mutmut_config.py", "config_explicit": False}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9525, 'tools/mutmut_runner.py:786', 'if os.getcwd() not in sys.path:', 'if os.getcwd()  in sys.path:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9547, 'tools/mutmut_runner.py:818', 'tests_dirs.extend(glob.glob(path, recursive=True))', 'tests_dirs.extend(glob.glob(path, recursive=False))', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9576, 'tools/mutmut_runner.py:849', 'open(".enhanced-costs.json")).items()}', 'open("XX.enhanced-costs.jsonXX")).items()}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9651, 'tools/mutmut_runner.py:944', 'nodeids = None', 'nodeids = ""', 'equivalent', 'proof'),
-                 (9713, 'tools/mutmut_runner.py:1012', '_active_file[0] = None', '_active_file[1] = None', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
-                 (9866, 'tools/mutmut_runner.py:1172', 'check_identity("verdict",', 'check_identity("XXverdictXX",', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone')]
+                 (9338, 'tools/mutmut_runner.py:607', 'if remaining <= 0:', 'if remaining < 0:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9374, 'tools/mutmut_runner.py:670', 'return 1, {}, time.monotonic() - start', 'return 2, {}, time.monotonic() - start', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9411, 'tools/mutmut_runner.py:702', '"rerun_all": False, "baseline_s": None,', '"XXrerun_allXX": False, "baseline_s": None,', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9414, 'tools/mutmut_runner.py:703', '"config": "mutmut_config.py", "config_explicit": False}', '"XXconfigXX": "mutmut_config.py", "config_explicit": False}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9525, 'tools/mutmut_runner.py:792', 'if os.getcwd() not in sys.path:', 'if os.getcwd()  in sys.path:', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9547, 'tools/mutmut_runner.py:824', 'tests_dirs.extend(glob.glob(path, recursive=True))', 'tests_dirs.extend(glob.glob(path, recursive=False))', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9576, 'tools/mutmut_runner.py:855', 'open(".enhanced-costs.json")).items()}', 'open("XX.enhanced-costs.jsonXX")).items()}', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9651, 'tools/mutmut_runner.py:950', 'nodeids = None', 'nodeids = ""', 'equivalent', 'proof'),
+                 (9713, 'tools/mutmut_runner.py:1018', '_active_file[0] = None', '_active_file[1] = None', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone'),
+                 (9866, 'tools/mutmut_runner.py:1178', 'check_identity("verdict",', 'check_identity("XXverdictXX",', 'killed', 'test_kill_207_smoke_52138399275_survivors_exact:red-alone')]
     expected = [(i, loc, old, new, res,
                  kill_ev if res == "killed" else ev)
                 for i, loc, old, new, res, ev in expected]
@@ -6782,7 +6782,7 @@ def test_kill_207_smoke_52138399275_partition_exact():
             ln for ln in sec.splitlines()
             if ln.startswith("- ")) + "\n"
         digest = hashlib.sha256(block.encode()).hexdigest()
-        if digest != "5b13234d8e9dfe59567159d97c1247e0488d0159d5d9008bcd1f02c8be3ecd77":
+        if digest != "305f7136fc70060029210f67abcc8fa22205615ada4face741f139c18102d4ba":
             return (f"smoke52138399275 partition row-block "
                     f"sha256 {digest} (#207)")
         # declared hash in the section prose must equal the
@@ -6846,8 +6846,8 @@ def test_kill_207_smoke_52138399275_partition_exact():
                 "6a4f46774e142fd11a7000c15fdc9e3c51af39c6",
                 "6a4f46774e142fd11a7000c15fdc9e3c51af39c7", 1)),
             ("altered-declared-hash", section.replace(
-                "Row-block sha256=5b13234d8e9dfe59567159d97c1247e04"
-                "88d0159d5d9008bcd1f02c8be3ecd77",
+                "Row-block sha256=305f7136fc70060029210f67abcc8fa222"
+                "05615ada4face741f139c18102d4ba",
                 "Row-block sha256=" + "0" * 64, 1)),
             ("duplicate-metadata", section + "\n" + (
                 "Enhanced smoke run 52138399275 on main "
