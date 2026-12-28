@@ -449,8 +449,8 @@ def _acquire_baseline_slot(slots, slot_dir, wait_s=3600.0,
     child (ENHANCED_BASELINE_ACTIVE) never waits: its parent
     already holds the slot and waiting would deadlock.
     Waiting is bounded and progress-reported, never silent."""
-    if slots <= 0 or os.environ.get("ENHANCED_BASELINE_ACTIVE"):
-        return None
+    if slots < 0: raise RuntimeError(f"REJECT enhanced-baseline-slots value={slots!r}")
+    if slots == 0 or os.environ.get("ENHANCED_BASELINE_ACTIVE"): return None
     started = time.monotonic()
     last_progress = None
     while True:
