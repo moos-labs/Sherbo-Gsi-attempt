@@ -56,9 +56,6 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["cohere/command-a-03-2025"]'
-          config.max_model_tokens: 3500
-          config.max_output_tokens: 4096
-          config.custom_model_max_tokens: 131072
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
@@ -163,9 +160,6 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
           config.fallback_models: '["cohere/command-a-03-2025"]'
-          config.max_model_tokens: 3500
-          config.max_output_tokens: 4096
-          config.custom_model_max_tokens: 131072
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
           github_action_config.auto_describe: false
