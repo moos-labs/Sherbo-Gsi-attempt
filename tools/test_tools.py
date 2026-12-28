@@ -6930,6 +6930,15 @@ def test_mutmut_baseline_slots_444_exact():
         finally:
             del os.environ["ENHANCED_BASELINE_ACTIVE"]
         fcntl.flock(held, fcntl.LOCK_UN); held.close()
+        # slots=0 is the unbounded local default; negative is
+        # a config error and rejects by name, never unbounded
+        assert mr._acquire_baseline_slot(0, td) is None
+        try:
+            mr._acquire_baseline_slot(-1, td)
+            raise AssertionError("negative baseline slots accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT enhanced-baseline-slots"), e
         fd = mr._acquire_baseline_slot(1, td, wait_s=1)
         assert fd is not None
         os.close(fd)
@@ -6969,6 +6978,48 @@ def test_mutmut_baseline_slots_444_exact():
         assert "enhanced-phase baseline-start" in out, out
         assert "enhanced-phase baseline elapsed_s=" in out, out
         assert "enhanced-enumeration" in out, out
+    # invalid slot config rejects by name before any baseline;
+    # a nested baseline restores the inherited active marker
+    # instead of deleting it (cubic P0 on this PR)
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "target.py"), "w").write(
+            "def add(a, b):\n    return a + b\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "import target\n"
+            "def test_add():\n"
+            "    assert target.add(2, 3) == 5\n")
+        saved = os.getcwd(); os.chdir(td)
+        os.environ["MUTMUT_BASELINE_SLOTS"] = "not-a-number"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main(
+                    ["--enhanced", "--paths-to-mutate",
+                     "target.py", "--tests-dir", ".",
+                     "--test-files", "test_target.py"])
+            assert rc == 1, (rc, buf.getvalue())
+            assert ("REJECT enhanced-baseline-slots "
+                    "value='not-a-number'") in buf.getvalue(), \
+                buf.getvalue()
+        finally:
+            del os.environ["MUTMUT_BASELINE_SLOTS"]
+        os.environ["ENHANCED_BASELINE_ACTIVE"] = "outer"
+        try:
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mr.main(
+                    ["--enhanced", "--paths-to-mutate",
+                     "target.py", "--tests-dir", ".",
+                     "--test-files", "test_target.py"])
+            assert rc == 0, (rc, buf.getvalue())
+            assert os.environ.get(
+                "ENHANCED_BASELINE_ACTIVE") == "outer", \
+                "inherited baseline marker not restored"
+        finally:
+            os.chdir(saved)
+            del os.environ["ENHANCED_BASELINE_ACTIVE"]
     # dead-shard branch: out tail surfaced in the job log and
     # zero-row checkpoint skip accepted, rows>0 skip still lost
     dead = wf[wf.index("if [ $lv_rc -eq 1 ]; then"):]
