@@ -8526,30 +8526,7 @@ def test_kill_207_smoke52230224604_partition_exact():
     marker = ("## Run 52230224604 subset smoke survivors "
               "(2 = 2 killed + 0 equivalent)")
     assert text.count(marker) == 1, marker
-    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
-    # provenance exact, cross-checked against the live-log
-    # record on main: a wrong run head, enumeration hash,
-    # survivor arithmetic or partial-shard status must red
-    for needle in (
-            "Proof run 52321739960 head "
-            "3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec, universe "
-            "10387, enumeration hash "
-            "ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861.",
-            "Survivors observed 145 = 79 documented equivalent "
-            "above + 66 new partitioned here (48 killed red-alone",
-            "+ 18 equivalent with per-row proof); group0 partial "
-            "(shard4 dead, #467), group3 unmeasured (#464)"):
-        assert needle in section, needle
-    record = open(os.path.join(
-        ROOT, "docs/live-log-records/52321739960.md")).read()
-    for needle in (
-            "Run: 52321739960\n",
-            "Head: 3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec\n",
-            "universe10387",
-            "hash ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861",
-            "145 observed = 79 documented equivalent + 66 new",
-            "66 = 48 killed + 18 equivalent"):
-        assert needle in record, needle
+    section = text.split(marker, 1)[1]
     rows = [ln for ln in section.splitlines()
             if ln.startswith("- 2769 ") or
             ln.startswith("- 9461 ")]
@@ -9898,7 +9875,30 @@ def test_kill_207_proof52321739960_partition_exact():
     marker = ("## Run 52321739960 proof survivors new "
               "partition (66 = 48 killed + 18 equivalent)")
     assert text.count(marker) == 1, marker
-    section = text.split(marker, 1)[1]
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    # provenance exact, cross-checked against the live-log
+    # record on main: a wrong run head, enumeration hash,
+    # survivor arithmetic or partial-shard status must red
+    for needle in (
+            "Proof run 52321739960 head "
+            "3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec, universe "
+            "10387, enumeration hash "
+            "ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861.",
+            "Survivors observed 145 = 79 documented equivalent "
+            "above + 66 new partitioned here (48 killed red-alone",
+            "+ 18 equivalent with per-row proof); group0 partial "
+            "(shard4 dead, #467), group3 unmeasured (#464)"):
+        assert needle in section, needle
+    record = open(os.path.join(
+        ROOT, "docs/live-log-records/52321739960.md")).read()
+    for needle in (
+            "Run: 52321739960\n",
+            "Head: 3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec\n",
+            "universe10387",
+            "hash ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861",
+            "145 observed = 79 documented equivalent + 66 new",
+            "66 = 48 killed + 18 equivalent"):
+        assert needle in record, needle
     ids = [5859, 5860, 5861, 5864, 5880, 7555, 8168, 9161, 9163, 9185, 9186, 9221, 9223, 9246, 9315, 9332, 9339, 9340, 9356, 9384, 9385, 9387, 9390, 9411, 9412, 9419, 9468, 9472, 9474, 9490, 9552, 9577, 9649, 9668, 9677, 9707, 9708, 9734, 9739, 9746, 9756, 9759, 9802, 9803, 9804, 9805, 9904, 9997, 10000, 10001, 10003, 10004, 10006, 10026, 10061, 10110, 10215, 10306, 10308, 10310, 10311, 10312, 10313, 10315, 10316, 10317]
     rows = [ln for ln in section.splitlines()
             if any(ln.startswith(f"- {i} ") for i in ids)]
