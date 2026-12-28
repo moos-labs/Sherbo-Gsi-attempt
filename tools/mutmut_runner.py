@@ -484,13 +484,15 @@ def _invalidate_bytecode(filename):
     per mutant (98% of cycle). A same-size same-mtime mutant
     can never be masked: its .pyc is gone before the fork."""
     import glob
-    directory, base = os.path.split(os.path.abspath(filename))
-    stem = base[:-3] if base.endswith(".py") else base
-    for pyc in glob.glob(os.path.join(
-            directory, "__pycache__", stem + ".*.pyc")):
+    import importlib.util
+    cache = importlib.util.cache_from_source(
+        os.path.abspath(filename))
+    directory, base = os.path.split(cache)
+    stem = base.split(".")[0]
+    for pyc in glob.glob(os.path.join(directory, stem + ".*.pyc")):
         try:
             os.unlink(pyc)
-        except OSError:
+        except FileNotFoundError:
             pass
 
 
