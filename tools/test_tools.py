@@ -5304,7 +5304,12 @@ def test_memory_guard_shard_containment_422_exact():
     assert 'ENHANCED_SHARD_MARKER="enh-$GITHUB_RUN_ID-' \
         '$GROUP-$shard"' in wf
     shards = list(range(8, 16))
-    def run_case(ram_pct, counts):
+    def run_case(ram_pct, counts, unrelated=None, moved=None):
+        # counts are marker-owned shard processes in the shard
+        # cwd; unrelated adds unmarked same-cwd processes and
+        # moved adds marker-owned processes whose cwd left the
+        # shard dir (cubic: cwd alone must neither falsely
+        # name a culprit nor hide a marker-owned orphan)
         with tempfile.TemporaryDirectory() as td:
             proc = os.path.join(td, "proc")
             os.makedirs(proc)
@@ -5316,15 +5321,30 @@ def test_memory_guard_shard_containment_422_exact():
                 f"MemTotal: {total_kb} kB\n"
                 f"MemAvailable: {avail_kb} kB\n")
             pid = 1000
+            def add(cwd, marker_shard=None):
+                nonlocal pid
+                pdir = os.path.join(proc, str(pid)); pid += 1
+                os.makedirs(pdir)
+                os.symlink(cwd, os.path.join(pdir, "cwd"))
+                env = b"PATH=/usr/bin\0"
+                if marker_shard is not None:
+                    env += (b"ENHANCED_SHARD_MARKER="
+                            b"enh-52176997157-1-" +
+                            str(marker_shard).encode() + b"\0")
+                open(os.path.join(pdir, "environ"), "wb").write(env)
             for s, n in zip(shards, counts):
                 for _ in range(n):
-                    pdir = os.path.join(proc, str(pid)); pid += 1
-                    os.makedirs(pdir)
-                    os.symlink(os.path.join(td, f"s{s}"),
-                               os.path.join(pdir, "cwd"))
+                    add(os.path.join(td, f"s{s}"), s)
+            for s, n in (unrelated or {}).items():
+                for _ in range(n):
+                    add(os.path.join(td, f"s{s}"))
+            for s, n in (moved or {}).items():
+                for _ in range(n):
+                    add(td, s)
             script = (
                 "SHARDS='%s'; SHARD_ROOT=%s; "
-                "MEM_GUARD_PROC_ROOT=%s\n%s\n"
+                "MEM_GUARD_PROC_ROOT=%s; "
+                "GITHUB_RUN_ID=52176997157; GROUP=1\n%s\n"
                 "memory_guard; echo rc=$? culprit=$mg_culprit\n"
                 % (" ".join(map(str, shards)), td, proc, guard))
             r = subprocess.run(["bash", "-c", script],
@@ -5346,15 +5366,106 @@ def test_memory_guard_shard_containment_422_exact():
     # legitimate enhanced peak: no reject
     got = run_case(36, [4, 4, 4, 4, 3, 3, 3, 3])
     assert "REJECT" not in got and "rc=0" in got, got
-    # wait loop: rc=2 contains only the culprit, marks it
-    # done, checkpoints and continues; rc=1 keeps kill-all;
-    # a contained shard forces final rc nonzero
-    assert "mg_rc=$?" in wf and '[ "$mg_rc" -eq 2 ]' in wf
-    assert "contain_shard $mg_culprit" in wf
-    assert "guard_contained=" in wf
-    assert '[ -n "$guard_contained" ]' in wf
+    # cubic: an unmarked same-cwd pile-up past the shard
+    # bound must not falsely name that shard for containment;
+    # owned count stays legitimate, so the trip stays on the
+    # aggregate kill-all class (rc=1), never rc=2
+    got = run_case(38, [2, 2, 2, 2, 2, 2, 2, 2],
+                   unrelated={15: 34})
+    assert "worst_count=36" in got and \
+        "owned_worst_count=2" in got and "rc=1" in got, (
+        "test_memory_guard_shard_containment_422_exact: "
+        f"unrelated same-cwd pile-up not kill-all class: {got}")
+    # cubic: marker-owned orphans that changed cwd out of
+    # the shard dir still count toward the per-shard bound
+    got = run_case(38, [2, 2, 2, 2, 2, 2, 2, 2],
+                   moved={15: 34})
+    assert "owned_worst_count=36" in got and \
+        "rc=2" in got and "culprit=15" in got, (
+        "test_memory_guard_shard_containment_422_exact: "
+        f"moved marker-owned orphans missed: {got}")
+    # wait loop, executable (cubic): drive the exact
+    # memory_guard branch extracted from the workflow
+    # through two loop iterations with stubbed containment
+    # and checkpoint; rc=2 contains only the culprit, marks
+    # it done, checkpoints, the healthy shard stays alive
+    # and the loop iterates again; the extracted final
+    # guard_contained block forces rc nonzero
+    branch_start = next(
+        i for i, l in enumerate(lines)
+        if "memory_guard; mg_rc=$?" in l)
+    branch_end = next(
+        i for i in range(branch_start, len(lines))
+        if lines[i].strip().endswith("exit 1; fi"))
+    branch = "\n".join(
+        l[12:] if l.startswith(" " * 12) else l
+        for l in lines[branch_start:branch_end + 1])
+    final_line = next(
+        l.strip() for l in lines
+        if 'guard_contained" ] && [ $rc -eq 0 ]' in l)
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "s15"))
+        culprit = subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(30)"],
+            start_new_session=True)
+        healthy = subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(30)"],
+            start_new_session=True)
+        try:
+            harness = (
+                f"cd {td}\n"
+                "mg_calls=0; ckpt_calls=0; contained=\"\"\n"
+                "memory_guard() { mg_calls=$((mg_calls+1)); "
+                "if [ $mg_calls -eq 1 ]; then mg_culprit=15; "
+                "return 2; fi; mg_culprit=\"\"; return 0; }\n"
+                f"contain_shard() {{ contained=\"$1:$2\"; "
+                f"kill -KILL -$2 2>/dev/null; return 0; }}\n"
+                "checkpoint_async() { "
+                "ckpt_calls=$((ckpt_calls+1)); return 0; }\n"
+                "checkpoint_wait() { return 0; }\n"
+                "checkpoint_all() { return 0; }\n"
+                "shipper_stop() { return 0; }\n"
+                "progress_body() { return 0; }\n"
+                "ship_patch() { return 0; }\n"
+                "PATCH_TIMEOUT_S=5; GITHUB_REPOSITORY=x/y; "
+                "cid=1; pids=\"\"; shard_done=\"\"; "
+                "guard_contained=\"\"\n"
+                "declare -A shard_pid=(); "
+                f"shard_pid[15]={culprit.pid}; "
+                f"shard_pid[14]={healthy.pid}\n"
+                "for iter in 1 2; do\n" + branch + "\ndone\n"
+                "rc=0\n" + final_line + "\n"
+                "echo \"mg_calls=$mg_calls ckpt=$ckpt_calls "
+                "contained=$contained done=[$shard_done] "
+                "guard=[$guard_contained] final_rc=$rc\"\n")
+            # the branch appends to /tmp/s15/out in the real
+            # workflow; point that at the fixture dir so the
+            # test never touches a live shard out file
+            harness = harness.replace(
+                '"/tmp/s$mg_culprit/out"',
+                f'"{td}/s$mg_culprit/out"')
+            r = subprocess.run(["bash", "-c", harness],
+                               capture_output=True, text=True,
+                               timeout=60)
+            got = r.stdout + r.stderr
+            assert "mg_calls=2" in got and "ckpt=1" in got and \
+                f"contained=15:{culprit.pid}" in got and \
+                "done=[ 15]" in got and "guard=[ 15]" in got and \
+                "final_rc=1" in got, (
+                "test_memory_guard_shard_containment_422_exact: "
+                f"wait-loop branch fixture failed: {got}")
+            assert culprit.wait(timeout=5) is not None
+            assert healthy.poll() is None, \
+                "healthy shard killed by wait-loop branch"
+        finally:
+            for p in (culprit, healthy):
+                try:
+                    p.kill(); p.wait(timeout=5)
+                except Exception:
+                    pass
     # executable containment: culprit session + detached
-    # marker-owned orphan spawner in the shard cwd die;
+    # marker-owned orphan that changed cwd out of the shard
+    # dir die (cubic: sweep by ownership marker alone);
     # unrelated same-cwd and healthy-shard processes survive
     with tempfile.TemporaryDirectory() as td:
         for s in (14, 15):
@@ -5365,7 +5476,8 @@ def test_memory_guard_shard_containment_422_exact():
             [sys.executable, "-c",
              "import subprocess,sys,time;"
              "subprocess.Popen([sys.executable,'-c',"
-             "'import time;time.sleep(30)'],"
+             "'import os,time;os.chdir(\"..\");"
+             "time.sleep(30)'],"
              "start_new_session=True);time.sleep(30)"],
             cwd=os.path.join(td, "s15"), env=env,
             start_new_session=True)
@@ -5399,9 +5511,7 @@ def test_memory_guard_shard_containment_422_exact():
                 if not e.isdigit():
                     continue
                 try:
-                    if os.readlink(f"/proc/{e}/cwd") == \
-                            os.path.join(td, "s15") and \
-                            b"ENHANCED_SHARD_MARKER=" + \
+                    if b"ENHANCED_SHARD_MARKER=" + \
                             marker.encode() in open(
                                 f"/proc/{e}/environ", "rb").read(
                             ).split(b"\0"):
