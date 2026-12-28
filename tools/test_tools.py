@@ -7162,6 +7162,26 @@ def test_plan_pytest_install_207_exact():
 
 # [utest->req~req-058~1]
 def test_mutmut_baseline_slots_444_exact():
+    # Smoke 52219030748: inside the enhanced baseline the
+    # runner marker ENHANCED_BASELINE_ACTIVE=1 is inherited,
+    # so slot controls must run with marker and slots
+    # cleared, restored exact in an outer finally.
+    saved = {k: os.environ.pop(k, None) for k in
+             ("ENHANCED_BASELINE_ACTIVE",
+              "MUTMUT_BASELINE_SLOTS")}
+    assert "ENHANCED_BASELINE_ACTIVE" not in os.environ
+    assert "MUTMUT_BASELINE_SLOTS" not in os.environ
+    try:
+        _mutmut_baseline_slots_444_exact_body()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _mutmut_baseline_slots_444_exact_body():
     # #444 proof 52176997157 group0: sequential workflow
     # baselines took ~28min inside step 5, then all 8 shards
     # launched their enhanced full-suite baselines at once on
@@ -7341,6 +7361,49 @@ def test_mutmut_baseline_slots_444_exact():
     assert rc == 1 and "FAILED x::test_boom" in got, got
     assert "REJECT checkpoint-lost shard-death shard=26" \
         in got, got
+
+
+# [utest->req~req-058~1]
+def test_207_444_baseline_slots_inherited_env_exact():
+    # Subset smoke 52219030748 (head d9c8b629): both shards
+    # died in the enhanced baseline, 1 failed/281 passed,
+    # test_mutmut_baseline_slots_444_exact AssertionError
+    # full baseline slot acquired, diag 0/0 skipped-empty=0,1.
+    # The runner sets ENHANCED_BASELINE_ACTIVE=1 before the
+    # forked baseline so nested baselines never wait on
+    # slots; the #444 test must clear that inherited marker
+    # (and MUTMUT_BASELINE_SLOTS=2) for its own controls and
+    # restore both exact afterwards, never delete them.
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    phrase = ("444 inherited-env isolation: subset smoke "
+              "52219030748 enhanced baseline failed "
+              "test_mutmut_baseline_slots_444_exact full "
+              "baseline slot acquired under inherited "
+              "ENHANCED_BASELINE_ACTIVE, wrapper clears and "
+              "restores marker and slots exact")
+    assert phrase in plan, \
+        "test_207_444_baseline_slots_inherited_env_exact: " \
+        "PLAN fold missing (#444/#207)"
+    saved = {k: os.environ.get(k) for k in
+             ("ENHANCED_BASELINE_ACTIVE",
+              "MUTMUT_BASELINE_SLOTS")}
+    os.environ["ENHANCED_BASELINE_ACTIVE"] = "outer-444"
+    os.environ["MUTMUT_BASELINE_SLOTS"] = "2"
+    try:
+        test_mutmut_baseline_slots_444_exact()
+        assert os.environ.get(
+            "ENHANCED_BASELINE_ACTIVE") == "outer-444", \
+            "inherited baseline marker not restored exact"
+        assert os.environ.get(
+            "MUTMUT_BASELINE_SLOTS") == "2", \
+            "inherited baseline slots not restored exact"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
 
 # [utest->req~req-062~1]
 def test_kill_207_proof52176997157_runner_exact():
@@ -8256,6 +8319,7 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_coverage_runner()
     test_plan_pytest_install_207_exact()
     test_mutmut_baseline_slots_444_exact()
+    test_207_444_baseline_slots_inherited_env_exact()
     test_kill_207_proof52176997157_runner_exact()
     test_kill_207_proof52176997157_partition_exact()
     print("tools tests PASS")
