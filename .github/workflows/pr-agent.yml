@@ -13,9 +13,11 @@ name: PR-Agent
 # shared that one key so the fallback could not save the attempt.
 # Primary is now Groq free tier (repo secret GROQ_API_KEY already
 # provisioned; live probe 2026-12-28: openai/gpt-oss-120b and
-# qwen/qwen3.8-27b chat 200, 100 requests/day, 8000 tokens/min),
-# fallbacks cross providers (Groq qwen, then Cohere command-a for
-# after the monthly reset), and max_model_tokens caps the prompt
+# chat 200, 100 requests/day, 8000 tokens/min; qwen/qwen3.8-27b
+# rejected as fallback: its output tokens/min limit is 1000,
+# under PR-Agent's 4096 output floor, live probe 2026-12-28),
+# fallback crosses providers (Cohere command-a, for after the
+# monthly reset), and max_model_tokens caps the prompt
 # under the Groq free tokens/min bound so a large diff truncates
 # instead of 429ing (prompt 3500 + output floor 4096 stays
 # under 8000; PR-Agent raises max_output_tokens below 4096 to
@@ -53,7 +55,7 @@ jobs:
           GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
-          config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
+          config.fallback_models: '["cohere/command-a-03-2025"]'
           config.max_model_tokens: 3500
           config.max_output_tokens: 4096
           config.custom_model_max_tokens: 131072
@@ -160,7 +162,7 @@ jobs:
           GROQ__KEY: ${{ secrets.GROQ_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: groq/openai/gpt-oss-120b
-          config.fallback_models: '["groq/qwen/qwen3.8-27b", "cohere/command-a-03-2025"]'
+          config.fallback_models: '["cohere/command-a-03-2025"]'
           config.max_model_tokens: 3500
           config.max_output_tokens: 4096
           config.custom_model_max_tokens: 131072
