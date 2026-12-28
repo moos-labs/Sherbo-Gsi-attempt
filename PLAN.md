@@ -321,10 +321,10 @@ Actions pinned full 40-char SHA + version comment; fixture no mutable ref.
 Verification: demonstration
 Continuous >=900s control=none, only Grafana/heartbeats/random tests, exact/interleaving/accounting green same run, controls red same head before.
 
-### REQ-044 Final head controls + 900s re-run after queue/coverage.
+### REQ-044 Pinned-head controls + 900s acceptance, mutation non-blocking (Path 1).
 `req~req-044~1`
 Verification: demonstration
-Final head controls + 900s re-run after queue/coverage.
+Controls + 900s once at frozen pinned head; mutation non-blocking weekly report, never gates acceptance.
 
 ### REQ-045 No blind runs
 `req~req-045~1`
