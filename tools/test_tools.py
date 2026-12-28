@@ -7342,6 +7342,889 @@ def test_mutmut_baseline_slots_444_exact():
     assert "REJECT checkpoint-lost shard-death shard=26" \
         in got, got
 
+# [utest->req~req-062~1]
+def test_kill_207_proof52176997157_runner_exact():
+    # Proof 52176997157 killable runner survivors (92, keyed by
+    # exact file:line+diff in docs/mutmut-survivors-207.md,
+    # re-keyed to main fc9fb499): marker/order/capture exact,
+    # fake /proc ownership, fake-clock sweep/kill-group
+    # deadlines, redaction boundary, exact print+flush calls,
+    # forked-worker chunking/drain/grandchild/timeout/orphan
+    # fixtures, _parse_enhanced opts exact, fake-mutmut
+    # main_enhanced baseline/enumeration/done/counts/rerun/
+    # survived/crash/timeout/unreaped/coverage exact, verdict
+    # fixture text and verdict-identity label/hash exact.
+    # Each mutant applied alone reds this test; green
+    # unmutated.
+    import importlib.util, inspect, re, types
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_52176997157",
+        os.path.join(ROOT, "tools/mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    prints = []
+    mr.print = lambda *a, **k: prints.append((a, k))
+    # initial child-output state + shard marker exact
+    assert mr._last_child_output == [""], mr._last_child_output
+    assert mr._dump_child_tail() == "" and prints == [], prints
+    assert mr._cli_entry == [False], mr._cli_entry
+    saved_marker_env = os.environ.pop(
+        "ENHANCED_SHARD_MARKER", None)
+    try:
+        marker = mr._ensure_shard_marker()
+        assert re.fullmatch(
+            r"enh-\d+-[0-9a-f]{16}", marker), marker
+        assert os.environ["ENHANCED_SHARD_MARKER"] == marker
+        assert mr._ensure_shard_marker() == marker
+    finally:
+        # keep the generated marker exported regardless of
+        # any marker an earlier test left in the env: the
+        # module cache holds this marker and fork
+        # descendants below must inherit the same one
+        os.environ["ENHANCED_SHARD_MARKER"] = marker
+    # cheapest-first order: equal-cost ties keep input order
+    assert mr.order_tests(
+        ["b", "a", "c"], {"a": 1.0, "b": 1.0, "c": 0.5}) == \
+        ["c", "b", "a"]
+    assert mr.order_tests(["y", "x"], {}) == ["y", "x"]
+    # return-annotation sites are excluded exact; body kept
+    _tree, sites = mr.capture_sites(
+        "f.py", "def f() -> 1:\n    return 2\n")
+    assert [(s[0], s[1], s[2], s[5], s[6]) for s in sites] == \
+        [(1, 0, "    return 2", "2", "3")], sites
+    # defaults exact (proc root, sweep deadline, runner cap)
+    assert inspect.signature(
+        mr._ancestor_pids).parameters["proc_root"].default \
+        == "/proc"
+    assert inspect.signature(
+        mr.sweep_orphans).parameters["deadline_s"].default \
+        == 5.0
+    assert inspect.signature(
+        mr.run_tests_forked).parameters["cap_s"].default \
+        == 300.0
+    # fake /proc: ancestor chain + ownership boundaries
+    with tempfile.TemporaryDirectory() as td:
+        def stat(pid, ppid, pgrp=999, session=888):
+            os.makedirs(os.path.join(td, str(pid)),
+                        exist_ok=True)
+            open(os.path.join(td, str(pid), "stat"),
+                 "w").write(
+                     f"{pid} (x) S {ppid} {pgrp} {session}\n")
+        stat(os.getpid(), 500); stat(500, 2)
+        stat(2, 1); stat(1, 0)
+        assert mr._ancestor_pids(td) == \
+            {os.getpid(), 500, 2, 1}
+        stat(201, 1, pgrp=100, session=999)
+        stat(202, 1, pgrp=999, session=100)
+        stat(203, 1, pgrp=999, session=888)
+        stat(204, 2, pgrp=999, session=888)
+        stat(205, 1, pgrp=999, session=888)
+        stat(206, 207, pgrp=999, session=888)
+        stat(207, 100, pgrp=999, session=888)
+        assert mr._shard_owned(td, 201, None, 100) is True
+        assert mr._shard_owned(td, 202, None, 100) is True
+        assert mr._shard_owned(td, 203, None, 100) is False
+        assert mr._shard_owned(td, 204, None, 2) is True
+        assert mr._shard_owned(td, 205, None, 1) is False
+        assert mr._shard_owned(td, 206, None, 100) is True
+    # sweep deadline: at exactly the deadline it rejects,
+    # with no sleep first
+    with tempfile.TemporaryDirectory() as td:
+        proc = os.path.join(td, "proc")
+        os.makedirs(os.path.join(proc, "999999"))
+        os.symlink(td, os.path.join(proc, "999999", "cwd"))
+        open(os.path.join(proc, "999999", "environ"),
+             "wb").write(b"ENHANCED_SHARD_MARKER=" +
+                         mr._ensure_shard_marker().encode() +
+                         b"\0")
+        clock_vals = [100.0, 105.0]
+        sleeps = []
+        real_time = mr.time
+        mr.time = types.SimpleNamespace(
+            monotonic=lambda: clock_vals.pop(0)
+            if clock_vals else 106.0,
+            sleep=lambda s: sleeps.append(s))
+        try:
+            try:
+                mr.sweep_orphans(td, proc_root=proc,
+                                 deadline_s=5.0)
+                raise AssertionError("dirty sweep accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    f"REJECT enhanced-orphan-sweep root={td} "
+                    "remaining=[999999] killed=[]"), e
+        finally:
+            mr.time = real_time
+        assert sleeps == [], sleeps
+    # kill-group deadlines exact on a fake clock: SIGTERM
+    # stage 5s, SIGKILL stage 2s, loop strictly before each
+    fake_now = [0.0]
+    killpg_calls, waitpid_calls, group_sleeps = [], [], []
+    real_time = mr.time
+    real_killpg, real_waitpid = os.killpg, os.waitpid
+    real_gone = mr._group_gone
+    mr.time = types.SimpleNamespace(
+        monotonic=lambda: fake_now[0],
+        sleep=lambda s: (group_sleeps.append(s),
+                         fake_now.__setitem__(
+                             0, fake_now[0] + 1.0)))
+    os.killpg = lambda pid, sig: killpg_calls.append(
+        (pid, sig, fake_now[0]))
+    os.waitpid = lambda pid, opts: (
+        waitpid_calls.append((pid, opts)), (0, 0))[1]
+    mr._group_gone = lambda pid: False
+    try:
+        try:
+            mr._kill_group(4242)
+            raise AssertionError("live group accepted")
+        except RuntimeError as e:
+            assert str(e) == (
+                "REJECT enhanced-worker-group pid=4242 "
+                "still-present-after-sigkill"), e
+    finally:
+        mr.time = real_time
+        os.killpg, os.waitpid = real_killpg, real_waitpid
+        mr._group_gone = real_gone
+    import signal as _signal
+    assert killpg_calls == [
+        (4242, _signal.SIGTERM, 0.0),
+        (4242, _signal.SIGKILL, 5.0)], killpg_calls
+    assert waitpid_calls == \
+        [(4242, os.WNOHANG)] * 7, waitpid_calls
+    assert group_sleeps == [0.02] * 7, group_sleeps
+    assert fake_now[0] == 7.0, fake_now
+    # child tail: utf-8 replace + redaction word/length exact
+    tail_env = {"MY_TOKEN": "TOKENVAL123",
+                "MY_SECRET": "SECRETVAL123",
+                "MY_PASSWORD": "PASSVAL1234",
+                "MY_KEY": "KEYVAL12345",
+                "EXACT_TOKEN": "12345678",
+                "SHORT_TOKEN": "7654321",
+                "BENIGN_NAME": "BENIGNVAL123"}
+    saved_env = {k: os.environ.get(k) for k in tail_env}
+    os.environ.update(tail_env)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "out")
+            open(path, "wb").write(
+                b"head \xff TOKENVAL123 SECRETVAL123 "
+                b"PASSVAL1234 KEYVAL12345 12345678 7654321 "
+                b"BENIGNVAL123\n")
+            assert mr._child_tail(path) == (
+                "head � [redacted] [redacted] [redacted] "
+                "[redacted] [redacted] 7654321 "
+                "BENIGNVAL123\n")
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    prints.clear()
+    mr._last_child_output[0] = "tail-text"
+    assert mr._dump_child_tail() == "tail-text"
+    assert prints == [(("enhanced child output tail:\n"
+                         "tail-text",), {"flush": True})], prints
+    # _parse_enhanced opts dict exact + named rejects exact
+    assert mr._parse_enhanced([
+        "--use-coverage",
+        "--paths-to-mutate", "a.py,b.py",
+        "--tests-dir", "clean,tools",
+        "--test-files", "t1.py,t2.py",
+        "--rerun-all",
+        "--baseline-s", "2.5", "--config", "cfg.py"]) == {
+        "paths": ["a.py", "b.py"],
+        "tests_dirs": ["clean", "tools"],
+        "test_files": ["t1.py", "t2.py"],
+        "use_coverage": True, "rerun_all": True,
+        "baseline_s": 2.5, "config": "cfg.py",
+        "config_explicit": True}
+    try:
+        mr._parse_enhanced(["--paths-to-mutate"])
+        raise AssertionError("missing value accepted")
+    except RuntimeError as e:
+        assert str(e) == (
+            "REJECT enhanced-arg missing-value "
+            "arg='--paths-to-mutate'"), e
+    prints.clear()
+    assert mr.main(["--verdict-identity-gate", "x"]) == 1
+    assert prints == [(("REJECT enhanced-arg arg='x'",),
+                       {"flush": True})], prints
+    # forked worker fixtures (real fork, small bounds)
+    import time as _time
+    saved_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as td:
+        os.chdir(td)
+        try:
+            open("test_fix.py", "w").write(
+                "def test_ok():\n    assert True\n")
+            # multi-chunk payload: os.read returns 7-byte
+            # pieces; read size + mkstemp prefix exact
+            real_read = os.read
+            read_sizes, prefixes = [], []
+            import tempfile as _tempfile
+            real_mkstemp = _tempfile.mkstemp
+            os.read = lambda fd, n: (
+                read_sizes.append(n),
+                real_read(fd, min(n, 7)))[1]
+            _tempfile.mkstemp = lambda **kw: (
+                prefixes.append(kw.get("prefix")),
+                real_mkstemp(**kw))[1]
+            prints.clear()
+            try:
+                rc, durations, elapsed = \
+                    mr.run_tests_forked(
+                        ["test_fix.py::test_ok"],
+                        timeout_s=10.0, cap_s=10.0)
+            finally:
+                os.read = real_read
+                _tempfile.mkstemp = real_mkstemp
+            assert rc == 0, rc
+            assert set(durations) == {"test_fix.py::test_ok"}
+            assert 0 <= elapsed < 5, elapsed
+            assert read_sizes and \
+                set(read_sizes) == {65536}, read_sizes
+            assert prefixes == ["enh-child-"], prefixes
+            assert prints == [], prints
+            # drain path: first select reports not-ready
+            # after the child exits, payload drains in
+            # 7-byte pieces, exactly one not-ready drain
+            # select ends the drain loop
+            open("test_gc.py", "w").write(
+                "import os, time\n"
+                "def test_gc():\n"
+                "    if os.fork() == 0:\n"
+                "        time.sleep(3); os._exit(0)\n"
+                "    assert True\n")
+            import select as _select
+            real_select = _select.select
+            select_calls = []
+            drain_not_ready = [0]
+            def fake_select(r, w, x, t):
+                select_calls.append(t)
+                if t > 0:
+                    _time.sleep(0.2)
+                    return ([], [], [])
+                result = real_select(r, w, x, t)
+                if t == 0 and not result[0]:
+                    drain_not_ready[0] += 1
+                    if drain_not_ready[0] > 1:
+                        raise RuntimeError(
+                            "drain select repeated")
+                return result
+            read_sizes.clear()
+            os.read = lambda fd, n: (
+                read_sizes.append(n),
+                real_read(fd, min(n, 7)))[1]
+            _select.select = fake_select
+            try:
+                rc, durations, elapsed = \
+                    mr.run_tests_forked(
+                        ["test_gc.py::test_gc"],
+                        timeout_s=10.0, cap_s=10.0)
+            finally:
+                os.read = real_read
+                _select.select = real_select
+            assert rc == 0, rc
+            assert set(durations) == {"test_gc.py::test_gc"}
+            assert read_sizes and \
+                set(read_sizes) == {65536}, read_sizes
+            assert drain_not_ready[0] == 1, drain_not_ready
+            # grandchild holds the pipe open: a complete
+            # payload returns at once, never waits it out
+            open("test_gc.py", "w").write(
+                "import os, time\n"
+                "def test_gc():\n"
+                "    if os.fork() == 0:\n"
+                "        time.sleep(3); os._exit(0)\n"
+                "    assert True\n")
+            # select blocks until ready: a complete payload
+            # must break at once, never select again on the
+            # grandchild-held pipe
+            _select.select = lambda r, w, x, t: \
+                real_select(r, w, x, 5)
+            try:
+                rc, _d, elapsed = mr.run_tests_forked(
+                    ["test_gc.py::test_gc"],
+                    timeout_s=2.0, cap_s=2.0)
+            finally:
+                _select.select = real_select
+            assert rc == 0 and elapsed < 0.9, (rc, elapsed)
+            # timeout at exactly the cap is a timeout,
+            # message exact
+            open("test_hang.py", "w").write(
+                "import time\n"
+                "def test_hang():\n    time.sleep(30)\n")
+            try:
+                mr.run_tests_forked(
+                    ["test_hang.py::test_hang"],
+                    timeout_s=0.3, cap_s=0.3)
+                raise AssertionError("hang accepted")
+            except mr.EnhancedTimeout as e:
+                assert str(e) == (
+                    "REJECT enhanced-timeout bound_s=0.3 "
+                    "nodeids=1"), e
+            # timeout orphan sweep print exact + orphan gone
+            open("spawner.py", "w").write(
+                "import os, time\n"
+                "open('spawner.pid', 'w').write("
+                "str(os.getpid()))\n"
+                "time.sleep(30)\n")
+            open("test_hang3.py", "w").write(
+                "import os, subprocess, sys, time\n"
+                "def test_hang3():\n"
+                "    subprocess.Popen("
+                "[sys.executable, 'spawner.py'],"
+                " start_new_session=True)\n"
+                "    for _ in range(200):\n"
+                "        if os.path.exists('spawner.pid'):\n"
+                "            break\n"
+                "        time.sleep(0.05)\n"
+                "    time.sleep(30)\n")
+            if os.path.exists("spawner.pid"):
+                os.unlink("spawner.pid")
+            prints.clear()
+            try:
+                mr.run_tests_forked(
+                    ["test_hang3.py::test_hang3"],
+                    timeout_s=6.0, cap_s=10.0)
+                raise AssertionError("hang accepted")
+            except mr.EnhancedTimeout:
+                pass
+            spawner_pid = int(open("spawner.pid").read())
+            assert prints == [(
+                (f"enhanced-orphan-sweep "
+                 f"killed=[{spawner_pid}] after=timeout",),
+                {"flush": True})], prints
+            try:
+                os.kill(spawner_pid, 0)
+                raise AssertionError("timeout orphan alive")
+            except ProcessLookupError:
+                pass
+            # normal-path orphan sweep print exact
+            open("test_orphan.py", "w").write(
+                "import os, subprocess, sys, time\n"
+                "def test_orphan():\n"
+                "    subprocess.Popen("
+                "[sys.executable, 'spawner.py'],"
+                " start_new_session=True)\n"
+                "    for _ in range(100):\n"
+                "        if os.path.exists('spawner.pid'):\n"
+                "            break\n"
+                "        time.sleep(0.05)\n")
+            if os.path.exists("spawner.pid"):
+                os.unlink("spawner.pid")
+            prints.clear()
+            rc, _d, _e = mr.run_tests_forked(
+                ["test_orphan.py::test_orphan"],
+                timeout_s=10.0, cap_s=10.0)
+            assert rc == 0, rc
+            spawner_pid = int(open("spawner.pid").read())
+            assert prints == [(
+                (f"enhanced-orphan-sweep "
+                 f"killed=[{spawner_pid}]",),
+                {"flush": True})], prints
+            # crash verdict: a non-exited status with a
+            # payload is a crash, never a pass
+            real_wifexited = os.WIFEXITED
+            real_wexitstatus = os.WEXITSTATUS
+            os.WIFEXITED = lambda s: False
+            os.WEXITSTATUS = lambda s: 0
+            try:
+                try:
+                    mr.run_tests_forked(
+                        ["test_fix.py::test_ok"],
+                        timeout_s=10.0, cap_s=10.0)
+                    raise AssertionError("crash accepted")
+                except mr.EnhancedCrash as e:
+                    assert re.fullmatch(
+                        r"REJECT enhanced-worker-crash "
+                        r"pid=\d+ status=0 payload_bytes=\d+",
+                        str(e)), e
+            finally:
+                os.WIFEXITED = real_wifexited
+                os.WEXITSTATUS = real_wexitstatus
+        finally:
+            os.chdir(saved_cwd)
+    # pycache depth tree + config-missing reject exact:
+    # depth<=1 pycache removed, deeper kept, a pycache
+    # regular file is ignored, never an error
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "a", "b", "__pycache__"))
+        os.makedirs(os.path.join(td, "c", "__pycache__"))
+        os.makedirs(os.path.join(td, "targetdir"))
+        os.symlink(os.path.join(td, "targetdir"),
+                   os.path.join(td, "a", "__pycache__"))
+        open(os.path.join(td, "c", "__pycache__", "x"),
+             "w").write("x")
+        open(os.path.join(td, "a", "b", "__pycache__", "y"),
+             "w").write("y")
+        open(os.path.join(td, "__pycache__"), "w").write("f")
+        os.chdir(td)
+        try:
+            try:
+                mr._main_enhanced([
+                    "--paths-to-mutate", "target.py",
+                    "--config", "no-such-config.py"])
+                raise AssertionError("missing config accepted")
+            except RuntimeError as e:
+                assert str(e) == (
+                    "REJECT enhanced-config-missing "
+                    "path='no-such-config.py'"), e
+        finally:
+            os.chdir(saved_cwd)
+        assert not os.path.exists(
+            os.path.join(td, "c", "__pycache__"))
+        assert os.path.islink(
+            os.path.join(td, "a", "__pycache__"))
+        assert os.path.exists(os.path.join(
+            td, "a", "b", "__pycache__", "y"))
+        assert os.path.isfile(os.path.join(td, "__pycache__"))
+    # fake-mutmut main_enhanced harness
+    def fake_run(ids, cached, fork_results, argv_extra=(),
+                 config_text=None, baseline=True,
+                 waitpid_seq=None):
+        td = tempfile.mkdtemp()
+        open(os.path.join(td, "target.py"), "w").write(
+            "x = 1\n")
+        open(os.path.join(td, "test_target.py"), "w").write(
+            "def test_ok():\n    assert True\n")
+        if config_text is not None:
+            open(os.path.join(td, "cfg.py"), "w").write(
+                config_text)
+        fork_calls, updates, config_kwargs = [], [], []
+        fake = types.ModuleType("mutmut")
+        fake.__path__ = []
+        fake_cache = types.ModuleType("mutmut.cache")
+        import importlib.machinery as _mach
+        fake.__spec__ = _mach.ModuleSpec("mutmut", None)
+        fake_cache.__spec__ = _mach.ModuleSpec(
+            "mutmut.cache", None)
+        class FakeConfig:
+            def __init__(self, **kw):
+                self.__dict__.update(kw)
+                config_kwargs.append(kw)
+        class FakeCtx:
+            def __init__(self, **kw):
+                self.__dict__.update(kw)
+                self.skip = False
+                self.current_line_index = 0
+        fake.Config = FakeConfig
+        fake.Context = FakeCtx
+        fake.mutations_by_type = {}
+        fake.add_mutations_by_file = (
+            lambda by_file, filename, synonyms, config:
+            by_file.__setitem__(filename, list(ids)))
+        fake.read_coverage_data = lambda: {"target.py": {}}
+        fake.check_coverage_data_filepaths = \
+            lambda data: None
+        fake_cache.db = types.SimpleNamespace(provider=None)
+        fake_cache.cached_hash_of_tests = lambda: "h"
+        fake_cache.cached_test_time = lambda: None
+        fake_cache.hash_of_tests = lambda dirs: "h"
+        fake_cache.set_cached_test_time = \
+            lambda *a: None
+        fake_cache.update_line_numbers = lambda f: None
+        fake_cache.get_cached_mutation_statuses = (
+            lambda filename, mids, tests_hash:
+            dict(cached))
+        fake_cache.update_mutant_status = (
+            lambda **kw: updates.append(kw))
+        fake.cache = fake_cache
+        results = list(fork_results)
+        def fake_forked(nodeids, timeout_s, cap_s=300.0,
+                        progress_label=None):
+            fork_calls.append((list(nodeids), timeout_s,
+                               cap_s, progress_label))
+            result = results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+        saved_modules = {k: sys.modules.get(k) for k in
+                         ("mutmut", "mutmut.cache")}
+        saved_forked = mr.run_tests_forked
+        saved_capture = mr.capture_sites
+        saved_mutated = mr.mutated_source
+        saved_waitpid = os.waitpid
+        saved_slots = os.environ.get("MUTMUT_BASELINE_SLOTS")
+        sys.modules["mutmut"] = fake
+        sys.modules["mutmut.cache"] = fake_cache
+        mr.run_tests_forked = fake_forked
+        mr.capture_sites = (
+            lambda filename, source, config=None: (None, [
+                (m.line_number, m.index, m.line, None,
+                 "value", "1", "2") for m in ids]))
+        mr.mutated_source = (
+            lambda tree, site, remove_newline=False: "x = 1\n")
+        if waitpid_seq is not None:
+            seq = list(waitpid_seq)
+            os.waitpid = lambda pid, opts: seq.pop(0)
+        os.environ["MUTMUT_BASELINE_SLOTS"] = "0"
+        argv = ["--paths-to-mutate", "target.py",
+                "--tests-dir", ".",
+                "--test-files", "test_target.py"]
+        if baseline:
+            argv += ["--baseline-s", "10"]
+        argv += list(argv_extra)
+        if config_text is not None:
+            argv += ["--config", "cfg.py"]
+        prints.clear()
+        os.chdir(td)
+        rc, error = None, None
+        try:
+            rc = mr._main_enhanced(argv)
+        except BaseException as e:  # noqa: BLE001
+            error = e
+        finally:
+            os.chdir(saved_cwd)
+            mr.run_tests_forked = saved_forked
+            mr.capture_sites = saved_capture
+            mr.mutated_source = saved_mutated
+            os.waitpid = saved_waitpid
+            for k, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = mod
+            if saved_slots is None:
+                os.environ.pop("MUTMUT_BASELINE_SLOTS", None)
+            else:
+                os.environ["MUTMUT_BASELINE_SLOTS"] = \
+                    saved_slots
+        return {"rc": rc, "error": error,
+                "prints": list(prints),
+                "fork_calls": fork_calls, "updates": updates,
+                "config_kwargs": config_kwargs, "td": td}
+    import collections as _collections
+    _Mid = _collections.namedtuple(
+        "_Mid", "line_number index line")
+    def mid(line, index=0):
+        return _Mid(line, index, "x = 1")
+    def enum_print(ids, baseline_s="10.000"):
+        digest = mr.enumeration_hash([
+            ("target.py", m.line_number, m.index, m.line)
+            for m in ids])
+        return ((f"enhanced-enumeration mutants={len(ids)} "
+                 f"hash={digest} baseline_s={baseline_s}",),
+                {"flush": True}), digest
+    # baseline (uncached) + cached-count + done exact
+    ids = [mid(0), mid(1)]
+    run = fake_run(
+        ids, {ids[0]: "legacy_status"},
+        [(0, {"t": 0.1}, 1.234), (0, {}, 0.01)],
+        baseline=False)
+    assert run["error"] is None, run["error"]
+    assert run["rc"] == 2, run
+    assert run["fork_calls"][0][0] == ["test_target.py"]
+    assert run["fork_calls"][0][1] == 600.0, run["fork_calls"]
+    assert run["fork_calls"][0][3] == "baseline"
+    eprint, digest = enum_print(ids, "1.234")
+    assert run["prints"][0] == (
+        ("enhanced-phase baseline-start slots=0",),
+        {"flush": True}), run["prints"]
+    assert run["prints"][1] == (
+        ("enhanced-baseline elapsed_s=1.234 costs=1",),
+        {"flush": True}), run["prints"]
+    assert run["prints"][2] == (
+        ("enhanced-phase enumeration-start",),
+        {"flush": True}), run["prints"]
+    assert run["prints"][3] == eprint, run["prints"]
+    assert re.fullmatch(
+        r"enhanced-mutant target\.py:2:0 "
+        r"status=bad_survived done=2/2 elapsed_s=\d+\.\d{3}",
+        run["prints"][4][0][0]), run["prints"]
+    assert run["prints"][4][1] == {"flush": True}
+    assert run["prints"][5] == ((
+        "enhanced-done total=2 counts={'ok_killed': 0, "
+        "'bad_survived': 1, 'ok_suspicious': 0, "
+        "'bad_timeout': 0, 'skipped': 0, "
+        f"'legacy_status': 1}} hash={digest}",),
+        {"flush": True}), run["prints"]
+    assert len(run["prints"]) == 6, run["prints"]
+    # survived verdict exact (rc0 -> bad_survived, code 2)
+    ids = [mid(0)]
+    run = fake_run(ids, {}, [(0, {}, 0.01)])
+    assert run["error"] is None and run["rc"] == 2, run
+    assert run["updates"][0]["status"] == "bad_survived"
+    # rerun-all: a killed first run never reruns; config
+    # module name exact; nodeids from pre_mutation exact
+    config_text = (
+        "open('cfgname.txt', 'w').write(__name__)\n"
+        "def pre_mutation(context):\n"
+        "    context.config.test_command += "
+        "' \"test_target.py::test_ok\"'\n")
+    ids = [mid(0)]
+    run = fake_run(ids, {}, [(1, {}, 0.01)],
+                   argv_extra=["--rerun-all"],
+                   config_text=config_text)
+    assert run["error"] is None and run["rc"] == 0, run
+    assert len(run["fork_calls"]) == 1, run["fork_calls"]
+    assert run["fork_calls"][0][0] == ["test_target.py::test_ok"]
+    assert run["updates"][0]["status"] == "ok_killed"
+    assert open(os.path.join(
+        run["td"], "cfgname.txt")).read() == \
+        "mutmut_config_enhanced"
+    # rerun-all positive: survived then killed on full suite
+    run = fake_run(ids, {}, [(0, {}, 0.01), (1, {}, 0.01)],
+                   argv_extra=["--rerun-all"],
+                   config_text=config_text)
+    assert run["error"] is None and run["rc"] == 0, run
+    assert [c[0] for c in run["fork_calls"]] == [
+        ["test_target.py::test_ok"], ["test_target.py"]]
+    assert run["updates"][0]["status"] == "ok_killed"
+    # worker-crash print exact, verdict killed
+    ids = [mid(4, 2)]
+    run = fake_run(ids, {}, [mr.EnhancedCrash("boom")])
+    assert run["error"] is None and run["rc"] == 0, run
+    assert (("REJECT enhanced-worker-crash "
+             "mutant=target.py:5:2 verdict=ok_killed",),
+            {"flush": True}) in run["prints"], run["prints"]
+    assert run["updates"][0]["status"] == "ok_killed"
+    # survived + timeout exit code exact (2 | 4 = 6)
+    ids = [mid(0), mid(1)]
+    run = fake_run(ids, {}, [(0, {}, 0.01),
+                             mr.EnhancedTimeout("slow")])
+    assert run["error"] is None and run["rc"] == 6, run
+    assert [u["status"] for u in run["updates"]] == [
+        "bad_survived", "bad_timeout"]
+    # unreaped-children loop counts every exited child
+    ids = [mid(0)]
+    run = fake_run(ids, {}, [(0, {}, 0.01)],
+                   waitpid_seq=[(111, 0), (222, 0), (0, 0)])
+    assert isinstance(run["error"], RuntimeError), run
+    assert str(run["error"]) == (
+        "REJECT enhanced-unreaped-children "
+        "unreaped=2 bound=1"), run["error"]
+    # coverage covered-lines starts as an empty dict exact
+    ids = [mid(0)]
+    run = fake_run(ids, {}, [(1, {}, 0.01)],
+                   argv_extra=["--use-coverage"])
+    assert run["error"] is None and run["rc"] == 0, run
+    assert run["config_kwargs"][0][
+        "covered_lines_by_filename"] == {}
+    assert type(run["config_kwargs"][0][
+        "covered_lines_by_filename"]) is dict
+    # verdict-identity fixture text exact
+    with tempfile.TemporaryDirectory() as td:
+        mr._verdict_identity_fixture(td)
+        expected_tests = "import target\n\n\ndef test_all():\n"
+        for i in range(8):
+            for a in (i - 1, i, i + 1):
+                x = (a + i + 2) * 3 - 1
+                expected = x + i + 1 if a > i else x - (i + 3)
+                expected_tests += (
+                    f"    assert target.f{i}({a}) == "
+                    f"{expected}\n")
+        assert open(os.path.join(
+            td, "test_target.py")).read() == expected_tests
+    # verdict-identity gate: hash_of_tests exact, identity
+    # label exact on a planted hash mismatch
+    gate_config = []
+    fake = types.ModuleType("mutmut")
+    fake.__path__ = []
+    fake_cache = types.ModuleType("mutmut.cache")
+    import importlib.machinery as _mach
+    fake.__spec__ = _mach.ModuleSpec("mutmut", None)
+    fake_cache.__spec__ = _mach.ModuleSpec("mutmut.cache", None)
+    fake.mutmut_config = None
+    fake.mutations_by_type = {}
+    fake.Config = lambda **kw: (
+        gate_config.append(kw),
+        types.SimpleNamespace(**kw))[1]
+    fake.Context = lambda **kw: types.SimpleNamespace(**kw)
+    fake.add_mutations_by_file = (
+        lambda by_file, filename, synonyms, config:
+        by_file.__setitem__(filename, [
+            types.SimpleNamespace(
+                line_number=i, index=0, line=f"x{i}")
+            for i in range(101)]))
+    fake.run_mutation = lambda ctx, cb: "ok_killed"
+    class _Pool:
+        @property
+        def filename(self):
+            return os.path.abspath(".mutmut-cache")
+    fake_cache.db = types.SimpleNamespace(
+        provider=types.SimpleNamespace(pool=_Pool()))
+    fake_cache.update_line_numbers = lambda f: None
+    fake.cache = fake_cache
+    saved_modules = {k: sys.modules.get(k) for k in
+                     ("mutmut", "mutmut.cache")}
+    saved_main = mr.main_enhanced
+    def fake_main(argv):
+        con = sqlite3.connect(".mutmut-cache")
+        con.execute(
+            "CREATE TABLE Mutant (id INTEGER, status TEXT)")
+        con.executemany(
+            "INSERT INTO Mutant VALUES (?, ?)",
+            [(0, "bad_survived")] +
+            [(i, "ok_killed") for i in range(1, 101)])
+        con.commit(); con.close()
+        return 0
+    sys.modules["mutmut"] = fake
+    sys.modules["mutmut.cache"] = fake_cache
+    mr.main_enhanced = fake_main
+    prints.clear()
+    try:
+        try:
+            mr.verdict_identity_gate(expected_hash="wrong19")
+            raise AssertionError("verdict gate accepted hash")
+        except RuntimeError as e:
+            reference_rows = [
+                ("target.py", i, 0, f"x{i}", "ok_killed")
+                for i in range(101)]
+            actual_rows = [
+                ("target.py", 0, 0, "x0", "bad_survived")] + \
+                reference_rows[1:]
+            assert str(e) == (
+                "REJECT enhanced-verdict-identity expected=" +
+                mr.enumeration_hash(reference_rows) +
+                " actual=" +
+                mr.enumeration_hash(actual_rows)), e
+    finally:
+        mr.main_enhanced = saved_main
+        for k, mod in saved_modules.items():
+            if mod is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = mod
+    assert gate_config[0]["hash_of_tests"] == \
+        "verdict-identity", gate_config
+
+
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52176997157_partition_exact():
+    # Machine-readable gate for the 119-row proof 52176997157
+    # partition section (98 killed + 21 equivalent): exact
+    # id/file:line/diff/result/evidence rows plus row-block
+    # sha256, declared-hash equality and exact cited
+    # source-line fragments; fabricated, swapped-result,
+    # altered-diff, altered-evidence, altered-metadata,
+    # altered-declared-hash, duplicate-metadata, prose-only,
+    # fabricated-fragment and stale-line controls must
+    # reject by name.
+    import hashlib, re
+    text = open(os.path.join(
+        ROOT, "docs/mutmut-survivors-207.md")).read()
+    marker = ("## Run 52176997157 partition "
+              "(119 = 98 killed + 21 equivalent)")
+    assert marker in text, \
+        "proof 52176997157 partition section absent (#207)"
+    section = text.split(marker, 1)[1].split("\n## ", 1)[0]
+    row_re = re.compile(
+        r"(?m)^- (\d+) ([^\s:]+:\d+) diff=`([^`]+)`->`([^`]+)` "
+        r"result=(killed|equivalent) evidence=(\S+)"
+        r"(?: -- .*)?$")
+    expected = [(5336, 'tools/governance_gate.py:399', 'if not (fn.startswith("test_") and fn.endswith(".py")):', 'if not (fn.startswith("test_") or fn.endswith(".py")):', 'killed', 'test_kill_207_proof52176997157_governance_exact:red-alone'), (8249, 'tools/mutmut_grafana.py:730', 'if time.monotonic() >= deadline:', 'if time.monotonic() > deadline:', 'equivalent', 'proof'), (8293, 'tools/mutmut_grafana.py:765', 'scan_left -= len(chunk)', 'scan_left += len(chunk)', 'killed', 'test_kill_207_proof52176997157_grafana_exact:red-alone'), (8366, 'tools/mutmut_grafana.py:826', '"push_fails": state.get("push_fails", 0)})', '"XXpush_failsXX": state.get("push_fails", 0)})', 'killed', 'test_kill_207_proof52176997157_grafana_exact:red-alone'), (8368, 'tools/mutmut_grafana.py:826', '"push_fails": state.get("push_fails", 0)})', '"push_fails": state.get("push_fails", 1)})', 'killed', 'test_kill_207_proof52176997157_grafana_exact:red-alone'), (9003, 'tools/mutmut_grafana.py:1466', 'groups = {k: v for k, v in state.items() if k != "_run"}', 'groups = {k: v for k, v in state.items() if k != "XX_runXX"}', 'killed', 'test_kill_207_proof52176997157_grafana_exact:red-alone'), (9044, 'tools/mutmut_grafana.py:1503', 'or sum(counts.values()) > 128', 'or sum(counts.values()) >= 128', 'killed', 'test_kill_207_proof52176997157_grafana_exact:red-alone'), (9046, 'tools/mutmut_grafana.py:1504', 'or max(counts.values(), default=0) > 32)', 'or max(counts.values(), default=1) > 32)', 'equivalent', 'proof'), (9060, 'tools/mutmut_runner.py:106', '_cli_entry = [False]  # True only via __main__ (re-exec gate)', '_cli_entry = [True]  # True only via __main__ (re-exec gate)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9066, 'tools/mutmut_runner.py:113', 'f"enh-{os.getpid()}-{os.urandom(8).hex()}")', 'f"enh-{os.getpid()}-{os.urandom(9).hex()}")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9067, 'tools/mutmut_runner.py:113', 'f"enh-{os.getpid()}-{os.urandom(8).hex()}")', 'f"XXenh-{os.getpid()}-{os.urandom(8).hex()}XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9076, 'tools/mutmut_runner.py:122', 'key=lambda p: (costs.get(p[1], float("inf")), p[0]))]', 'key=lambda p: (costs.get(p[1], float("inf")), p[1]))]', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9107, 'tools/mutmut_runner.py:186', 'if child.type == "operator" and child.value == "->":', 'if child.type == "XXoperatorXX" and child.value == "->":', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9109, 'tools/mutmut_runner.py:186', 'if child.type == "operator" and child.value == "->":', 'if child.type == "operator" and child.value == "XX->XX":', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9111, 'tools/mutmut_runner.py:187', 'return_annotation = True', 'return_annotation = False', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9112, 'tools/mutmut_runner.py:187', 'return_annotation = True', 'return_annotation = None', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9115, 'tools/mutmut_runner.py:189', 'and child.value == ":":', 'and child.value != ":":', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9117, 'tools/mutmut_runner.py:188', 'if return_annotation and child.type == "operator" \\', 'if return_annotation or child.type == "operator" \\', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9119, 'tools/mutmut_runner.py:190', 'return_annotation = False', 'return_annotation = None', 'equivalent', 'proof'), (9168, 'tools/mutmut_runner.py:224', 'continue', 'break', 'equivalent', 'proof'), (9192, 'tools/mutmut_runner.py:255', 'def _ancestor_pids(proc_root="/proc"):', 'def _ancestor_pids(proc_root="XX/procXX"):', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9232, 'tools/mutmut_runner.py:301', 'if pgrp == worker or session == worker:', 'if pgrp == worker and session == worker:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9235, 'tools/mutmut_runner.py:304', 'while ppid > 1 and ppid not in seen:', 'while ppid >= 1 and ppid not in seen:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9236, 'tools/mutmut_runner.py:304', 'while ppid > 1 and ppid not in seen:', 'while ppid > 2 and ppid not in seen:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9238, 'tools/mutmut_runner.py:304', 'while ppid > 1 and ppid not in seen:', 'while ppid > 1 or ppid not in seen:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9248, 'tools/mutmut_runner.py:315', 'def sweep_orphans(root=None, proc_root="/proc", deadline_s=5.0):', 'def sweep_orphans(root=None, proc_root="/proc", deadline_s=6.0):', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9274, 'tools/mutmut_runner.py:352', 'if time.monotonic() >= deadline:', 'if time.monotonic() > deadline:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9282, 'tools/mutmut_runner.py:382', 'break', 'continue', 'equivalent', 'proof'), (9284, 'tools/mutmut_runner.py:383', 'deadline = time.monotonic() + (5.0 if sig == signal.SIGTERM', 'deadline = time.monotonic() + (6.0 if sig == signal.SIGTERM', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9285, 'tools/mutmut_runner.py:383', 'deadline = time.monotonic() + (5.0 if sig == signal.SIGTERM', 'deadline = time.monotonic() + (5.0 if sig != signal.SIGTERM', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9286, 'tools/mutmut_runner.py:384', 'else 2.0)', 'else 3.0)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9288, 'tools/mutmut_runner.py:385', 'while time.monotonic() < deadline:', 'while time.monotonic() <= deadline:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9299, 'tools/mutmut_runner.py:410', 'tail = fh.read().decode("utf-8", "replace")', 'tail = fh.read().decode("utf-8", "XXreplaceXX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9302, 'tools/mutmut_runner.py:414', 'if len(value) >= 8 and any(', 'if len(value) > 8 and any(', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9303, 'tools/mutmut_runner.py:414', 'if len(value) >= 8 and any(', 'if len(value) >= 9 and any(', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9304, 'tools/mutmut_runner.py:415', 'word in key.upper() for word in', 'word not in key.upper() for word in', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9306, 'tools/mutmut_runner.py:416', '("TOKEN", "SECRET", "PASSWORD", "API_KEY", "KEY",', '("TOKEN", "XXSECRETXX", "PASSWORD", "API_KEY", "KEY",', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9307, 'tools/mutmut_runner.py:416', '("TOKEN", "SECRET", "PASSWORD", "API_KEY", "KEY",', '("TOKEN", "SECRET", "XXPASSWORDXX", "API_KEY", "KEY",', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9308, 'tools/mutmut_runner.py:416', '("TOKEN", "SECRET", "PASSWORD", "API_KEY", "KEY",', '("TOKEN", "SECRET", "PASSWORD", "XXAPI_KEYXX", "KEY",', 'equivalent', 'proof'), (9309, 'tools/mutmut_runner.py:416', '("TOKEN", "SECRET", "PASSWORD", "API_KEY", "KEY",', '("TOKEN", "SECRET", "PASSWORD", "API_KEY", "XXKEYXX",', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9318, 'tools/mutmut_runner.py:437', 'print("enhanced child output tail:\\n" + tail, flush=True)', 'print("XXenhanced child output tail:\\nXX" + tail, flush=True)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9320, 'tools/mutmut_runner.py:437', 'print("enhanced child output tail:\\n" + tail, flush=True)', 'print("enhanced child output tail:\\n" + tail, flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9321, 'tools/mutmut_runner.py:479', 'def run_tests_forked(nodeids, timeout_s, cap_s=300.0,', 'def run_tests_forked(nodeids, timeout_s, cap_s=301.0,', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9323, 'tools/mutmut_runner.py:497', 'out_fd, out_path = tempfile.mkstemp(prefix="enh-child-")', 'out_fd, out_path = tempfile.mkstemp(prefix="XXenh-child-XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9336, 'tools/mutmut_runner.py:561', 'timed_out = False', 'timed_out = None', 'equivalent', 'proof'), (9352, 'tools/mutmut_runner.py:590', 'payload += chunk', 'payload = chunk', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9354, 'tools/mutmut_runner.py:593', 'break  # grandchildren may hold the pipe open', 'continue  # grandchildren may hold the pipe open', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9361, 'tools/mutmut_runner.py:604', 'break', 'continue', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9362, 'tools/mutmut_runner.py:605', 'chunk = os.read(read_fd, 65536)', 'chunk = os.read(read_fd, 65537)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9366, 'tools/mutmut_runner.py:608', 'payload += chunk', 'payload = chunk', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9376, 'tools/mutmut_runner.py:638', 'print(f"enhanced-orphan-sweep killed={swept} "', 'print(f"XXenhanced-orphan-sweep killed={swept} XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9377, 'tools/mutmut_runner.py:639', 'f"after=timeout", flush=True)', 'f"XXafter=timeoutXX", flush=True)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9378, 'tools/mutmut_runner.py:639', 'f"after=timeout", flush=True)', 'f"after=timeout", flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9379, 'tools/mutmut_runner.py:640', 'if timeout_s <= cap_s:', 'if timeout_s < cap_s:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9380, 'tools/mutmut_runner.py:642', 'f"REJECT enhanced-timeout bound_s={timeout_s} "', 'f"XXREJECT enhanced-timeout bound_s={timeout_s} XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9381, 'tools/mutmut_runner.py:643', 'f"nodeids={len(nodeids)}")', 'f"XXnodeids={len(nodeids)}XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9394, 'tools/mutmut_runner.py:655', 'flush=True)', 'flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9395, 'tools/mutmut_runner.py:656', 'elapsed = time.monotonic() - start', 'elapsed = time.monotonic() + start', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9401, 'tools/mutmut_runner.py:657', 'if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 \\', 'if not os.WIFEXITED(status) and os.WEXITSTATUS(status) != 0 \\', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9410, 'tools/mutmut_runner.py:670', '_last_child_output = [""]', '_last_child_output = ["XXXX"]', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9438, 'tools/mutmut_runner.py:685', 'f"REJECT enhanced-arg missing-value arg={arg!r}")', 'f"XXREJECT enhanced-arg missing-value arg={arg!r}XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9441, 'tools/mutmut_runner.py:687', 'i += 1', 'i = 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9445, 'tools/mutmut_runner.py:688', 'opts["paths"] = argv[i].split(",")', 'opts["paths"] = argv[i].split("XX,XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9453, 'tools/mutmut_runner.py:691', 'opts["tests_dirs"] = argv[i].split(",")', 'opts["tests_dirs"] = argv[i].split("XX,XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9475, 'tools/mutmut_runner.py:700', 'opts["use_coverage"] = True', 'opts["XXuse_coverageXX"] = True', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9476, 'tools/mutmut_runner.py:700', 'opts["use_coverage"] = True', 'opts["use_coverage"] = False', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9477, 'tools/mutmut_runner.py:700', 'opts["use_coverage"] = True', 'opts["use_coverage"] = None', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9525, 'tools/mutmut_runner.py:767', 'if _root.count(os.sep) - os.getcwd().count(os.sep) > 1:', 'if _root.count(os.sep) + os.getcwd().count(os.sep) > 1:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9526, 'tools/mutmut_runner.py:767', 'if _root.count(os.sep) - os.getcwd().count(os.sep) > 1:', 'if _root.count(os.sep) - os.getcwd().count(os.sep) >= 1:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9527, 'tools/mutmut_runner.py:767', 'if _root.count(os.sep) - os.getcwd().count(os.sep) > 1:', 'if _root.count(os.sep) - os.getcwd().count(os.sep) > 2:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9529, 'tools/mutmut_runner.py:769', 'if "__pycache__" in _dirs:', 'if "XX__pycache__XX" in _dirs:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9531, 'tools/mutmut_runner.py:770', 'shutil.rmtree(os.path.join(_root, "__pycache__"),', 'shutil.rmtree(os.path.join(_root, "XX__pycache__XX"),', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9532, 'tools/mutmut_runner.py:771', 'ignore_errors=True)', 'ignore_errors=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9548, 'tools/mutmut_runner.py:796', 'f"REJECT enhanced-config-missing path={opts[\'config\']!r}")', 'f"XXREJECT enhanced-config-missing path={opts[\'config\']!r}XX")', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9550, 'tools/mutmut_runner.py:800', '"mutmut_config_enhanced", opts["config"])', '"XXmutmut_config_enhancedXX", opts["config"])', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9562, 'tools/mutmut_runner.py:812', 'covered = {}', 'covered = None', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9564, 'tools/mutmut_runner.py:815', 'test_command="python3 /tmp/mutmut_runner.py",', 'test_command="XXpython3 /tmp/mutmut_runner.pyXX",', 'equivalent', 'proof'), (9565, 'tools/mutmut_runner.py:817', 'baseline_time_elapsed=0.0,', 'baseline_time_elapsed=1.0,', 'equivalent', 'proof'), (9568, 'tools/mutmut_runner.py:819', 'dict_synonyms=[""], total=0, using_testmon=False,', 'dict_synonyms=["XXXX"], total=0, using_testmon=False,', 'equivalent', 'proof'), (9569, 'tools/mutmut_runner.py:819', 'dict_synonyms=[""], total=0, using_testmon=False,', 'dict_synonyms=[""], total=1, using_testmon=False,', 'equivalent', 'proof'), (9570, 'tools/mutmut_runner.py:819', 'dict_synonyms=[""], total=0, using_testmon=False,', 'dict_synonyms=[""], total=0, using_testmon=True,', 'equivalent', 'proof'), (9592, 'tools/mutmut_runner.py:866', 'opts["test_files"], timeout_s=600.0, cap_s=600.0,', 'opts["test_files"], timeout_s=601.0, cap_s=600.0,', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9593, 'tools/mutmut_runner.py:866', 'opts["test_files"], timeout_s=600.0, cap_s=600.0,', 'opts["test_files"], timeout_s=600.0, cap_s=601.0,', 'equivalent', 'proof'), (9596, 'tools/mutmut_runner.py:887', 'flush=True)', 'flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9613, 'tools/mutmut_runner.py:898', 'mutations_by_file, filename, [""], config)', 'mutations_by_file, filename, ["XXXX"], config)', 'equivalent', 'proof'), (9623, 'tools/mutmut_runner.py:910', 'config.total = total', 'config.total = None', 'equivalent', 'proof'), (9626, 'tools/mutmut_runner.py:914', 'print(f"enhanced-enumeration mutants={total} hash={enum_hash} "', 'print(f"XXenhanced-enumeration mutants={total} hash={enum_hash} XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9649, 'tools/mutmut_runner.py:926', 'done += 1', 'done = 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9650, 'tools/mutmut_runner.py:926', 'done += 1', 'done -= 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9651, 'tools/mutmut_runner.py:926', 'done += 1', 'done += 2', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9655, 'tools/mutmut_runner.py:929', 'counts.get(cached[mutation_id], 0) + 1', 'counts.get(cached[mutation_id], 1) + 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9656, 'tools/mutmut_runner.py:929', 'counts.get(cached[mutation_id], 0) + 1', 'counts.get(cached[mutation_id], 0) - 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9657, 'tools/mutmut_runner.py:929', 'counts.get(cached[mutation_id], 0) + 1', 'counts.get(cached[mutation_id], 0) + 2', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9694, 'tools/mutmut_runner.py:971', 'if survived and nodeids and opts["rerun_all"]:', 'if survived or nodeids and opts["rerun_all"]:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9700, 'tools/mutmut_runner.py:970', 'survived = map_exit(rc) == 0', 'survived = map_exit(rc) != 0', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9701, 'tools/mutmut_runner.py:970', 'survived = map_exit(rc) == 0', 'survived = map_exit(rc) == 1', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9702, 'tools/mutmut_runner.py:970', 'survived = map_exit(rc) == 0', 'survived = None', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9712, 'tools/mutmut_runner.py:988', 'print(f"REJECT enhanced-worker-crash "', 'print(f"XXREJECT enhanced-worker-crash XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9713, 'tools/mutmut_runner.py:989', 'f"mutant={filename}:"', 'f"XXmutant={filename}:XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9714, 'tools/mutmut_runner.py:990', 'f"{mutation_id.line_number + 1}:"', 'f"{mutation_id.line_number - 1}:"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9715, 'tools/mutmut_runner.py:990', 'f"{mutation_id.line_number + 1}:"', 'f"{mutation_id.line_number + 2}:"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9716, 'tools/mutmut_runner.py:990', 'f"{mutation_id.line_number + 1}:"', 'f"XX{mutation_id.line_number + 1}:XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9717, 'tools/mutmut_runner.py:991', 'f"{mutation_id.index} "', 'f"XX{mutation_id.index} XX"', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9718, 'tools/mutmut_runner.py:992', 'f"verdict={status}", flush=True)', 'f"XXverdict={status}XX", flush=True)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9719, 'tools/mutmut_runner.py:992', 'f"verdict={status}", flush=True)', 'f"verdict={status}", flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9728, 'tools/mutmut_runner.py:1004', 'while True:', 'while False:', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9753, 'tools/mutmut_runner.py:1021', 'code |= 2', 'code = 2', 'equivalent', 'proof'), (9757, 'tools/mutmut_runner.py:1023', 'code |= 4', 'code = 4', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9787, 'tools/mutmut_runner.py:1052', 'for a in (i - 1, i, i + 1):', 'for a in (i + 1, i, i + 1):', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9788, 'tools/mutmut_runner.py:1052', 'for a in (i - 1, i, i + 1):', 'for a in (i - 2, i, i + 1):', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9847, 'tools/mutmut_runner.py:1115', 'hash_of_tests="verdict-identity", post_mutation=None,', 'hash_of_tests="XXverdict-identityXX", post_mutation=None,', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9848, 'tools/mutmut_runner.py:1117', 'paths_to_mutate=["target.py"],', 'paths_to_mutate=["XXtarget.pyXX"],', 'equivalent', 'proof'), (9849, 'tools/mutmut_runner.py:1119', 'no_progress=True, ci=False, rerun_all=False)', 'no_progress=False, ci=False, rerun_all=False)', 'equivalent', 'proof'), (9850, 'tools/mutmut_runner.py:1119', 'no_progress=True, ci=False, rerun_all=False)', 'no_progress=True, ci=True, rerun_all=False)', 'equivalent', 'proof'), (9851, 'tools/mutmut_runner.py:1119', 'no_progress=True, ci=False, rerun_all=False)', 'no_progress=True, ci=False, rerun_all=True)', 'equivalent', 'proof'), (9865, 'tools/mutmut_runner.py:1135', 'mutmut.run_mutation(ctx, lambda _line: None)))', 'mutmut.run_mutation(ctx, lambda _line: 0)))', 'equivalent', 'proof'), (9875, 'tools/mutmut_runner.py:1154', 'check_identity("verdict", enumeration_hash(reference),', 'check_identity("XXverdictXX", enumeration_hash(reference),', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9897, 'tools/mutmut_runner.py:1170', 'print(f"REJECT enhanced-arg arg={argv[1]!r}", flush=True)', 'print(f"XXREJECT enhanced-arg arg={argv[1]!r}XX", flush=True)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone'), (9898, 'tools/mutmut_runner.py:1170', 'print(f"REJECT enhanced-arg arg={argv[1]!r}", flush=True)', 'print(f"REJECT enhanced-arg arg={argv[1]!r}", flush=False)', 'killed', 'test_kill_207_proof52176997157_runner_exact:red-alone')]
+    def validate(sec):
+        meta = 'Proof run 52176997157 on proof head 33ccec7862728b95c6854448272dc993166dca61: universe 10227, terminal shards 9, 12, 24-31 killed 3059 survived 131, g1 partial real survivors 66, recoverable real survivors 197 = 78 documented-equivalent + 21 undocumented-equivalent + 98 killable; terminal 131 = 45 + 14 + 72, partial 66 = 33 + 7 + 26; shards 0-7 and 16-23 unknown (5151 owned, 0 tested), never triaged away. Rows below are the 119 not previously documented (98 killed + 21 equivalent), keyed by exact file:line+diff re-keyed to main fc9fb499a5ac4e4479857b01fa438458a1bc4239 (proof-head ids kept; runner lines shift from the #444 baseline-slot fold, grafana/governance lines unchanged; #447 merged as ef1be0794c39b0b85576e3ca96fbecd8734651ce, source files unchanged, rows unchanged). Killed rows: each mutant applied alone is red against its named kill test, green unmutated (verified 2026-12-28, 98/98 red-alone). Equivalent rows: proof sketch per row. Row-block sha256=d04f5e1f60111dbb79811ce1aa609ed99dd46d706094c3fcc875b8ae221a2d03.'
+        if sec.count(meta) != 1:
+            return ("proof52176997157 partition run "
+                    "metadata mismatch (#207)")
+        rows = [(int(i), loc, old, new, result, ev)
+                for i, loc, old, new, result, ev
+                in row_re.findall(sec)]
+        bullets = re.findall(r"(?m)^- ", sec)
+        if len(bullets) != 119 or len(rows) != 119:
+            return (f"proof52176997157 partition machine "
+                    f"rows {len(rows)}/119 bullets "
+                    f"{len(bullets)} (#207)")
+        if rows != expected:
+            for got, want in zip(rows, expected):
+                if got != want:
+                    return (f"proof52176997157 partition "
+                            f"row evidence {got} != "
+                            f"{want} (#207)")
+            return "proof52176997157 partition row order (#207)"
+        ids = [r[0] for r in rows]
+        if len(set(ids)) != 119:
+            return "proof52176997157 partition overlap (#207)"
+        killed = sum(r[4] == "killed" for r in rows)
+        equiv = sum(r[4] == "equivalent" for r in rows)
+        if (killed, equiv) != (98, 21):
+            return (f"proof52176997157 partition "
+                    f"arithmetic {killed}+{equiv} != "
+                    f"98+21 (#207)")
+        block = "\n".join(
+            ln for ln in sec.splitlines()
+            if ln.startswith("- ")) + "\n"
+        digest = hashlib.sha256(block.encode()).hexdigest()
+        if digest != "d04f5e1f60111dbb79811ce1aa609ed99dd46d706094c3fcc875b8ae221a2d03":
+            return (f"proof52176997157 partition "
+                    f"row-block sha256 {digest} (#207)")
+        declared = re.findall(
+            r"Row-block sha256=([0-9a-f]{64})", sec)
+        if declared != [digest]:
+            return (f"proof52176997157 partition declared "
+                    f"row-block sha256 {declared} != "
+                    f"{digest} (#207)")
+        return None
+    def source_reject(rows):
+        cache = {}
+        for i, loc, old_frag, new_frag, result, ev in rows:
+            rel, _, lineno = loc.rpartition(":")
+            if rel not in cache:
+                cache[rel] = open(os.path.join(
+                    ROOT, rel)).read().splitlines()
+            lines = cache[rel]
+            if not 1 <= int(lineno) <= len(lines) \
+                    or old_frag not in lines[int(lineno) - 1]:
+                return (f"proof52176997157 partition "
+                        f"source line mismatch {i} "
+                        f"{loc} (#207)")
+        return None
+    reject = validate(section)
+    assert reject is None, reject
+    rows = [(int(i), loc, old_f, new_f, result, ev)
+            for i, loc, old_f, new_f, result, ev
+            in row_re.findall(section)]
+    reject = source_reject(rows)
+    assert reject is None, reject
+    assert source_reject([(
+        999999, "tools/mutmut_runner.py:106",
+        "no such fragment xyzzy", "y", "killed",
+        "test_kill_207_proof52176997157_runner_exact"
+        ":red-alone")]) is not None, \
+        "proof52176997157 partition control " \
+        "fabricated-fragment accepted (#207)"
+    assert source_reject([(
+        999998, "tools/mutmut_runner.py:107",
+        "_cli_entry = [False]", "y", "killed",
+        "test_kill_207_proof52176997157_runner_exact"
+        ":red-alone")]) is not None, \
+        "proof52176997157 partition control " \
+        "stale-line accepted (#207)"
+    first = row_re.search(section).group(0)
+    for label, bad in (
+            ("fabricated", section + "\n- 999999 "
+             "tools/mutmut_runner.py:106 diff=`x`->`y` "
+             "result=killed evidence="
+             "test_kill_207_proof52176997157_runner_exact"
+             ":red-alone"),
+            ("swapped-result", section.replace(
+                "result=equivalent", "result=killed", 1)),
+            ("altered-diff", section.replace(
+                "diff=`scan_left -= len(chunk)`",
+                "diff=`scan_left -= len(chunk) + 1`", 1)),
+            ("altered-evidence", section.replace(
+                "evidence=test_kill_207_proof52176997157_"
+                "runner_exact:red-alone",
+                "evidence=prose:trust-me", 1)),
+            ("altered-metadata", section.replace(
+                "universe 10227", "universe 10228", 1)),
+            ("altered-main-sha", section.replace(
+                "fc9fb499a5ac4e4479857b01fa438458a1bc4239",
+                "fc9fb499a5ac4e4479857b01fa438458a1bc4230", 1)),
+            ("altered-declared-hash", section.replace(
+                "Row-block sha256=d04f5e1f60111dbb79811ce1aa609ed99dd46d706094c3fcc875b8ae221a2d03",
+                "Row-block sha256=" + "0" * 64, 1)),
+            ("duplicate-metadata", section + "\n" + 'Proof run 52176997157 on proof head 33ccec7862728b95c6854448272dc993166dca61: universe 10227, terminal shards 9, 12, 24-31 killed 3059 survived 131, g1 partial real survivors 66, recoverable real survivors 197 = 78 documented-equivalent + 21 undocumented-equivalent + 98 killable; terminal 131 = 45 + 14 + 72, partial 66 = 33 + 7 + 26; shards 0-7 and 16-23 unknown (5151 owned, 0 tested), never triaged away. Rows below are the 119 not previously documented (98 killed + 21 equivalent), keyed by exact file:line+diff re-keyed to main fc9fb499a5ac4e4479857b01fa438458a1bc4239 (proof-head ids kept; runner lines shift from the #444 baseline-slot fold, grafana/governance lines unchanged). Killed rows: each mutant applied alone is red against its named kill test, green unmutated (verified 2026-12-28, 98/98 red-alone). Equivalent rows: proof sketch per row. Row-block sha256=d04f5e1f60111dbb79811ce1aa609ed99dd46d706094c3fcc875b8ae221a2d03.'),
+            ("prose-only", section.replace(
+                first, "- 5336 tools/governance_gate.py:399: "
+                "trust me, it is killed", 1))):
+        assert validate(bad) is not None, \
+            f"proof52176997157 partition control {label} " \
+            f"accepted (#207)"
 
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
@@ -7373,4 +8256,6 @@ if __name__ == "__main__":
     test_kill_207_proof52023241288_other_coverage_runner()
     test_plan_pytest_install_207_exact()
     test_mutmut_baseline_slots_444_exact()
+    test_kill_207_proof52176997157_runner_exact()
+    test_kill_207_proof52176997157_partition_exact()
     print("tools tests PASS")

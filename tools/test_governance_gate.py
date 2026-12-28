@@ -5325,6 +5325,23 @@ def test_live_log_record_52138399275_207_exact():
         "test_live_log_record_52138399275_207_exact 431 unlisted"
 
 
+
+# [utest->req~req-051~1]
+def test_kill_207_proof52176997157_governance_exact():
+    # Proof 52176997157 killable governance survivor (5336,
+    # keyed by exact file:line+diff in
+    # docs/mutmut-survivors-207.md): the duplicate-test scan
+    # reads only test_*.py files; test_x.txt and x.py are
+    # ignored exact. Mutant applied alone reds this test;
+    # green unmutated.
+    with tempfile.TemporaryDirectory() as td:
+        for name in ("test_a.txt", "x.py",
+                     "test_b.py", "test_c.py"):
+            open(os.path.join(td, name), "w").write(
+                "def test_dup():\n    pass\n")
+        assert gov.check_duplicate_tests(td) == [
+            "governance-duplicate-test:test_c.py:test_dup"]
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -5372,4 +5389,5 @@ if __name__ == "__main__":
     test_live_log_record_52052778021_207_exact()
     test_live_log_record_52057864855_207_exact()
     test_live_log_record_52138399275_207_exact()
+    test_kill_207_proof52176997157_governance_exact()
     print("governance fixtures ok")
