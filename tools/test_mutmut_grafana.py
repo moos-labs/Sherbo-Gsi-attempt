@@ -6953,6 +6953,90 @@ def test_mutmut_zero_progress_444_exact():
         os.environ.update(saved_env)
 
 
+
+# [utest->req~req-062~1]
+def test_kill_207_proof52176997157_grafana_exact():
+    # Proof 52176997157 killable grafana survivors (5, keyed
+    # by exact file:line+diff in docs/mutmut-survivors-207.md):
+    # scan_left multi-shard accounting, push_fails state
+    # key/default exact, watchdog _run group exclusion,
+    # _diag_pressure sum boundary 128/129 exact. Each mutant
+    # applied alone reds this test; green unmutated.
+    now = 1700000000.0
+    # _diag_pressure aggregate boundary exact: 128 procs
+    # across 4 shards (max 32) is not pressure, 129 is
+    procs128 = [{"shard": i % 4} for i in range(128)]
+    assert mg._diag_pressure({"procs": procs128}) is False
+    assert mg._diag_pressure(
+        {"procs": procs128 + [{"shard": 0}]}) is True
+    with tempfile.TemporaryDirectory() as td:
+        base, root = _proof_diag_base(td, timing=f"{now - 10} 3")
+        sdir0 = _proof_shard_dir(
+            base, 0, launched_age=1000,
+            cache_rows=["ok_killed"])
+        sdir1 = _proof_shard_dir(
+            base, 1, launched_age=1000,
+            cache_rows=["ok_killed"])
+        for sdir in (sdir0, sdir1):
+            with open(os.path.join(sdir, "out"), "wb") as fh:
+                fh.write(b"a\n" * 4)  # 8 bytes, 4 lines
+            os.utime(os.path.join(sdir, "out"),
+                     (now - 1, now - 1))
+        old = _proof_diag_env(root)
+        old_cap = mg.DIAG_BACKLOG_SCAN_BYTES
+        mg.DIAG_BACKLOG_SCAN_BYTES = 10
+        try:
+            with _ProofClock([1000.0]):
+                line = mg._diag_for_ship(
+                    0, [0, 1], base, now,
+                    {0: ([], 0), 1: ([], 0)})
+        finally:
+            mg.DIAG_BACKLOG_SCAN_BYTES = old_cap
+            _proof_env_restore(old)
+        # shard0 scans 8 of the 10-byte budget, shard1 only
+        # the remaining 2: backlog lines 4 + 1 truncated
+        assert "backlog_bytes=16 backlog_lines=5+ " in line, \
+            line
+        # push_fails state written exact: key present with
+        # the default 0 when prior state had none
+        state = json.load(open(os.path.join(
+            base, "grafana-diag.state")))
+        assert state["push_fails"] == 0, state
+        assert "XXpush_failsXX" not in state, state
+    # watchdog groups exclude the _run key exact
+    with tempfile.TemporaryDirectory() as td:
+        state_path = os.path.join(td, "watchdog.json")
+        json.dump({"_run": "42", "0": {"alarmed": True},
+                   "1": {"alarmed": False}},
+                  open(state_path, "w"))
+        captured = {}
+        real_query = mg.query_latest
+        real_verdict = mg.watchdog_verdict
+        mg.query_latest = lambda run, g, token: None
+        def fake_verdict(run_id, status, now_, last_seen,
+                         groups):
+            captured["groups"] = groups
+            return [], groups, False
+        mg.watchdog_verdict = fake_verdict
+        old = _proof_env(
+            WATCHDOG_STATUS="in_progress", RUNNERS="2",
+            WATCHDOG_RUN="42", WATCHDOG_NOW="1700000000",
+            WATCHDOG_STATE=state_path, RUN_ID="42",
+            LOKI_READ_TOKEN="tok")
+        try:
+            rc = mg.main(["mutmut_grafana.py", "watchdog"])
+        finally:
+            mg.query_latest = real_query
+            mg.watchdog_verdict = real_verdict
+            _proof_env_restore(old)
+        assert rc == 0, rc
+        assert captured["groups"] == {
+            "0": {"alarmed": True},
+            "1": {"alarmed": False}}, captured
+        assert json.load(open(state_path)) == {
+            "_run": "42", "0": {"alarmed": True},
+            "1": {"alarmed": False}}
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -7018,3 +7102,4 @@ if __name__ == "__main__":
     test_kill_207_smoke_52138399275_survivors_exact()
     test_kill_207_smoke_52138399275_partition_exact()
     test_mutmut_zero_progress_444_exact()
+    test_kill_207_proof52176997157_grafana_exact()
