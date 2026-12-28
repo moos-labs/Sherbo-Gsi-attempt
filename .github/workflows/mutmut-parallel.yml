@@ -319,7 +319,7 @@ jobs:
               # rc check above and kill -0; recheck rc and judge
               # by cache, never false process-exit (CR #399)
               if [ -f "$lv_dir/rc" ]; then shard_liveness "$1" "$2" "$3" "$4"; return $?; fi
-              echo "REJECT mutmut-shard-dead shard=$1 reason=process-exit"; return 1
+              lv_last=$(grep '^enhanced-mutant ' "$lv_dir/out" 2>/dev/null | tail -1 | tr ' ' '_'); echo "REJECT mutmut-shard-dead shard=$1 reason=process-exit last_mutant=${lv_last:-none}"; return 1
             fi
             lv_mtime=$(stat -c %Y "$lv_dir/out" 2>/dev/null || echo $4)
             [ $lv_mtime -lt $4 ] && lv_mtime=$4

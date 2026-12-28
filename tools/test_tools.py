@@ -2629,7 +2629,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 841,
-        "tools/mutmut_runner.py": 731,
+        "tools/mutmut_runner.py": 769,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -7942,7 +7942,7 @@ def _kill_207_proof52176997157_runner_exact_body():
                 except mr.EnhancedCrash as e:
                     assert re.fullmatch(
                         r"REJECT enhanced-worker-crash "
-                        r"pid=\d+ status=0 payload_bytes=\d+",
+                        r"pid=\d+ death=status=0 status=0 payload_bytes=\d+",
                         str(e)), e
             finally:
                 os.WIFEXITED = real_wifexited
@@ -8180,6 +8180,8 @@ def _kill_207_proof52176997157_runner_exact_body():
     assert run["error"] is None and run["rc"] == 0, run
     assert (("REJECT enhanced-worker-crash "
              "mutant=target.py:5:2 verdict=ok_killed",),
+            {"flush": True}) in run["prints"], run["prints"]
+    assert (("enhanced-worker-crash-detail crash=boom",),
             {"flush": True}) in run["prints"], run["prints"]
     assert run["updates"][0]["status"] == "ok_killed"
     # survived + timeout exit code exact (2 | 4 = 6)
@@ -9227,6 +9229,171 @@ def test_464_shard_death_dead_rows_root_exact():
 
 
 
+# [utest->req~req-058~1]
+def test_467_ancestor_proof_sweep_exact():
+    # #467 proof 52321739960 shard4: wrapper Killed, no
+    # traceback/memory-guard. Root: _ancestor_pids ppid parse
+    # was the SOLE sweep exclusion; a mutant breaking it
+    # (split index 1->2 = pgrp) leaves the marker-owned
+    # wrapper (cwd = live shard dir) unexcluded and
+    # sweep_orphans SIGKILLs it. Line root-or-cwd mutant
+    # (or->and) independently redirects explicit-root sweeps
+    # to the live cwd. Fix: protected set is an independent
+    # union (getpid/getppid/getsid/getpgid + stat chain +
+    # status PPid chain), rechecked at kill time; root
+    # resolution has no or/and to mutate; worker-crash
+    # REJECT names the signal, shard-dead REJECT names the
+    # last mutant. Made-to-fail: broken-exclusion control
+    # below kills the wrapper on the base code.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_467",
+        os.path.join(ROOT, "tools", "mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    saved_marker = mr._shard_marker[0]
+    src = open(os.path.join(
+        ROOT, "tools", "mutmut_runner.py")).read()
+    assert "root or os.getcwd()" not in src, \
+        "test_467_ancestor_proof_sweep_exact root-or mutant"
+    assert "root and os.getcwd()" not in src
+    # protected union: fake proc status+stat chains, missing
+    # proc root, and getsid/getpgid failure never unprotect
+    with tempfile.TemporaryDirectory() as td:
+        for pid, ppid in ((os.getpid(), 500), (500, 1), (1, 0)):
+            os.makedirs(os.path.join(td, str(pid)))
+            open(os.path.join(td, str(pid), "stat"), "w").write(
+                f"{pid} (x) S {ppid} 999 888\n")
+            open(os.path.join(td, str(pid), "status"),
+                 "w").write(f"Name:\tx\nPPid:\t{ppid}\n")
+        got = mr._protected_pids(td)
+        assert {os.getpid(), os.getppid(), 500, 1} <= got, got
+        real_sid, real_pgid = os.getsid, os.getpgid
+        os.getsid = lambda pid: (_ for _ in ()).throw(OSError())
+        os.getpgid = lambda pid: (_ for _ in ()).throw(OSError())
+        try:
+            got = mr._protected_pids(td)
+        finally:
+            os.getsid, os.getpgid = real_sid, real_pgid
+        assert {os.getpid(), 500, 1} <= got, got
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, str(os.getpid())))
+        open(os.path.join(td, str(os.getpid()), "status"),
+             "w").write("Name:\tx\n")
+        assert 777 not in mr._protected_pids(td)
+        open(os.path.join(td, str(os.getpid()), "status"),
+             "w").write("Name:\tx\nPPid:\t777\n")
+        assert 777 in mr._protected_pids(td)
+    assert os.getpid() in mr._protected_pids("/nonexistent-467")
+    assert os.getppid() in mr._protected_pids("/nonexistent-467")
+    # death naming exact: signal, exit, other
+    assert mr._worker_death(9) == "signal=SIGKILL(9)"
+    assert mr._worker_death(35) == "signal=SIG35(35)"
+    assert mr._worker_death(3 << 8) == "exit=3"
+    assert mr._worker_death(0x7f) == "status=127"
+    # broken-exclusion control: wrapper + engine + orphan,
+    # all marker-owned in one cwd; engine sweeps with the
+    # ancestor parse broken exactly as the mutant breaks it
+    with tempfile.TemporaryDirectory() as td:
+        wrapper = (
+            "import os, subprocess, sys\n"
+            f"os.chdir({td!r})\n"
+            "env = dict(os.environ, "
+            "ENHANCED_SHARD_MARKER='marker467')\n"
+            "engine = open('engine.py').read()\n"
+            "r = subprocess.run([sys.executable, '-c', engine],"
+            " env=env, capture_output=True, text=True)\n"
+            "print('engine', r.returncode, r.stdout, r.stderr,"
+            " flush=True)\n"
+            "print('WRAPPER ALIVE', flush=True)\n")
+        engine = (
+            "import os, subprocess, sys, time\n"
+            f"sys.path.insert(0, {os.path.join(ROOT, 'tools')!r})\n"
+            "import mutmut_runner as mr\n"
+            "mr._shard_marker[0] = 'marker467'\n"
+            "orphan = subprocess.Popen([sys.executable, '-c',"
+            " 'import time; time.sleep(30)'],"
+            " start_new_session=True)\n"
+            "open('orphan.pid', 'w').write(str(orphan.pid))\n"
+            "time.sleep(0.3)\n"
+            "def broken(proc_root='/proc'):\n"
+            "    pids = {os.getpid()}; pid = os.getpid()\n"
+            "    while pid > 1:\n"
+            "        try:\n"
+            "            stat = open(os.path.join(proc_root,"
+            " str(pid), 'stat')).read()\n"
+            "            pid = int(stat[stat.rindex(')') + 2:]"
+            " .split()[2])\n"
+            "        except Exception:\n"
+            "            break\n"
+            "        if pid in pids:\n"
+            "            break\n"
+            "        pids.add(pid)\n"
+            "    return pids\n"
+            "mr._ancestor_pids = broken\n"
+            "print('killed', mr.sweep_orphans(), flush=True)\n")
+        open(os.path.join(td, "engine.py"), "w").write(engine)
+        env = dict(os.environ, ENHANCED_SHARD_MARKER="marker467")
+        r = subprocess.run([sys.executable, "-c", wrapper],
+                           cwd=td, env=env, capture_output=True,
+                           text=True, timeout=60)
+        orphan_pid = int(open(os.path.join(
+            td, "orphan.pid")).read())
+        assert r.returncode == 0 and "WRAPPER ALIVE" in r.stdout, \
+            (r.returncode, r.stdout, r.stderr)
+        assert f"killed [{orphan_pid}]" in r.stdout, r.stdout
+    # explicit root exact: sweep of an empty root never
+    # touches the live cwd; sweep of the live root kills
+    # the owned orphan and names it
+    with tempfile.TemporaryDirectory() as live, \
+            tempfile.TemporaryDirectory() as empty:
+        env = dict(os.environ, ENHANCED_SHARD_MARKER="marker467")
+        orphan = subprocess.Popen(
+            [sys.executable, "-c",
+             "import time; print('ready', flush=True);"
+             "time.sleep(30)"],
+            cwd=live, env=env, stdout=subprocess.PIPE,
+            start_new_session=True)
+        assert orphan.stdout.readline().strip() == b"ready"
+        mr._shard_marker[0] = "marker467"
+        try:
+            assert mr.sweep_orphans(root=empty) == []
+            assert orphan.poll() is None, "explicit-root sweep "                "redirected to live cwd"
+            assert mr.sweep_orphans(root=live) == [orphan.pid]
+            assert orphan.wait(timeout=5) == -9
+        finally:
+            if orphan.poll() is None:
+                orphan.kill(); orphan.wait()
+    # signal REJECT exact through the forked worker
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "test_selfkill.py"), "w").write(
+            "import os, signal\n"
+            "def test_selfkill():\n"
+            "    os.kill(os.getpid(), signal.SIGKILL)\n")
+        saved = os.getcwd(); os.chdir(td)
+        try:
+            mr.run_tests_forked(
+                ["test_selfkill.py::test_selfkill"],
+                timeout_s=30.0, cap_s=30.0)
+            raise AssertionError("self-kill accepted")
+        except mr.EnhancedCrash as e:
+            assert "REJECT enhanced-worker-crash" in str(e), e
+            assert "signal=SIGKILL(9)" in str(e), e
+        finally:
+            os.chdir(saved)
+    # shard-dead REJECT names the last mutant exact
+    wf = _wf("mutmut-parallel.yml")
+    assert 'reason=process-exit last_mutant=' in wf, \
+        "test_467_ancestor_proof_sweep_exact last_mutant missing"
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    line467 = [ln for ln in gaps.splitlines()
+               if ln.startswith("- #467 ")][0]
+    assert "ancestor-proof" in line467 and \
+        "test_467_ancestor_proof_sweep_exact" in line467, line467
+    mr._shard_marker[0] = saved_marker
+
+
 # [utest->req~req-062~1]
 def test_kill_207_proof52321739960_runner_exact():
     # Proof 52321739960 new killable runner survivors (39 of
@@ -10038,6 +10205,7 @@ if __name__ == "__main__":
     test_idle_pr_watch_456_exact()
     test_record_207_run52306235164_exact()
     test_464_shard_death_dead_rows_root_exact()
+    test_467_ancestor_proof_sweep_exact()
     test_kill_207_proof52321739960_runner_exact()
     test_kill_207_proof52321739960_other_exact()
     test_kill_207_proof52321739960_partition_exact()
