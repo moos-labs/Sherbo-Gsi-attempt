@@ -7818,8 +7818,12 @@ def test_coverage_ratchet_bound_451_exact():
         "test_coverage_ratchet_bound_451_exact stdlib traced"
     tracer(frame(target, 42), "line", None)
     assert hits == {"clean/log_agent.py": {42}}, hits
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import governance_gate
     record = open(os.path.join(
         root, "docs/live-log-records/52226386689.md")).read()
+    assert governance_gate.check_live_log_record(record) == [], \
+        governance_gate.check_live_log_record(record)
     for needle in ("# Live-log record run 52226386689",
                    "Conclusion: cancelled", "Reconstructed:",
                    "Head: 8c6cca81ea76b03311ffad07e85ce97e328569f2",
