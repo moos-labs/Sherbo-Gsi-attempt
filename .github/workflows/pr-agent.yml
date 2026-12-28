@@ -62,6 +62,8 @@ jobs:
         timeout-minutes: 11
         env:
           GH_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
@@ -82,9 +84,53 @@ jobs:
                                       - int(time.time()) + 5))
           except Exception as exc:  # probe failure is named, bounded
               print(f"pr-agent-retry rate probe failed: {exc!r}")
+          # #457 provider probe: name each provider's live state
+          # (HTTP status + error code only, never key material or
+          # account ids) in the warning annotation, so a dead
+          # provider is named in the check surface itself.
+          def probe(name, url, key, payload):
+              try:
+                  req = urllib.request.Request(
+                      url, data=json.dumps(payload).encode(),
+                      headers={"Authorization": f"Bearer {key}",
+                               "Content-Type":
+                                   "application/json"})
+                  with urllib.request.urlopen(
+                          req, timeout=30) as resp:
+                      return f"{name}={resp.status}"
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode("utf-8", "replace")
+                  code = ""
+                  try:
+                      err = json.loads(detail).get("error") or {}
+                      code = err.get("code") or err.get("type") or ""
+                  except Exception:
+                      pass
+                  if "1000 API calls" in detail:
+                      code = "trial-monthly-cap"
+                  return f"{name}={exc.code}:{code}"
+              except Exception as exc:
+                  return f"{name}=probe-failed:{type(exc).__name__}"
+          import urllib.error
+          probes = " ".join((
+              probe("groq",
+                    "https://api.groq.com/openai/v1/"
+                    "chat/completions",
+                    os.environ.get("GROQ_API_KEY", ""),
+                    {"model": "openai/gpt-oss-120b",
+                     "messages": [{"role": "user",
+                                   "content": "OK"}],
+                     "max_tokens": 5}),
+              probe("cohere", "https://api.cohere.com/v2/chat",
+                    os.environ.get("COHERE_API_KEY", ""),
+                    {"model": "command-a-03-2025",
+                     "messages": [{"role": "user",
+                                   "content": "OK"}],
+                     "max_tokens": 5})))
+          print(f"pr-agent-provider-probe {probes}")
           print(f"::warning title=pr-agent-retry::pr-agent-retry:"
                 f"attempt-1-failed reason={reason} wait={wait}s "
-                "bounded-retry=1")
+                f"bounded-retry=1 probe[{probes}]")
           time.sleep(wait)
           PY
       - name: pr-agent attempt 2 (#326)
