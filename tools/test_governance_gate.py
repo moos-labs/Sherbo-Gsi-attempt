@@ -487,6 +487,11 @@ def test_mutmut219_governance_exact():
            "governance-token-registry-missing:clean-owner-read",
            "governance-token-registry-missing:clean-owner-write",
            "governance-plan-shortened",
+           "governance-path1-missing:pinned-acceptance",
+           "governance-path1-missing:pinned-head",
+           "governance-path1-missing:mutation-out",
+           "governance-path1-missing:mutation-weekly",
+           "governance-path1-missing:two-monitor-max",
            "governance-agents-log-agent-missing:owner",
            "governance-agents-log-agent-missing:answers-only",
            "governance-agents-log-agent-missing:audit-stream",
@@ -5544,6 +5549,33 @@ def test_kill_207_proof52176997157_governance_exact():
         assert gov.check_duplicate_tests(td) == [
             "governance-duplicate-test:test_c.py:test_dup"]
 
+# [utest->req~req-044~1]
+def test_path1_acceptance_exact():
+    # #473 Path 1: PLAN pins pinned-head acceptance, mutation out of
+    # acceptance (non-blocking weekly), two-monitor-max; removing any
+    # phrase rejects by name (made-to-fail).
+    assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    assert "98/115 packages COMPLETE" in funcs
+    assert "non-blocking for step acceptance" in funcs
+    assert "still INCOMPLETE, not complete" in funcs
+    for needle, slug in gov.PATH1_PINS:
+        with tempfile.TemporaryDirectory() as td:
+            for rel in gov.DOC_FILES:
+                path = os.path.join(td, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                src = os.path.join(ROOT, rel)
+                text = open(src).read() if os.path.exists(src) else ""
+                if rel == "PLAN.md":
+                    text = text.replace(needle, "removed", 1)
+                open(path, "w").write(text)
+            errors = gov.check_docs(td)
+            assert f"governance-path1-missing:{slug}" in errors, (
+                slug, errors)
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -5594,5 +5626,6 @@ if __name__ == "__main__":
     test_live_log_record_52057864855_207_exact()
     test_live_log_record_52138399275_207_exact()
     test_kill_207_proof52176997157_governance_exact()
+    test_path1_acceptance_exact()
     print("governance fixtures ok")
 
