@@ -17,12 +17,20 @@ name: PR-Agent
 # rejected as fallback: its output tokens/min limit is 1000,
 # under PR-Agent's 4096 output floor, live probe 2026-12-28),
 # fallback crosses providers (Cohere command-a, for after the
-# monthly reset), and max_model_tokens caps the prompt
-# under the Groq free tokens/min bound so a large diff truncates
-# instead of 429ing (prompt 3500 + output floor 4096 stays
-# under 8000; PR-Agent raises max_output_tokens below 4096 to
-# 4096, and the Groq models need custom_model_max_tokens as
-# they are absent from its token-limit table). One provider's
+# monthly reset). Successor fix: the first Groq head carried
+# no numeric cap at all, so the 131072 custom window let
+# PR-Agent request 16270 tokens against the 8000 TPM bound
+# (full log run 52274207154, both attempts). In pinned
+# v0.51.0 token_budget.py max_model_tokens is the TOTAL
+# budget (input capacity = context - output reserve), so
+# max_model_tokens 7500 + max_output_tokens 4096 (the floor;
+# positive caps below 4096 are raised to 4096) bounds input
+# to 3404 and requested to 7500 < 8000, and a large diff
+# truncates instead of 429ing. Repo context (AGENTS.md, 193
+# lines) is off and description/commit caps are 200 each so
+# the fixed prompt leaves room for the diff. The Groq model
+# needs custom_model_max_tokens as it is absent from
+# PR-Agent's token-limit table. One provider's
 # exhausted quota must never again take the reviewer lane
 # down unnamed.
 on:
@@ -62,6 +70,11 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: openai/openai/gpt-oss-120b
           config.custom_model_max_tokens: 131072
+          config.max_model_tokens: 7500
+          config.max_output_tokens: 4096
+          config.repo_context_files: '[]'
+          config.max_description_tokens: 200
+          config.max_commits_tokens: 200
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
@@ -174,6 +187,11 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           config.model: openai/openai/gpt-oss-120b
           config.custom_model_max_tokens: 131072
+          config.max_model_tokens: 7500
+          config.max_output_tokens: 4096
+          config.repo_context_files: '[]'
+          config.max_description_tokens: 200
+          config.max_commits_tokens: 200
           config.fallback_models: '["cohere/command-a-03-2025"]'
           github_action_config.auto_review: true
           github_action_config.pr_actions: '["opened", "reopened", "synchronize", "ready_for_review"]'
@@ -187,3 +205,4 @@ jobs:
             "both attempts failed (github-api-rate-limit or " \
             "groq/cohere upstream quota; see attempt logs)"
           exit 1
+
