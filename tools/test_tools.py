@@ -7377,13 +7377,11 @@ def test_kill_207_proof52176997157_runner_exact():
         assert os.environ["ENHANCED_SHARD_MARKER"] == marker
         assert mr._ensure_shard_marker() == marker
     finally:
-        if saved_marker_env is None:
-            # keep the generated marker exported: fork
-            # descendants below inherit ownership from it
-            os.environ["ENHANCED_SHARD_MARKER"] = marker
-        else:
-            os.environ["ENHANCED_SHARD_MARKER"] = \
-                saved_marker_env
+        # keep the generated marker exported regardless of
+        # any marker an earlier test left in the env: the
+        # module cache holds this marker and fork
+        # descendants below must inherit the same one
+        os.environ["ENHANCED_SHARD_MARKER"] = marker
     # cheapest-first order: equal-cost ties keep input order
     assert mr.order_tests(
         ["b", "a", "c"], {"a": 1.0, "b": 1.0, "c": 0.5}) == \
