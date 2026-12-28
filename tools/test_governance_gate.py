@@ -730,7 +730,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -767,7 +767,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -794,7 +794,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -821,7 +821,7 @@ def test_known_gaps_435_fold_exact():
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -913,7 +913,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1089,7 +1089,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1184,7 +1184,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1208,7 +1208,7 @@ def test_known_gaps_445_fold_exact():
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1243,7 +1243,7 @@ def test_known_gaps_461_fold_exact():
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 468]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -1285,6 +1285,65 @@ def test_known_gaps_461_fold_exact():
         doctored = record.replace(needles[1], "Head: " + "0" * 40 + "\n", 1)
         assert not all(n in doctored for n in needles), \
             f"test_known_gaps_461_fold_exact {run} doctored"
+
+
+# [utest->req~req-051~1]
+def test_live_log_record_52321739960_468_exact():
+    # #468: terminal fresh proof 52321739960 record exact. Red on
+    # base+test: docs/live-log-records/52321739960.md absent on
+    # main f4ba438a, so this asserts by name before the record
+    # lands. Identity, group accounting, shard deaths, survivor
+    # partition and diag-masking intervals are pinned, not shape
+    # only; a doctored head must not pass (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52321739960.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52321739960_468_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    needles = (
+        "# Live-log record run 52321739960\n",
+        "Run: 52321739960\n",
+        "Workflow: mutmut-parallel\n",
+        "Issue: #207\n",
+        "Head: 3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec\n",
+        "Started: 2026-12-28T15:04:33Z\n",
+        "Terminal: 2026-12-28T17:54:38Z\n",
+        "Conclusion: failure\n",
+        "universe10387",
+        "hash ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861",
+        "group1 owned2601 killed2550 survived51",
+        "group2 owned2729 killed2665 survived64",
+        "group0 survived30 observed",
+        "145 observed = 79 documented equivalent + 66 new",
+        "66 = 48 killed + 18 equivalent",
+        "REJECT mutmut-shard-dead shard=4 reason=process-exit",
+        "REJECT mutmut-shard-dead shard=26 reason=exit-incomplete rc=1 rows=0 untested=0",
+        "diag-masking",
+        "checkpoint_state=done",
+    )
+    for needle in needles:
+        assert needle in record, \
+            f"test_live_log_record_52321739960_468_exact {needle!r}"
+    doctored = record.replace(needles[4], "Head: " + "0" * 40 + "\n", 1)
+    assert not all(n in doctored for n in needles), \
+        "test_live_log_record_52321739960_468_exact doctored"
+    # pin the Checks lines themselves, not only reconstruction
+    # prose: corrupting the terminal check accounting must red
+    checks = record.split("Checks:\n", 1)[1]
+    for needle in ("phase=terminal",
+                   "observed survivors145 partition 79 documented "
+                   "equivalent + 66 new = 48 killed + 18 equivalent",
+                   "identical/uncovered/interleaving not established",
+                   'cpu_ram="cpu0=12% cpu1=10% cpu2=16% cpu3=19% '
+                   'ram=7%" browser=none-reconstructed'):
+        assert needle in checks, \
+            f"test_live_log_record_52321739960_468_exact check {needle!r}"
+    corrupted = checks.replace("observed survivors145",
+                               "observed survivors144", 1)
+    assert "observed survivors145" not in corrupted, \
+        "test_live_log_record_52321739960_468_exact check control"
 
 
 # [utest->req~req-051~1]
@@ -5526,6 +5585,7 @@ if __name__ == "__main__":
     test_known_gaps_420_fold_exact(); test_live_log_record_52022947066_420_exact()
     test_known_gaps_445_fold_exact()
     test_known_gaps_461_fold_exact()
+    test_live_log_record_52321739960_468_exact()
     test_kill_207_proof52023241288_other_governance_exact()
     test_kill_207_proof52023241288_other_governance_docs()
     test_kill_207_proof52023241288_other_live_record_gaps()
