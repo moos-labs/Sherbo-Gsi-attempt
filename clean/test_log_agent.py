@@ -8405,6 +8405,7 @@ def test_tpkg_tpkg_trace_01_complete():
         "req-056", "req-057", "req-059"}, demonstration
     expected = {
         "test_path1_acceptance_exact": {"req-044"},
+        "test_docs_live_state_140": {"req-044"},
         "test_mutmut_config_pre_mutation_137": {"req-056"},
         "test_mutmut_runner_exit_map_185": {"req-056"},
         "test_enhanced_python_mutant_engine_exact": {"req-056"},
@@ -9148,6 +9149,7 @@ def test_coverage_branch_all_shipped_218():
         assert needle in plan, needle
 
 
+# [demonstration: req-044]
 # [utest->req~req-007~1]
 def test_docs_live_state_140():
     # #140 docs-vs-issues fixture: PLAN Known gaps must list exactly the
