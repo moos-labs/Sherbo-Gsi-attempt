@@ -497,7 +497,6 @@ def check_docs(root="."):
     return errors
 
 
-
 def _check_docs_governance(root, wf):
     """#266/#268/#269 docs-side pins: plan in place, reviewers on,
     AGENTS/README content, workflow event types exact, committed
@@ -509,9 +508,7 @@ def _check_docs_governance(root, wf):
     non_gap = len(plan) - sum(
         len(line) + 1 for line in plan.splitlines()
         if re.match(r"^- #\d+ ", line))
-    # Path 1 pins + plan floor, helper at EOF so survivor
-    # partition line pins above/below stay exact (#473).
-    #
+    # Path 1 pins + plan floor (#473), helper at EOF.
     errors.extend(_path1_errors(plan, non_gap))
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != ".git"]
