@@ -8454,6 +8454,7 @@ def test_cubic448_207_fixture_bounds_exact():
 
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
+    test_enhanced_warm_bytecode_431_exact()
     test_mutmut207_other_watchdog_survivors_exact()
     test_mutmut207_coverage_gate_survivors_exact()
     test_mutmut_tools_cli_missing_args_named_reject_217()
