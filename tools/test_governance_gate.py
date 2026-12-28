@@ -1288,6 +1288,50 @@ def test_known_gaps_461_fold_exact():
 
 
 # [utest->req~req-051~1]
+def test_live_log_record_52321739960_468_exact():
+    # #468: terminal fresh proof 52321739960 record exact. Red on
+    # base+test: docs/live-log-records/52321739960.md absent on
+    # main f4ba438a, so this asserts by name before the record
+    # lands. Identity, group accounting, shard deaths, survivor
+    # partition and diag-masking intervals are pinned, not shape
+    # only; a doctored head must not pass (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "52321739960.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_52321739960_468_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    needles = (
+        "# Live-log record run 52321739960\n",
+        "Run: 52321739960\n",
+        "Workflow: mutmut-parallel\n",
+        "Issue: #207\n",
+        "Head: 3953cb3a8b4b68db769da6d7d0fbf69df9a5bcec\n",
+        "Started: 2026-12-28T15:04:33Z\n",
+        "Terminal: 2026-12-28T17:54:38Z\n",
+        "Conclusion: failure\n",
+        "universe10387",
+        "hash ca7abcdfcc6b2c78bb734637e9277fad9033277ef5ddbdf8d4da4b9c938b4861",
+        "group1 owned2601 killed2550 survived51",
+        "group2 owned2729 killed2665 survived64",
+        "group0 survived30 observed",
+        "145 observed = 79 documented equivalent + 66 new",
+        "66 = 48 killed + 18 equivalent",
+        "REJECT mutmut-shard-dead shard=4 reason=process-exit",
+        "REJECT mutmut-shard-dead shard=26 reason=exit-incomplete rc=1 rows=0 untested=0",
+        "diag-masking",
+        "checkpoint_state=done",
+    )
+    for needle in needles:
+        assert needle in record, \
+            f"test_live_log_record_52321739960_468_exact {needle!r}"
+    doctored = record.replace(needles[4], "Head: " + "0" * 40 + "\n", 1)
+    assert not all(n in doctored for n in needles), \
+        "test_live_log_record_52321739960_468_exact doctored"
+
+
+# [utest->req~req-051~1]
 def test_live_log_record_52022947066_420_exact():
     # #420: terminal dispatch 52022947066 record exact. Red on
     # base+test: docs/live-log-records/52022947066.md absent on
