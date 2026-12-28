@@ -5549,7 +5549,8 @@ def test_kill_207_proof52176997157_governance_exact():
         assert gov.check_duplicate_tests(td) == [
             "governance-duplicate-test:test_c.py:test_dup"]
 
-# [utest->req~req-044~1]
+# [demonstration: req-044]
+# [utest->req~req-051~1]
 def test_path1_acceptance_exact():
     # #473 Path 1: PLAN pins pinned-head acceptance, mutation out of
     # acceptance (non-blocking weekly), two-monitor-max; removing any
