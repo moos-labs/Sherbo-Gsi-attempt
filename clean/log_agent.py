@@ -2830,8 +2830,7 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
     except OSError:
         pass
     wrapped = command + '\n__rc=$?; pwd > ' + cwd_file + '; exit $__rc'
-    env = {k: v for k, v in os.environ.items()
-           if not SECRET_ENV.search(k)}
+    env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
     proc = subprocess.Popen(
         ["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, env=env)
@@ -2920,9 +2919,7 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
                 gh_token)
         except RuntimeError as e:
             emit(f"REJECT runner-control-poll-failed detail={e}")
-            if control_silence_verdict(
-                    last_poll_ok, time.monotonic(),
-                    CONTROL_SILENCE_BOUND_S):
+            if control_silence_verdict(last_poll_ok, time.monotonic(), CONTROL_SILENCE_BOUND_S):
                 emit(f"REJECT runner-control-silence run={RUN} "
                      f"bound_s={CONTROL_SILENCE_BOUND_S}")
                 return 1
