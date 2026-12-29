@@ -19588,6 +19588,22 @@ def test_runner_control_489_failure_paths():
     assert log_agent.control_exec(
         "true", out2.append,
         cwd_file="/nonexistent-dir-489/cwd") == 0
+    # branch coverage: saved cwd not a dir, no-wtoken emit path
+    import tempfile, os as _os
+    with tempfile.NamedTemporaryFile("w", delete=False) as f:
+        f.write("/nonexistent-dir-489\n"); cwd_f = f.name
+    out3 = []
+    assert log_agent.control_exec("true", out3.append,
+                                  cwd_file=cwd_f) == 0
+    _os.unlink(cwd_f)
+    saved2 = (log_agent.gh_get, log_agent._gh_post_comment)
+    log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
+    try:
+        assert log_agent.control_agent(
+            "", 1, repo="o/r", secret="s", gh_token="g",
+            poll_s=0.2) == 0
+    finally:
+        log_agent.gh_get, log_agent._gh_post_comment = saved2
     # gh post comment exact request shape
     seen = {}
     class Resp:
