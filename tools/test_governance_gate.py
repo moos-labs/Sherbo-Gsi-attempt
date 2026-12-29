@@ -5675,3 +5675,32 @@ if __name__ == "__main__":
     test_path1_acceptance_exact()
     print("governance fixtures ok")
 
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_464_465_467_fold_exact():
+    # #464/#465/#467 removal fold: fixes merged PR #466/#471, smoke
+    # 52390084270 clean, proof 52402077344 exact accounting with
+    # shard30 memory-guard containment only, so the three Known
+    # gaps lines leave and pinned lists carry the exact remaining
+    # open set. Red on base+test: base PLAN still lists all three.
+    # Manual completed transitions follow merge, no closing keyword.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    for n in (464, 465, 467):
+        assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_464_465_467_fold_exact #{n} still listed"
+    assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
+        "test_known_gaps_464_465_467_fold_exact whitespace control"
+    open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 473]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    prose = "\n".join(line for line in gaps.splitlines()
+                      if not re.match(r"-\s+#\d+", line))
+    for phrase in ("#464", "#465", "#467", "PR #466", "PR #471",
+                   "52390084270", "52402077344",
+                   "manual completed transition"):
+        assert phrase in prose, \
+            f"test_known_gaps_464_465_467_fold_exact fold prose missing {phrase}"
