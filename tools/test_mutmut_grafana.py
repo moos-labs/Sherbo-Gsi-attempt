@@ -7114,7 +7114,7 @@ def test_465_default_base_ship_isolation_exact():
             os.path.abspath(__file__))), "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #465 " not in "\n" + gaps and \
-        "Fold record 2026-12-29: #464" in gaps, \
+        "#465 (default-base ship sentinel)" in gaps, \
         "test_465_default_base_ship_isolation_exact " \
         "#465 fold record missing from PLAN"
 

@@ -5640,13 +5640,18 @@ def test_known_gaps_464_465_467_fold_exact():
     assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
         "test_known_gaps_464_465_467_fold_exact whitespace control"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 473, 475, 476, 477, 480, 481]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 473, 475, 476, 477, 480, 481, 482]
+    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    assert listed == open_set, \
+        f"test_known_gaps_464_465_467_fold_exact listed {listed}"
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     prose = "\n".join(line for line in gaps.splitlines()
                       if not re.match(r"-\s+#\d+", line))
     for phrase in ("#464", "#465", "#467", "PR #466", "PR #471",
-                   "52390084270", "52402077344",
+                   "52390084270", "52402077344", "PR #479",
+                   "31/32 shards complete",
+                   "not as a fresh complete 4x8 proof claim",
                    "manual completed transition"):
         assert phrase in prose, \
             f"test_known_gaps_464_465_467_fold_exact fold prose missing {phrase}"
