@@ -2714,6 +2714,7 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
+                   "AST denominator pin 974",
                    "825/857 = 96.27%", "ratchet 95.40",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
