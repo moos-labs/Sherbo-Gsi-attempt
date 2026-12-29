@@ -2626,7 +2626,7 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
-        "tools/governance_gate.py": 960,
+        "tools/governance_gate.py": 974,  # #480 checkpoint slug gate
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 841,
