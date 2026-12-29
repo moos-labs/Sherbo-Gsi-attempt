@@ -1744,13 +1744,13 @@ def main(argv):
 # at module end so pinned source-line partitions above keep
 # their line numbers.
 WORKFLOW_JOB_LIMITS_M = {
-    "clean-audit": (65,),
+    "clean-audit": (65, 10),  # audit 65m, prove/control-check 10m
     "clean-owner": (30,),
     "coverage-mutmut": (25,),
     "coverage-mutmut-merge": (30,),
     "grafana-effective": (10,),
     "mutmut-parallel": (10, 350),
-    "runner-handoff-120": (65,),
+    "runner-handoff-120": (65, 10),
 }
 _JOB_LIMIT_SLUG_RE = re.compile(r"^(.+)-(\d+)m-job-limit$")
 
@@ -1771,7 +1771,10 @@ def _checkpoint_slug_ok(value, workflow):
         # clean-audit with timeouts pinned unchanged (#213), so
         # their job limit is clean-audit's 65m, never invented
         limits = WORKFLOW_JOB_LIMITS_M["clean-audit"]
-    return limits is not None and int(m.group(2)) in limits
+    # compare as strings: an oversized digit slug must reject
+    # by name, never crash integer conversion
+    return limits is not None and \
+        m.group(2) in {str(limit) for limit in limits}
 
 
 if __name__ == "__main__":

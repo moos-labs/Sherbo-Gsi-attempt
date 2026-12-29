@@ -3966,6 +3966,20 @@ def test_checkpoint_slug_workflow_480():
     assert "live-log-record-checkpoint-slug-mismatch" in \
         gov.check_live_log_record(invented), \
         gov.check_live_log_record(invented)
+    # clean-audit also carries prove/control-check jobs at a
+    # 10m job timeout, so that bound is real evidence too
+    prove = audit.replace("clean-audit-65m-job-limit",
+                          "clean-audit-10m-job-limit")
+    assert gov.check_live_log_record(prove) == [], \
+        gov.check_live_log_record(prove)
+    # an oversized numeric slug rejects by name, never crashes
+    # the gate on integer conversion
+    oversized = record.replace(
+        "clean-owner-30m-job-limit",
+        "clean-owner-" + "9" * 5000 + "m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(oversized), \
+        gov.check_live_log_record(oversized)
 
 
 # [utest->req~req-051~1,req~req-061~1]
