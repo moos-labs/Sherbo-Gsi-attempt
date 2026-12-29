@@ -2834,27 +2834,21 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         ["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, bufsize=1)
     deadline = time.monotonic() + timeout_s
-    try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                proc.kill()
-                emit(f"REJECT runner-control-command-timeout "
-                     f"bound_s={timeout_s}")
-                return 124
-            ready, _, _ = select.select(
-                [proc.stdout], [], [], min(remaining, 1.0))
-            if ready:
-                line = proc.stdout.readline()
-                if not line:
-                    break
-                emit(line.rstrip("\n"))
-            elif proc.poll() is not None:
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            proc.kill(); proc.wait()
+            emit(f"REJECT runner-control-command-timeout "
+                 f"bound_s={timeout_s}")
+            return 124
+        ready, _, _ = select.select(
+            [proc.stdout], [], [], min(remaining, 1.0))
+        if ready:
+            line = proc.stdout.readline()
+            if not line:
                 break
-        return proc.wait()
-    finally:
-        if proc.poll() is None:
-            proc.kill()
+            emit(line.rstrip("\n"))
+    return proc.wait()
 
 def _gh_post_comment(repo, issue, token, body):
     req = urllib.request.Request(
