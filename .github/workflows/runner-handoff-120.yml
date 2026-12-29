@@ -125,20 +125,22 @@ jobs:
           # test, incl. the enhanced-engine test importing
           # mutmut/pytest (#433 CodeRabbit)
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" 2>&1 | python3 clean/log_agent.py tee
-          # fixtures assert default config; tee keeps dispatch config
-          # so its heartbeats go to the attempt's real sources (#32)
-          ATTEMPT_CONFIG_JSON='' python3 clean/test_log_agent.py 2>&1 | python3 clean/log_agent.py tee
-          # #49 coverage gate: re-runs the fixtures under settrace
-          # (measured 157s, #336; inside the 15m step timeout);
-          # below 90% rejects by name
+          # #475 dedup: coverage_gate (#49) runs every test_* in
+          # every build test file (367 tests, measured 340s local)
+          # except test_seq_lock, so the standalone suite runs that
+          # used to surround it duplicated 284s of that work
+          # (fixtures ~645s local) and the 15m step timed out
+          # pre-control in four buffered runs. Below 90% rejects
+          # by name. Fixtures assert default config; tee keeps
+          # dispatch config so its heartbeats go to the attempt's
+          # real sources (#32). 15m bound kept: ~2.5x deduped step.
           ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py 2>&1 | python3 clean/log_agent.py tee
+          # test_seq_lock is coverage_gate's one excluded test
+          # (multiprocessing): run it alone, never the whole file
+          ATTEMPT_CONFIG_JSON='' python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; test_log_agent.test_seq_lock()" 2>&1 | python3 clean/log_agent.py tee
           # #115 requirements traceability gate every build:
           # OpenFastTrace (mature, since 2015) pinned + sha256-verified;
           # uncovered testable REQ (incl. coverage drop) fails by name
-          python3 tools/test_mutmut_parallel_plan.py 2>&1 | python3 clean/log_agent.py tee
-          python3 tools/test_mutmut_grafana.py 2>&1 | python3 clean/log_agent.py tee
-          python3 tools/test_governance_gate.py 2>&1 | python3 clean/log_agent.py tee
-          python3 tools/test_tools.py 2>&1 | python3 clean/log_agent.py tee
           curl -sL -o /tmp/oft.tgz https://github.com/itsallcode/openfasttrace/releases/download/4.12.1/openfasttrace-linux-x64.tar.gz
           echo "8272a0c7db0fbb90a6239b1b514a566e428848a54c12bd46a4c257229124b6f9  /tmp/oft.tgz" | sha256sum -c - 2>&1 | python3 clean/log_agent.py tee
           mkdir -p /tmp/oft && tar xzf /tmp/oft.tgz -C /tmp/oft && chmod +x /tmp/oft/oft
