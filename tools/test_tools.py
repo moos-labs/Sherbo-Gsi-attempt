@@ -9235,9 +9235,10 @@ def test_464_shard_death_dead_rows_root_exact():
             "attempts=3\n"), (rows, out)
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #464 " in "\n" + gaps, \
+    assert "\n- #464 " not in "\n" + gaps and \
+        "Fold record 2026-12-29: #464" in gaps, \
         "test_464_shard_death_dead_rows_root_exact " \
-        "#464 gap line missing from PLAN"
+        "#464 fold record missing from PLAN"
 
 
 
@@ -9399,10 +9400,9 @@ def test_467_ancestor_proof_sweep_exact():
         "test_467_ancestor_proof_sweep_exact last_mutant missing"
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    line467 = [ln for ln in gaps.splitlines()
-               if ln.startswith("- #467 ")][0]
-    assert "ancestor-proof" in line467 and \
-        "test_467_ancestor_proof_sweep_exact" in line467, line467
+    assert "- #467 " not in gaps and \
+        "ancestor-proof orphan sweep" in gaps and \
+        "52402077344" in gaps, gaps[:400]
     mr._shard_marker[0] = saved_marker
 
 
