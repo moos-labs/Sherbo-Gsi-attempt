@@ -19604,6 +19604,36 @@ def test_runner_control_489_failure_paths():
             poll_s=0.2) == 0
     finally:
         log_agent.gh_get, log_agent._gh_post_comment = saved2
+    # cubic P1: partial line cannot stall past timeout; secret env
+    # scrubbed from child; poll-silence verdict wired in agent
+    out4 = []
+    rc = log_agent.control_exec("printf partial; sleep 5",
+                                out4.append, timeout_s=1)
+    assert rc == 124, (rc, out4)
+    import os as _o
+    _o.environ["RUNNER_CONTROL_SECRET"] = "leak-me-not"
+    out5 = []
+    log_agent.control_exec("echo ${RUNNER_CONTROL_SECRET:-scrubbed}",
+                           out5.append)
+    assert out5 == ["scrubbed"], out5
+    del _o.environ["RUNNER_CONTROL_SECRET"]
+    saved3 = log_agent.gh_get
+    calls3 = {"n": 0}
+    def dead_get(path, tok):
+        calls3["n"] += 1
+        if calls3["n"] == 1:
+            return [{"id": 1, "body": "old"}]
+        raise RuntimeError("REJECT github-api-500")
+    log_agent.gh_get = dead_get
+    saved_bound = log_agent.CONTROL_SILENCE_BOUND_S
+    log_agent.CONTROL_SILENCE_BOUND_S = 0
+    try:
+        assert log_agent.control_agent(
+            "", 5, repo="o/r", secret="s", gh_token="g",
+            poll_s=0.1) == 1
+    finally:
+        log_agent.gh_get = saved3
+        log_agent.CONTROL_SILENCE_BOUND_S = saved_bound
     # gh post comment exact request shape
     seen = {}
     class Resp:

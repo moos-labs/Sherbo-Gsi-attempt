@@ -2830,9 +2830,13 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
     except OSError:
         pass
     wrapped = command + '\n__rc=$?; pwd > ' + cwd_file + '; exit $__rc'
+    env = {k: v for k, v in os.environ.items()
+           if not SECRET_ENV.search(k)}
     proc = subprocess.Popen(
         ["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, bufsize=1)
+        stderr=subprocess.STDOUT, env=env)
+    os.set_blocking(proc.stdout.fileno(), False)
+    buf = b""
     deadline = time.monotonic() + timeout_s
     while True:
         remaining = deadline - time.monotonic()
@@ -2844,10 +2848,17 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         ready, _, _ = select.select(
             [proc.stdout], [], [], min(remaining, 1.0))
         if ready:
-            line = proc.stdout.readline()
-            if not line:
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
                 break
-            emit(line.rstrip("\n"))
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                emit(line.decode("utf-8", "replace").rstrip("\r"))
+        elif proc.poll() is not None:
+            break
+    if buf:
+        emit(buf.decode("utf-8", "replace").rstrip("\r"))
     return proc.wait()
 
 def _gh_post_comment(repo, issue, token, body):
@@ -2897,7 +2908,7 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         return 1
     emit(f"RUNNER-CONTROL ready run={RUN} issue={issue} "
          f"poll_s={poll_s} heartbeat_s={CONTROL_HEARTBEAT_S}")
-    start = last_beat = time.monotonic()
+    start = last_beat = last_poll_ok = time.monotonic()
     while time.monotonic() - start < duration_s:
         if time.monotonic() - last_beat >= CONTROL_HEARTBEAT_S:
             emit(f"RUNNER-CONTROL heartbeat run={RUN} "
@@ -2909,8 +2920,15 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
                 gh_token)
         except RuntimeError as e:
             emit(f"REJECT runner-control-poll-failed detail={e}")
+            if control_silence_verdict(
+                    last_poll_ok, time.monotonic(),
+                    CONTROL_SILENCE_BOUND_S):
+                emit(f"REJECT runner-control-silence run={RUN} "
+                     f"bound_s={CONTROL_SILENCE_BOUND_S}")
+                return 1
             time.sleep(poll_s)
             continue
+        last_poll_ok = time.monotonic()
         for c in sorted(comments, key=lambda c: c["id"]):
             if c["id"] <= last_id:
                 continue
