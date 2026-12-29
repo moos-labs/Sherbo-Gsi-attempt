@@ -9237,14 +9237,14 @@ def test_docs_live_state_140():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 489]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 115 unique TPKG codes, status each,
+    # test-package inventory: 116 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 115, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 115
+    assert len(pkgs) == 116, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 116
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/115 packages COMPLETE" in funcs, done
+    assert f"{done}/116 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
