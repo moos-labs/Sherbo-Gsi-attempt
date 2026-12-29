@@ -126,7 +126,8 @@ jobs:
           # mutmut/pytest (#433 CodeRabbit)
           python3 -m pip install --quiet "coverage==7.6.4" "pytest==8.3.4" "mutmut==2.5.1" 2>&1 | python3 clean/log_agent.py tee
           # #475 dedup: coverage_gate (#49) runs every test_* in
-          # every build test file (367 tests, measured 340s local)
+          # every build test file (368 tests incl. the #475
+          # control; measured 340s local at 367 on main)
           # except test_seq_lock, so the standalone suite runs that
           # used to surround it duplicated 284s of that work
           # (fixtures ~645s local) and the 15m step timed out

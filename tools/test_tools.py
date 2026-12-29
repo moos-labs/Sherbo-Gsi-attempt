@@ -6021,6 +6021,15 @@ def test_enhanced_python_mutant_engine_exact():
             "clean/coverage_gate.py"), wf_name
         assert wf_text.index("clean/coverage_gate.py") < \
             wf_text.index("test_log_agent.test_seq_lock()"), wf_name
+        fixtures = wf_text.split("- name: fixtures\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        for suite in ("clean/test_log_agent.py",
+                      "tools/test_mutmut_parallel_plan.py",
+                      "tools/test_mutmut_grafana.py",
+                      "tools/test_governance_gate.py",
+                      "tools/test_tools.py"):
+            assert f"python3 {suite} 2>&1" not in fixtures, \
+                (wf_name, suite)
     assert mr.main(["--enhanced", "--paths-to-mutate", "t.py",
                     "--config", "no-such-config.py"]) == 1
     assert mr.main(["--verdict-identity-gate", "x"]) == 1

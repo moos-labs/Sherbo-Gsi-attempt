@@ -7788,7 +7788,8 @@ def test_fixtures_step_timeout_bound():
 # [utest->req~req-040~1]
 def test_buffered_control_fixtures_bound_exact():
     # #475: coverage_gate runs every test_* in every build test
-    # file (367 tests, measured 340s local) except test_seq_lock,
+    # file (368 tests incl. this control, measured 340s local at
+    # 367 on main) except test_seq_lock,
     # so standalone suite runs in the fixtures step duplicated
     # 284s of that work (fixtures ~645s local) and the 15m step
     # timed out pre-control in four buffered runs. Both audit
@@ -7810,13 +7811,17 @@ def test_buffered_control_fixtures_bound_exact():
            "test_log_agent.test_seq_lock()\" 2>&1 | "
            "python3 clean/log_agent.py tee")
     def defects(block):
+        # executable lines only: a commented-out command runs
+        # nothing and must not satisfy (or trip) any count below
+        exe = "\n".join(l for l in block.splitlines()
+                        if not l.strip().startswith("#"))
         out = [f"standalone:{s}" for s in suites
-               if f"python3 {s} 2>&1" in block]
-        if block.count(cov) != 1:
+               if f"python3 {s} 2>&1" in exe]
+        if exe.count(cov) != 1:
             out.append("coverage_gate-count")
-        if block.count(seq) != 1:
+        if exe.count(seq) != 1:
             out.append("seq_lock-count")
-        if "/tmp/oft/oft trace" not in block:
+        if "/tmp/oft/oft trace" not in exe:
             out.append("oft-missing")
         if "157s" in block:
             out.append("stale-157s")
@@ -7834,6 +7839,11 @@ def test_buffered_control_fixtures_bound_exact():
             (f, defects(dup))
         assert defects(block.replace(cov, "", 1)) == \
             ["coverage_gate-count"], f
+        commented = block.replace(cov, "# " + cov, 1) \
+            .replace(seq, "# " + seq, 1)
+        assert defects(commented) == ["coverage_gate-count",
+                                      "seq_lock-count"], \
+            (f, defects(commented))
 
 
 # [utest->req~req-040~1,req~req-052~1]
