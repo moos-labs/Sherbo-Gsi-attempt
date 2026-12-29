@@ -1088,6 +1088,8 @@ deterministic LLM-free gate on every issue/PR event.
 
 ## Known gaps — authorised, in execution
 
+Fold record 2026-12-29: #480 (live-record checkpoint slug workflow/limit match, test_checkpoint_slug_workflow_480, clean-owner records naming clean-owner-30m-job-limit) landed in PR #483 merged as main f557168c1419aa49a22d801ce41ae9e19dd1f4c1 with exact-head fixtures+governance green; #482 (known-gaps duplicate bullet rejected by name, test_known_gaps_duplicate_482) landed in PR #485 merged as main 817962cd60c40476623b74945a80c0146acd1b53. The two Known-gaps lines leave in this motion, pinned open-issue lists carry the exact remaining 24-issue set, and manual completed transition for each of #480 and #482 follows merge, never a closing keyword.
+
 Fold record 2026-12-29: #464 (shard-death SHARD_ROOT isolation) and #465 (default-base ship sentinel) landed in PR #466; #467 (ancestor-proof orphan sweep, signal and last-mutant REJECTs) landed in PR #471 on main debdbf46e7c810b8322f2d2646dd36d6fb273772. Subset smoke 52390084270 shards 0,1 clean (killed 652, survived 0, universe 10444); proof 52402077344 exact accounting 31/32 shards complete (killed 9957, survived 170, suspicious 0, timeout 0) with shard30 contained by the memory guard only (worst_count 52 over shard_bound 32, ram_pct 25), no shard-death and no wrapper kill; the #467 evidence is stated exactly as 31/32 shards complete with shard30 memory-guard containment, not as a fresh complete 4x8 proof claim; live-log records for both runs landed in PR #479; observed survivors 173 partition remains #207 work. The three Known-gaps lines leave in this motion and manual completed transition for each of #464, #465 and #467 follows merge, never a closing keyword.
 
 Final proof landed 2026-12-25 on main `a3080a74` (nine
@@ -1162,9 +1164,7 @@ smoke. Re-smoke 52161891498 on main 4f6e30e6 terminal completed/failure 2026-12-
 - #475 Buffered control invalid in four runs at pinned head: fixtures step 15m timeout kills audit pre-control (Path 1 blocker); root fix dedups the fixtures step in clean-audit + generated handoff runner — coverage_gate (368 tests incl. the #475 control, measured 340s local at 367 on main) already runs every suite, standalone duplicates (284s, fixtures ~645s local) removed, test_seq_lock (coverage-excluded) runs as a one-liner, OpenFastTrace kept, 15m bound kept at ~2.5x the deduped step; fresh buffered control at the merged head still owed, stays open until the Path 1 sequence passes
 - #476 Path 1 900s dispatched before buffered control PASS: run 52406728541 out of REQ-044 sequence (8/9 controls)
 - #477 Mutmut diag owned/unmeasured denominator inflated on last-finishing shard per group: false shard-stalled, dead-shard remainder masked (proof 52402077344)
-- #480 Live-record gate accepts checkpoint slug naming another workflow's limit: clean-owner records cite clean-audit-65m (PR #479); records corrected to clean-owner-30m in this motion, gate hardening stays open
 - #481 Governance deadlock: fold PR #478 needs records PR #479 (step 9), records PR #479 needs fold (step 5); broken by listing #475-#477/#480/#481 here so records PR can go green first, fold rebases after
-- #482 Governance known-gaps gate accepts duplicate bullets: check_known_gaps never rejects a repeated issue line; listed here so step 5 passes at live open set 29, gate hardening (duplicate reject by name plus made-to-fail control) stays open as a separate lane
 
 ## Tests — two types, both necessary, 90% coverage
 
