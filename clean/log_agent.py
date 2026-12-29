@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, glob, hashlib, hmac, http.client, json, math, os, queue, random, re, signal, subprocess, sys, threading, time
+import base64, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, signal, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -2835,13 +2835,22 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         stderr=subprocess.STDOUT, text=True, bufsize=1)
     deadline = time.monotonic() + timeout_s
     try:
-        for line in proc.stdout:
-            emit(line.rstrip("\n"))
-            if time.monotonic() > deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 proc.kill()
                 emit(f"REJECT runner-control-command-timeout "
                      f"bound_s={timeout_s}")
                 return 124
+            ready, _, _ = select.select(
+                [proc.stdout], [], [], min(remaining, 1.0))
+            if ready:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                emit(line.rstrip("\n"))
+            elif proc.poll() is not None:
+                break
         return proc.wait()
     finally:
         if proc.poll() is None:

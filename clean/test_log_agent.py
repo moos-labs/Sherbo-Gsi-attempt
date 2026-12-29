@@ -19569,9 +19569,88 @@ def test_runner_control_489_agent_fake_github():
     assert log_agent.control_agent("w", 1, repo="", secret="s",
                                    gh_token="") == 1
 
+# [utest->req~req-063~1]
+def test_runner_control_489_failure_paths():
+    # #489 failure branches: poll/push/reply failures named, exec
+    # timeout named, cwd persists, gh post shape exact.
+    import log_agent
+    lines = []
+    rc = log_agent.control_exec("cd /tmp && pwd", lines.append)
+    assert rc == 0 and lines == ["/tmp"], (rc, lines)
+    rc = log_agent.control_exec("pwd", lines.append)
+    assert lines[-1] == "/tmp", lines
+    out = []
+    rc = log_agent.control_exec("sleep 5", out.append, timeout_s=0)
+    assert rc == 124 and any("runner-control-command-timeout" in l
+                             for l in out), (rc, out)
+    # gh post comment exact request shape
+    seen = {}
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"id": 7}'
+    saved_open = log_agent.urllib.request.urlopen
+    def fake_open(req, timeout=0):
+        seen["url"] = req.full_url; seen["method"] = req.get_method()
+        seen["body"] = req.data
+        import io
+        return io.BytesIO(b'{"id": 7}')
+    # json.load needs a file-like with read returning bytes via context
+    class FakeResp:
+        def __enter__(self):
+            import io; return io.BytesIO(b'{"id": 7}')
+        def __exit__(self, *a): return False
+    log_agent.urllib.request.urlopen = lambda req, timeout=0: (
+        seen.update(url=req.full_url, method=req.get_method(),
+                    body=req.data) or FakeResp())
+    try:
+        cid = log_agent._gh_post_comment("o/r", 489, "tok", "hi")
+    finally:
+        log_agent.urllib.request.urlopen = saved_open
+    assert cid == 7 and seen["method"] == "POST", seen
+    assert seen["url"].endswith("/repos/o/r/issues/489/comments"), seen
+    # agent: baseline poll failure rejects; push/reply failures named
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment)
+    def boom_get(path, token):
+        raise RuntimeError("REJECT github-api-500")
+    log_agent.gh_get = boom_get
+    try:
+        assert log_agent.control_agent(
+            "w", 1, repo="o/r", secret="s", gh_token="g") == 1
+    finally:
+        log_agent.gh_get = saved[0]
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "b1", "echo x")
+    comments = [{"id": 1, "body": "old"},
+                {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+                 f"nonce=b1 sig={sig}\n```\necho x\n```"}]
+    calls = {"n": 0}
+    def flaky_get(path, token):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return comments[:1]
+        if calls["n"] == 2:
+            raise RuntimeError("REJECT github-api-500")
+        return comments
+    def boom_push(src, line, tok):
+        raise RuntimeError("push down")
+    def boom_reply(repo, issue, tok, body):
+        raise RuntimeError("reply down")
+    log_agent.gh_get, log_agent.push = flaky_get, boom_push
+    log_agent._gh_post_comment = boom_reply
+    try:
+        rc = log_agent.control_agent(
+            "w", 2, repo="o/r", secret=secret, gh_token="g",
+            poll_s=0.2)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 0, rc
+
 
 if __name__ == "__main__":
-    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github()
+    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
