@@ -19634,6 +19634,15 @@ def test_runner_control_489_failure_paths():
     finally:
         log_agent.gh_get = saved3
         log_agent.CONTROL_SILENCE_BOUND_S = saved_bound
+    out6 = []
+    assert log_agent.control_exec("printf tail-no-newline",
+                                  out6.append) == 0
+    assert out6 == ["tail-no-newline"], out6
+    out7 = []
+    assert log_agent.control_exec(
+        "nohup sleep 2 >/dev/null 2>&1 & echo bg-started",
+        out7.append, timeout_s=10) == 0
+    assert out7 == ["bg-started"], out7
     # gh post comment exact request shape
     seen = {}
     class Resp:
