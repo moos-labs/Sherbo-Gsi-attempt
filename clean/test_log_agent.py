@@ -19648,9 +19648,44 @@ def test_runner_control_489_failure_paths():
          log_agent._gh_post_comment) = saved
     assert rc == 0, rc
 
+# [utest->req~req-063~1]
+def test_runner_control_489_cli_branches():
+    # #489 CLI: validate control + control-agent dispatch in-process
+    # (coverage counts it), bad duration rejects by name.
+    import contextlib, io, os, runpy
+    agent = os.path.abspath("clean/log_agent.py")
+    saved_argv, saved_env = sys.argv, dict(os.environ)
+    def run(argv, env):
+        sys.argv = [agent] + argv
+        for k in list(os.environ):
+            if k.startswith(("LOKI_", "RUNNER_CONTROL")) or k in (
+                    "DURATION_S", "GITHUB_TOKEN", "GITHUB_REPOSITORY"):
+                del os.environ[k]
+        os.environ.update(env)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, out.getvalue()
+    try:
+        code, out = run(["validate", "control"], {"DURATION_S": "600"})
+        assert code == 0 and "INPUTS OK kind=control" in out, out
+        code, out = run(["validate", "control"], {"DURATION_S": "9999"})
+        assert code == 1 and "duration-invalid" in out, out
+        code, out = run(["control-agent"], {"DURATION_S": "x"})
+        assert code == 1 and "control-agent-duration-invalid" in out, out
+        code, out = run(["control-agent"], {"DURATION_S": "60"})
+        assert code == 1 and "runner-control-secret-missing" in out, out
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+
 
 if __name__ == "__main__":
-    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths()
+    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
