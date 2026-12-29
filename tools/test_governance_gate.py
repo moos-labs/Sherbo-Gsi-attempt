@@ -5862,6 +5862,8 @@ if __name__ == "__main__":
     test_live_log_record_52138399275_207_exact()
     test_kill_207_proof52176997157_governance_exact()
     test_path1_acceptance_exact()
+    test_path1_acceptance_279_exact()
+    test_path1_sequence_476_exact()
     print("governance fixtures ok")
 
 
