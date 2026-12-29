@@ -3953,6 +3953,19 @@ def test_checkpoint_slug_workflow_480():
         "clean-owner-30m-job-limit", "clean-audit-65m-job-limit")
     assert gov.check_live_log_record(audit) == [], \
         gov.check_live_log_record(audit)
+    # generated runner-<slug> workflows inherit clean-audit's
+    # pinned 65m job timeout (timeouts unchanged, #213), so an
+    # invented limit on a runner record rejects the same way
+    runner = record.replace(
+        "Workflow: clean-owner", "Workflow: runner-my-slug").replace(
+        "clean-owner-30m-job-limit", "runner-my-slug-65m-job-limit")
+    assert gov.check_live_log_record(runner) == [], \
+        gov.check_live_log_record(runner)
+    invented = runner.replace("runner-my-slug-65m-job-limit",
+                              "runner-my-slug-999m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(invented), \
+        gov.check_live_log_record(invented)
 
 
 # [utest->req~req-051~1,req~req-061~1]

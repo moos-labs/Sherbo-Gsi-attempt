@@ -1766,7 +1766,12 @@ def _checkpoint_slug_ok(value, workflow):
     if m.group(1) != workflow:
         return False
     limits = WORKFLOW_JOB_LIMITS_M.get(workflow)
-    return limits is None or int(m.group(2)) in limits
+    if limits is None and _RUNNER_RE.fullmatch(workflow or ""):
+        # generated runner-<slug> workflows are generated from
+        # clean-audit with timeouts pinned unchanged (#213), so
+        # their job limit is clean-audit's 65m, never invented
+        limits = WORKFLOW_JOB_LIMITS_M["clean-audit"]
+    return limits is not None and int(m.group(2)) in limits
 
 
 if __name__ == "__main__":
