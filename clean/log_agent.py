@@ -2841,8 +2841,7 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             proc.kill(); proc.wait()
-            emit(f"REJECT runner-control-command-timeout "
-                 f"bound_s={timeout_s}")
+            emit(f"REJECT runner-control-command-timeout bound_s={timeout_s}")
             return 124
         ready, _, _ = select.select(
             [proc.stdout], [], [], min(remaining, 1.0))
