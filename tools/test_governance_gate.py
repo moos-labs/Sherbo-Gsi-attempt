@@ -5849,7 +5849,7 @@ def test_known_gaps_406_fold_exact():
 
 
 # [utest->req~req-063~1]
-def test_runner_control_req_063_exact():
+def test_runner_control_req_063_489_exact():
     # #489 REQ-063: realtime full runner control requirement is in
     # PLAN + functionalities in place, package INCOMPLETE with issue,
     # packages recount 106/116; removing any phrase reds by name.
@@ -5934,7 +5934,7 @@ if __name__ == "__main__":
     test_path1_acceptance_exact()
     test_path1_acceptance_279_exact()
     test_path1_sequence_476_exact()
-    test_runner_control_req_063_exact()
+    test_runner_control_req_063_489_exact()
     print("governance fixtures ok")
 
 
