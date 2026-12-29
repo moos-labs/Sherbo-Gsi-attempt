@@ -5128,7 +5128,7 @@ def test_memory_guard_422_exact():
     line = mg.heartbeat_diag_line(healthy)
     assert "verdict=ok" in line, line
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
-    assert "- #422 " in plan, "422 gap line missing from PLAN"
+    assert "- #422 " not in plan, "422 gap line still in PLAN"
 
 
 
