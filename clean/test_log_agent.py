@@ -8347,11 +8347,11 @@ def test_traceability_gate():
         r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
         plan, re.M)
     ids = [s[0] for s in sections]
-    assert ids == [f"REQ-{i:03d}" for i in range(1, 63)], ids
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 64)], ids
     assert all(s[0].lower() == s[1] for s in sections), sections
     classes = [s[2] for s in sections]
     assert (classes.count("test"), classes.count("demonstration"),
-            classes.count("inspection")) == (43, 8, 11), classes
+            classes.count("inspection")) == (44, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
     assert f"{len(testable)}/{len(ids)}" == "44/63"
