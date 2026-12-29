@@ -5820,9 +5820,9 @@ def test_known_gaps_406_fold_exact():
     import re
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert not re.search(r"(?m)^-\s+#406(?:\s|$)", gaps), \
+    assert not re.search(r"(?m)^\s*-\s+#406(?:\s|$)", gaps), \
         "test_known_gaps_406_fold_exact #406 still listed"
-    assert re.search(r"(?m)^-\s+#406(?:\s|$)", "-  #406 x"), \
+    assert re.search(r"(?m)^\s*-\s+#406(?:\s|$)", "  -  #406 x"), \
         "test_known_gaps_406_fold_exact whitespace control"
     open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
@@ -5831,7 +5831,7 @@ def test_known_gaps_406_fold_exact():
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     prose = "\n".join(line for line in gaps.splitlines()
-                      if not re.match(r"-\s+#\d+", line))
+                      if not re.match(r"\s*-\s+#\d+", line))
     for phrase in ("#406", "PR #407",
                    "c262ff4b97346bc8f9eddc31a66e3d324e71d0aa",
                    "test_chronology_base_fork_point_406",
