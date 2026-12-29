@@ -735,7 +735,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473)]
+                        (207, 219, 279, 286, 287, 351, 354, 361, 363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -772,7 +772,7 @@ def test_known_gaps_377_fold_exact():
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -799,7 +799,7 @@ def test_known_gaps_357_359_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361, 363,
-                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -826,7 +826,7 @@ def test_known_gaps_435_fold_exact():
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -918,7 +918,7 @@ def test_known_gaps_412_fold_exact():
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1094,7 +1094,7 @@ def test_known_gaps_417_fold_exact():
     assert re.search(r"(?m)^- #420 ", gaps), \
         "test_known_gaps_417_fold_exact #420 unlisted"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1189,7 +1189,7 @@ def test_known_gaps_420_fold_exact():
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1213,7 +1213,7 @@ def test_known_gaps_445_fold_exact():
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1248,7 +1248,7 @@ def test_known_gaps_461_fold_exact():
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
     open_set = [207, 219, 279, 286, 287, 351, 354, 361,
-                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473]
+                363, 374, 377, 398, 406, 409, 420, 422, 431, 441, 444, 464, 465, 467, 473, 475, 476, 477, 480, 481, 482]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -5584,6 +5584,21 @@ def test_path1_acceptance_exact():
             errors = gov.check_docs(td)
             assert f"governance-path1-missing:{slug}" in errors, (
                 slug, errors)
+    # #473/#480: Path 1 acceptance evidence records exist for every
+    # terminal launched run named by the step-9 gate, and a
+    # clean-owner record never cites the clean-audit 65m limit
+    # (clean-owner job limit is 30m).
+    for run_id in ('52385942030', '52385948091', '52385953024', '52385958107', '52385963389', '52385968554', '52385973997', '52385979315', '52385986479', '52387919223', '52387923094', '52387937174', '52387941970', '52387956142', '52387974002', '52387976325', '52387998108', '52388024216', '52388167350', '52388202676', '52388240934', '52388260775', '52390084270', '52391003088', '52391017757', '52391032959', '52392792114', '52392807834', '52393184641', '52396067309', '52399474615', '52399494027', '52399511031', '52401362375', '52401432975', '52401445573', '52401447172', '52401460447', '52402077344', '52402162114', '52402176122', '52402189739', '52403921452', '52404093378', '52404126313', '52404770329', '52404788773', '52406728541', '52408825993', '52408843722', '52409786891', '52410596317', '52411244633', '52429309279'):
+        path = os.path.join(ROOT, "docs/live-log-records",
+                            run_id + ".md")
+        assert os.path.exists(path), \
+            f"test_path1_acceptance_exact record missing {run_id}"
+        text = open(path).read()
+        if "Workflow: clean-owner" in text:
+            assert "clean-audit-65m" not in text, \
+                f"test_path1_acceptance_exact slug mismatch {run_id}"
+            assert "clean-owner-30m-job-limit" in text, \
+                f"test_path1_acceptance_exact slug missing {run_id}"
 
 
 if __name__ == "__main__":
