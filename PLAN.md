@@ -28,6 +28,7 @@ filling that one file.
 - `AGENTS.md` points to this plan and explains the log agent in English.
 - First issue: log agents setup.
 - Grafana home is Moos's stack `pinkimpatiens2422` (`logs-prod-039`).
+- Next phase after this step's Path 1 acceptance: REQ-063 realtime full runner control while running (#489).
 
 
 ## Requirements traceability — indispensable foundation (Muhammad, 2026-12-24)
@@ -422,6 +423,12 @@ Requirements traceability foundation: stable REQ IDs in PLAN.md, build tests tag
 Verification: test
 Needs: utest
 Parallel mutmut template auto-links Grafana for all deep+surface live logs (#163): folder/dashboard ensured before launch with a marker pushed and read back for every runner surface (not runner-0 only), panel per runner surface+deep, realtime Loki streams labelled job/run/group/shard/source shipped every cycle with a bounded deep delta per shard per ship (MUTMUT_GRAFANA_DEEP_BUDGET_BYTES, default 262144; the shipped prefix commits exactly and the remainder ships next cycle, no loss and no re-send of the committed prefix), packed multi-stream requests bounded at 1000 values and 524288 bytes with the 4000-char line cap retained, surface chunk first and whole, remaining chunks under bounded concurrency (MUTMUT_GRAFANA_PUSH_CONCURRENCY, default 4) inside the same total push deadline and named reject (#374; tail/surface state commits only after the push succeeds, so a failed ship re-sends instead of losing lines, and the rewritten progress file ships by content hash), final prove reads back surface plus every shard's deep stream by name, every ship carries a heartbeat surface line even with zero new mutant lines (#361), total push deadline-bounded with retry queue, surface gap over 300s rejects by name, ship failure checkpoints and kills the shard process groups; network/HTTP/credential failures reject by name, never a traceback, backlog_bytes reported per ship, entry timestamps increasing across streams in ship order so concurrent arrival cannot reorder lines in Loki, one credential guard call over the joined lines (per-line guard rescanned the environment at ~0.5ms/line), and every ship carries the #363 heartbeat verdict line on the surface stream even when deep and progress are unchanged, so a silent surface is a judged gap, not a quiet phase.
+
+### REQ-063 Realtime full runner control while running (next phase)
+`req~req-063~1`
+Verification: test
+Needs: utest
+Realtime full runner control while running (Muhammad, 2026-12-29, #489): while a runner is running, Moos can full-control it realtime — send commands chosen after launch (not only predeclared dispatch inputs), inspect processes/files/network, kill/restart processes, interactive shell or equivalent (SSH/tunnel/agent channel or equivalent, free route, no paid dependency). Command output is visible realtime in the same Grafana stream as heartbeats/logs; no blind period between launch and control availability, and control-channel silence or death is named by verdict, never masked. Authenticated: only Moos's credential opens control, unauthenticated attempt rejected by name, secrets never in logs or Grafana. This is the next phase after setup-log-agent Path 1 acceptance (terminal 2026-12-29); it does not reopen step acceptance. The two-monitor-max rule applies: the control channel is not a third monitor layer and the monitor count does not grow. Acceptance is a live demonstration on a real runner: a command chosen after launch executes with output in Grafana realtime, process kill/restart shown, unauthenticated attempt rejected, made-to-fail controls red by name before green. Until then TPKG-LIVE-09 is INCOMPLETE and #489 stays in Known gaps.
 
 ## The template file — one file only
 
@@ -1158,6 +1165,7 @@ Fold record 2026-12-29 Path 1 acceptance: controls+900s sequence path1g at froze
 
 
 - #477 Mutmut diag owned/unmeasured denominator inflated on last-finishing shard per group: false shard-stalled, dead-shard remainder masked (proof 52402077344)
+- #489 REQ-063 realtime full runner control while running not implemented: commands chosen after launch, inspect processes/files/network, kill/restart, interactive shell or equivalent (free SSH/tunnel/agent channel), output realtime in Grafana stream, authenticated, no blind period; next phase after setup-log-agent Path 1 acceptance, two-monitor-max; TPKG-LIVE-09 INCOMPLETE, packages 106/116
 
 ## Tests — two types, both necessary, 90% coverage
 
