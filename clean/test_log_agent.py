@@ -7786,7 +7786,7 @@ def test_fixtures_step_timeout_bound():
 
 
 # [utest->req~req-040~1]
-def test_fixtures_step_dedup_475_exact():
+def test_buffered_control_fixtures_bound_exact():
     # #475: coverage_gate runs every test_* in every build test
     # file (367 tests, measured 340s local) except test_seq_lock,
     # so standalone suite runs in the fixtures step duplicated
@@ -19464,7 +19464,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
-    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_fixtures_step_dedup_475_exact(); test_coverage_ratchet_bound_451_exact(); test_kill_207_smoke_52230224604_survivors_exact()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_buffered_control_fixtures_bound_exact(); test_coverage_ratchet_bound_451_exact(); test_kill_207_smoke_52230224604_survivors_exact()
     test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()
