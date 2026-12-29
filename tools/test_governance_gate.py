@@ -5848,6 +5848,33 @@ def test_known_gaps_406_fold_exact():
             f"test_known_gaps_406_fold_exact fold prose missing {phrase}"
 
 
+# [utest->req~req-063~1]
+def test_runner_control_req_063_exact():
+    # #489 REQ-063: realtime full runner control requirement is in
+    # PLAN + functionalities in place, package INCOMPLETE with issue,
+    # packages recount 106/116; removing any phrase reds by name.
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    for needle in ("### REQ-063 Realtime full runner control",
+                   "commands chosen after launch",
+                   "inspect processes/files/network",
+                   "kill/restart",
+                   "interactive shell or equivalent",
+                   "no blind period",
+                   "unauthenticated attempt rejected by name",
+                   "two monitors maximum",
+                   "next phase after setup-log-agent",
+                   "- #489 "):
+        assert needle in plan, f"req-063 plan missing: {needle}"
+    for needle in ("106/116 packages COMPLETE = 91.4%",
+                   "[TPKG-LIVE-09 \u00b7 INCOMPLETE",
+                   "issue #489",
+                   "| Live log watch | 8/9 |",
+                   "| **Total** | **106/116 = 91.4%** |"):
+        assert needle in funcs, f"req-063 funcs missing: {needle}"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -5902,6 +5929,7 @@ if __name__ == "__main__":
     test_path1_acceptance_exact()
     test_path1_acceptance_279_exact()
     test_path1_sequence_476_exact()
+    test_runner_control_req_063_exact()
     print("governance fixtures ok")
 
 
