@@ -1,0 +1,35 @@
+name: runner-control
+on:
+  workflow_dispatch:
+    inputs:
+      duration_s:
+        type: number
+        required: false
+        default: 600
+permissions:
+  contents: read
+  issues: write
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  control:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUN_ID: control-${{ github.run_id }}-${{ github.run_attempt }}
+      DURATION_S: ${{ inputs.duration_s }}
+      LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
+      LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      RUNNER_CONTROL_SECRET: ${{ secrets.RUNNER_CONTROL_SECRET }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate dispatch inputs
+        timeout-minutes: 2
+        run: python3 clean/log_agent.py validate control
+      - name: control agent (REQ-063, #489)
+        timeout-minutes: 12
+        run: python3 clean/log_agent.py control-agent

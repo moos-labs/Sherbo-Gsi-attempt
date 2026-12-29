@@ -1751,6 +1751,7 @@ WORKFLOW_JOB_LIMITS_M = {
     "grafana-effective": (10,),
     "mutmut-parallel": (10, 350),
     "runner-handoff-120": (65, 10),
+    "runner-control": (15,),  # REQ-063 control agent job 15m
 }
 _JOB_LIMIT_SLUG_RE = re.compile(r"^(.+)-(\d+)m-job-limit$")
 

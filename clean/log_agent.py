@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, glob, hashlib, http.client, json, math, os, queue, random, re, signal, sys, threading, time
+import base64, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, signal, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -2767,6 +2767,192 @@ def prove(rtoken, control, wtoken=""):
             return 1
     return 0 if ok else 1
 
+# --- REQ-063 (#489) realtime full runner control -------------------------
+# Agent channel polling over GitHub issue comments: HTTPS both sides
+# (the controller VM has no direct TCP/UDP egress, so SSH/tmate cannot
+# be dialed; the GitHub API is the proven free HTTPS channel). Each
+# command comment is HMAC-signed with RUNNER_CONTROL_SECRET (only
+# Moos's credential); unauthenticated/replayed/wrong-run commands
+# reject by name and never execute. Output streams realtime to the
+# same Loki stream; heartbeat silence verdicts by name. The agent is
+# the controlled process itself, not a monitor layer (two-monitor-max).
+CONTROL_SRC = "runner-control"
+CONTROL_POLL_S = 2
+CONTROL_HEARTBEAT_S = 10
+CONTROL_SILENCE_BOUND_S = 30
+_CONTROL_RE = re.compile(
+    r"^RUNNER-CONTROL run=(\S+) nonce=(\S+) sig=([0-9a-f]{64})\s*\n"
+    r"```\n(.*?)\n```\s*$", re.S)
+
+def control_sign(secret, run, nonce, command):
+    return hmac.new(secret.encode(),
+                    f"{run}\n{nonce}\n{command}".encode(),
+                    hashlib.sha256).hexdigest()
+
+def control_parse(body, secret, run, seen):
+    """(nonce, command) for a signed command for this run; None for a
+    non-control comment; named RuntimeError reject otherwise. A nonce
+    is consumed only by a valid command (replay rejects by name)."""
+    if not body.startswith("RUNNER-CONTROL"):
+        return None
+    m = _CONTROL_RE.match(body.strip())
+    if not m:
+        raise RuntimeError("REJECT runner-control-malformed")
+    crun, nonce, sig, command = m.groups()
+    if crun != run:
+        raise RuntimeError(f"REJECT runner-control-wrong-run run={crun}")
+    if nonce in seen:
+        raise RuntimeError(f"REJECT runner-control-replay nonce={nonce}")
+    if not hmac.compare_digest(
+            sig, control_sign(secret, run, nonce, command)):
+        raise RuntimeError(
+            f"REJECT runner-control-unauthenticated nonce={nonce}")
+    seen.add(nonce)
+    return nonce, command
+
+def control_silence_verdict(last_beat_s, now_s,
+                            bound_s=CONTROL_SILENCE_BOUND_S):
+    if last_beat_s is None or now_s - last_beat_s > bound_s:
+        return "runner-control-silence"
+    return None
+
+def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
+                 timeout_s=300):
+    """Run one signed command in bash, streaming each output line to
+    emit() as it appears; cwd persists between commands (shell-like).
+    Returns the exit code; timeout kills and returns 124 by name."""
+    cwd = os.getcwd()
+    try:
+        with open(cwd_file) as f:
+            saved = f.read().strip()
+        if saved and os.path.isdir(saved):
+            cwd = saved
+    except OSError:
+        pass
+    wrapped = command + '\n__rc=$?; pwd > ' + cwd_file + '; exit $__rc'
+    env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
+    proc = subprocess.Popen(["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    os.set_blocking(proc.stdout.fileno(), False)
+    buf = b""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            proc.kill(); proc.wait()
+            emit(f"REJECT runner-control-command-timeout bound_s={timeout_s}")
+            return 124
+        ready, _, _ = select.select([proc.stdout], [], [], min(remaining, 1.0))
+        if ready:
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk: break
+            buf += chunk  # noqa
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1); emit(line.decode("utf-8", "replace").rstrip("\r"))
+        elif proc.poll() is not None: break
+    if buf: emit(buf.decode("utf-8", "replace").rstrip("\r"))
+    return proc.wait()
+
+def _gh_post_comment(repo, issue, token, body):
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/issues/{issue}/comments",
+        data=json.dumps({"body": body}).encode(), method="POST",
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)["id"]
+
+def control_agent(wtoken, duration_s, repo=None, issue=489,
+                  secret=None, gh_token=None, poll_s=CONTROL_POLL_S):
+    """Poll the control issue for signed commands for this run and
+    execute them realtime; heartbeat + output to the Loki stream.
+    Returns 0 at duration end; missing secret/token rejects by name."""
+    repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
+    secret = secret if secret is not None else os.environ.get(
+        "RUNNER_CONTROL_SECRET", "")
+    gh_token = gh_token if gh_token is not None else os.environ.get(
+        "GITHUB_TOKEN", "")
+    if not secret:
+        print("REJECT runner-control-secret-missing", flush=True)
+        return 1
+    if not gh_token or not repo:
+        print("REJECT runner-control-github-token-missing", flush=True)
+        return 1
+    def emit(line):
+        print(line, flush=True)
+        if wtoken:
+            try:
+                push(CONTROL_SRC, line, wtoken)
+            except Exception as e:
+                print(f"REJECT runner-control-push-failed detail={e}",
+                      flush=True)
+    seen, last_id = set(), 0
+    # commands posted before this agent started are not ours to run:
+    # baseline at the newest existing comment, no blind period after.
+    try:
+        existing = gh_get(
+            f"/repos/{repo}/issues/{issue}/comments?per_page=100",
+            gh_token)
+        last_id = max([c["id"] for c in existing], default=0)
+    except RuntimeError as e:
+        emit(f"REJECT runner-control-poll-failed detail={e}")
+        return 1
+    emit(f"RUNNER-CONTROL ready run={RUN} issue={issue} "
+         f"poll_s={poll_s} heartbeat_s={CONTROL_HEARTBEAT_S}")
+    start = last_beat = last_poll_ok = time.monotonic()
+    while time.monotonic() - start < duration_s:
+        if time.monotonic() - last_beat >= CONTROL_HEARTBEAT_S:
+            emit(f"RUNNER-CONTROL heartbeat run={RUN} "
+                 f"elapsed_s={int(time.monotonic() - start)}")
+            last_beat = time.monotonic()
+        try:
+            comments = gh_get(
+                f"/repos/{repo}/issues/{issue}/comments?per_page=100",
+                gh_token)
+        except RuntimeError as e:
+            emit(f"REJECT runner-control-poll-failed detail={e}")
+            if control_silence_verdict(last_poll_ok, time.monotonic(), CONTROL_SILENCE_BOUND_S):
+                emit(f"REJECT runner-control-silence run={RUN} "
+                     f"bound_s={CONTROL_SILENCE_BOUND_S}")
+                return 1
+            time.sleep(poll_s)
+            continue
+        last_poll_ok = time.monotonic()
+        for c in sorted(comments, key=lambda c: c["id"]):
+            if c["id"] <= last_id:
+                continue
+            last_id = c["id"]
+            body = c.get("body") or ""
+            if body.startswith("RUNNER-CONTROL-RESULT"):
+                continue
+            try:
+                parsed = control_parse(body, secret, RUN, seen)
+            except RuntimeError as e:
+                emit(f"{e} comment={c['id']}")
+                continue
+            if parsed is None:
+                continue
+            nonce, command = parsed
+            emit(f"RUNNER-CONTROL exec nonce={nonce} cmd={command!r}")
+            out = []
+            def emit_out(line, out=out):
+                out.append(line)
+                emit(f"RUNNER-CONTROL out nonce={nonce} {line}")
+            rc = control_exec(command, emit_out)
+            emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc}")
+            try:
+                _gh_post_comment(
+                    repo, issue, gh_token,
+                    f"RUNNER-CONTROL-RESULT run={RUN} nonce={nonce} "
+                    f"rc={rc}\n```\n" + "\n".join(out[-50:]) + "\n```")
+            except Exception as e:
+                emit(f"REJECT runner-control-reply-failed detail={e}")
+        time.sleep(poll_s)
+    emit(f"RUNNER-CONTROL end run={RUN} "
+         f"commands={len(seen)} duration_s={duration_s}")
+    return 0
+
+
 def _cli_owner_watch(cmd, argv, env):
     """#217: owner/watch args validated by name before tokens or work;
     missing/invalid args and missing tokens reject with exit 1, never
@@ -2797,8 +2983,16 @@ if __name__ == "__main__":
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
         if len(sys.argv) < 3:  # #217: missing kind rejects by name
             print("REJECT validate-kind-required "
-                  "usage=validate <audit|owner>", flush=True); sys.exit(1)
+                  "usage=validate <audit|owner|control>", flush=True); sys.exit(1)
         vkind = sys.argv[2]
+        if vkind == "control":  # REQ-063 runner-control dispatch
+            try:
+                dur = _duration(os.environ.get("DURATION_S") or "600",
+                                10, 720)
+            except RuntimeError as e:
+                print(e, flush=True); sys.exit(1)
+            print(f"INPUTS OK kind=control duration_s={dur}",
+                  flush=True); sys.exit(0)
         vals = ({"control": os.environ.get("CONTROL") or "none",
                  "duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"
                 else {"mode": os.environ.get("MODE", "answer"),
@@ -2925,6 +3119,13 @@ if __name__ == "__main__":
         sys.exit(0)
     if cmd in ("owner", "watch"):  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
+    if cmd == "control-agent":
+        try:
+            dur = int(os.environ.get("DURATION_S") or "600")
+        except ValueError:
+            print("REJECT control-agent-duration-invalid", flush=True)
+            sys.exit(1)
+        sys.exit(control_agent(w, dur))
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
@@ -2934,5 +3135,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-          "control-check,prove,runtime-tests", flush=True)
+          "control-check,prove,runtime-tests,control-agent", flush=True)
     sys.exit(1)
