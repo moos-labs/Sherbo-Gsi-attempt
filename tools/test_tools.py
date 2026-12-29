@@ -8573,9 +8573,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[1923].strip() == \
+    assert agent[1921].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[1923]
+        'continue', agent[1921]
 
 
 # [utest->req~req-051~1]

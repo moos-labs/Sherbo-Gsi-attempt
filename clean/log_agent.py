@@ -208,7 +208,7 @@ def validate_dispatch(kind, v):
     in-workflow/code gate behind them (choice inputs cannot be dispatched
     invalid via API, env/code paths can). Rejects by name before any work.
     Returns the validated duration_s."""
-    if kind not in ("audit", "owner", "control"):
+    if kind not in ("audit", "owner"):
         raise RuntimeError(f"REJECT unknown-kind kind={kind!r}")
     if kind == "audit":
         if v.get("control") not in CONTROLS:
@@ -224,8 +224,6 @@ def validate_dispatch(kind, v):
                 f"REJECT config-inspection-gaps-cannot-fit challenges={target} "
                 f"duration_s={dur} gap_min_s={lo}")
         return dur
-    if kind == "control":  # REQ-063 runner-control dispatch
-        return _duration(v.get("duration_s", "600"), 10, 720)
     if v.get("mode") not in ("answer", "watch"):
         raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=answer,watch")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", v.get("run") or ""):
@@ -2977,9 +2975,15 @@ if __name__ == "__main__":
             print("REJECT validate-kind-required "
                   "usage=validate <audit|owner|control>", flush=True); sys.exit(1)
         vkind = sys.argv[2]
-        vals = ({"duration_s": os.environ.get("DURATION_S") or "600"}
-                if vkind == "control" else
-                {"control": os.environ.get("CONTROL") or "none",
+        if vkind == "control":  # REQ-063 runner-control dispatch
+            try:
+                dur = _duration(os.environ.get("DURATION_S") or "600",
+                                10, 720)
+            except RuntimeError as e:
+                print(e, flush=True); sys.exit(1)
+            print(f"INPUTS OK kind=control duration_s={dur}",
+                  flush=True); sys.exit(0)
+        vals = ({"control": os.environ.get("CONTROL") or "none",
                  "duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"
                 else {"mode": os.environ.get("MODE", "answer"),
                       "nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),
