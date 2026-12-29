@@ -8354,8 +8354,8 @@ def test_traceability_gate():
             classes.count("inspection")) == (43, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
-    assert f"{len(testable)}/{len(ids)}" == "43/62"
-    assert f"{len(testable) / len(ids):.1%}" == "69.4%"
+    assert f"{len(testable)}/{len(ids)}" == "44/63"
+    assert f"{len(testable) / len(ids):.1%}" == "69.8%"
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
@@ -8552,15 +8552,15 @@ def test_tpkg_tpkg_trace_04_complete():
         plan, re.M)
     counts = {c: sum(1 for s in sections if s[2] == c)
               for c in ("test", "demonstration", "inspection")}
-    assert counts == {"test": 43, "demonstration": 8,
+    assert counts == {"test": 44, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
-    assert total == 43 + 8 + 11 == 62, total
+    assert total == 44 + 8 + 11 == 63, total
     headline = (f"{counts['test']}/{total} = "
                 f"{counts['test'] / total:.1%} build-covered")
-    assert headline == "43/62 = 69.4% build-covered", headline
+    assert headline == "44/63 = 69.8% build-covered", headline
     assert test_traceability_gate() == headline
-    assert "43/62" not in gate_wf and "69.4%" not in gate_wf, gate_wf
+    assert "44/63" not in gate_wf and "69.8%" not in gate_wf, gate_wf
     assert "test_traceability_gate()" in gate_wf, gate_wf
     # baseline pinned exact, arithmetic verified, both docs
     assert f"{40 / 60:.1%}" == "66.7%"
