@@ -1014,7 +1014,7 @@ def test_mutmut207_cli_flush_exact():
             sys.argv = saved_argv
     assert run_main(["log_agent.py", "validate"]) == 1
     assert prints[-1] == (("REJECT validate-kind-required "
-                           "usage=validate <audit|owner>",),
+                           "usage=validate <audit|owner|control>",),
                           {"flush": True}), prints
     import json as _json, tempfile as _tf
     cfg207 = _json.loads(_json.dumps(log_agent.DEFAULT_CONFIG))
@@ -6052,7 +6052,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-            "control-check,prove,runtime-tests",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7663,6 +7663,9 @@ def test_tpkg_tpkg_ctrl_09_complete():
             "mutmut_timeout_s": {"type": "number",
                                  "required": "false", "default": "0"}},
         ".github/workflows/pr-agent.yml": {},
+        ".github/workflows/runner-control.yml": {
+            "duration_s": {"type": "number", "required": "false",
+                           "default": "600"}},
         ".github/workflows/runner-handoff-120.yml": audit_inputs,
         ".github/workflows/traceability.yml": {},
     }
@@ -7732,6 +7735,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
+        ".github/workflows/runner-control.yml": [15, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
@@ -17841,12 +17845,12 @@ def test_mutmut219_survivors_diag_cli_exact():
                            capture_output=True, text=True, env=e)
         return p.returncode, p.stdout
     assert cli("validate") == (
-        1, "REJECT validate-kind-required usage=validate <audit|owner>\n")
+        1, "REJECT validate-kind-required usage=validate <audit|owner|control>\n")
     assert cli("bogus") == (
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
-        "prove,runtime-tests\n")
+        "prove,runtime-tests,control-agent\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -19468,8 +19472,106 @@ def test_kill_207_proof52023241288_other_log_agent_exact():
         "", ts + "REJECT plant-off heartbeats=1 "
         "control=plant-off", "plant-off") is False
 
+# [utest->req~req-063~1]
+def test_runner_control_489_auth_replay_silence():
+    # #489 REQ-063 made-to-fail: unauthenticated, replayed and
+    # wrong-run commands reject by name and never execute; a signed
+    # command chosen after launch executes; heartbeat silence verdicts.
+    import log_agent
+    secret, run = "s3cret-test", "clean-1-1"
+    seen = set()
+    good = log_agent.control_sign(secret, run, "n1", "echo hi")
+    body = f"RUNNER-CONTROL run={run} nonce=n1 sig={good}\n```\necho hi\n```"
+    parsed = log_agent.control_parse(body, secret, run, seen)
+    assert parsed == ("n1", "echo hi"), parsed
+    # replay same nonce rejects by name
+    try:
+        log_agent.control_parse(body, secret, run, seen); assert False
+    except RuntimeError as e:
+        assert "runner-control-replay" in str(e), e
+    # unauthenticated (bad sig) rejects by name
+    bad = body.replace(good, "0" * 64).replace("nonce=n1", "nonce=n2")
+    try:
+        log_agent.control_parse(bad, secret, run, seen); assert False
+    except RuntimeError as e:
+        assert "runner-control-unauthenticated" in str(e), e
+    # wrong run rejects by name even with valid sig for that run
+    sig2 = log_agent.control_sign(secret, "other-run", "n3", "echo hi")
+    wrong = f"RUNNER-CONTROL run=other-run nonce=n3 sig={sig2}\n```\necho hi\n```"
+    try:
+        log_agent.control_parse(wrong, secret, run, seen); assert False
+    except RuntimeError as e:
+        assert "runner-control-wrong-run" in str(e), e
+    # non-control comment ignored, malformed control rejects by name
+    assert log_agent.control_parse("hello", secret, run, seen) is None
+    try:
+        log_agent.control_parse("RUNNER-CONTROL garbage", secret, run, seen)
+        assert False
+    except RuntimeError as e:
+        assert "runner-control-malformed" in str(e), e
+    # execution: output + exit code, cwd persists via state
+    lines = []
+    rc = log_agent.control_exec("echo out-$((1+1)); exit 3", lines.append)
+    assert rc == 3 and lines == ["out-2"], (rc, lines)
+    # silence verdict: fresh heartbeat ok, gap named
+    assert log_agent.control_silence_verdict(100.0, 105.0) is None
+    assert log_agent.control_silence_verdict(100.0, 200.0) == \
+        "runner-control-silence"
+    assert log_agent.control_silence_verdict(None, 200.0) == \
+        "runner-control-silence"
+
+# [utest->req~req-063~1]
+def test_runner_control_489_agent_fake_github():
+    # #489 agent loop with fake GitHub/Loki: ready+heartbeat, signed
+    # command executes, unauth rejects by name, result replied.
+    import log_agent
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "a1", "echo live-$((2+3))")
+    comments = [
+        {"id": 1, "body": "old"},
+        {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} nonce=a1 sig={sig}\n```\necho live-$((2+3))\n```"},
+        {"id": 3, "body": f"RUNNER-CONTROL run={log_agent.RUN} nonce=a2 sig={'0'*64}\n```\necho pwned\n```"},
+        {"id": 4, "body": "RUNNER-CONTROL-RESULT run=x nonce=a1 rc=0"},
+        {"id": 5, "body": "plain comment"},
+    ]
+    calls = {"n": 0}
+    def fake_get(path, token):
+        calls["n"] += 1
+        return comments[:1] if calls["n"] == 1 else comments
+    pushed, replied = [], []
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment, log_agent.CONTROL_HEARTBEAT_S)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append((src, line))
+    log_agent._gh_post_comment = lambda repo, issue, tok, body: \
+        replied.append(body) or 99
+    log_agent.CONTROL_HEARTBEAT_S = 0
+    try:
+        rc = log_agent.control_agent(
+            "w", 3, repo="o/r", issue=489, secret=secret,
+            gh_token="gh", poll_s=0.2)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment,
+         log_agent.CONTROL_HEARTBEAT_S) = saved
+    assert rc == 0, rc
+    text = "\n".join(l for _, l in pushed)
+    assert "RUNNER-CONTROL ready" in text, text
+    assert "RUNNER-CONTROL heartbeat" in text, text
+    assert "live-5" in text, text
+    assert "runner-control-unauthenticated" in text, text
+    assert "pwned" not in text, text
+    assert "RUNNER-CONTROL done nonce=a1 rc=0" in text, text
+    assert replied and "nonce=a1 rc=0" in replied[0], replied
+    # missing secret/token reject by name
+    assert log_agent.control_agent("w", 1, repo="o/r", secret="",
+                                   gh_token="gh") == 1
+    assert log_agent.control_agent("w", 1, repo="", secret="s",
+                                   gh_token="") == 1
+
 
 if __name__ == "__main__":
+    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()
