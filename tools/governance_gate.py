@@ -1195,6 +1195,39 @@ def _checkpoint_state(value):
     return None
 
 
+# #480: job timeout-minutes per launched workflow, read from
+# .github/workflows/<workflow>.yml job-level timeouts on main
+# (mutmut-parallel carries two jobs: plan 10m, mutmut 350m). A
+# Checkpoint slug <workflow>-<N>m-job-limit names that bound as
+# evidence, so it must name the record's own workflow and that
+# workflow's real limit; clean-owner records citing
+# clean-audit-65m-job-limit passed before this check.
+WORKFLOW_JOB_LIMITS_M = {
+    "clean-audit": (65,),
+    "clean-owner": (30,),
+    "coverage-mutmut": (25,),
+    "coverage-mutmut-merge": (30,),
+    "grafana-effective": (10,),
+    "mutmut-parallel": (10, 350),
+    "runner-handoff-120": (65,),
+}
+_JOB_LIMIT_SLUG_RE = re.compile(r"^(.+)-(\d+)m-job-limit$")
+
+
+def _checkpoint_slug_ok(value, workflow):
+    """A <workflow>-<N>m-job-limit slug must match the record's
+    Workflow and that workflow's job limit (#480); slugs not of
+    that form name no bound and are judged by shape alone."""
+    slug = (value or "").split(" ", 1)[-1]
+    m = _JOB_LIMIT_SLUG_RE.match(slug)
+    if not m:
+        return True
+    if m.group(1) != workflow:
+        return False
+    limits = WORKFLOW_JOB_LIMITS_M.get(workflow)
+    return limits is None or int(m.group(2)) in limits
+
+
 def _cpu_ram_ok(value):
     text = (value or "").strip('"')
     if text.startswith("no sampler reporting"):
@@ -1300,6 +1333,13 @@ def check_live_log_record(text):
         state = _checkpoint_state(fields["Checkpoint"])
         if state is None:
             errors.append("live-log-record-checkpoint-invalid")
+        elif not _checkpoint_slug_ok(fields["Checkpoint"],
+                                     fields["Workflow"]):
+            # #480: the slug names another workflow's job
+            # limit (or a limit this workflow does not have),
+            # so the checkpoint evidence is false by name
+            errors.append(
+                "live-log-record-checkpoint-slug-mismatch")
         elif state == "not-needed" and terminal is not None \
                 and (job_started or started) is not None and \
                 (terminal - (job_started or started)
