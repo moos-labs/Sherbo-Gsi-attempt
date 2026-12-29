@@ -5677,7 +5677,7 @@ def test_path1_acceptance_exact():
         ("frozen pinned head", "pinned-head"),
         ("Mutation testing is out of step acceptance", "mutation-out"),
         ("non-blocking weekly report", "mutation-weekly"),
-        ("two monitors maximum", "two-monitor-max"),
+        ("two-monitor-max rule applies", "two-monitor-max"),
     )
     assert gov.PATH1_PINS == expected_pins, gov.PATH1_PINS
     for needle, slug in expected_pins:
@@ -5863,7 +5863,7 @@ def test_runner_control_req_063_exact():
                    "interactive shell or equivalent",
                    "no blind period",
                    "unauthenticated attempt rejected by name",
-                   "two monitors maximum",
+                   "two-monitor-max rule applies",
                    "next phase after setup-log-agent",
                    "- #489 "):
         assert needle in plan, f"req-063 plan missing: {needle}"
