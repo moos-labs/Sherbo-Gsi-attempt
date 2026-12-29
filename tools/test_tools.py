@@ -2714,7 +2714,12 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
-                   "AST denominator pin 974",
+                   "governance_gate 1058/1092 = 96.89% on local "
+                   "Python 3.12 (ratchet 96.53, denominator grown by "
+                   "the #282/#266 governance gates and the #330 "
+                   "duplicate-test gate since the 1dbfcdb8 "
+                   "measurement; AST denominator pin 974 (grown by "
+                   "the #480 checkpoint slug gate",
                    "825/857 = 96.27%", "ratchet 95.40",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):
