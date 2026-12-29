@@ -764,6 +764,27 @@ def test_known_gaps_live_234():
         assert wf in plan_text.split("every step in every workflow", 1)[1][:400], wf
 
 # [utest->req~req-051~1]
+def test_known_gaps_duplicate_482():
+    # #482: a duplicated Known-gaps bullet rejects by name; the
+    # exact-set membership checks alone accept a repeat.
+    plan = ("## Known gaps\n\n- #207 a\n- #207 a again\n- #209 b\n"
+            "\n## Tests\n")
+    assert gov.check_known_gaps(plan, [207, 209]) == [
+        "governance-known-gaps-duplicate:#207"]
+    # made-to-fail: a triple listing still names the issue once
+    plan3 = ("## Known gaps\n\n- #207 a\n- #207 b\n- #207 c\n"
+             "\n## Tests\n")
+    assert gov.check_known_gaps(plan3, [207]) == [
+        "governance-known-gaps-duplicate:#207"]
+    # a duplicated stale bullet names duplicate and stale once each
+    assert gov.check_known_gaps(plan, [209]) == [
+        "governance-known-gaps-duplicate:#207",
+        "governance-known-gaps-stale:#207"]
+    # distinct bullets stay green
+    plan_ok = ("## Known gaps\n\n- #207 a\n- #209 b\n\n## Tests\n")
+    assert gov.check_known_gaps(plan_ok, [207, 209]) == []
+
+# [utest->req~req-051~1]
 def test_known_gaps_377_fold_exact():
     # #377: Known-gaps fold owner test. PLAN carries the exact live
     # open set including 374/377, and both consolidated proof
@@ -5615,7 +5636,7 @@ if __name__ == "__main__":
     test_governance_main_137()
     test_live_log_record_221()
     test_mutmut219_governance_exact()
-    test_known_gaps_live_234(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_known_gaps_412_fold_exact(); test_known_gaps_435_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
+    test_known_gaps_live_234(); test_known_gaps_duplicate_482(); test_known_gaps_377_fold_exact(); test_known_gaps_357_359_fold_exact(); test_known_gaps_412_fold_exact(); test_known_gaps_435_fold_exact(); test_chronology_377_multi_lane_exact(); test_chronology_base_fork_point_406(); test_terminal_records_243(); test_mutmut219_survivors_governance_exact(); test_reconstructed_vague_marker_259()
     test_mutmut207_governance_exact()
     test_tpkg_tpkg_gov_05_complete()
     test_tpkg_tpkg_live_01_complete()
