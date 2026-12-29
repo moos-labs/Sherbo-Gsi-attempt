@@ -1165,6 +1165,7 @@ smoke. Re-smoke 52161891498 on main 4f6e30e6 terminal completed/failure 2026-12-
 - #477 Mutmut diag owned/unmeasured denominator inflated on last-finishing shard per group: false shard-stalled, dead-shard remainder masked (proof 52402077344)
 - #480 Live-record gate accepts checkpoint slug naming another workflow's limit: clean-owner records cite clean-audit-65m (PR #479); records corrected to clean-owner-30m in this motion, gate hardening stays open
 - #481 Governance deadlock: fold PR #478 needs records PR #479 (step 9), records PR #479 needs fold (step 5); broken by listing #475-#477/#480/#481 here so records PR can go green first, fold rebases after
+- #482 Governance known-gaps gate accepts duplicate bullets: check_known_gaps never rejects a repeated issue line; listed here so step 5 passes at live open set 29, gate hardening (duplicate reject by name plus made-to-fail control) stays open as a separate lane
 
 ## Tests — two types, both necessary, 90% coverage
 
