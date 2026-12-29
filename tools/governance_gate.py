@@ -1555,10 +1555,14 @@ def check_known_gaps(plan_text, open_issues, exempt=()):
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     expected = sorted(set(open_issues) - set(exempt))
-    errors = [f"governance-known-gaps-unlisted:#{n}"
-              for n in expected if n not in listed]
+    # #482: a repeated bullet rejects by name; membership checks
+    # alone accept a duplicate of an expected issue.
+    errors = [f"governance-known-gaps-duplicate:#{n}"
+              for n in sorted(set(listed)) if listed.count(n) > 1]
+    errors += [f"governance-known-gaps-unlisted:#{n}"
+               for n in expected if n not in listed]
     errors += [f"governance-known-gaps-stale:#{n}"
-               for n in listed if n not in expected
+               for n in sorted(set(listed)) if n not in expected
                and n not in set(exempt)]
     return errors
 
