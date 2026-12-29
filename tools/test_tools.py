@@ -305,7 +305,8 @@ def test_mutmut_merge_accounting_139():
 def test_coverage_scope_137():
     # #137: every shipped python file is in the gate's named
     # denominator set, and every build test file runs in CI +
-    # clean-audit fixtures (not only some of them).
+    # clean-audit fixtures (not only some of them; #475: there
+    # via coverage_gate TEST_FILES, paths pinned by the OFT line).
     sys.path.insert(0, os.path.join(ROOT, "clean"))
     import coverage_gate
     # derived, not hard-coded: a future shipped .py or test file
@@ -6010,14 +6011,25 @@ def test_enhanced_python_mutant_engine_exact():
             buf.getvalue(), (bad_baseline, buf.getvalue())
     # dependency install precedes every fixture command in the
     # audit + generated handoff workflows: coverage_gate runs
-    # this test, which imports mutmut/pytest (CodeRabbit #433)
+    # this test, which imports mutmut/pytest (CodeRabbit #433);
+    # #475 dedup: coverage_gate is the sole suite runner there,
+    # test_seq_lock the one excluded-test one-liner after it
     for wf_name in ("clean-audit.yml", "runner-handoff-120.yml"):
         wf_text = open(os.path.join(
             ROOT, ".github", "workflows", wf_name)).read()
         assert wf_text.index("pip install") < wf_text.index(
-            "clean/test_log_agent.py"), wf_name
-        assert wf_text.index("pip install") < wf_text.index(
             "clean/coverage_gate.py"), wf_name
+        assert wf_text.index("clean/coverage_gate.py") < \
+            wf_text.index("test_log_agent.test_seq_lock()"), wf_name
+        fixtures = wf_text.split("- name: fixtures\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        for suite in ("clean/test_log_agent.py",
+                      "tools/test_mutmut_parallel_plan.py",
+                      "tools/test_mutmut_grafana.py",
+                      "tools/test_governance_gate.py",
+                      "tools/test_tools.py"):
+            assert f"python3 {suite} 2>&1" not in fixtures, \
+                (wf_name, suite)
     assert mr.main(["--enhanced", "--paths-to-mutate", "t.py",
                     "--config", "no-such-config.py"]) == 1
     assert mr.main(["--verdict-identity-gate", "x"]) == 1

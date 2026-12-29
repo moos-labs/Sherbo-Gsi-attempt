@@ -7785,6 +7785,67 @@ def test_fixtures_step_timeout_bound():
     assert "- #336 " not in gaps, gaps
 
 
+# [utest->req~req-040~1]
+def test_buffered_control_fixtures_bound_exact():
+    # #475: coverage_gate runs every test_* in every build test
+    # file (368 tests incl. this control, measured 340s local at
+    # 367 on main) except test_seq_lock,
+    # so standalone suite runs in the fixtures step duplicated
+    # 284s of that work (fixtures ~645s local) and the 15m step
+    # timed out pre-control in four buffered runs. Both audit
+    # workflows' fixtures step: coverage_gate exactly once, the
+    # excluded test_seq_lock as a one-liner exactly once, OFT
+    # kept, no standalone duplicate suite run, no stale 157s
+    # comment. Red on base: five standalone runs, no seq-lock
+    # one-liner, 157s comment present. Made-to-fail control:
+    # re-adding one duplicate run to a copy defects by name.
+    suites = ("clean/test_log_agent.py",
+              "tools/test_mutmut_parallel_plan.py",
+              "tools/test_mutmut_grafana.py",
+              "tools/test_governance_gate.py",
+              "tools/test_tools.py")
+    cov = ("ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py "
+           "2>&1 | python3 clean/log_agent.py tee")
+    seq = ("ATTEMPT_CONFIG_JSON='' python3 -c \"import sys; "
+           "sys.path.insert(0, 'clean'); import test_log_agent; "
+           "test_log_agent.test_seq_lock()\" 2>&1 | "
+           "python3 clean/log_agent.py tee")
+    def defects(block):
+        # executable lines only: a commented-out command runs
+        # nothing and must not satisfy (or trip) any count below
+        exe = "\n".join(l for l in block.splitlines()
+                        if not l.strip().startswith("#"))
+        out = [f"standalone:{s}" for s in suites
+               if f"python3 {s} 2>&1" in exe]
+        if exe.count(cov) != 1:
+            out.append("coverage_gate-count")
+        if exe.count(seq) != 1:
+            out.append("seq_lock-count")
+        if "/tmp/oft/oft trace" not in exe:
+            out.append("oft-missing")
+        if "157s" in block:
+            out.append("stale-157s")
+        return out
+    wf = _tpkg_workflows()
+    for f in (".github/workflows/clean-audit.yml",
+              ".github/workflows/runner-handoff-120.yml"):
+        block = wf[f].split("- name: fixtures\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        assert defects(block) == [], (f, defects(block))
+        dup = block.replace(cov, cov + "\n          python3 "
+                            "tools/test_tools.py 2>&1 | python3 "
+                            "clean/log_agent.py tee", 1)
+        assert defects(dup) == ["standalone:tools/test_tools.py"], \
+            (f, defects(dup))
+        assert defects(block.replace(cov, "", 1)) == \
+            ["coverage_gate-count"], f
+        commented = block.replace(cov, "# " + cov, 1) \
+            .replace(seq, "# " + seq, 1)
+        assert defects(commented) == ["coverage_gate-count",
+                                      "seq_lock-count"], \
+            (f, defects(commented))
+
+
 # [utest->req~req-040~1,req~req-052~1]
 def test_coverage_ratchet_bound_451_exact():
     # #451/#452: ratchet step bound sized from measured durations
@@ -19413,7 +19474,7 @@ if __name__ == "__main__":
     test_legacy_p1_p5_removed_136(); test_workflow_hardening_all_135(); test_grafana_audit_134(); test_tpkg_tpkg_gov_10_complete()
     test_grafana_effective_permission_214()
     test_traceability_gate()
-    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_coverage_ratchet_bound_451_exact(); test_kill_207_smoke_52230224604_survivors_exact()
+    test_tpkg_tpkg_ctrl_04_complete(); test_tpkg_tpkg_ctrl_09_complete(); test_tpkg_tpkg_ctrl_08_complete(); test_fixtures_step_timeout_bound(); test_buffered_control_fixtures_bound_exact(); test_coverage_ratchet_bound_451_exact(); test_kill_207_smoke_52230224604_survivors_exact()
     test_tpkg_tpkg_trace_01_complete(); test_tpkg_tpkg_trace_04_complete()
     test_mutmut100_config_duration_workflow_boundaries(); test_mutmut100_http_owner_folder_query_results(); test_mutmut100_schedule_retry_audit_watch_interleave(); test_mutmut100_diag_boundaries(); test_mutmut100_prove_boundaries(); test_mutmut100_cli_boundaries()
     test_coverage_mutmut_retired_138(); test_mutmut_holes_139()

@@ -1160,7 +1160,7 @@ smoke. Re-smoke 52161891498 on main 4f6e30e6 terminal completed/failure 2026-12-
 
 
 - #473 Path 1 acceptance: controls+900s at pinned head, mutation non-blocking weekly report, two-monitor-max next phase (Muhammad 2026-12-28); amendment + gate pins in its PR, then freeze head and dispatch the sequence once, record result, close only fully done
-- #475 Buffered control invalid twice at pinned head: fixtures step 15m timeout kills audit pre-control (Path 1 blocker)
+- #475 Buffered control invalid in four runs at pinned head: fixtures step 15m timeout kills audit pre-control (Path 1 blocker); root fix dedups the fixtures step in clean-audit + generated handoff runner — coverage_gate (368 tests incl. the #475 control, measured 340s local at 367 on main) already runs every suite, standalone duplicates (284s, fixtures ~645s local) removed, test_seq_lock (coverage-excluded) runs as a one-liner, OpenFastTrace kept, 15m bound kept at ~2.5x the deduped step; fresh buffered control at the merged head still owed, stays open until the Path 1 sequence passes
 - #476 Path 1 900s dispatched before buffered control PASS: run 52406728541 out of REQ-044 sequence (8/9 controls)
 - #477 Mutmut diag owned/unmeasured denominator inflated on last-finishing shard per group: false shard-stalled, dead-shard remainder masked (proof 52402077344)
 - #480 Live-record gate accepts checkpoint slug naming another workflow's limit: clean-owner records cite clean-audit-65m (PR #479); records corrected to clean-owner-30m in this motion, gate hardening stays open
@@ -1266,9 +1266,16 @@ are never embedded in the template.
    and the shell reject-site denominator is pinned by exact
    reject-name multiset (34 sites), not a regex count alone.
    It runs in the CI
-   coverage step and the clean-audit fixtures step, and every
-   build test file runs in both fixtures steps every build, so
-   the ratchets are mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
+   coverage step and the clean-audit fixtures step (and the
+   generated handoff runner's identical step), where it is the
+   sole suite runner (#475 dedup: it runs every `test_*` in every
+   build test file except `test_seq_lock`, so the former
+   standalone suite runs in that step duplicated 284s of its
+   measured 340s local run, fixtures ~645s total, and timed the
+   15m step out pre-control in four buffered runs; `test_seq_lock`
+   runs there as a one-liner and OpenFastTrace follows, 15m bound
+   kept at ~2.5x the deduped step), so the ratchets are
+   mechanical, not claims. Earlier figures (42.1% at the first baseline, 88.2% later)
    used different denominators and are superseded by this definition:
    on main `50cadc16` it measured 1062/1349 = 78.72% before #49 and
    1346/1358 = 99.12% after (the denominator grew by the
