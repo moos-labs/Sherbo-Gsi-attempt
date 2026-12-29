@@ -7844,6 +7844,14 @@ def test_buffered_control_fixtures_bound_exact():
         assert defects(commented) == ["coverage_gate-count",
                                       "seq_lock-count"], \
             (f, defects(commented))
+    # #475 path1g: buffered control reached audit and passed
+    # extra=none at the pinned head; record landed in this motion.
+    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _rec = open(os.path.join(
+        _root, "docs/live-log-records/52463143859.md")).read()
+    assert "CONTROL-CHECK PASS control=buffered" in _rec, _rec
+    assert "extra=none" in _rec, _rec
+    assert "388357f6f3ee2c692f0d59f180d45a973db7a321" in _rec, _rec
 
 
 # [utest->req~req-040~1,req~req-052~1]

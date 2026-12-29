@@ -5710,6 +5710,41 @@ def test_path1_acceptance_exact():
 
 
 # [utest->req~req-051~1]
+def test_path1_acceptance_279_exact():
+    # #279: the eight controls/done/tests packages flip COMPLETE
+    # on the path1g sequence at the pinned head; packages read
+    # 106/115 and the Mutmut packages stay INCOMPLETE.
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    assert "106/115 packages COMPLETE" in funcs
+    for code in ("TPKG-CTRL-01", "TPKG-CTRL-06", "TPKG-CTRL-07",
+                 "TPKG-DONE-01", "TPKG-DONE-02", "TPKG-DONE-03",
+                 "TPKG-TEST-01", "TPKG-TEST-06"):
+        assert f"[{code} \u00b7 COMPLETE" in funcs, code
+    assert "[TPKG-MUT-01 \u00b7 INCOMPLETE" in funcs
+
+
+# [utest->req~req-051~1]
+def test_path1_sequence_476_exact():
+    # #476: the acceptance 900s was dispatched only after the
+    # buffered control PASS, both at the same pinned head.
+    def record(rid):
+        return open(os.path.join(
+            ROOT, "docs/live-log-records", rid + ".md")).read()
+    buffered = record("52463143859")
+    run900 = record("52471656695")
+    assert "CONTROL-CHECK PASS control=buffered" in buffered
+    assert "extra=none" in buffered
+    assert "Conclusion: success" in run900
+    pin = "388357f6f3ee2c692f0d59f180d45a973db7a321"
+    assert pin in buffered and pin in run900
+    import re as _re
+    b_term = _re.search(r"(?m)^Terminal: (\S+)", buffered).group(1)
+    s_start = _re.search(r"(?m)^Started: (\S+)", run900).group(1)
+    assert b_term < s_start, (b_term, s_start)
+
+
+# [utest->req~req-051~1]
 def test_known_gaps_464_465_467_fold_exact():
     # #464/#465/#467 removal fold: fixes merged PR #466/#471, smoke
     # 52390084270 clean, proof 52402077344 exact accounting with
