@@ -2856,8 +2856,7 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
                 emit(line.decode("utf-8", "replace").rstrip("\r"))
         elif proc.poll() is not None:
             break
-    if buf:
-        emit(buf.decode("utf-8", "replace").rstrip("\r"))
+    if buf: emit(buf.decode("utf-8", "replace").rstrip("\r"))
     return proc.wait()
 
 def _gh_post_comment(repo, issue, token, body):
