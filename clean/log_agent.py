@@ -2831,9 +2831,7 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         pass
     wrapped = command + '\n__rc=$?; pwd > ' + cwd_file + '; exit $__rc'
     env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
-    proc = subprocess.Popen(
-        ["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, env=env)
+    proc = subprocess.Popen(["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     os.set_blocking(proc.stdout.fileno(), False)
     buf = b""
     deadline = time.monotonic() + timeout_s
