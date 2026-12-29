@@ -2842,9 +2842,9 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
             emit(f"REJECT runner-control-command-timeout bound_s={timeout_s}")
             return 124
         ready, _, _ = select.select([proc.stdout], [], [], min(remaining, 1.0))
-        if ready: chunk = os.read(proc.stdout.fileno(), 65536)
-            if not chunk:
-                break
+        if ready:
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk: break
             buf += chunk
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1); emit(line.decode("utf-8", "replace").rstrip("\r"))
