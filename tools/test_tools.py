@@ -2626,7 +2626,7 @@ def test_tpkg_tpkg_test_03_complete():
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
-        "tools/governance_gate.py": 960,
+        "tools/governance_gate.py": 974,  # #480 checkpoint slug gate
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 841,
@@ -2714,6 +2714,12 @@ def test_tpkg_tpkg_test_03_complete():
     for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
+                   "governance_gate 1058/1092 = 96.89% on local "
+                   "Python 3.12 (ratchet 96.53, denominator grown by "
+                   "the #282/#266 governance gates and the #330 "
+                   "duplicate-test gate since the 1dbfcdb8 "
+                   "measurement; AST denominator pin 974 (grown by "
+                   "the #480 checkpoint slug gate",
                    "825/857 = 96.27%", "ratchet 95.40",
                    "coverage-denominator-drift",
                    "test_owner_selector_exact_narrow_209"):

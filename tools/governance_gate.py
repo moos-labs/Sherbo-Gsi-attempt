@@ -1298,17 +1298,17 @@ def check_live_log_record(text):
         errors.append("live-log-record-full-log-invalid")
     if fields["Checkpoint"]:
         state = _checkpoint_state(fields["Checkpoint"])
-        if state is None:
-            errors.append("live-log-record-checkpoint-invalid")
+        if state is None or not _checkpoint_slug_ok(
+                fields["Checkpoint"], fields["Workflow"]):
+            errors.append("live-log-record-checkpoint-invalid"
+                          if state is None else
+                          "live-log-record-checkpoint-"
+                          "slug-mismatch")
         elif state == "not-needed" and terminal is not None \
                 and (job_started or started) is not None and \
                 (terminal - (job_started or started)
                  ).total_seconds() > 1800:
-            # a long run may exceed the job limit: checkpoint/
-            # resume must be designed in, not waved away. The
-            # measured span is job-start-to-terminal when a
-            # valid Job-Started names the queue wait (#279),
-            # else the full Started-to-Terminal span
+            # long run: designed, not waved away (#279 span)
             errors.append("live-log-record-checkpoint-required")
     # #361: a surface-stream gap over 300s rejects the live-log
     # claim by name; only a Reconstructed record naming the gap
@@ -1732,6 +1732,49 @@ def main(argv):
         return 1
     print(f"governance {argv[1]} PASS")
     return 0
+
+
+# #480: job timeout-minutes per launched workflow, read from
+# .github/workflows/<workflow>.yml job-level timeouts on main
+# (mutmut-parallel carries two jobs: plan 10m, mutmut 350m). A
+# Checkpoint slug <workflow>-<N>m-job-limit names that bound as
+# evidence, so it must name the record's own workflow and that
+# workflow's real limit; clean-owner records citing
+# clean-audit-65m-job-limit passed before this check. Defined
+# at module end so pinned source-line partitions above keep
+# their line numbers.
+WORKFLOW_JOB_LIMITS_M = {
+    "clean-audit": (65, 10),  # audit 65m, prove/control-check 10m
+    "clean-owner": (30,),
+    "coverage-mutmut": (25,),
+    "coverage-mutmut-merge": (30,),
+    "grafana-effective": (10,),
+    "mutmut-parallel": (10, 350),
+    "runner-handoff-120": (65, 10),
+}
+_JOB_LIMIT_SLUG_RE = re.compile(r"^(.+)-(\d+)m-job-limit$")
+
+
+def _checkpoint_slug_ok(value, workflow):
+    """A <workflow>-<N>m-job-limit slug must match the record's
+    Workflow and that workflow's job limit (#480); slugs not of
+    that form name no bound and are judged by shape alone."""
+    slug = (value or "").split(" ", 1)[-1]
+    m = _JOB_LIMIT_SLUG_RE.match(slug)
+    if not m:
+        return True
+    if m.group(1) != workflow:
+        return False
+    limits = WORKFLOW_JOB_LIMITS_M.get(workflow)
+    if limits is None and _RUNNER_RE.fullmatch(workflow or ""):
+        # generated runner-<slug> workflows are generated from
+        # clean-audit with timeouts pinned unchanged (#213), so
+        # their job limit is clean-audit's 65m, never invented
+        limits = WORKFLOW_JOB_LIMITS_M["clean-audit"]
+    # compare as strings: an oversized digit slug must reject
+    # by name, never crash integer conversion
+    return limits is not None and \
+        m.group(2) in {str(limit) for limit in limits}
 
 
 if __name__ == "__main__":

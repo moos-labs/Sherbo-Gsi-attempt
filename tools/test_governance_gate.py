@@ -3896,6 +3896,92 @@ def test_checkpoint_queue_wait_279():
     assert "Job-Started: 2026-12-25T17:33:55Z" in record, record
     assert "Checkpoint: not-needed queued-under-limit" in \
         record, record
+# [utest->req~req-051~1]
+def test_checkpoint_slug_workflow_480():
+    # #480: a Checkpoint slug of the form
+    # <workflow>-<N>m-job-limit names that workflow's job bound
+    # as evidence. clean-owner.yml job timeout is 30m and
+    # clean-audit.yml job timeout is 65m, so a clean-owner
+    # record citing clean-audit-65m-job-limit (the PR #479
+    # defect) is false checkpoint evidence and must reject by
+    # name; the correct clean-owner-30m slug passes, a
+    # right-workflow wrong-limit slug rejects, and the same
+    # 65m slug on a clean-audit record passes.
+    record = ("# Live-log record run 999\n"
+              "Run: 999\n"
+              "Workflow: clean-owner\n"
+              "Issue: #480\n"
+              "Head: abc1234\n"
+              "Started: 2026-12-25T17:00:00Z\n"
+              "Terminal: 2026-12-25T17:09:00Z\n"
+              "Conclusion: success\n"
+              "Run-Attempt: 1\n"
+              "Concurrency: ran\n"
+              "Live-Route: grafana-loki verified-advancing "
+              "2026-12-25T17:00:30Z\n"
+              "Watch: hook:live-watch-480 fired "
+              "2026-12-25T17:00:10Z\n"
+              "Full-Log: not-applicable\n"
+              "Checkpoint: not-needed clean-owner-30m-job-limit\n"
+              "Checks:\n"
+              "- 2026-12-25T17:00:30Z phase=start "
+              "lines_read=\"first lines\" rate=0/min eta=unknown "
+              "cpu_ram=\"no sampler reporting\" "
+              "browser=moos-browser\n"
+              "- 2026-12-25T17:05:00Z phase=audit "
+              "lines_read=\"AUDIT start\" rate=10/min eta=4m "
+              "cpu_ram=\"cpu0=90% cpu1=91% ram=13%\" "
+              "browser=moos-browser\n"
+              "- 2026-12-25T17:09:00Z phase=terminal "
+              "lines_read=\"PROOF verdict=PASS\" rate=done eta=0m "
+              "cpu_ram=\"no sampler reporting\" "
+              "browser=moos-browser\n")
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    wrong_workflow = record.replace(
+        "clean-owner-30m-job-limit", "clean-audit-65m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(wrong_workflow), \
+        gov.check_live_log_record(wrong_workflow)
+    wrong_limit = record.replace(
+        "clean-owner-30m-job-limit", "clean-owner-65m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(wrong_limit), \
+        gov.check_live_log_record(wrong_limit)
+    audit = record.replace(
+        "Workflow: clean-owner", "Workflow: clean-audit").replace(
+        "clean-owner-30m-job-limit", "clean-audit-65m-job-limit")
+    assert gov.check_live_log_record(audit) == [], \
+        gov.check_live_log_record(audit)
+    # generated runner-<slug> workflows inherit clean-audit's
+    # pinned 65m job timeout (timeouts unchanged, #213), so an
+    # invented limit on a runner record rejects the same way
+    runner = record.replace(
+        "Workflow: clean-owner", "Workflow: runner-my-slug").replace(
+        "clean-owner-30m-job-limit", "runner-my-slug-65m-job-limit")
+    assert gov.check_live_log_record(runner) == [], \
+        gov.check_live_log_record(runner)
+    invented = runner.replace("runner-my-slug-65m-job-limit",
+                              "runner-my-slug-999m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(invented), \
+        gov.check_live_log_record(invented)
+    # clean-audit also carries prove/control-check jobs at a
+    # 10m job timeout, so that bound is real evidence too
+    prove = audit.replace("clean-audit-65m-job-limit",
+                          "clean-audit-10m-job-limit")
+    assert gov.check_live_log_record(prove) == [], \
+        gov.check_live_log_record(prove)
+    # an oversized numeric slug rejects by name, never crashes
+    # the gate on integer conversion
+    oversized = record.replace(
+        "clean-owner-30m-job-limit",
+        "clean-owner-" + "9" * 5000 + "m-job-limit")
+    assert "live-log-record-checkpoint-slug-mismatch" in \
+        gov.check_live_log_record(oversized), \
+        gov.check_live_log_record(oversized)
+
+
 # [utest->req~req-051~1,req~req-061~1]
 def test_no_duplicate_test_function_names():
     # #330: a duplicate test function name shadows the earlier
@@ -5682,6 +5768,7 @@ if __name__ == "__main__":
     test_live_log_records_279_controls(); test_live_log_records_279_terminal_sweep(); test_live_log_records_279_r2_owner_sweep(); test_live_log_records_279_r3(); test_tdd_chronology_partial_pr_token()
     test_pr_agent_reviewer_acting_live()
     test_checkpoint_queue_wait_279()
+    test_checkpoint_slug_workflow_480()
     test_mutmut207_merge_live_log_record_file_51808700259()
     test_mutmut207c_api_exact(); test_mutmut207c_docs_exact()
     test_mutmut207c_live_exact(); test_mutmut207c_record_exact()
