@@ -735,7 +735,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481)]
+                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -800,7 +800,7 @@ def test_known_gaps_377_fold_exact():
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -826,7 +826,7 @@ def test_known_gaps_357_359_fold_exact():
     for n in (357, 359):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -852,7 +852,7 @@ def test_known_gaps_435_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -943,7 +943,7 @@ def test_known_gaps_412_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1106,7 +1106,8 @@ def test_known_gaps_412_fold_exact():
 def test_known_gaps_417_fold_exact():
     # #417: Known-gaps removal fold owner test. The terminal subset
     # smoke 51991224147 record is on main (PR #416), so PLAN carries
-    # the exact remaining open set without 412/417 and with 420.
+    # the exact remaining open set without 412/417; 420 has since
+    # closed completed and folds out in the PR #488 sweep motion.
     # Red on base+test: base PLAN still lists 417 and lacks 420, so
     # the exact-set check asserts by name before this fold lands;
     # manual completed transition for 417 follows merge.
@@ -1116,9 +1117,9 @@ def test_known_gaps_417_fold_exact():
     for n in (412, 417):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_417_fold_exact #{n} still listed"
-    assert re.search(r"(?m)^- #420 ", gaps), \
-        "test_known_gaps_417_fold_exact #420 unlisted"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    assert not re.search(r"(?m)^\s*-\s+#420(?:\s|$)", gaps), \
+        "test_known_gaps_417_fold_exact #420 still listed"
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1199,20 +1200,21 @@ def test_live_log_record_51991224147_417_exact():
 # [utest->req~req-051~1]
 def test_known_gaps_420_fold_exact():
     # #420: Known-gaps fold owner test. PLAN carries the exact open
-    # set including 420 and excluding folded 412/417, and the
+    # set excluding 420 (closed completed, folded out in PR #488)
+    # and folded 412/417, and the
     # terminal dispatch 52022947066 record exists and passes the
-    # live-record gate. Red on base+test: base PLAN lacks 420 and
-    # still lists 412/417, and the record is absent on base, so
+    # live-record gate. Red on base+test: base PLAN still lists
+    # 412/417, and the record is absent on base, so
     # this asserts by name before the prep fold lands.
     import re
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert re.search(r"(?m)^- #420 ", gaps), \
-        "test_known_gaps_420_fold_exact #420 unlisted"
+    assert not re.search(r"(?m)^\s*-\s+#420(?:\s|$)", gaps), \
+        "test_known_gaps_420_fold_exact #420 still listed"
     for n in (412, 417):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1235,7 +1237,7 @@ def test_known_gaps_445_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1269,7 +1271,7 @@ def test_known_gaps_461_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -1429,8 +1431,8 @@ def test_live_log_record_52022947066_420_exact():
         "test_live_log_record_52022947066_420_exact control"
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "\n- #420 " in "\n" + gaps, \
-        "test_live_log_record_52022947066_420_exact 420 unlisted"
+    assert "\n- #420 " not in "\n" + gaps, \
+        "test_live_log_record_52022947066_420_exact 420 still listed"
 
 
 # [utest->req~req-051~1]
@@ -5491,8 +5493,8 @@ def test_live_log_record_52057864855_207_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #207 " in "\n" + gaps, \
         "test_live_log_record_52057864855_207_exact 207 unlisted"
-    assert "\n- #422 " in "\n" + gaps, \
-        "test_live_log_record_52057864855_207_exact 422 unlisted"
+    assert "\n- #422 " not in "\n" + gaps, \
+        "test_live_log_record_52057864855_207_exact 422 still listed"
     assert "\n- #431 " in "\n" + gaps, \
         "test_live_log_record_52057864855_207_exact 431 unlisted"
 
@@ -5633,8 +5635,8 @@ def test_live_log_record_52138399275_207_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #207 " in "\n" + gaps, \
         "test_live_log_record_52138399275_207_exact 207 unlisted"
-    assert "\n- #422 " in "\n" + gaps, \
-        "test_live_log_record_52138399275_207_exact 422 unlisted"
+    assert "\n- #422 " not in "\n" + gaps, \
+        "test_live_log_record_52138399275_207_exact 422 still listed"
     assert "\n- #431 " in "\n" + gaps, \
         "test_live_log_record_52138399275_207_exact 431 unlisted"
 
@@ -5760,7 +5762,7 @@ def test_known_gaps_464_465_467_fold_exact():
             f"test_known_gaps_464_465_467_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
         "test_known_gaps_464_465_467_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_464_465_467_fold_exact listed {listed}"
@@ -5792,7 +5794,7 @@ def test_known_gaps_480_482_fold_exact():
             f"test_known_gaps_480_482_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#480(?:\s|$)", "-  #480 x"), \
         "test_known_gaps_480_482_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_480_482_fold_exact listed {listed}"
@@ -5812,19 +5814,23 @@ def test_known_gaps_480_482_fold_exact():
 
 # [utest->req~req-051~1]
 def test_known_gaps_406_fold_exact():
-    # #406 removal fold: fix merged PR #407 (main c262ff4b), so
-    # the Known gaps line leaves and pinned lists carry the exact
-    # remaining open set. Red on base+test: base PLAN still
-    # lists #406. Manual completed transition follows merge,
-    # no closing keyword.
+    # #406 + sweep removal fold: #406 fix merged PR #407 (main
+    # c262ff4b); #481/#420/#441/#444/#354/#361/#374/#422 verified
+    # closed completed in the sweep. All nine Known gaps lines
+    # leave together and pinned lists carry the exact remaining
+    # 11-issue set. Red on base+test: base PLAN still lists all
+    # nine; red on the pre-sweep PR head too (eight still listed).
+    # Manual completed transition for #406 follows merge, no
+    # closing keyword.
     import re
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert not re.search(r"(?m)^\s*-\s+#406(?:\s|$)", gaps), \
-        "test_known_gaps_406_fold_exact #406 still listed"
+    for n in (406, 481, 420, 441, 444, 354, 361, 374, 422):
+        assert not re.search(rf"(?m)^\s*-\s+#{n}(?:\s|$)", gaps), \
+            f"test_known_gaps_406_fold_exact #{n} still listed"
     assert re.search(r"(?m)^\s*-\s+#406(?:\s|$)", "  -  #406 x"), \
         "test_known_gaps_406_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 354, 361, 363, 374, 377, 398, 409, 420, 422, 431, 441, 444, 477, 481]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_406_fold_exact listed {listed}"
@@ -5835,7 +5841,8 @@ def test_known_gaps_406_fold_exact():
     for phrase in ("#406", "PR #407",
                    "c262ff4b97346bc8f9eddc31a66e3d324e71d0aa",
                    "test_chronology_base_fork_point_406",
-                   "exact remaining 19-issue set",
+                   "exact remaining 11-issue set",
+                   "#481", "#354", "sweep",
                    "manual completed transition"):
         assert phrase in prose, \
             f"test_known_gaps_406_fold_exact fold prose missing {phrase}"
