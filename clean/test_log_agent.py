@@ -19583,6 +19583,11 @@ def test_runner_control_489_failure_paths():
     rc = log_agent.control_exec("sleep 5", out.append, timeout_s=0)
     assert rc == 124 and any("runner-control-command-timeout" in l
                              for l in out), (rc, out)
+    # cwd state unreadable + silent exit branches
+    out2 = []
+    assert log_agent.control_exec(
+        "true", out2.append,
+        cwd_file="/nonexistent-dir-489/cwd") == 0
     # gh post comment exact request shape
     seen = {}
     class Resp:
