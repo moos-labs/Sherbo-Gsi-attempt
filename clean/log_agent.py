@@ -2845,11 +2845,10 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         if ready:
             chunk = os.read(proc.stdout.fileno(), 65536)
             if not chunk: break
-            buf += chunk
+            buf += chunk  # noqa
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1); emit(line.decode("utf-8", "replace").rstrip("\r"))
-        elif proc.poll() is not None:
-            break
+        elif proc.poll() is not None: break
     if buf: emit(buf.decode("utf-8", "replace").rstrip("\r"))
     return proc.wait()
 
