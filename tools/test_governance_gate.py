@@ -783,6 +783,14 @@ def test_known_gaps_duplicate_482():
     # distinct bullets stay green
     plan_ok = ("## Known gaps\n\n- #207 a\n- #209 b\n\n## Tests\n")
     assert gov.check_known_gaps(plan_ok, [207, 209]) == []
+    # noncanonical spacing is still a bullet: a second listing with
+    # extra space rejects as duplicate, never silently ignored
+    plan_nc = ("## Known gaps\n\n- #207 a\n-  #207 again\n"
+               "\n## Tests\n")
+    assert gov.check_known_gaps(plan_nc, [207]) == [
+        "governance-known-gaps-duplicate:#207"]
+    assert gov.check_known_gaps(
+        "## Known gaps\n\n-  #207 a\n\n## Tests\n", [207]) == []
 
 # [utest->req~req-051~1]
 def test_known_gaps_377_fold_exact():

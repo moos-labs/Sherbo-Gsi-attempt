@@ -533,7 +533,7 @@ def _check_docs_governance(root, wf):
         errors.append("governance-agents-known-gaps-pointer-missing")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0] \
         if "## Known gaps" in plan else ""
-    listed = {int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)}
+    listed = {int(n) for n in re.findall(r"^-\s+#(\d+)(?:\s|$)", gaps, re.M)}
     for para in re.split(r"\n\s*\n", visible):
         refs = [int(n) for n in re.findall(r"#(\d+)", para)]
         # any ref in the Known-gaps paragraph, or a copied queue
@@ -1542,7 +1542,7 @@ def closing_exempt(body, plan_patch):
     refs = [int(n) for n in
             re.findall(r"(?m)^Issue: #(\d+)", body or "")]
     removed = {int(n) for n in
-               re.findall(r"(?m)^-- #(\d+) ", plan_patch or "")}
+               re.findall(r"(?m)^--\s+#(\d+)(?:\s|$)", plan_patch or "")}
     return [n for n in refs if n in removed]
 
 
@@ -1553,7 +1553,7 @@ def check_known_gaps(plan_text, open_issues, exempt=()):
     if "## Known gaps" not in (plan_text or ""):
         return ["governance-known-gaps-section-missing"]
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    listed = [int(n) for n in re.findall(r"^-\s+#(\d+)(?:\s|$)", gaps, re.M)]
     expected = sorted(set(open_issues) - set(exempt))
     # #482: a repeated bullet rejects by name; membership checks
     # alone accept a duplicate of an expected issue.
