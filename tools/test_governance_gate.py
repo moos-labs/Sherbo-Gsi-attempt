@@ -5863,6 +5863,11 @@ def test_runner_control_req_063_exact():
                    "interactive shell or equivalent",
                    "no blind period",
                    "unauthenticated attempt rejected by name",
+                   "only Moos's credential opens control",
+                   "output is visible realtime in the same Grafana stream",
+                   "secrets never in logs or Grafana",
+                   "free route, no paid dependency",
+                   "live demonstration on a real runner",
                    "two-monitor-max rule applies",
                    "next phase after setup-log-agent",
                    "- #489 "):
