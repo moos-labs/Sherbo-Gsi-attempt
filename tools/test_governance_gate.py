@@ -5927,6 +5927,25 @@ def test_runner_control_req_064_template_exact():
     for n in (493, 495, 496, 497, 498, 499, 500, 501):
         assert f"\n- #{n} " not in "\n" + gaps, f"req-064 gap #{n} still listed"
 
+# [utest->req~req-064~1]
+def test_req064_live_heavy_proof():
+    # #501 live heavy proof record exact: run 52759862842 success,
+    # pinggy latency median/max, fallback+teardown, Grafana exact.
+    funcs = open(os.path.join(
+        ROOT, "docs/plan-functionalities.md")).read()
+    for needle in ("[TPKG-LIVE-10 \u00b7 COMPLETE",
+                   "live proof run 52759862842",
+                   "latency median 121ms max 238ms",
+                   "108/117 packages COMPLETE = 92.3%"):
+        assert needle in funcs, f"live-heavy-proof funcs missing: {needle}"
+    rec = open(os.path.join(
+        ROOT, "docs/live-log-records/52759862842.md")).read()
+    for needle in ("Run: 52759862842", "Conclusion: success",
+                   "Head: acb872086c8f40add16033afc80c503e1193cdea",
+                   "median121ms max238ms", "exec24 done24",
+                   "teardown revoked verified"):
+        assert needle in rec, f"live-heavy-proof record missing: {needle}"
+
 
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
@@ -5984,7 +6003,7 @@ if __name__ == "__main__":
     test_path1_sequence_476_exact()
     test_runner_control_req_063_489_exact()
     test_runner_control_489_record_exact()
-    test_runner_control_req_064_template_exact()
+    test_runner_control_req_064_template_exact(); test_req064_live_heavy_proof()
     print("governance fixtures ok")
 
 
