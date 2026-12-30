@@ -118,8 +118,9 @@ jobs:
                   "/issues?state=closed&per_page=30&sort=updated"
                   "&direction=desc")
                   if "pull_request" not in x][:5]:
-              comments = get(f"/issues/{i['number']}/comments"
-                             "?per_page=100")
+              # paged: transport issues carry >100 comments, the
+              # closing evidence is the true last comment (#489)
+              comments = paged(f"/issues/{i['number']}/comments")
               last = comments[-1] if comments else {}
               closed.append({
                   "number": i["number"],
