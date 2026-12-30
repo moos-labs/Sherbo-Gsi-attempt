@@ -84,14 +84,56 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
-            if here == "control.auth":
-                continue  # #495: name-reference only, validated below
-            if _CRED_KEY.search(k):
+            if _CRED_KEY.search(k) and here != "control.auth":  # #495 name-ref only
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
             _reject_credential_keys(v, here)
     elif isinstance(node, list):
         for i, v in enumerate(node):
             _reject_credential_keys(v, f"{prefix}.{i}")
+
+def _validate_control(cfg):
+    """#495 REQ-064: template control channel; present-but-bad
+    rejects by its own name, absent sub-fields join
+    config-missing-field in _validate_config."""
+    control = cfg.get("control", {})
+    if not isinstance(control, dict):
+        raise RuntimeError("REJECT config-control-shape")
+    c_unknown = set(control) - {"enabled", "route", "fallback_route",
+                                "auth", "heartbeat_max_gap_s",
+                                "latency_bound_s"}
+    if c_unknown:
+        raise RuntimeError(
+            f"REJECT config-control-unknown-key keys={sorted(c_unknown)}")
+    if "enabled" in control and not isinstance(control["enabled"], bool):
+        raise RuntimeError("REJECT config-control-enabled")
+    if ("route" in control and control["route"] != "tunnel-primary") or \
+            ("fallback_route" in control and
+             control["fallback_route"] != "signed-comment-fallback"):
+        raise RuntimeError(
+            f"REJECT config-control-route route={control.get('route')!r} "
+            f"fallback_route={control.get('fallback_route')!r}")
+    if "auth" in control:
+        auth = control["auth"]
+        if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
+                or not isinstance(auth.get("credential_name"), str) \
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
+                                    auth["credential_name"]):
+            raise RuntimeError(
+                "REJECT config-control-auth "
+                "want=credential_name-reference-only")
+    if "heartbeat_max_gap_s" in control:
+        hb = control["heartbeat_max_gap_s"]
+        if type(hb) not in (int, float) or not 0 < hb <= 15:
+            raise RuntimeError(
+                f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
+                "pinned-max=15")
+    if "latency_bound_s" in control:
+        lat = control["latency_bound_s"]
+        if type(lat) not in (int, float) or not 0 < lat < 1:
+            raise RuntimeError(
+                f"REJECT config-control-latency-bound bound_s={lat!r} "
+                "pinned=sub-second")
+    return control
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -178,50 +220,10 @@ def _validate_config(cfg):
     if missing:  # #127: subset omits a gated test — reject by name
         raise RuntimeError(
             f"REJECT config-runtime-tests-missing missing={','.join(missing)}")
-    # #495 REQ-064: control channel declared in the template;
-    # present-but-bad rejects by its own name, absent sub-fields
-    # join config-missing-field below (never default-filled).
-    control = cfg.get("control", {})
-    if not isinstance(control, dict):
-        raise RuntimeError("REJECT config-control-shape")
-    c_unknown = set(control) - {"enabled", "route", "fallback_route",
-                                "auth", "heartbeat_max_gap_s",
-                                "latency_bound_s"}
-    if c_unknown:
-        raise RuntimeError(
-            f"REJECT config-control-unknown-key keys={sorted(c_unknown)}")
-    if "enabled" in control and not isinstance(control["enabled"], bool):
-        raise RuntimeError("REJECT config-control-enabled")
-    if ("route" in control and control["route"] != "tunnel-primary") or \
-            ("fallback_route" in control and
-             control["fallback_route"] != "signed-comment-fallback"):
-        raise RuntimeError(
-            f"REJECT config-control-route route={control.get('route')!r} "
-            f"fallback_route={control.get('fallback_route')!r}")
-    if "auth" in control:
-        auth = control["auth"]
-        if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
-                or not isinstance(auth.get("credential_name"), str) \
-                or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
-                                    auth["credential_name"]):
-            raise RuntimeError(
-                "REJECT config-control-auth "
-                "want=credential_name-reference-only")
-    if "heartbeat_max_gap_s" in control:
-        hb = control["heartbeat_max_gap_s"]
-        if type(hb) not in (int, float) or not 0 < hb <= 15:
-            raise RuntimeError(
-                f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
-                "pinned-max=15")
-    if "latency_bound_s" in control:
-        lat = control["latency_bound_s"]
-        if type(lat) not in (int, float) or not 0 < lat < 1:
-            raise RuntimeError(
-                f"REJECT config-control-latency-bound bound_s={lat!r} "
-                "pinned=sub-second")
     # #216: no template field is default-filled. Present-but-bad values
     # already rejected above by their own name; an absent field (top,
     # grafana, inspection, or a source's plantable) rejects here.
+    control = _validate_control(cfg)
     absent = [f for f in ("attempt", "grafana", "sources", "inspection",
                           "runtime_tests", "control") if f not in cfg]
     absent += [f"control.{f}" for f in
