@@ -21196,13 +21196,20 @@ def test_req064_controller_cli_and_default_starters():
     # cloudflared and both-fail names both providers
     with tempfile.TemporaryDirectory() as td:
         fake = _os.path.join(td, "ssh")
+        argv_file = _os.path.join(td, "ssh-argv")
         with open(fake, "w") as f:
-            f.write("#!/bin/sh\necho 'tunneled with tls termination, "
+            f.write("#!/bin/sh\necho \"$@\" > " + argv_file + "\n"
+                    "echo 'tunneled with tls termination, "
                     "https://fake-words.lhr.life'\nsleep 30\n")
         _os.chmod(fake, stat.S_IRWXU)
         proc, url = log_agent.tunnel_start_localhost_run(
             8765, bin_path=fake)
         assert url == "https://fake-words.lhr.life", url
+        ssh_argv = open(argv_file).read()
+        assert "-p 443" in ssh_argv, (
+            "test_req064_controller_cli_and_default_starters "
+            f"ssh443 {ssh_argv}")
+        assert "nokey@ssh.localhost.run" in ssh_argv, ssh_argv
         proc.terminate(); proc.wait(timeout=5)
         for bp, name in ((_os.path.join(td, "no-ssh"),
                           "tunnel-ssh-missing"),):
