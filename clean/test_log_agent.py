@@ -21478,7 +21478,7 @@ def test_req064_controller_failure_branches():
         "      - name: validate dispatch inputs (#42)\n",
         "      - name: validate dispatch renamed\n")
     # auto-create after seq reset: tee requires seq state (live
-    # run 52679475015 failed seq-state-missing before this order; #507)
+    # run 52679475015 failed seq-state-missing before this order, #507)
     gen = log_agent.generate_runner_workflow(
         "ctrl-order", dict(_full_cfg(), **decl_cfg), audit_wf,
         ["clean-audit.yml"])
