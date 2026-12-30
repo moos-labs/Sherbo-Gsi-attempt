@@ -9278,7 +9278,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507, 509, 517, 519, 521]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 117 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -21940,7 +21940,7 @@ def test_req064_tunnel_provider_pinggy_primary():
         _os.path.abspath(__file__)))
     plan = open(_os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "- #521 " in gaps, "521 missing from Known gaps"
+    assert "- #521 " not in gaps, "521 still in Known gaps"
     assert "pinggy primary" in plan.lower(), "PLAN pinggy primary"
     funcs = open(_os.path.join(
         root, "docs/plan-functionalities.md")).read()
