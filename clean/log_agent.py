@@ -178,7 +178,8 @@ def _validate_challenge(control):
                 or not isinstance(auth.get("credential_name"), str) \
                 or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
                                     auth["credential_name"]) \
-                or auth["credential_name"] == cmd_name:
+                or auth["credential_name"] == cmd_name \
+                or auth["credential_name"] != "CHALLENGE_CHANNEL_SECRET":
             raise RuntimeError(
                 "REJECT config-control-challenge-auth "
                 "want=credential_name-reference-only-separate-from-command")
@@ -650,8 +651,11 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     # by name instead of silently generating a drifted runner.
     if audit_workflow.count(
             "permissions:\n  actions: write\n  contents: read\n"
-            "  issues: write\n") != 1 \
-            or len(re.findall(r"(?m)^\s*permissions:", audit_workflow)) != 1:
+            "jobs:\n") != 1 \
+            or audit_workflow.count(
+                "    permissions:\n      actions: write\n"
+                "      contents: read\n      issues: write\n") != 1 \
+            or len(re.findall(r"(?m)^\s*permissions:", audit_workflow)) != 2:
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=permissions")
     if [int(v) for v in re.findall(
@@ -1736,18 +1740,24 @@ def start_challenge_channel(wtoken, control, env=None):
         return None  # only the audit step arms the channel (env flag)
     cmd_secret = env.get(CONFIG["control"]["auth"]["credential_name"], "")
     chal_secret = env.get(decl["auth"]["credential_name"], "")
-    if not cmd_secret or not chal_secret:
+    if not cmd_secret or not chal_secret \
+            or not env.get("GITHUB_REPOSITORY") \
+            or not env.get("GITHUB_TOKEN"):
         raise RuntimeError(
             "REJECT challenge-channel-not-ready leg=secret "
             f"run={RUN} cmd={'set' if cmd_secret else 'missing'} "
-            f"challenge={'set' if chal_secret else 'missing'}")
+            f"challenge={'set' if chal_secret else 'missing'} "
+            f"fallback={'set' if env.get('GITHUB_TOKEN') else 'missing'}")
     async_push = AsyncEmit(push, wtoken) if wtoken else None
     def emit(line):
         print(f"AUDIT challenge-channel {line}", flush=True)
         if async_push is not None:
             async_push(line)
     channel = ChallengeChannel(
-        RUN, cmd_secret, chal_secret, emit,
+        RUN, control_credential(cmd_secret, RUN),
+        hmac.new(chal_secret.encode(),
+                 f"challenge-channel-credential\n{RUN}".encode(),
+                 hashlib.sha256).hexdigest(), emit,
         repo=env.get("GITHUB_REPOSITORY", ""), issue=CHALLENGE_ISSUE,
         gh_token=env.get("GITHUB_TOKEN", ""), wtoken=wtoken,
         tunnel=True, poll_s=1)
@@ -5033,7 +5043,9 @@ def _cli_owner_watch(cmd, argv, env):
         tunnel_url = ""
     if chal_secret and decl["enabled"]:
         endpoint = OwnerChallengeEndpoint(
-            argv[2], chal_secret, orr,
+            argv[2], hmac.new(chal_secret.encode(),
+                              f"challenge-channel-credential\n{argv[2]}".encode(),
+                              hashlib.sha256).hexdigest(), orr,
             tunnel_url=tunnel_url,
             repo=env.get("GITHUB_REPOSITORY", ""),
             issue=CHALLENGE_ISSUE,

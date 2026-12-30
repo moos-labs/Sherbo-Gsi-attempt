@@ -266,6 +266,7 @@ if jqok 'has("control")'; then
                      == ["credential_name"])
                 and (.credential_name | type == "string"
                      and test("^[A-Z][A-Z0-9_]*$")
+                     and . == "CHALLENGE_CHANNEL_SECRET"
                      and (contains("\n") | not))' \
             || reject "config-control-challenge-auth"
           jqok '(.control.challenge.auth.credential_name // "")

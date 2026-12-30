@@ -30,12 +30,15 @@ concurrency:
 permissions:
   actions: write
   contents: read
-  issues: write
 jobs:
   traceability:
     uses: ./.github/workflows/traceability.yml
   audit:
     needs: traceability
+    permissions:
+      actions: write
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 65
     outputs:

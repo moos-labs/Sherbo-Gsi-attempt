@@ -18,9 +18,11 @@ on:
       tunnel_url: {type: string, required: false, default: ''}
 permissions:
   contents: read
-  issues: write
 jobs:
   owner:
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
