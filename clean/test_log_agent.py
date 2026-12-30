@@ -6052,7 +6052,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,tunnel-client",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -17850,7 +17850,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent\n")
+        "prove,runtime-tests,control-agent,tunnel-client\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -19744,8 +19744,622 @@ def test_runner_control_489_cli_branches():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+# [utest->req~req-064~1]
+def test_req064_tunnel_ws_transport_auth():
+    # #497 REQ-064 made-to-fail: stdlib RFC6455 text frames, HMAC
+    # handshake with the existing secret, unauthenticated/wrong/
+    # replayed rejected by name and never execute, single connection,
+    # ping cadence, latency bound enforced by verdict, cloudflared
+    # URL published to Grafana, tunnel failure falls back to the
+    # signed-comment channel by verdict. Accepting bad auth, accepting
+    # a replay, or not enforcing the latency bound each reds here.
+    import log_agent, socket, sys, time
+    secret, run = "s3cret-test", "control-497-1"
+    assert log_agent.TUNNEL_PING_S == 20
+    # RFC6455 accept-key example from the RFC itself
+    assert log_agent.ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == \
+        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    # frame round-trips: masked client text, unmasked server text,
+    # 16-bit and 64-bit lengths, ping/pong/close opcodes
+    a, b = socket.socketpair()
+    a.sendall(log_agent.ws_encode_frame("hi", mask_key=b"\x01\x02\x03\x04"))
+    assert log_agent.ws_recv_frame(b, expect_masked=True) == (1, b"hi")
+    b.sendall(log_agent.ws_encode_frame("x" * 300))
+    op, payload = log_agent.ws_recv_frame(a, expect_masked=False)
+    assert (op, len(payload)) == (1, 300)
+    b.sendall(log_agent.ws_encode_frame("y" * 70000))
+    op, payload = log_agent.ws_recv_frame(a, expect_masked=False)
+    assert (op, len(payload)) == (1, 70000)
+    for opcode in (9, 10, 8):
+        b.sendall(log_agent.ws_encode_frame(b"", opcode=opcode))
+        assert log_agent.ws_recv_frame(a, expect_masked=False)[0] == opcode
+    # named frame rejects: fragmented, binary, RSV, bad opcode,
+    # unmasked client frame, masked server frame, oversize, truncated
+    def frame_reject(raw, expect_masked, name):
+        x, y = socket.socketpair()
+        x.sendall(raw)
+        try:
+            log_agent.ws_recv_frame(y, expect_masked=expect_masked)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        finally:
+            x.close(); y.close()
+    frame_reject(bytes([0x01, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-fragmented")
+    frame_reject(log_agent.ws_encode_frame(b"\x00", opcode=2,
+                                           mask_key=b"\0\0\0\0"),
+                 True, "tunnel-ws-binary-unsupported")
+    frame_reject(bytes([0xC1, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-rsv-set")
+    frame_reject(bytes([0x83, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-opcode-invalid")
+    frame_reject(log_agent.ws_encode_frame("hi"), True,
+                 "tunnel-ws-unmasked-client-frame")
+    frame_reject(log_agent.ws_encode_frame("hi", mask_key=b"\0\0\0\0"),
+                 False, "tunnel-ws-masked-server-frame")
+    frame_reject(bytes([0x81, 0xFF]) + (2 << 20).to_bytes(8, "big")
+                 + b"\0\0\0\0", True, "tunnel-ws-frame-oversize")
+    x, y = socket.socketpair(); x.sendall(b"\x81"); x.close()
+    try:
+        log_agent.ws_recv_frame(y, expect_masked=True)
+        raise AssertionError("truncated")
+    except RuntimeError as e:
+        assert "tunnel-ws-truncated" in str(e), e
+    y.close(); a.close(); b.close()
+    # HMAC handshake auth: good, replay, wrong-run, unauth, malformed
+    seen = set()
+    frame = log_agent.tunnel_auth_frame(secret, run, "auth1")
+    assert log_agent.tunnel_auth_parse(frame, secret, run, seen) == "auth1"
+    for bad, name in (
+            (frame, "tunnel-auth-replay"),
+            (log_agent.tunnel_auth_frame(secret, "other", "auth2"),
+             "tunnel-auth-wrong-run"),
+            (log_agent.tunnel_auth_frame("wrong-secret", run, "auth3"),
+             "tunnel-unauthenticated"),
+            ("RUNNER-CONTROL-AUTH garbage", "tunnel-auth-malformed"),
+            ("echo pwned", "tunnel-auth-malformed")):
+        try:
+            log_agent.tunnel_auth_parse(bad, secret, run, seen)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+    # latency bound enforced by verdict (median + max reported)
+    assert log_agent.tunnel_latency_verdict([10.0, 20.0, 30.0], 1000) is None
+    assert log_agent.tunnel_latency_stats([10.0, 20.0, 90.0]) == (20.0, 90.0)
+    assert log_agent.tunnel_latency_verdict([10.0, 2000.0], 1000) == \
+        "tunnel-latency-bound-exceeded"
+    assert log_agent.tunnel_latency_verdict([], 1000) == \
+        "tunnel-latency-no-samples"
+    # URL publish goes to the Grafana emit channel, secret never in it
+    emitted = []
+    log_agent.tunnel_publish_url(
+        emitted.append, "https://abc-def.trycloudflare.com", run)
+    assert emitted == [f"RUNNER-CONTROL tunnel-url run={run} "
+                       "url=https://abc-def.trycloudflare.com ping_s=20"], emitted
+    assert secret not in emitted[0]
+    # live local server: auth, signed command, output, ack latency
+    def start(ping_s=20):
+        lines = []
+        listener = log_agent.tunnel_listen()
+        state = log_agent.tunnel_server_start(
+            listener, secret, run, lines.append, ping_s=ping_s,
+            auth_timeout_s=2)
+        return listener, state, lines
+    listener, state, lines = start(ping_s=0.2)
+    port = listener.getsockname()[1]
+    try:
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}", secret, run, "c-auth1")
+        # second simultaneous connection rejected by name (single conn)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "c-auth2")
+            raise AssertionError("busy")
+        except RuntimeError as e:
+            assert "tunnel-connection-busy" in str(e), e
+        out, rc, latency = log_agent.tunnel_client_command(
+            conn, secret, run, "c-cmd1", "echo tunnel-$((2+3))")
+        assert (out, rc) == (["tunnel-5"], 0), (out, rc)
+        assert 0 <= latency < 1000, latency
+        # replayed command nonce rejected by name, never executes
+        try:
+            log_agent.tunnel_client_command(
+                conn, secret, run, "c-cmd1", "echo pwned-replay")
+            raise AssertionError("replay")
+        except RuntimeError as e:
+            assert "runner-control-replay" in str(e), e
+        # unauthenticated command frame rejected by name
+        bad_sig = "0" * 64
+        conn.sendall(log_agent.ws_encode_frame(
+            f"RUNNER-CONTROL run={run} nonce=c-cmd2 sig={bad_sig}\n"
+            "```\necho pwned-unauth\n```", mask_key=b"\x05\x06\x07\x08"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        while op == 9:  # server ping at 0.2s cadence; answer pong
+            conn.sendall(log_agent.ws_encode_frame(
+                payload, opcode=10, mask_key=b"\x05\x06\x07\x08"))
+            op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"runner-control-unauthenticated" in payload, payload
+        conn.close()
+        time.sleep(0.3)
+        text = "\n".join(lines)
+        assert "tunnel-5" in text and "pwned" not in text, text
+        assert "tunnel-connection-busy" in text, text
+        assert secret not in text
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # unauthenticated handshake rejected by name; replayed auth too
+    listener, state, lines = start()
+    port = listener.getsockname()[1]
+    try:
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", "wrong-secret", run, "u1")
+            raise AssertionError("unauth")
+        except RuntimeError as e:
+            assert "tunnel-unauthenticated" in str(e), e
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}", secret, run, "u2")
+        conn.close(); time.sleep(0.3)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "u2")
+            raise AssertionError("auth replay")
+        except RuntimeError as e:
+            assert "tunnel-auth-replay" in str(e), e
+        assert any("tunnel-unauthenticated" in l for l in lines), lines
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # auth lockout after 3 failures, named
+    listener, state, lines = start()
+    port = listener.getsockname()[1]
+    try:
+        for i in range(3):
+            try:
+                log_agent.tunnel_client_connect(
+                    f"ws://127.0.0.1:{port}", "wrong", run, f"lock{i}")
+            except RuntimeError:
+                pass
+            time.sleep(0.2)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "lock-good")
+            raise AssertionError("lockout")
+        except RuntimeError as e:
+            assert "tunnel-auth-lockout" in str(e), e
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # cloudflared spawn: URL parsed from stderr; missing/exited/timeout
+    fake = [sys.executable, "-c",
+            "import sys,time; print('INF https://fake-one.trycloudflare.com ready', file=sys.stderr, flush=True); time.sleep(5)"]
+    proc, url = log_agent.tunnel_start_cloudflared(9, bin_path=fake,
+                                                   timeout_s=5)
+    assert url == "https://fake-one.trycloudflare.com", url
+    proc.terminate(); proc.wait(timeout=5)
+    for bin_path, timeout_s, name in (
+            ("/nonexistent/cloudflared-497", 2,
+             "tunnel-cloudflared-missing"),
+            ([sys.executable, "-c", "raise SystemExit(3)"], 5,
+             "tunnel-cloudflared-exited"),
+            ([sys.executable, "-c", "import time; time.sleep(5)"], 0.5,
+             "tunnel-url-timeout")):
+        try:
+            log_agent.tunnel_start_cloudflared(
+                9, bin_path=bin_path, timeout_s=timeout_s)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+    # fallback: tunnel unavailable -> named verdict + signed-comment
+    # channel still executes; tunnel death mid-run -> named fallback
+    sig = log_agent.control_sign(secret, log_agent.RUN, "f1",
+                                 "echo fallback-ok")
+    comments = [{"id": 1, "body": "old"},
+                {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+                 f"nonce=f1 sig={sig}\n```\necho fallback-ok\n```"}]
+    calls = {"n": 0}
+    def fake_get(path, token):
+        calls["n"] += 1
+        return comments[:1] if calls["n"] == 1 else comments
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    log_agent._gh_post_comment = lambda *a: 99
+    try:
+        rc = log_agent.control_agent(
+            "w", 2, repo="o/r", secret=secret, gh_token="gh", poll_s=0.2,
+            tunnel=True, cloudflared_bin="/nonexistent/cloudflared-497")
+        assert rc == 0, rc
+        text = "\n".join(pushed)
+        assert "tunnel-unavailable" in text, text
+        assert "fallback=signed-comment" in text, text
+        assert "fallback-ok" in text, text
+        pushed.clear(); calls["n"] = 0
+        dying = [sys.executable, "-c",
+                 "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
+        rc = log_agent.control_agent(
+            "w", 3, repo="o/r", secret=secret, gh_token="gh", poll_s=0.2,
+            tunnel=True, cloudflared_bin=dying)
+        assert rc == 0, rc
+        text = "\n".join(pushed)
+        assert "tunnel-url" in text and "dying-one" in text, text
+        assert "tunnel-died" in text, text
+        assert "fallback=signed-comment" in text, text
+    finally:
+        log_agent.gh_get, log_agent.push, log_agent._gh_post_comment = saved
+    # workflow: cloudflared pinned version + sha256 verified, tunnel on
+    wf = open(".github/workflows/runner-control.yml").read()
+    assert "cloudflared-linux-amd64" in wf and "2026.12.2" in wf, wf
+    assert "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2" in wf
+    assert "sha256sum -c" in wf and "CONTROL_TUNNEL" in wf, wf
+    assert "latest/download" not in wf, wf
+
+# [utest->req~req-064~1]
+def test_req064_tunnel_ws_client_cli_branches():
+    # #497 branch coverage: proxy CONNECT, TLS wrap, handshake/auth
+    # rejects, ping/pong/close, CLI success + latency verdict.
+    import log_agent, os, socket, threading, time
+    secret, run = "s3cret-test", "control-497-2"
+    assert log_agent.tunnel_latency_stats([10.0, 30.0]) == (20.0, 30.0)
+    def serve_once(handler):
+        listener = log_agent.tunnel_listen()
+        def loop():
+            conn, _ = listener.accept()
+            try:
+                handler(conn)
+            finally:
+                conn.close(); listener.close()
+        threading.Thread(target=loop, daemon=True).start()
+        return listener.getsockname()[1]
+    def ws_server(conn, after_auth):
+        log_agent._ws_handshake_server(conn)
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=True)
+        assert op == 1 and b"RUNNER-CONTROL-AUTH" in payload
+        after_auth(conn)
+    saved_env = dict(os.environ)
+    try:
+        # proxy CONNECT with credentials + ping before auth-ok
+        seen_connect = []
+        def proxy_handler(conn):
+            head = log_agent._ws_read_headers(conn)
+            seen_connect.append(head)
+            conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            def after(c):
+                c.sendall(log_agent.ws_encode_frame(b"p", opcode=9))
+                op, _ = log_agent.ws_recv_frame(c, expect_masked=True)
+                assert op == 10
+                c.sendall(log_agent.ws_encode_frame(
+                    f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+            ws_server(conn, after)
+        pport = serve_once(proxy_handler)
+        os.environ["http_proxy"] = f"http://user:pass@127.0.0.1:{pport}"
+        os.environ["no_proxy"] = ""
+        conn = log_agent.tunnel_client_connect(
+            "ws://example.invalid:1234/", secret, run, "p1")
+        conn.close()
+        assert "CONNECT example.invalid:1234" in seen_connect[0]
+        assert "Proxy-Authorization: Basic" in seen_connect[0]
+        # proxy refusal rejects by name
+        def proxy_refuse(conn):
+            log_agent._ws_read_headers(conn)
+            conn.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+        pport = serve_once(proxy_refuse)
+        os.environ["http_proxy"] = f"http://127.0.0.1:{pport}"
+        try:
+            log_agent.tunnel_client_connect(
+                "ws://example.invalid/", secret, run, "p2")
+            raise AssertionError("proxy")
+        except RuntimeError as e:
+            assert "tunnel-proxy-connect-failed" in str(e), e
+        os.environ.pop("http_proxy", None)
+        os.environ["https_proxy"] = os.environ["HTTPS_PROXY"] = ""
+        os.environ["no_proxy"] = "127.0.0.1"
+        # TLS wrap branch (fake context passes socket through)
+        class FakeCtx:
+            def wrap_socket(self, conn, server_hostname=None):
+                assert server_hostname == "127.0.0.1"
+                return conn
+        saved_ssl = log_agent.ssl.create_default_context
+        log_agent.ssl.create_default_context = lambda: FakeCtx()
+        try:
+            port = serve_once(lambda c: ws_server(c, lambda c2: c2.sendall(
+                log_agent.ws_encode_frame(
+                    f"RUNNER-CONTROL tunnel-auth-ok run={run}"))))
+            conn = log_agent.tunnel_client_connect(
+                f"https://127.0.0.1:{port}/", secret, run, "t1")
+            conn.close()
+        finally:
+            log_agent.ssl.create_default_context = saved_ssl
+        # handshake invalid + auth reply malformed reject by name
+        port = serve_once(lambda c: c.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}/", secret, run, "h1")
+            raise AssertionError("handshake")
+        except RuntimeError as e:
+            assert "tunnel-ws-handshake-invalid" in str(e), e
+        port = serve_once(lambda c: ws_server(c, lambda c2: c2.sendall(
+            log_agent.ws_encode_frame("hello"))))
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}/", secret, run, "h2")
+            raise AssertionError("auth malformed")
+        except RuntimeError as e:
+            assert "tunnel-auth-malformed" in str(e), e
+        # connection closed mid-command + ping during command
+        def close_after(c):
+            c.sendall(log_agent.ws_encode_frame(
+                f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+            log_agent.ws_recv_frame(c, expect_masked=True)
+            c.sendall(log_agent.ws_encode_frame(b"p", opcode=9))
+            op, _ = log_agent.ws_recv_frame(c, expect_masked=True)
+            assert op == 10
+            c.sendall(log_agent.ws_encode_frame(b"", opcode=8))
+        port = serve_once(lambda c: ws_server(c, close_after))
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "h3")
+        try:
+            log_agent.tunnel_client_command(conn, secret, run, "h3c",
+                                            "echo x")
+            raise AssertionError("closed")
+        except RuntimeError as e:
+            assert "tunnel-connection-closed" in str(e), e
+        conn.close()
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+    # server-side rejects: bad handshake, auth timeout, non-text auth,
+    # ping/pong, malformed + non-UTF8 command frames
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=5, auth_timeout_s=0.3)
+    port = listener.getsockname()[1]
+    try:
+        raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+        raw.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        raw.close(); time.sleep(0.3)
+        assert any("tunnel-ws-handshake-invalid" in l for l in lines), lines
+        def raw_handshake():
+            c = socket.create_connection(("127.0.0.1", port), timeout=5)
+            key = log_agent.base64.b64encode(b"0123456789abcdef").decode()
+            c.sendall((f"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n"
+                       f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                       "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+            assert b"101" in c.recv(4096)
+            return c
+        c = raw_handshake()  # auth timeout
+        op, payload = log_agent.ws_recv_frame(c, expect_masked=False)
+        assert b"tunnel-auth-timeout" in payload, payload
+        c.close(); time.sleep(0.3)
+        c = raw_handshake()  # non-text first frame
+        c.sendall(log_agent.ws_encode_frame(b"p", opcode=9,
+                                            mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(c, expect_masked=False)
+        assert b"tunnel-auth-malformed" in payload, payload
+        c.close(); time.sleep(0.3)
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "s1")
+        conn.sendall(log_agent.ws_encode_frame(b"pingdata", opcode=9,
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert (op, payload) == (10, b"pingdata")
+        conn.sendall(log_agent.ws_encode_frame(b"", opcode=10,
+                                               mask_key=b"\0\0\0\0"))
+        conn.sendall(log_agent.ws_encode_frame("hello",
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"tunnel-command-malformed" in payload, payload
+        conn.sendall(log_agent.ws_encode_frame(b"\xff\xfe",
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"tunnel-command-malformed" in payload, payload
+        conn.sendall(log_agent.ws_encode_frame(b"", opcode=8,
+                                               mask_key=b"\0\0\0\0"))
+        conn.close(); time.sleep(0.3)
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # server ping cadence frame + drain of trailing bytes on close
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=0.2,
+        auth_timeout_s=2)
+    port = listener.getsockname()[1]
+    try:
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "ping1")
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert op == 9, (op, payload)
+        conn.sendall(log_agent.ws_encode_frame(payload, opcode=10,
+                                               mask_key=b"\0\0\0\0")
+                     + log_agent.ws_encode_frame(b"", opcode=8,
+                                                 mask_key=b"\0\0\0\0")
+                     + b"trailing-junk")
+        conn.close(); time.sleep(0.5)
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # accept-loop socket error exits by name-free break; env-default
+    # cloudflared bin missing rejects; tunnel+silence tears down
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(listener, secret, run,
+                                          lines.append)
+    listener.close(); time.sleep(0.7)
+    assert not state["thread"].is_alive()
+    log_agent.tunnel_server_stop(state)
+    saved_bin = os.environ.get("CLOUDFLARED_BIN")
+    os.environ["CLOUDFLARED_BIN"] = "/nonexistent/cloudflared-497"
+    try:
+        log_agent.tunnel_start_cloudflared(9, timeout_s=2)
+        raise AssertionError("env bin")
+    except RuntimeError as e:
+        assert "tunnel-cloudflared-missing" in str(e), e
+    finally:
+        if saved_bin is None:
+            del os.environ["CLOUDFLARED_BIN"]
+        else:
+            os.environ["CLOUDFLARED_BIN"] = saved_bin
+    calls = {"n": 0}
+    def dead_get(path, token):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [{"id": 1, "body": "old"}]
+        raise RuntimeError("REJECT github-api-500")
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent.CONTROL_SILENCE_BOUND_S)
+    log_agent.gh_get = dead_get
+    log_agent.push = lambda src, line, tok: lines.append(line)
+    log_agent.CONTROL_SILENCE_BOUND_S = 0
+    try:
+        import sys as _sys
+        fake = [_sys.executable, "-c",
+                "import sys,time; print('https://silence-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(5)"]
+        assert log_agent.control_agent(
+            "w", 5, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.1, tunnel=True, cloudflared_bin=fake) == 1
+        assert any("runner-control-silence" in l for l in lines), lines
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent.CONTROL_SILENCE_BOUND_S) = saved
+    # branch directions: junk header line, stop-set loop exits,
+    # unknown frame ignored by the client command loop
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=0.2,
+        auth_timeout_s=2)
+    port = listener.getsockname()[1]
+    raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+    key = log_agent.base64.b64encode(b"0123456789abcdef").decode()
+    raw.sendall((f"GET / HTTP/1.1\r\nHost: x\r\njunk-header-line\r\n"
+                 "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\n"
+                 "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+    assert b"101" in log_agent._ws_read_headers(raw).encode()
+    raw.sendall(log_agent.ws_encode_frame(
+        log_agent.tunnel_auth_frame(secret, run, "junk1"),
+        mask_key=b"\0\0\0\0"))
+    op, payload = log_agent.ws_recv_frame(raw, expect_masked=False)
+    assert b"tunnel-auth-ok" in payload, payload
+    state["stop"].set()
+    op, payload = log_agent.ws_recv_frame(raw, expect_masked=False)
+    assert op == 9, (op, payload)
+    raw.sendall(log_agent.ws_encode_frame(payload, opcode=10,
+                                          mask_key=b"\0\0\0\0"))
+    raw.close(); time.sleep(0.7)
+    assert not state["thread"].is_alive()
+    log_agent.tunnel_server_stop(state)
+    def unknown_then_done(c):
+        c.sendall(log_agent.ws_encode_frame(
+            f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+        log_agent.ws_recv_frame(c, expect_masked=True)
+        c.sendall(log_agent.ws_encode_frame("unrelated frame"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-ack nonce=u9"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL done nonce=u9 rc=7"))
+    port = serve_once(lambda c: ws_server(c, unknown_then_done))
+    conn = log_agent.tunnel_client_connect(
+        f"ws://127.0.0.1:{port}/", secret, run, "u9auth")
+    out, rc, latency = log_agent.tunnel_client_command(
+        conn, secret, run, "u9", "echo x")
+    assert (out, rc) == ([], 7), (out, rc)
+    conn.close()
+    # header reader truncated/oversize
+    for raw_bytes in (b"partial", b"x" * 17000):
+        x, y = socket.socketpair()
+        x.sendall(raw_bytes); x.close()
+        try:
+            log_agent._ws_read_headers(y)
+            raise AssertionError("headers")
+        except RuntimeError as e:
+            assert "tunnel-ws-handshake-invalid" in str(e), e
+        y.close()
+    # teardown kill path
+    class FakeProc:
+        def __init__(self):
+            self.killed = False; self.waits = 0
+        def poll(self):
+            return None
+        def terminate(self):
+            pass
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise log_agent.subprocess.TimeoutExpired("x", 5)
+            return 0
+        def kill(self):
+            self.killed = True
+    fake = FakeProc()
+    log_agent._tunnel_teardown(None, fake)
+    assert fake.killed
+    # CLI tunnel-client: args, secret, success, failure, latency verdict
+    import contextlib, io, runpy, sys
+    agent = os.path.abspath("clean/log_agent.py")
+    saved_argv = sys.argv
+    def run_cli(argv, env):
+        sys.argv = [agent] + argv
+        for k in list(os.environ):
+            if k.startswith(("RUNNER_CONTROL", "CONTROL_TUNNEL")) or \
+                    k.lower().endswith("_proxy"):
+                del os.environ[k]
+        os.environ.update(env)
+        os.environ["no_proxy"] = "127.0.0.1"
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, out.getvalue()
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(listener, secret, "cli-run",
+                                          lines.append)
+    port = listener.getsockname()[1]
+    try:
+        code, out = run_cli(["tunnel-client"], {})
+        assert code == 1 and "tunnel-client-args-required" in out, out
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n1", "echo", "cli-ok"], {})
+        assert code == 1 and "runner-control-secret-missing" in out, out
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n1", "echo", "cli-ok"],
+            {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 0 and "cli-ok" in out, out
+        assert "tunnel-latency" in out and "bound_ms=1000" in out, out
+        code, out = run_cli(
+            ["tunnel-client", "ws://127.0.0.1:1/", "cli-run", "n2",
+             "echo", "x"], {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 1 and "tunnel-client-failed" in out, out
+    finally:
+        log_agent.tunnel_server_stop(state)
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+    def slow_ack(c):
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-auth-ok run=cli-run"))
+        log_agent.ws_recv_frame(c, expect_masked=True)
+        time.sleep(1.1)
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-ack nonce=n3"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL done nonce=n3 rc=0"))
+    port = serve_once(lambda c: ws_server(c, slow_ack))
+    try:
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n3", "echo", "x"], {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 1 and "tunnel-latency-bound-exceeded" in out, out
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+
 if __name__ == "__main__":
-    test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
+    test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
     test_runner_generator_permission_timeout_drift_213()

@@ -24,12 +24,19 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       RUNNER_CONTROL_SECRET: ${{ secrets.RUNNER_CONTROL_SECRET }}
       GITHUB_TOKEN: ${{ github.token }}
+      CONTROL_TUNNEL: "1"
+      CLOUDFLARED_BIN: /tmp/cloudflared
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
-      - name: validate dispatch inputs
+      - name: validate dispatch inputs + install pinned cloudflared (#497)
         timeout-minutes: 2
-        run: python3 clean/log_agent.py validate control
-      - name: control agent (REQ-063, #489)
+        run: |
+          python3 clean/log_agent.py validate control
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared" | sha256sum -c -
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+      - name: control agent (REQ-063 #489 + REQ-064 tunnel #497)
         timeout-minutes: 12
         run: python3 clean/log_agent.py control-agent
