@@ -1181,6 +1181,7 @@ Fold record 2026-12-29 Path 1 acceptance: controls+900s sequence path1g at froze
 - #501 REQ-064 live heavy proof: template-only launch, sub-second control under load, fallback + teardown verified; TPKG-LIVE-10 INCOMPLETE until then
 - #507 REQ-064 auto-create step order: after seq reset, tee seq state (live run 52679475015 seq-state-missing)
 - #509 REQ-064 tunnel provider localhost.run: trycloudflare TLS blocked by VM egress (live runs 52688328222/52691206701)
+- #517 live-log reconstructed marker verification: immutable run/source IDs or digests before reconstructed exemptions
 
 ## Tests — two types, both necessary, 90% coverage
 

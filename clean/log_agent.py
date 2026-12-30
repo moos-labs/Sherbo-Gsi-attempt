@@ -3565,6 +3565,7 @@ _LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
 _SERVEO_URL_RE = re.compile(
     r"Forwarding HTTP traffic from (https://[a-z0-9-]+\.serveo\.net)")
 _PINGGY_URL_RE = re.compile(r"https://[a-z0-9.-]+\.pinggy\.link")
+_LOCA_URL_RE = re.compile(r"https://[a-z0-9-]+\.loca\.lt")
 
 def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
     cmd = bin_path if isinstance(bin_path, list) else [
@@ -3625,11 +3626,42 @@ def tunnel_start_pinggy(port, bin_path=None, timeout_s=30):
         lambda p: ["-p", "443", "-R", f"0:localhost:{p}",
                    "a.pinggy.io"], _PINGGY_URL_RE)
 
+def tunnel_start_localtunnel(port, bin_path=None, timeout_s=60):
+    """Localtunnel (#509 primary: ssh providers exit/timeout from
+    the runner, *.loca.lt TLS passes VM egress); same rejects."""
+    cmd = bin_path if isinstance(bin_path, list) else [
+        bin_path or os.environ.get("LOCALTUNNEL_BIN", "npx"),
+        "-y", "localtunnel@2.0.2", "--port", str(port)]
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True)
+    except OSError as e:
+        raise RuntimeError(f"REJECT tunnel-localtunnel-missing detail={e}")
+    os.set_blocking(proc.stdout.fileno(), False)
+    deadline, buf = time.monotonic() + timeout_s, ""
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if ready:
+            buf += os.read(proc.stdout.fileno(), 65536).decode(
+                "utf-8", "replace")
+            m = _LOCA_URL_RE.search(buf)
+            if m:
+                return proc, m.group(0)
+        if proc.poll() is not None:
+            tail = " ".join(buf.split())[-160:]
+            raise RuntimeError(
+                f"REJECT tunnel-localtunnel-exited rc={proc.returncode} "
+                f"tail={tail}")
+    proc.kill(); proc.wait()
+    raise RuntimeError("REJECT tunnel-url-timeout")
+
 def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
     """Primary localhost.run, serveo second, cloudflared named
     fallback (#509); all failing rejects with reasons named."""
     reasons = []
-    for name, starter in (("localhost-run", tunnel_start_localhost_run),
+    for name, starter in (("localtunnel", tunnel_start_localtunnel),
+                          ("localhost-run", tunnel_start_localhost_run),
                           ("serveo", tunnel_start_serveo),
                           ("pinggy", tunnel_start_pinggy)):
         try:
