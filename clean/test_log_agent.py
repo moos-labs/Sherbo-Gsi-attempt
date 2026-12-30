@@ -21940,7 +21940,7 @@ def test_req064_tunnel_provider_pinggy_primary():
         _os.path.abspath(__file__)))
     plan = open(_os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "- #521 " in gaps, "521 missing from Known gaps"
+    assert "- #521 " not in gaps, "521 still in Known gaps"
     assert "pinggy primary" in plan.lower(), "PLAN pinggy primary"
     funcs = open(_os.path.join(
         root, "docs/plan-functionalities.md")).read()
