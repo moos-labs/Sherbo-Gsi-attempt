@@ -22737,7 +22737,7 @@ def test_req065_challenge_runner_integration():
                "_audit_run", "dispatch_watch", "plant_canaries",
                "_direct_push", "challenge_schedule", "check_liveness",
                "challenge_with_retry", "query", "RUN", "CONTROL",
-               "tunnel_start", "control_comments")}
+               "tunnel_start", "control_comments", "trailer")}
     _real_time = _saved["time"]
     _clock = {"t": 1000.0}
     log_agent.time = _types.SimpleNamespace(
@@ -22854,6 +22854,7 @@ def test_req065_challenge_runner_integration():
             _dispatch.append((dur, url)) or True
         log_agent.plant_canaries = lambda wt: None
         log_agent._direct_push = lambda *a, **kw: None
+        log_agent.trailer = lambda raw, mono: f"{raw} seq=1 mono={mono}"
         class _AuditChan:
             tunnel_url = "https://abc.free.pinggy.net"
             tunnel_alive = True
