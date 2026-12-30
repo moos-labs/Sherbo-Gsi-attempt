@@ -1179,6 +1179,7 @@ Fold record 2026-12-29 Path 1 acceptance: controls+900s sequence path1g at froze
 - #499 REQ-064 signed-comment fallback fixes: pagination past 100 comments + run id on every emitted line (#493)
 - #500 REQ-064 monitors/verdicts: two-monitor-max silence+latency+route+teardown verdicts in Grafana, silence never masked
 - #501 REQ-064 live heavy proof: template-only launch, sub-second control under load, fallback + teardown verified; TPKG-LIVE-10 INCOMPLETE until then
+- #507 REQ-064 auto-create step order: after seq reset, tee seq state (live run 52679475015 seq-state-missing)
 
 ## Tests — two types, both necessary, 90% coverage
 

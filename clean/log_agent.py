@@ -591,7 +591,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
         env_anchor = ("      RUN_ID: clean-${{ github.run_id }}"
                       "-${{ github.run_attempt }}\n"
                       "      CONTROL: ${{ inputs.control }}\n")
-        start_anchor = "      - name: seq reset\n"
+        start_anchor = "      - name: validate dispatch inputs (#42)\n"
         diag_anchor = "      - name: diag pages cross-check\n"
         for anchor in (job_anchor, env_anchor, start_anchor,
                        diag_anchor):

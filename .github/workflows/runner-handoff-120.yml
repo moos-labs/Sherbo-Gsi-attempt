@@ -62,14 +62,6 @@ jobs:
         id: run-id
         timeout-minutes: 2
         run: echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-      - name: runner control auto-create (#496)
-        timeout-minutes: 5
-        run: |
-          set -o pipefail
-          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
-          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared" | sha256sum -c -
-          chmod +x /tmp/cloudflared
-          python3 clean/log_agent.py control-controller start 2>&1 | python3 clean/log_agent.py tee
       - name: seq reset
         timeout-minutes: 2
         run: |
@@ -92,6 +84,14 @@ jobs:
                   sys.exit(1)
           PY
           python3 clean/log_agent.py tee reset < /dev/null
+      - name: runner control auto-create (#496)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared" | sha256sum -c -
+          chmod +x /tmp/cloudflared
+          python3 clean/log_agent.py control-controller start 2>&1 | python3 clean/log_agent.py tee
       - name: validate dispatch inputs (#42)
         timeout-minutes: 2
         run: |

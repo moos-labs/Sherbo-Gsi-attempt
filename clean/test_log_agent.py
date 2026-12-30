@@ -7759,7 +7759,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
         ".github/workflows/runner-control.yml": [15, 2, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 5, 2, 2, 5, 5, 15, 2, 40, 2, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 5, 2, 5, 5, 15, 2, 40, 2, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -9278,7 +9278,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 117 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -21474,8 +21474,18 @@ def test_req064_controller_failure_branches():
             corruptor.kill(); corruptor.wait()
     # generated workflow drift: control anchor gone rejects by name
     audit_wf = open(".github/workflows/clean-audit.yml").read()
-    drifted = audit_wf.replace("      - name: seq reset\n",
-                                "      - name: seq reset renamed\n")
+    drifted = audit_wf.replace(
+        "      - name: validate dispatch inputs (#42)\n",
+        "      - name: validate dispatch renamed\n")
+    # auto-create after seq reset: tee requires seq state (live
+    # run 52679475015 failed seq-state-missing before this order, #507)
+    gen = log_agent.generate_runner_workflow(
+        "ctrl-order", dict(_full_cfg(), **decl_cfg), audit_wf,
+        ["clean-audit.yml"])
+    assert gen.index("- name: seq reset") < \
+        gen.index("- name: runner control auto-create") < \
+        gen.index("- name: validate dispatch inputs"), \
+        "test_req064_controller_failure_branches ordering"
     try:
         log_agent.generate_runner_workflow(
             "ctrl-drift", dict(_full_cfg(), **decl_cfg), drifted,
