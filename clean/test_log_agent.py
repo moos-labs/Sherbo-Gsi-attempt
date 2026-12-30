@@ -19745,7 +19745,8 @@ def test_runner_control_489_failure_paths():
     finally:
         (log_agent.gh_get, log_agent.push,
          log_agent._gh_post_comment) = saved
-    assert rc == 0, rc
+    # push failures are never masked as ok: agent exits red
+    assert rc == 1, rc
 
 # [utest->req~req-063~1]
 def test_runner_control_489_cli_branches():
@@ -19862,7 +19863,10 @@ def test_req064_template_control_config_validation():
                            cwd=root, capture_output=True, text=True,
                            timeout=30, check=False)
         shell_name = name.split(" fields=")[0]
-        assert r.returncode == 1 and shell_name in r.stdout, \
+        import re as _re
+        shell_names = set(_re.findall(
+            r"REJECT: ([a-z][a-z0-9-]*)", r.stdout))
+        assert r.returncode == 1 and shell_names == {shell_name}, \
             (name, r.returncode, r.stdout)
 
 # [utest->req~req-064~1]
@@ -19889,6 +19893,7 @@ def test_req064_heartbeat_independent_of_exec():
     calls = {"n": 0}
     def fake_get(path, token):
         calls["n"] += 1
+        time.sleep(0.05)  # known poll delay: latency_ms must show it
         return comments[:1] if calls["n"] == 1 else comments
     pushed = []
     saved = (log_agent.gh_get, log_agent.push,
@@ -19912,6 +19917,8 @@ def test_req064_heartbeat_independent_of_exec():
     for _, line in beats:
         assert f"run={log_agent.RUN}" in line, line
         assert "latency_ms=" in line, line
+    assert any(int(l.rsplit("latency_ms=", 1)[1]) >= 40
+               for _, l in beats), beats
     assert any("done-498" in l for _, l in pushed), pushed
 
 # [utest->req~req-064~1]
