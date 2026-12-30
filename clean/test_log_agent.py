@@ -20020,6 +20020,8 @@ def test_req064_tunnel_ws_transport_auth():
     pushed = []
     saved_ssh_bin = os.environ.get("SSH_BIN")
     os.environ["SSH_BIN"] = "/nonexistent/ssh-509"
+    saved_lt_bin = os.environ.get("LOCALTUNNEL_BIN")
+    os.environ["LOCALTUNNEL_BIN"] = "/nonexistent/lt-509"
     saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
     log_agent.gh_get = fake_get
     log_agent.push = lambda src, line, tok: pushed.append(line)
@@ -20041,8 +20043,8 @@ def test_req064_tunnel_ws_transport_auth():
                                          "ready", "exec", "out",
                                          "done", "end"))
                  and " heartbeat " not in l]
-        assert kinds == ["tunnel-unavailable", "ready", "exec",
-                         "out", "done", "end"], kinds
+        assert kinds == ["tunnel-unavailable", "tunnel-unavailable",
+                         "ready", "exec", "out", "done", "end"], kinds
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
                  "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
@@ -20060,6 +20062,10 @@ def test_req064_tunnel_ws_transport_auth():
             os.environ.pop("SSH_BIN", None)
         else:
             os.environ["SSH_BIN"] = saved_ssh_bin
+        if saved_lt_bin is None:
+            os.environ.pop("LOCALTUNNEL_BIN", None)
+        else:
+            os.environ["LOCALTUNNEL_BIN"] = saved_lt_bin
     # cross-channel replay race: nonce lands between first check
     # and atomic add -> named replay, never executes twice
     class RaceSeen(set):
@@ -21247,6 +21253,8 @@ def test_req064_controller_cli_and_default_starters():
             assert "tunnel-url-timeout" in str(e), e
         saved_ssh = _os.environ.get("SSH_BIN")
         _os.environ["SSH_BIN"] = dead
+        saved_lt = _os.environ.get("LOCALTUNNEL_BIN")
+        _os.environ["LOCALTUNNEL_BIN"] = dead
         try:
             proc, url = log_agent.tunnel_start(
                 8765, bin_path=fake.replace("ssh", "cloudflared")
@@ -21258,22 +21266,29 @@ def test_req064_controller_cli_and_default_starters():
                 "test_req064_controller_cli_and_default_starters "
                 f"serveo-chain {e}")
             assert "serveo=" in str(e), e
-            assert "pinggy=" in str(e), (
+            assert "pinggy=" in str(e), e
+            assert "localtunnel=" in str(e), (
                 "test_req064_controller_cli_and_default_starters "
-                f"pinggy-chain {e}")
+                f"localtunnel-chain {e}")
             assert "cloudflared=" in str(e), e
         finally:
             if saved_ssh is None:
                 _os.environ.pop("SSH_BIN", None)
             else:
                 _os.environ["SSH_BIN"] = saved_ssh
+            if saved_lt is None:
+                _os.environ.pop("LOCALTUNNEL_BIN", None)
+            else:
+                _os.environ["LOCALTUNNEL_BIN"] = saved_lt
     seen_timeouts = []
     def _dead_starter(port, timeout_s=30):
         seen_timeouts.append(timeout_s)
         raise RuntimeError("REJECT tunnel-ssh-exited rc=255")
-    saved_starters = (log_agent.tunnel_start_localhost_run,
+    saved_starters = (log_agent.tunnel_start_localtunnel,
+                      log_agent.tunnel_start_localhost_run,
                       log_agent.tunnel_start_serveo,
                       log_agent.tunnel_start_pinggy)
+    log_agent.tunnel_start_localtunnel = _dead_starter
     log_agent.tunnel_start_localhost_run = _dead_starter
     log_agent.tunnel_start_serveo = _dead_starter
     log_agent.tunnel_start_pinggy = _dead_starter
@@ -21288,10 +21303,11 @@ def test_req064_controller_cli_and_default_starters():
             assert url == "https://fake-words.trycloudflare.com", url
             proc.terminate(); proc.wait(timeout=5)
     finally:
-        (log_agent.tunnel_start_localhost_run,
+        (log_agent.tunnel_start_localtunnel,
+         log_agent.tunnel_start_localhost_run,
          log_agent.tunnel_start_serveo,
          log_agent.tunnel_start_pinggy) = saved_starters
-    assert seen_timeouts == [30, 30, 30], (
+    assert seen_timeouts == [30, 30, 30, 30], (
         "test_req064_controller_cli_and_default_starters "
         f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
@@ -21319,6 +21335,41 @@ def test_req064_controller_cli_and_default_starters():
         proc, url = log_agent.tunnel_start_pinggy(8765, bin_path=fake)
         assert url == "https://fake-words.a.pinggy.link", url
         proc.terminate(); proc.wait(timeout=5)
+    with tempfile.TemporaryDirectory() as td:
+        fake = _os.path.join(td, "lt")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho 'your url is: "
+                    "https://fake-words.loca.lt'\nsleep 30\n")
+        _os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_localtunnel(
+            8765, bin_path=[fake])
+        assert url == "https://fake-words.loca.lt", url
+        proc.terminate(); proc.wait(timeout=5)
+        for bp, name in (([_os.path.join(td, "no-lt")],
+                          "tunnel-localtunnel-missing"),):
+            try:
+                log_agent.tunnel_start_localtunnel(8765, bin_path=bp)
+                assert False
+            except RuntimeError as e:
+                assert name in str(e), e
+        dead_lt = _os.path.join(td, "deadlt")
+        with open(dead_lt, "w") as f:
+            f.write("#!/bin/sh\nexit 3\n")
+        _os.chmod(dead_lt, stat.S_IRWXU)
+        try:
+            log_agent.tunnel_start_localtunnel(8765, bin_path=[dead_lt])
+            assert False
+        except RuntimeError as e:
+            assert "tunnel-localtunnel-exited" in str(e), e
+        slow_lt = _os.path.join(td, "slowlt")
+        with open(slow_lt, "w") as f:
+            f.write("#!/bin/sh\nsleep 30\n")
+        _os.chmod(slow_lt, stat.S_IRWXU)
+        try:
+            log_agent.tunnel_start_localtunnel(
+                8765, bin_path=[slow_lt], timeout_s=0.3); assert False
+        except RuntimeError as e:
+            assert "tunnel-url-timeout" in str(e), e
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
     saved_env = {k: _os.environ.get(k) for k in
