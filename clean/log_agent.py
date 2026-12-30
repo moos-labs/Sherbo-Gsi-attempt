@@ -3564,6 +3564,7 @@ def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
 _LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
 _SERVEO_URL_RE = re.compile(
     r"Forwarding HTTP traffic from (https://[a-z0-9-]+\.serveo\.net)")
+_PINGGY_URL_RE = re.compile(r"https://[a-z0-9.-]+\.pinggy\.link")
 
 def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
     cmd = bin_path if isinstance(bin_path, list) else [
@@ -3616,12 +3617,21 @@ def tunnel_start_serveo(port, bin_path=None, timeout_s=30):
         lambda p: ["-R", f"{sub}:80:localhost:{p}", "serveo.net"],
         _SERVEO_URL_RE)
 
+def tunnel_start_pinggy(port, bin_path=None, timeout_s=30):
+    """Pinggy SSH reverse tunnel (#509 third provider: serveo
+    forwarding URL never arrives from the runner); same rejects."""
+    return _tunnel_start_ssh(
+        port, bin_path, timeout_s,
+        lambda p: ["-p", "443", "-R", f"0:localhost:{p}",
+                   "a.pinggy.io"], _PINGGY_URL_RE)
+
 def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
     """Primary localhost.run, serveo second, cloudflared named
     fallback (#509); all failing rejects with reasons named."""
     reasons = []
     for name, starter in (("localhost-run", tunnel_start_localhost_run),
-                          ("serveo", tunnel_start_serveo)):
+                          ("serveo", tunnel_start_serveo),
+                          ("pinggy", tunnel_start_pinggy)):
         try:
             return starter(port, timeout_s=timeout_s)
         except RuntimeError as e:

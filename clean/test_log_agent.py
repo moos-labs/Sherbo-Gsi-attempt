@@ -21255,6 +21255,9 @@ def test_req064_controller_cli_and_default_starters():
                 "test_req064_controller_cli_and_default_starters "
                 f"serveo-chain {e}")
             assert "serveo=" in str(e), e
+            assert "pinggy=" in str(e), (
+                "test_req064_controller_cli_and_default_starters "
+                f"pinggy-chain {e}")
             assert "cloudflared=" in str(e), e
         finally:
             if saved_ssh is None:
@@ -21266,9 +21269,11 @@ def test_req064_controller_cli_and_default_starters():
         seen_timeouts.append(timeout_s)
         raise RuntimeError("REJECT tunnel-ssh-exited rc=255")
     saved_starters = (log_agent.tunnel_start_localhost_run,
-                      log_agent.tunnel_start_serveo)
+                      log_agent.tunnel_start_serveo,
+                      log_agent.tunnel_start_pinggy)
     log_agent.tunnel_start_localhost_run = _dead_starter
     log_agent.tunnel_start_serveo = _dead_starter
+    log_agent.tunnel_start_pinggy = _dead_starter
     try:
         with tempfile.TemporaryDirectory() as td:
             fake = _os.path.join(td, "cloudflared3")
@@ -21281,8 +21286,9 @@ def test_req064_controller_cli_and_default_starters():
             proc.terminate(); proc.wait(timeout=5)
     finally:
         (log_agent.tunnel_start_localhost_run,
-         log_agent.tunnel_start_serveo) = saved_starters
-    assert seen_timeouts == [30, 30], (
+         log_agent.tunnel_start_serveo,
+         log_agent.tunnel_start_pinggy) = saved_starters
+    assert seen_timeouts == [30, 30, 30], (
         "test_req064_controller_cli_and_default_starters "
         f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
@@ -21300,6 +21306,15 @@ def test_req064_controller_cli_and_default_starters():
             "test_req064_controller_cli_and_default_starters "
             f"serveo-subdomain {serveo_argv}")
         assert "serveo.net" in serveo_argv, serveo_argv
+        proc.terminate(); proc.wait(timeout=5)
+    with tempfile.TemporaryDirectory() as td:
+        fake = _os.path.join(td, "ssh-pinggy")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho 'https://fake-words.a.pinggy.link'"
+                    "\nsleep 30\n")
+        _os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_pinggy(8765, bin_path=fake)
+        assert url == "https://fake-words.a.pinggy.link", url
         proc.terminate(); proc.wait(timeout=5)
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
