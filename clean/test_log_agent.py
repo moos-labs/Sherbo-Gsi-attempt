@@ -20043,10 +20043,6 @@ def test_req064_tunnel_ws_transport_auth():
                  and " heartbeat " not in l]
         assert kinds == ["tunnel-unavailable", "ready", "exec",
                          "out", "done", "end"], kinds
-        if saved_ssh_bin is None:
-            os.environ.pop("SSH_BIN", None)
-        else:
-            os.environ["SSH_BIN"] = saved_ssh_bin
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
                  "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
@@ -20060,6 +20056,10 @@ def test_req064_tunnel_ws_transport_auth():
         assert "fallback=signed-comment" in text, text
     finally:
         log_agent.gh_get, log_agent.push, log_agent._gh_post_comment = saved
+        if saved_ssh_bin is None:
+            os.environ.pop("SSH_BIN", None)
+        else:
+            os.environ["SSH_BIN"] = saved_ssh_bin
     # cross-channel replay race: nonce lands between first check
     # and atomic add -> named replay, never executes twice
     class RaceSeen(set):
@@ -21261,6 +21261,30 @@ def test_req064_controller_cli_and_default_starters():
                 _os.environ.pop("SSH_BIN", None)
             else:
                 _os.environ["SSH_BIN"] = saved_ssh
+    seen_timeouts = []
+    def _dead_starter(port, timeout_s=30):
+        seen_timeouts.append(timeout_s)
+        raise RuntimeError("REJECT tunnel-ssh-exited rc=255")
+    saved_starters = (log_agent.tunnel_start_localhost_run,
+                      log_agent.tunnel_start_serveo)
+    log_agent.tunnel_start_localhost_run = _dead_starter
+    log_agent.tunnel_start_serveo = _dead_starter
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            fake = _os.path.join(td, "cloudflared3")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\necho 'INF https://fake-words"
+                        ".trycloudflare.com' >&2\nsleep 30\n")
+            _os.chmod(fake, stat.S_IRWXU)
+            proc, url = log_agent.tunnel_start(8765, bin_path=fake)
+            assert url == "https://fake-words.trycloudflare.com", url
+            proc.terminate(); proc.wait(timeout=5)
+    finally:
+        (log_agent.tunnel_start_localhost_run,
+         log_agent.tunnel_start_serveo) = saved_starters
+    assert seen_timeouts == [90, 90], (
+        "test_req064_controller_cli_and_default_starters "
+        f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
         fake = _os.path.join(td, "ssh-serveo")
         with open(fake, "w") as f:

@@ -3622,7 +3622,7 @@ def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
     for name, starter in (("localhost-run", tunnel_start_localhost_run),
                           ("serveo", tunnel_start_serveo)):
         try:
-            return starter(port, timeout_s=timeout_s)
+            return starter(port, timeout_s=max(timeout_s, 90))
         except RuntimeError as e:
             reasons.append(f"{name}={e}")
             if emit is not None:
