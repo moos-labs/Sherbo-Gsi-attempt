@@ -17,7 +17,7 @@ Fresh rerun after the kill batch: 4x8 run 51676954185 on main
 total 3723 = killed 3674 + survived 48 + suspicious 1 +
 timeout 0, untested 0, conflicts []. The 48 survived are exactly
 the equivalents below. The 1 suspicious is mutant 1008
-(folder-poll `break` -> `continue`, clean/log_agent.py:646):
+(folder-poll `break` -> `continue`, clean/log_agent.py:701):
 detected only at the 30 s `wait_s` deadline, hence suspicious
 not killed. Fast discriminator added to
 `test_mutmut188_grafana_folder_prove_exact` (exact listing
