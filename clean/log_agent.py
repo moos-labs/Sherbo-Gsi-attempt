@@ -2104,15 +2104,15 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2, endpoint=None):
                            detail=f"consecutive=3 error={type(e).__name__}")
                 continue  # deadline bounds it; no report -> watch-absent red
             polled.append((src, vals))
-        if start_ts is None:
-            starts = [int(ts) for _, vals in polled for ts, line in vals
-                      if line.startswith("AUDIT start ")]
-            if starts:
-                start_ts = min(starts)
-            elif time.monotonic() >= deadline or any(
-                    src["name"] == SRC and line.startswith("AUDIT done ")
-                    for src, vals in polled for _, line in vals):
-                start_ts = 0  # start never streamed: report all read
+        starts = [int(ts) for _, vals in polled for ts, line in vals
+                  if line.startswith("AUDIT start ")]
+        if starts:
+            # latest start wins: fixture fake AUDIT starts are earlier
+            start_ts = max(starts)
+        elif start_ts is None and (time.monotonic() >= deadline or any(
+                src["name"] == SRC and line.startswith("AUDIT done ")
+                for src, vals in polled for _, line in vals)):
+            start_ts = 0  # start never streamed: report all read
         if start_ts is not None:
             for src, vals in polled:
                 for ts, line in vals:
@@ -2736,6 +2736,14 @@ EXPECTED_RED = {"plant-off": "plant-off", "lossy": "uncovered-lines", "buffered"
                 # anomaly reporting worked: prove is red only as a control
                 "anomaly": "control-cannot-be-goal"}
 
+def audit_section(log):
+    # prove counts only the real audit: fixture fake AUDIT lines
+    # streamed before the last AUDIT start are not challenges
+    idx = log.rfind("\nAUDIT start ")
+    if idx >= 0:
+        return log[idx + 1:]
+    return log
+
 def challenged_nonces(log):
     # exact cycles only, and only when the response time was streamed (#13)
     return {m.group(1) for m in re.finditer(
@@ -2930,9 +2938,10 @@ def prove(rtoken, control, wtoken=""):
     seq_continuous = seqs == list(range(1, len(seqs) + 1))
     m_dur = re.search(r"AUDIT start control=\S+ duration_s=(\d+)", log)
     dur = int(m_dur.group(1)) if m_dur else 0
-    m_sched = re.search(r"AUDIT schedule challenges=(\d+)", log)
+    section = audit_section(log)
+    m_sched = re.search(r"AUDIT schedule challenges=(\d+)", section)
     sched_n = int(m_sched.group(1)) if m_sched else 0
-    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", log))
+    exact_n = len(re.findall(r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 exact=true response_time_s=[\d.]+", section))
     audit_stream = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)]
     answers = answer_nonces(audit_stream)
     watch = [l for l in audit_stream if l.startswith("WATCH-REPORT ")]
@@ -2952,17 +2961,17 @@ def prove(rtoken, control, wtoken=""):
     if not seq_continuous: reasons.append("seq-gap")
     if control != "buffered" and (sched_n < want_ch or exact_n != sched_n):
         reasons.append("challenge-count")
-    if countdown_inexact(log): reasons.append("countdown-inexact")
-    if control != "buffered" and not answers_match_challenges(log, answers):
+    if countdown_inexact(section): reasons.append("countdown-inexact")
+    if control != "buffered" and not answers_match_challenges(section, answers):
         reasons.append("answers-count")
-    if control != "buffered" and challenged_nonces(log) - answers:
+    if control != "buffered" and challenged_nonces(section) - answers:
         reasons.append("answer-mirror-missing")
     exact_lines = re.findall(
         r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 "
-        r"exact=true response_time_s=[\d.]+[^\n]*", log)
+        r"exact=true response_time_s=[\d.]+[^\n]*", section)
     if exact_lines and not all(
             "route=" in l for l in re.findall(
-                r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", log)):
+                r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", section)):
         reasons.append("challenge-route-unrecorded")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
@@ -3000,7 +3009,7 @@ def prove(rtoken, control, wtoken=""):
     # second announcement (#141 diag-tail-broken run 51702728374)
     announced = Counter(re.findall(
         r"^(?:\S+Z )?RUNTIME-TEST (\S+) embedded-in-template "
-        r"phase=(\S+)", log, re.M))
+        r"phase=(\S+)", section, re.M))
     # #273: exact set — an unknown test or unknown phase announcement
     # is not exactly-one-of-each and reds by the same name
     if announced != Counter({(n, ph): 1 for n in RUNTIME_TESTS
@@ -3016,7 +3025,7 @@ def prove(rtoken, control, wtoken=""):
         "heartbeat-liveness": hb_stream > 0 and not hb_stats["stale"]
             and all(n > 0 for n in sec_hb.values()) and not sec_stale,
         "challenge-last5": sched_n >= want_ch and exact_n == sched_n
-            and answers_match_challenges(log, answers),
+            and answers_match_challenges(section, answers),
         "stream-identity": identical and inter["interleaved"] == "true"
             and seq_continuous and acc["remainder"] == 0
             and canary_stream > 0 and not psm["direct"]
