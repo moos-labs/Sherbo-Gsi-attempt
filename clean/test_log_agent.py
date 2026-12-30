@@ -20105,7 +20105,9 @@ def test_req064_tunnel_ws_transport_auth():
                                          "ready", "exec", "out",
                                          "done", "end"))
                  and " heartbeat " not in l]
-        assert kinds == ["tunnel-unavailable", "tunnel-unavailable",
+        assert "tunnel-sish-unavailable" in text, text
+        assert "tunnel-pinggy-unavailable" in text, text
+        assert kinds == ["tunnel-unavailable",
                          "ready", "exec", "out", "done", "end"], kinds
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
