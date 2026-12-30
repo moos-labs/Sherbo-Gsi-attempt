@@ -20110,14 +20110,24 @@ def test_req064_tunnel_ws_transport_auth():
         assert kinds == ["tunnel-unavailable",
                          "ready", "exec", "out", "done", "end"], kinds
         pushed.clear(); calls["n"] = 0
-        dying = [sys.executable, "-c",
-                 "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
+        # REQ-066: dying sish ssh prints the fixed-host URL for the
+        # per-attempt label, then exits; death named, fallback engages
+        import stat as _stat, tempfile as _tf
+        _td = _tf.mkdtemp()
+        dying = os.path.join(_td, "ssh-dying")
+        _label = log_agent.tunnel_label(
+            log_agent.CONFIG["attempt"], log_agent.RUN)
+        with open(dying, "w") as _f:
+            _f.write("#!/bin/sh\necho 'https://" + _label
+                     + ".t.moos.sherbeeny.com'\nsleep 0.3\n")
+        os.chmod(dying, _stat.S_IRWXU)
+        os.environ["SSH_BIN"] = dying
         rc = log_agent.control_agent(
             "w", 3, repo="o/r", secret=secret, gh_token="gh", poll_s=0.2,
-            tunnel=True, cloudflared_bin=dying)
+            tunnel=True)
         assert rc == 0, rc
         text = "\n".join(pushed)
-        assert "tunnel-url" in text and "dying-one" in text, text
+        assert "tunnel-url" in text and _label in text, text
         assert "tunnel-died" in text, text
         assert "fallback=signed-comment" in text, text
     finally:
