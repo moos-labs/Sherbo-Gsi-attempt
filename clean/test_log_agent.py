@@ -23280,6 +23280,19 @@ def test_req066_fixed_tunnel_host_pattern():
     assert log_agent.control_declaration(
         {"control": legacy})["host_pattern"] == \
         "*.t.moos.sherbeeny.com"
+    # localtunnel starter stays directly callable (not in chain)
+    with tempfile.TemporaryDirectory() as td:
+        fake = os.path.join(td, "lt")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho 'your url is: "
+                    "https://lbl-1.loca.lt'\nsleep 30\n")
+        os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_localtunnel(
+            8765, bin_path=fake, timeout_s=5)
+        try:
+            assert url == "https://lbl-1.loca.lt", url
+        finally:
+            proc.terminate(); proc.wait(timeout=5)
     # chain: sish primary, pinggy next, all-fail named (caller then
     # engages signed-comment by verdict, never a fake endpoint)
     order = []
