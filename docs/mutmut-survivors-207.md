@@ -783,12 +783,12 @@ rows additionally differential-probed original vs mutant
 applied alone (identical output, incl. a no-owner-id fixture
 for 5418), 3121 differential-probed through `gh_get`.
 
-- 2468 clean/log_agent.py:2074 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
-- 2469 clean/log_agent.py:2074 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
-- 2470 clean/log_agent.py:2074 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
-- 3121 clean/log_agent.py:2397 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
-- 3780 clean/log_agent.py:2918 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
-- 4007 clean/log_agent.py:3025 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 2468 clean/log_agent.py:2090 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:2090 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:2090 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2413 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2934 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:3041 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
 - 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
 - 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
 - 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
@@ -907,12 +907,12 @@ is unobservable; 7566 known CPU is never negative
 1 vs 2 both sort after every known key <= 0 and tie-break
 identically among unknowns.
 
-- 2468 clean/log_agent.py:2074 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
-- 2469 clean/log_agent.py:2074 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
-- 2470 clean/log_agent.py:2074 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
-- 3121 clean/log_agent.py:2397 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
-- 3780 clean/log_agent.py:2918 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
-- 4007 clean/log_agent.py:3025 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 2468 clean/log_agent.py:2090 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:2090 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:2090 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2413 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2934 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:3041 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
 - 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
 - 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
 - 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
@@ -999,12 +999,12 @@ applied alone (identical diag output over procs-missing,
 procs-empty and procs-present fixtures): only our[0..3]
 are ever read, so a fifth copy is unobservable.
 
-- 2468 clean/log_agent.py:2074 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
-- 2469 clean/log_agent.py:2074 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
-- 2470 clean/log_agent.py:2074 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
-- 3121 clean/log_agent.py:2397 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
-- 3780 clean/log_agent.py:2918 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
-- 4007 clean/log_agent.py:3025 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
+- 2468 clean/log_agent.py:2090 diff=`"kind"`->`"XXkindXX"` result=equivalent evidence=proof:unread-dict-key -- structural reads only `a["detail"]`, report kind comes from the found key
+- 2469 clean/log_agent.py:2090 diff=`"heartbeat-gap"`->`"XXheartbeat-gapXX"` result=equivalent evidence=proof:unread-dict-value -- the value is never read, kind comes from the found key
+- 2470 clean/log_agent.py:2090 diff=`"source"`->`"XXsourceXX"` result=equivalent evidence=proof:unread-dict-key -- the value is never read, source comes from the source name
+- 3121 clean/log_agent.py:2413 diff=`"x-ratelimit-reset", ""`->`"x-ratelimit-reset", "XXXX"` result=equivalent evidence=differential-probe:identical -- only `reset.isdigit()` reads it and XXXX is not digits, same 60s fallthrough
+- 3780 clean/log_agent.py:2934 diff=`range(13)`->`range(14)` result=equivalent evidence=proof:unreachable-iteration -- `attempt == 12` breaks unconditionally, a fourteenth iteration is unreachable
+- 4007 clean/log_agent.py:3041 diff=`hb_stream > 0`->`hb_stream >= 0` result=equivalent evidence=proof:clause-already-decides -- hb_stream 0 means no heartbeat line, so heartbeat_stats stale is true and the not-stale clause already decides identically
 - 5418 tools/governance_gate.py:481 diff=`else ""`->`else "XXXX"` result=equivalent evidence=differential-probe:identical -- entry compared to the expected policy UUID, both differ, same governance-token-registry-missing, keys unchanged
 - 5675 tools/governance_gate.py:673 diff=`a.get("at") or ""`->`a.get("at") or "XXXX"` result=equivalent evidence=differential-probe:identical -- both defaults parse to None, same acting-reviewer exclusion
 - 6022 tools/governance_gate.py:961 diff=`pr.get("body") or ""`->`pr.get("body") or "XXXX"` result=equivalent evidence=differential-probe:identical -- no field line matches XXXX, `_field` returns None either way
