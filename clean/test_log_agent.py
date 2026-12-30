@@ -9278,7 +9278,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507, 509, 517, 519]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507, 509, 517, 519, 521]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 117 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -21206,7 +21206,7 @@ def test_req064_controller_cli_and_default_starters():
         except RuntimeError as e:
             assert "tunnel-url-timeout" in str(e), e
     print("test_req064_controller_cli_and_default_starters localhost-run")
-    # localhost.run starter (#509 primary): fake ssh URL parsed;
+    # localhost.run starter (#521 second): fake ssh URL parsed;
     # missing/exited/timeout reject by name; chain falls back to
     # cloudflared and both-fail names both providers
     with tempfile.TemporaryDirectory() as td:
@@ -21833,8 +21833,124 @@ def test_req064_tunnel_client_alpn_idle_pool():
     assert seen and "bypass-tunnel-reminder: true" in seen[0], seen
 
 
+# [utest->req~req-064~1]
+def test_req064_tunnel_provider_pinggy_primary():
+    # #521 made-to-fail: loca.lt WS upgrade never reaches the runner
+    # (live run 52748285120, 8/8 timeouts), so pinggy is primary via
+    # free.pinggy.io with current URL shapes parsed (old pinggy.link
+    # kept), localhost.run/serveo/localtunnel next, cloudflared last
+    # named fallback, all-fail reasons named in chain order, and the
+    # client handshake carries X-Pinggy-No-Screen past the screening
+    # page. PLAN/functionalities fold in place, #521 in Known gaps.
+    import log_agent, os as _os, stat, tempfile, threading, time
+    for shape in ("https://abc123.free.pinggy.net",
+                  "https://abc-123.run.pinggy-free.link",
+                  "https://fake-words.a.pinggy.link"):
+        with tempfile.TemporaryDirectory() as td:
+            fake = _os.path.join(td, "ssh-pinggy")
+            argv_file = _os.path.join(td, "pinggy-argv")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\necho \"$@\" > " + argv_file + "\n"
+                        "echo '" + shape + "'\nsleep 30\n")
+            _os.chmod(fake, stat.S_IRWXU)
+            proc, url = log_agent.tunnel_start_pinggy(
+                8765, bin_path=fake, timeout_s=5)
+            try:
+                assert url == shape, (
+                    "test_req064_tunnel_provider_pinggy_primary "
+                    f"url-shape {shape} got {url}")
+                argv = open(argv_file).read()
+                assert "free.pinggy.io" in argv.split(), (
+                    "test_req064_tunnel_provider_pinggy_primary "
+                    f"host {argv}")
+                assert "-p 443" in argv and \
+                    "-R 0:localhost:8765" in argv, argv
+            finally:
+                proc.terminate(); proc.wait(timeout=5)
+    order = []
+    def _starter(name):
+        def run(port, timeout_s=30, **_kw):
+            order.append(name)
+            raise RuntimeError(f"REJECT tunnel-{name}-down")
+        return run
+    names = ("pinggy", "localhost_run", "serveo", "localtunnel",
+             "cloudflared")
+    saved = {n: getattr(log_agent, f"tunnel_start_{n}") for n in names}
+    try:
+        for n in names:
+            setattr(log_agent, f"tunnel_start_{n}",
+                    _starter(n.replace("_", "-")))
+        emitted = []
+        try:
+            log_agent.tunnel_start(8765, emit=emitted.append)
+            assert False
+        except RuntimeError as e:
+            text = str(e)
+        assert order == ["pinggy", "localhost-run", "serveo",
+                         "localtunnel", "cloudflared"], (
+            "test_req064_tunnel_provider_pinggy_primary "
+            f"chain-order {order}")
+        assert "tunnel-unavailable-providers" in text, text
+        positions = [text.index(f"{n}=") for n in
+                     ("pinggy", "localhost-run", "serveo",
+                      "localtunnel", "cloudflared")]
+        assert positions == sorted(positions), text
+        assert [l.split()[1] for l in emitted] == [
+            f"tunnel-{n}-unavailable" for n in
+            ("pinggy", "localhost-run", "serveo", "localtunnel")], \
+            emitted
+        # primary success short-circuits: no later provider runs
+        order.clear()
+        log_agent.tunnel_start_pinggy = (
+            lambda port, timeout_s=30: ("proc", "https://x"))
+        assert log_agent.tunnel_start(8765) == ("proc", "https://x")
+        assert order == [], order
+    finally:
+        for n, fn in saved.items():
+            setattr(log_agent, f"tunnel_start_{n}", fn)
+    seen = []
+    listener = log_agent.tunnel_listen()
+    port = listener.getsockname()[1]
+    def serve_ws():
+        conn, _ = listener.accept()
+        head = log_agent._ws_read_headers(conn)
+        seen.append(head)
+        key = [l.split(":", 1)[1].strip() for l in head.split("\r\n")
+               if l.lower().startswith("sec-websocket-key:")][0]
+        conn.sendall(("HTTP/1.1 101 Switching Protocols\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                      "Sec-WebSocket-Accept: "
+                      f"{log_agent.ws_accept_key(key)}\r\n\r\n").encode())
+        log_agent.ws_recv_frame(conn, expect_masked=True)
+        conn.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-auth-ok run=run-pinggy-521"))
+        time.sleep(0.5); conn.close()
+    t = threading.Thread(target=serve_ws, daemon=True); t.start()
+    try:
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}", "pinggy-secret",
+            "run-pinggy-521", "pinggy1")
+        conn.close()
+    finally:
+        listener.close(); t.join(timeout=5)
+    assert seen and "x-pinggy-no-screen:" in seen[0].lower(), (
+        "test_req064_tunnel_provider_pinggy_primary "
+        f"no-screen-header {seen}")
+    root = _os.path.dirname(_os.path.dirname(
+        _os.path.abspath(__file__)))
+    plan = open(_os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "- #521 " in gaps, "521 missing from Known gaps"
+    assert "pinggy primary" in plan.lower(), "PLAN pinggy primary"
+    funcs = open(_os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    assert "pinggy primary" in funcs.lower(), \
+        "functionalities pinggy primary"
+    assert "test_req064_tunnel_provider_pinggy_primary" in funcs
+
+
 if __name__ == "__main__":
-    test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
+    test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()

@@ -3584,7 +3584,7 @@ def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
 _LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
 _SERVEO_URL_RE = re.compile(
     r"Forwarding HTTP traffic from (https://[a-z0-9-]+\.serveo\.net)")
-_PINGGY_URL_RE = re.compile(r"https://[a-z0-9.-]+\.pinggy\.link")
+_PINGGY_URL_RE = re.compile(r"https://[a-z0-9.-]+\.(?:free\.pinggy\.net|run\.pinggy-free\.link|pinggy\.link)")
 _LOCA_URL_RE = re.compile(r"https://[a-z0-9-]+\.loca\.lt")
 
 def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
@@ -3639,16 +3639,16 @@ def tunnel_start_serveo(port, bin_path=None, timeout_s=30):
         _SERVEO_URL_RE)
 
 def tunnel_start_pinggy(port, bin_path=None, timeout_s=30):
-    """Pinggy SSH reverse tunnel (#509 third provider: serveo
-    forwarding URL never arrives from the runner); same rejects."""
+    """Pinggy SSH reverse tunnel (#521 primary: loca.lt WS upgrade
+    never reaches the runner, live run 52748285120); same rejects."""
     return _tunnel_start_ssh(
         port, bin_path, timeout_s,
         lambda p: ["-p", "443", "-R", f"0:localhost:{p}",
-                   "a.pinggy.io"], _PINGGY_URL_RE)
+                   "free.pinggy.io"], _PINGGY_URL_RE)
 
 def tunnel_start_localtunnel(port, bin_path=None, timeout_s=60):
-    """Localtunnel (#509 primary: ssh providers exit/timeout from
-    the runner, *.loca.lt TLS passes VM egress); same rejects."""
+    """Localtunnel (#521 fourth: loca.lt WS upgrade never reaches
+    the runner, live run 52748285120); same rejects."""
     cmd = bin_path if isinstance(bin_path, list) else [
         bin_path or os.environ.get("LOCALTUNNEL_BIN", "npx"),
         "-y", "localtunnel@2.0.2", "--port", str(port)]
@@ -3677,13 +3677,13 @@ def tunnel_start_localtunnel(port, bin_path=None, timeout_s=60):
     raise RuntimeError("REJECT tunnel-url-timeout")
 
 def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
-    """Primary localhost.run, serveo second, cloudflared named
-    fallback (#509); all failing rejects with reasons named."""
+    """Pinggy primary, localhost.run/serveo/localtunnel next,
+    cloudflared last named fallback (#521); all-fail named."""
     reasons = []
-    for name, starter in (("localtunnel", tunnel_start_localtunnel),
+    for name, starter in (("pinggy", tunnel_start_pinggy),
                           ("localhost-run", tunnel_start_localhost_run),
                           ("serveo", tunnel_start_serveo),
-                          ("pinggy", tunnel_start_pinggy)):
+                          ("localtunnel", tunnel_start_localtunnel)):
         try:
             return starter(port, timeout_s=timeout_s)
         except RuntimeError as e:
@@ -3755,8 +3755,8 @@ def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
                   "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                   f"Sec-WebSocket-Key: {key}\r\n"
                   "Sec-WebSocket-Version: 13\r\n"
-                  # localtunnel reminder page must never intercept
-                  "bypass-tunnel-reminder: true\r\n\r\n").encode())
+                  # reminder/screening pages must never intercept
+                  "bypass-tunnel-reminder: true\r\nX-Pinggy-No-Screen: true\r\n\r\n").encode())
     head = _ws_read_headers(conn)
     if " 101" not in head.split("\r\n", 1)[0] or \
             ws_accept_key(key) not in head:
