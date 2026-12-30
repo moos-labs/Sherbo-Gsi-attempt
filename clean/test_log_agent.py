@@ -21261,6 +21261,30 @@ def test_req064_controller_cli_and_default_starters():
                 _os.environ.pop("SSH_BIN", None)
             else:
                 _os.environ["SSH_BIN"] = saved_ssh
+    seen_timeouts = []
+    def _dead_starter(port, timeout_s=30):
+        seen_timeouts.append(timeout_s)
+        raise RuntimeError("REJECT tunnel-ssh-exited rc=255")
+    saved_starters = (log_agent.tunnel_start_localhost_run,
+                      log_agent.tunnel_start_serveo)
+    log_agent.tunnel_start_localhost_run = _dead_starter
+    log_agent.tunnel_start_serveo = _dead_starter
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            fake = _os.path.join(td, "cloudflared3")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\necho 'INF https://fake-words"
+                        ".trycloudflare.com' >&2\nsleep 30\n")
+            _os.chmod(fake, stat.S_IRWXU)
+            proc, url = log_agent.tunnel_start(8765, bin_path=fake)
+            assert url == "https://fake-words.trycloudflare.com", url
+            proc.terminate(); proc.wait(timeout=5)
+    finally:
+        (log_agent.tunnel_start_localhost_run,
+         log_agent.tunnel_start_serveo) = saved_starters
+    assert seen_timeouts == [90, 90], (
+        "test_req064_controller_cli_and_default_starters "
+        f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
         fake = _os.path.join(td, "ssh-serveo")
         with open(fake, "w") as f:
