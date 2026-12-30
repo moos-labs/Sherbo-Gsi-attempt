@@ -8565,7 +8565,7 @@ def test_kill_207_smoke52230224604_partition_exact():
             if ln.startswith("- 2769 ") or
             ln.startswith("- 9461 ")]
     expected = [
-        '- 2769 clean/log_agent.py:2222 diff=`in_echo = '
+        '- 2769 clean/log_agent.py:2238 diff=`in_echo = '
         'in_env = 0; c["group_headers"] += 1; continue`->'
         '`in_echo = in_env = 1; c["group_headers"] += 1; '
         'continue` result=killed '
@@ -8578,8 +8578,8 @@ def test_kill_207_smoke52230224604_partition_exact():
     assert rows == expected, rows
     digest = hashlib.sha256(
         ("\n".join(rows) + "\n").encode()).hexdigest()
-    assert digest == ("eb6cc4c5b47e9926a74de1fb2d721d19dc86b73c"
-                      "fa70da0d472efb5f2c14d242"), digest
+    assert digest == ("cc2126d0bb25d2edb679ead7f35b02e0b43852a1"
+                      "3d14e2ef31b40c81544f367e"), digest
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
@@ -8587,9 +8587,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[2221].strip() == \
+    assert agent[2237].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[2221]
+        'continue', agent[2237]
 
 
 # [utest->req~req-051~1]
