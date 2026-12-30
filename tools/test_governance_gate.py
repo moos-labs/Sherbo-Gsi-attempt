@@ -5919,7 +5919,7 @@ def test_runner_control_req_064_template_exact():
         assert needle in plan, f"req-064 plan missing: {needle}"
     for needle in ("108/117 packages COMPLETE = 92.3%",
                    "[TPKG-LIVE-10 \u00b7 COMPLETE",
-                   "issue #501",
+                   "live proof run 52759862842",
                    "| Live log watch | 10/10 |",
                    "| **Total** | **108/117 = 92.3%** |"):
         assert needle in funcs, f"req-064 funcs missing: {needle}"
