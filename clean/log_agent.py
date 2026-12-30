@@ -3606,7 +3606,7 @@ def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
         return tunnel_start_localhost_run(port, timeout_s=timeout_s)
     except RuntimeError as first:
         if emit is not None:
-            emit(f"REJECT tunnel-localhost-run-unavailable "
+            emit(f"REJECT tunnel-localhost-run-unavailable run={RUN} "
                  f"detail={first} fallback=cloudflared")
         try:
             return tunnel_start_cloudflared(
