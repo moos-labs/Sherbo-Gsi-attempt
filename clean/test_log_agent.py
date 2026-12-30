@@ -21484,7 +21484,8 @@ def test_req064_controller_failure_branches():
         ["clean-audit.yml"])
     assert gen.index("- name: seq reset") < \
         gen.index("- name: runner control auto-create") < \
-        gen.index("- name: validate dispatch inputs"), gen
+        gen.index("- name: validate dispatch inputs"), (
+        "test_req064_controller_failure_branches ordering", gen)
     try:
         log_agent.generate_runner_workflow(
             "ctrl-drift", dict(_full_cfg(), **decl_cfg), drifted,
