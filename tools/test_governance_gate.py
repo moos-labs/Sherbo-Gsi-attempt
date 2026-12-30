@@ -735,7 +735,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530)]
+                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -800,7 +800,7 @@ def test_known_gaps_377_fold_exact():
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -826,7 +826,7 @@ def test_known_gaps_357_359_fold_exact():
     for n in (357, 359):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -852,7 +852,7 @@ def test_known_gaps_435_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -943,7 +943,7 @@ def test_known_gaps_412_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1119,7 +1119,7 @@ def test_known_gaps_417_fold_exact():
             f"test_known_gaps_417_fold_exact #{n} still listed"
     assert not re.search(r"(?m)^\s*-\s+#420(?:\s|$)", gaps), \
         "test_known_gaps_417_fold_exact #420 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1214,7 +1214,7 @@ def test_known_gaps_420_fold_exact():
     for n in (412, 417):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1237,7 +1237,7 @@ def test_known_gaps_445_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1271,7 +1271,7 @@ def test_known_gaps_461_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -5668,7 +5668,7 @@ def test_path1_acceptance_exact():
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    assert "108/124 packages COMPLETE" in funcs
+    assert "108/125 packages COMPLETE" in funcs
     assert "non-blocking for step acceptance" in funcs
     assert "still INCOMPLETE, not complete" in funcs
     expected_pins = (
@@ -5718,7 +5718,7 @@ def test_path1_acceptance_279_exact():
     # 106/116 (REQ-063 adds TPKG-LIVE-09 INCOMPLETE) and the Mutmut packages stay INCOMPLETE.
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    assert "108/124 packages COMPLETE" in funcs
+    assert "108/125 packages COMPLETE" in funcs
     for code in ("TPKG-CTRL-01", "TPKG-CTRL-06", "TPKG-CTRL-07",
                  "TPKG-DONE-01", "TPKG-DONE-02", "TPKG-DONE-03",
                  "TPKG-TEST-01", "TPKG-TEST-06"):
@@ -5762,7 +5762,7 @@ def test_known_gaps_464_465_467_fold_exact():
             f"test_known_gaps_464_465_467_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
         "test_known_gaps_464_465_467_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_464_465_467_fold_exact listed {listed}"
@@ -5794,7 +5794,7 @@ def test_known_gaps_480_482_fold_exact():
             f"test_known_gaps_480_482_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#480(?:\s|$)", "-  #480 x"), \
         "test_known_gaps_480_482_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_480_482_fold_exact listed {listed}"
@@ -5830,7 +5830,7 @@ def test_known_gaps_406_fold_exact():
             f"test_known_gaps_406_fold_exact #{n} still listed"
     assert re.search(r"(?m)^\s*-\s+#406(?:\s|$)", "  -  #406 x"), \
         "test_known_gaps_406_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_406_fold_exact listed {listed}"
@@ -5872,11 +5872,11 @@ def test_runner_control_req_063_489_exact():
                    "next phase after setup-log-agent",
                    "52613578028"):
         assert needle in plan, f"req-063 plan missing: {needle}"
-    for needle in ("108/124 packages COMPLETE = 87.1%",
+    for needle in ("108/125 packages COMPLETE = 86.4%",
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
                    "| Live log watch | 10/11 |",
-                   "| **Total** | **108/124 = 87.1%** |"):
+                   "| **Total** | **108/125 = 86.4%** |"):
         assert needle in funcs, f"req-063 funcs missing: {needle}"
 
 
@@ -5885,7 +5885,7 @@ def test_runner_control_489_record_exact():
     # [utest->req~req-063~1] #489 record: TPKG-LIVE-09 COMPLETE only on live run evidence.
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    for needle in ("108/124 packages COMPLETE = 87.1%",
+    for needle in ("108/125 packages COMPLETE = 86.4%",
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
                    "runner-control-unauthenticated",
@@ -5917,11 +5917,11 @@ def test_runner_control_req_064_template_exact():
                    "TPKG-LIVE-10 COMPLETE on live proof run 52759862842",
                    "108/117"):
         assert needle in plan, f"req-064 plan missing: {needle}"
-    for needle in ("108/124 packages COMPLETE = 87.1%",
+    for needle in ("108/125 packages COMPLETE = 86.4%",
                    "[TPKG-LIVE-10 \u00b7 COMPLETE",
                    "live proof run 52759862842",
                    "| Live log watch | 10/11 |",
-                   "| **Total** | **108/124 = 87.1%** |"):
+                   "| **Total** | **108/125 = 86.4%** |"):
         assert needle in funcs, f"req-064 funcs missing: {needle}"
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     for n in (493, 495, 496, 497, 498, 499, 500, 501):
@@ -5936,7 +5936,7 @@ def test_req064_live_heavy_proof():
     for needle in ("[TPKG-LIVE-10 \u00b7 COMPLETE",
                    "live proof run 52759862842",
                    "latency median 121ms max 238ms",
-                   "108/124 packages COMPLETE = 87.1%"):
+                   "108/125 packages COMPLETE = 86.4%"):
         assert needle in funcs, f"live-heavy-proof funcs missing: {needle}"
     rec = open(os.path.join(
         ROOT, "docs/live-log-records/52759862842.md")).read()

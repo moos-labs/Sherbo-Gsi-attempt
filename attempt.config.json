@@ -34,10 +34,11 @@
     "challenge_gap_max_s": 600
   },
   "control": {
-    "_comment": "REQ-064 realtime runner control declared here: tunnel-primary route, signed-comment-fallback only when the tunnel fails (fallback latency not sub-second), auth is a credential NAME reference only (never a value), heartbeat gap bound <=15s, primary latency bound sub-second; invalid shapes reject by name (config-control-*).",
+    "_comment": "REQ-064 realtime runner control declared here: tunnel-primary route on the fixed own-relay host_pattern *.t.moos.sherbeeny.com (REQ-066 sish primary, pinggy next), signed-comment-fallback only when both tunnels fail (fallback latency not sub-second), auth is a credential NAME reference only (never a value), heartbeat gap bound <=15s, primary latency bound sub-second; invalid shapes reject by name (config-control-*).",
     "enabled": true,
     "route": "tunnel-primary",
     "fallback_route": "signed-comment-fallback",
+    "host_pattern": "*.t.moos.sherbeeny.com",
     "auth": {
       "credential_name": "RUNNER_CONTROL_SECRET"
     },

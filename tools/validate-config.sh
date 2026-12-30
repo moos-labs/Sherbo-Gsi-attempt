@@ -207,7 +207,7 @@ if jqok 'has("control")'; then
   else
     c_unknown=$(jq -r '[.control | keys[]
       | select(startswith("_comment") | not)]
-      - ["enabled","route","fallback_route","auth",
+      - ["enabled","route","fallback_route","host_pattern","auth",
          "heartbeat_max_gap_s","latency_bound_s","challenge"] | join(",")' "$cfg")
     [ -n "$c_unknown" ] && reject "config-control-unknown-key keys=$c_unknown"
     if jqok '.control | has("enabled")'; then
@@ -219,6 +219,10 @@ if jqok 'has("control")'; then
           and ((.control | has("fallback_route") | not)
             or .control.fallback_route == "signed-comment-fallback")' \
       || reject "config-control-route"
+    if jqok '.control | has("host_pattern")'; then
+      jqok '.control.host_pattern == "*.t.moos.sherbeeny.com"' \
+        || reject "config-control-host-pattern pinned=*.t.moos.sherbeeny.com"
+    fi
     if jqok '.control | has("auth")'; then
       jqok '.control.auth | type == "object"
             and (([keys[] | select(startswith("_comment") | not)])
@@ -302,7 +306,7 @@ done < <(jq -r '
   ((["attempt","grafana","sources","inspection","runtime_tests",
      "control"] - keys)[]),
   (if (.control|type)=="object" then
-     ((["enabled","route","fallback_route","auth",
+     ((["enabled","route","fallback_route","host_pattern","auth",
         "heartbeat_max_gap_s","latency_bound_s","challenge"]
       - (.control|keys))[] | "control.\(.)") else empty end),
   (if (.control.challenge|type)=="object" then

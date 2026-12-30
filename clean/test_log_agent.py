@@ -8996,7 +8996,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 50, sites
+    assert sites == 51, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9087,6 +9087,9 @@ def test_validate_config_shell_137():
                   mutated(lambda c: c["control"].update(enabled="yes"))))
     cases.append((1, "config-control-route",
                   mutated(lambda c: c["control"].update(route="ssh"))))
+    cases.append((1, "config-control-host-pattern",
+                  mutated(lambda c: c["control"].update(
+                      host_pattern="*.evil.example.com"))))
     cases.append((1, "config-control-auth",
                   mutated(lambda c: c["control"].update(auth="value"))))
     cases.append((1, "config-control-heartbeat-bound",
@@ -9315,16 +9318,16 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530, 533]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 124 unique TPKG codes, status each,
+    # test-package inventory: 125 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 124, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 124
+    assert len(pkgs) == 125, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 125
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/124 packages COMPLETE" in funcs, done
+    assert f"{done}/125 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
@@ -10962,8 +10965,8 @@ def test_mutmut123_string_config_dispatch_exact():
                            "challenge_gap_max_s": 600},
             "control": {"enabled": True, "route": "tunnel-primary",
                         "fallback_route": "signed-comment-fallback",
-                        "auth": {"credential_name":
-                                 "RUNNER_CONTROL_SECRET"},
+                        "host_pattern": "*.t.moos.sherbeeny.com",
+                        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
                         "heartbeat_max_gap_s": 15,
                         "latency_bound_s": 0.9,
                         "challenge": {"enabled": True,
@@ -20596,6 +20599,7 @@ def test_req064_template_control_config_validation():
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     want = {"enabled": True, "route": "tunnel-primary",
             "fallback_route": "signed-comment-fallback",
+            "host_pattern": "*.t.moos.sherbeeny.com",
             "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
             "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
             "challenge": {"enabled": True,
@@ -20834,6 +20838,7 @@ def test_req064_controller_auto_create_teardown():
     import log_agent, tempfile, os as _os, json as _json
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
         "challenge": {"enabled": True,
@@ -21051,6 +21056,7 @@ def test_req064_monitor_silence_latency_verdicts():
     import log_agent
     decl = log_agent.control_declaration({"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}})
     ok = log_agent.control_verdicts(
@@ -21180,6 +21186,7 @@ def test_req064_controller_cli_and_default_starters():
     import log_agent, tempfile, os as _os, json as _json, stat
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
         "challenge": {"enabled": True,
@@ -21341,15 +21348,10 @@ def test_req064_controller_cli_and_default_starters():
             assert False
         except RuntimeError as e:
             assert "tunnel-unavailable-providers" in str(e), e
-            assert "localhost-run=" in str(e), (
+            assert "sish=" in str(e), (
                 "test_req064_controller_cli_and_default_starters "
-                f"serveo-chain {e}")
-            assert "serveo=" in str(e), e
+                f"sish-chain {e}")
             assert "pinggy=" in str(e), e
-            assert "localtunnel=" in str(e), (
-                "test_req064_controller_cli_and_default_starters "
-                f"localtunnel-chain {e}")
-            assert "cloudflared=" in str(e), e
         finally:
             if saved_ssh is None:
                 _os.environ.pop("SSH_BIN", None)
@@ -21360,33 +21362,24 @@ def test_req064_controller_cli_and_default_starters():
             else:
                 _os.environ["LOCALTUNNEL_BIN"] = saved_lt
     seen_timeouts = []
-    def _dead_starter(port, timeout_s=30):
+    def _dead_starter(port, timeout_s=30, **kw):
         seen_timeouts.append(timeout_s)
         raise RuntimeError("REJECT tunnel-ssh-exited rc=255")
-    saved_starters = (log_agent.tunnel_start_localtunnel,
-                      log_agent.tunnel_start_localhost_run,
-                      log_agent.tunnel_start_serveo,
+    saved_starters = (log_agent.tunnel_start_sish,
                       log_agent.tunnel_start_pinggy)
-    log_agent.tunnel_start_localtunnel = _dead_starter
-    log_agent.tunnel_start_localhost_run = _dead_starter
-    log_agent.tunnel_start_serveo = _dead_starter
+    log_agent.tunnel_start_sish = _dead_starter
     log_agent.tunnel_start_pinggy = _dead_starter
     try:
-        with tempfile.TemporaryDirectory() as td:
-            fake = _os.path.join(td, "cloudflared3")
-            with open(fake, "w") as f:
-                f.write("#!/bin/sh\necho 'INF https://fake-words"
-                        ".trycloudflare.com' >&2\nsleep 30\n")
-            _os.chmod(fake, stat.S_IRWXU)
-            proc, url = log_agent.tunnel_start(8765, bin_path=fake)
-            assert url == "https://fake-words.trycloudflare.com", url
-            proc.terminate(); proc.wait(timeout=5)
+        try:
+            log_agent.tunnel_start(8765)
+            assert False
+        except RuntimeError as e:
+            assert "tunnel-unavailable-providers" in str(e), e
+            assert str(e).index("sish=") < str(e).index("pinggy="), e
     finally:
-        (log_agent.tunnel_start_localtunnel,
-         log_agent.tunnel_start_localhost_run,
-         log_agent.tunnel_start_serveo,
+        (log_agent.tunnel_start_sish,
          log_agent.tunnel_start_pinggy) = saved_starters
-    assert seen_timeouts == [30, 30, 30, 30], (
+    assert seen_timeouts == [30, 30], (
         "test_req064_controller_cli_and_default_starters "
         f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
@@ -21519,6 +21512,7 @@ def test_req064_controller_agent_not_ready_fallback():
     decl = log_agent.control_declaration({"control": {
         "enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}})
     lines = []
@@ -21546,6 +21540,7 @@ def test_req064_controller_failure_branches():
     import log_agent, tempfile, os as _os, json as _json, io
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
         "challenge": {"enabled": True,
@@ -21953,8 +21948,7 @@ def test_req064_tunnel_provider_pinggy_primary():
             order.append(name)
             raise RuntimeError(f"REJECT tunnel-{name}-down")
         return run
-    names = ("pinggy", "localhost_run", "serveo", "localtunnel",
-             "cloudflared")
+    names = ("sish", "pinggy")
     saved = {n: getattr(log_agent, f"tunnel_start_{n}") for n in names}
     try:
         for n in names:
@@ -21966,23 +21960,19 @@ def test_req064_tunnel_provider_pinggy_primary():
             assert False
         except RuntimeError as e:
             text = str(e)
-        assert order == ["pinggy", "localhost-run", "serveo",
-                         "localtunnel", "cloudflared"], (
+        assert order == ["sish", "pinggy"], (
             "test_req064_tunnel_provider_pinggy_primary "
             f"chain-order {order}")
         assert "tunnel-unavailable-providers" in text, text
-        positions = [text.index(f"{n}=") for n in
-                     ("pinggy", "localhost-run", "serveo",
-                      "localtunnel", "cloudflared")]
+        positions = [text.index(f"{n}=") for n in ("sish", "pinggy")]
         assert positions == sorted(positions), text
         assert [l.split()[1] for l in emitted] == [
-            f"tunnel-{n}-unavailable" for n in
-            ("pinggy", "localhost-run", "serveo", "localtunnel")], \
+            "tunnel-sish-unavailable", "tunnel-pinggy-unavailable"], \
             emitted
         # primary success short-circuits: no later provider runs
         order.clear()
-        log_agent.tunnel_start_pinggy = (
-            lambda port, timeout_s=30: ("proc", "https://x"))
+        log_agent.tunnel_start_sish = (
+            lambda port, timeout_s=30, label=None: ("proc", "https://x"))
         assert log_agent.tunnel_start(8765) == ("proc", "https://x")
         assert order == [], order
     finally:
@@ -22123,6 +22113,7 @@ def test_req065_challenge_config_validation():
     _decl = log_agent.control_declaration({"control": {
         "enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
+        "host_pattern": "*.t.moos.sherbeeny.com",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
         "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}})
     assert _decl["challenge"]["enabled"] is False, _decl
@@ -23018,7 +23009,7 @@ def test_req065_challenge_runner_integration():
             def terminate(self): pass
             def wait(self, timeout=None): return 0
             def kill(self): pass
-        log_agent.tunnel_start = lambda port, emit=None: \
+        log_agent.tunnel_start = lambda port, emit=None, **kw: \
             (_Proc(), "https://abc.free.pinggy.net")
         _c6 = log_agent.ChallengeChannel(
             run, "cmd", secret, _emitted.append, repo="o/r", issue=489,
@@ -23032,7 +23023,7 @@ def test_req065_challenge_runner_integration():
         _c6._on_owner_disconnect()
         assert _c6.send_owner is None and not _c6.owner_ready.is_set()
         _c6.stop()
-        def _tunnel_down(port, emit=None):
+        def _tunnel_down(port, emit=None, **kw):
             raise RuntimeError("no provider")
         log_agent.tunnel_start = _tunnel_down
         _c7 = log_agent.ChallengeChannel(
@@ -23159,8 +23150,162 @@ def test_req065_live_proof_record():
     assert log_agent.audit_section("no audit here") == "no audit here"
 
 
+# [utest->req~req-066~1]
+def test_req066_fixed_tunnel_host_pattern():
+    # REQ-066 made-to-fail: fixed own-relay host pattern pinned in the
+    # template + clean config, both validators reject any other value
+    # by name, owner TUNNEL_URL allowlist admits exactly one label
+    # under *.t.moos.sherbeeny.com, controller auto-creates the sish
+    # tunnel per attempt label, fallback sish -> pinggy -> the
+    # signed-comment verdict, package INCOMPLETE until live proof.
+    import copy, json, re, stat, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    assert base["control"]["host_pattern"] == "*.t.moos.sherbeeny.com", base["control"]
+    hand = json.load(open(os.path.join(root, "attempt.handoff-120.config.json")))
+    assert hand["control"]["host_pattern"] == "*.t.moos.sherbeeny.com"
+    got = log_agent._validate_config(copy.deepcopy(base))["control"]
+    assert got["host_pattern"] == "*.t.moos.sherbeeny.com", got
+    assert log_agent.CONFIG["control"]["host_pattern"] == "*.t.moos.sherbeeny.com"
+    assert log_agent.DEFAULT_CONFIG["control"]["host_pattern"] == "*.t.moos.sherbeeny.com"
+    def mut(fn):
+        cfg = copy.deepcopy(base); fn(cfg); return cfg
+    cases = [(mut(lambda c: c["control"].update(host_pattern=v)),
+              "config-control-host-pattern")
+             for v in ("*.evil.example.com", "t.moos.sherbeeny.com",
+                       "*.*.t.moos.sherbeeny.com", "*.moos.sherbeeny.com",
+                       "", 123, None, True)]
+    cases.append((mut(lambda c: c["control"].pop("host_pattern")),
+                  "config-missing-field"))
+    for cfg, name in cases:
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"accepted, want {name}")
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+            if name == "config-missing-field":
+                assert "control.host_pattern" in str(e), e
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        assert r.returncode == 1 and name in r.stdout, (name, r.stdout)
+    # owner TUNNEL_URL allowlist: one label under the fixed pattern only
+    saved = {n: getattr(log_agent, n) for n in ("owner_tokens", "owner_watch")}
+    try:
+        log_agent.owner_tokens = lambda env: ("ow", "orr")
+        seen = {}
+        log_agent.owner_watch = lambda ow, orr, r, dur, **kw: seen.update(kw)
+        env = {"CHALLENGE_CHANNEL_SECRET": "bootstrap-chal",
+               "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        for url, want in (
+                ("https://sherbo-gsi-clean-1.t.moos.sherbeeny.com",
+                 "https://sherbo-gsi-clean-1.t.moos.sherbeeny.com"),
+                ("https://a.t.moos.sherbeeny.com.evil.example.com", ""),
+                ("https://t.moos.sherbeeny.com", ""),
+                ("https://a.b.t.moos.sherbeeny.com", ""),
+                ("https://-bad.t.moos.sherbeeny.com", "")):
+            seen.clear(); env["TUNNEL_URL"] = url
+            assert log_agent._cli_owner_watch(
+                "watch", ["log_agent.py", "watch", "run-066", "60"], env) == 0
+            assert seen["endpoint"].tunnel_url == want, (url, seen)
+    finally:
+        for n, fn in saved.items():
+            setattr(log_agent, n, fn)
+    # per-attempt label: deterministic, DNS-safe, bounded
+    assert log_agent.tunnel_label("Sherbo-Gsi-attempt", "clean-123-1") == \
+        "sherbo-gsi-attempt-clean-123-1"
+    assert log_agent.tunnel_label("A B_C!", "Run/9") == "a-b-c-run-9"
+    long_label = log_agent.tunnel_label("a" * 80, "b" * 80)
+    assert len(long_label) <= 63 and not long_label.endswith("-"), long_label
+    assert log_agent.tunnel_label("", "") == "attempt"
+    # sish starter: ssh -p 2222 -R <label>:80:localhost:<port> relay host
+    with tempfile.TemporaryDirectory() as td:
+        fake = os.path.join(td, "ssh-sish"); argv_file = os.path.join(td, "argv")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" > " + argv_file + "\n"
+                    "echo 'HTTPS: https://lbl-1.t.moos.sherbeeny.com'\nsleep 30\n")
+        os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_sish(
+            8765, bin_path=fake, timeout_s=5, label="lbl-1")
+        try:
+            assert url == "https://lbl-1.t.moos.sherbeeny.com", url
+            argv = open(argv_file).read()
+            assert "-p 2222" in argv and "-R lbl-1:80:localhost:8765" in argv, argv
+            assert "t.moos.sherbeeny.com" in argv.split(), argv
+        finally:
+            proc.terminate(); proc.wait(timeout=5)
+    # chain: sish primary, pinggy next, all-fail named (caller then
+    # engages signed-comment by verdict, never a fake endpoint)
+    order = []
+    def starter(name, result=None):
+        def run(port, timeout_s=30, **kw):
+            order.append(name)
+            if result is None:
+                raise RuntimeError(f"REJECT tunnel-{name}-down")
+            return result
+        return run
+    saved = {n: getattr(log_agent, f"tunnel_start_{n}")
+             for n in ("sish", "pinggy")}
+    try:
+        log_agent.tunnel_start_sish = starter("sish")
+        log_agent.tunnel_start_pinggy = starter(
+            "pinggy", ("proc", "https://x.free.pinggy.net"))
+        emitted = []
+        assert log_agent.tunnel_start(8765, emit=emitted.append,
+                                      label="lbl-1") == \
+            ("proc", "https://x.free.pinggy.net")
+        assert order == ["sish", "pinggy"], order
+        assert [l.split()[1] for l in emitted] == ["tunnel-sish-unavailable"], emitted
+        order.clear()
+        log_agent.tunnel_start_pinggy = starter("pinggy")
+        try:
+            log_agent.tunnel_start(8765, label="lbl-1")
+            raise AssertionError("all-fail accepted")
+        except RuntimeError as e:
+            text = str(e)
+        assert order == ["sish", "pinggy"], order
+        assert "tunnel-unavailable-providers" in text and \
+            text.index("sish=") < text.index("pinggy="), text
+        # sish success short-circuits pinggy
+        order.clear()
+        log_agent.tunnel_start_sish = starter(
+            "sish", ("proc", "https://lbl-1.t.moos.sherbeeny.com"))
+        assert log_agent.tunnel_start(8765, label="lbl-1")[1].endswith(
+            ".t.moos.sherbeeny.com")
+        assert order == ["sish"], order
+    finally:
+        for n, fn in saved.items():
+            setattr(log_agent, f"tunnel_start_{n}", fn)
+    # signed-comment is the last fallback, named by verdict
+    emitted = []
+    saved_start = log_agent.tunnel_start
+    try:
+        def dead(port, emit=None, **kw):
+            raise RuntimeError("REJECT tunnel-unavailable-providers sish=x pinggy=y")
+        log_agent.tunnel_start = dead
+        chan = log_agent.ChallengeChannel(
+            "run-066", "cmd-secret", "chal-secret", emitted.append)
+        chan.start()
+        assert any("challenge-route-fallback" in l for l in emitted), emitted
+        assert chan.tunnel_url is None and not chan.tunnel_alive
+    finally:
+        log_agent.tunnel_start = saved_start
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(root, "docs/plan-functionalities.md")).read()
+    assert "### REQ-066" in plan and "req~req-066~1" in plan
+    assert "*.t.moos.sherbeeny.com" in plan and "sish" in plan.lower()
+    assert re.search(r"TPKG-CTRL-10 \u00b7 INCOMPLETE \u00b7 issue #\d+, "
+                     r"test_req066_fixed_tunnel_host_pattern", funcs), funcs[-2000:]
+    assert "108/125 packages COMPLETE" in funcs
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "REQ-066" in gaps and "TPKG-CTRL-10" in gaps, gaps[-1000:]
+
+
 if __name__ == "__main__":
-    test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()

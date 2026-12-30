@@ -13,6 +13,10 @@ GRAFANA_HOME = {"push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push"
                 "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
                 "user_id": "1929518", "datasource_uid": "grafanacloud-logs"}
 GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
+# REQ-066 (#533): fixed own-relay tunnel host pattern, pinned;
+# sish primary under *.t.moos.sherbeeny.com, pinggy next,
+# signed-comment last. Any other pattern rejects by name.
+CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = os.environ.get("SEQF", "/tmp/clean-seq")
 AUDIT_SRC = "log agent audit"
@@ -23,6 +27,7 @@ DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
                       "challenge-last5", "stream-identity", "owner-watch"],
                   "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600},
                   "control": {"enabled": True, "route": "tunnel-primary",
+                      "host_pattern": "*.t.moos.sherbeeny.com",
                       "fallback_route": "signed-comment-fallback",
                       "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
                       "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
@@ -108,7 +113,8 @@ def _validate_control(cfg):
     if not isinstance(control, dict):
         raise RuntimeError("REJECT config-control-shape")
     c_unknown = set(control) - {"enabled", "route", "fallback_route",
-                                "auth", "heartbeat_max_gap_s",
+                                "host_pattern", "auth",
+                                "heartbeat_max_gap_s",
                                 "latency_bound_s", "challenge"}
     if c_unknown:
         raise RuntimeError(
@@ -121,6 +127,12 @@ def _validate_control(cfg):
         raise RuntimeError(
             f"REJECT config-control-route route={control.get('route')!r} "
             f"fallback_route={control.get('fallback_route')!r}")
+    if "host_pattern" in control and \
+            control["host_pattern"] != CONTROL_HOST_PATTERN:
+        raise RuntimeError(
+            f"REJECT config-control-host-pattern "
+            f"host_pattern={control['host_pattern']!r} "
+            f"pinned={CONTROL_HOST_PATTERN}")
     if "auth" in control:
         auth = control["auth"]
         if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
@@ -218,6 +230,7 @@ def control_declaration(cfg):
     raw = (cfg or {}).get("control")
     disabled = {"enabled": False, "route": "tunnel-primary",
                 "fallback_route": "signed-comment-fallback",
+                "host_pattern": CONTROL_HOST_PATTERN,
                 "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
                 "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
                 "challenge": challenge_declaration(
@@ -247,6 +260,8 @@ def control_declaration(cfg):
             f"{','.join('control.' + f for f in missing)}")
     return {"enabled": True, "route": raw["route"],
             "fallback_route": raw["fallback_route"],
+            "host_pattern": raw.get("host_pattern",
+                                    CONTROL_HOST_PATTERN),
             "auth": {"credential_name":
                      raw["auth"]["credential_name"]},
             "heartbeat_max_gap_s": raw["heartbeat_max_gap_s"],
@@ -345,8 +360,9 @@ def _validate_config(cfg):
     absent = [f for f in ("attempt", "grafana", "sources", "inspection",
                           "runtime_tests", "control") if f not in cfg]
     absent += [f"control.{f}" for f in
-               ("enabled", "route", "fallback_route", "auth",
-                "heartbeat_max_gap_s", "latency_bound_s", "challenge")
+               ("enabled", "route", "fallback_route", "host_pattern",
+                "auth", "heartbeat_max_gap_s", "latency_bound_s",
+                "challenge")
                if isinstance(cfg.get("control"), dict)
                and f not in cfg["control"]]
     absent += [f"control.challenge.{f}" for f in
@@ -3278,7 +3294,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
                 seen_lock=seen_lock)
             tunnel_proc, tunnel_url = tunnel_start(
                 listener.getsockname()[1], bin_path=cloudflared_bin,
-                emit=emit)
+                emit=emit,
+                label=tunnel_label(CONFIG["attempt"], RUN))
             tunnel_publish_url(emit, tunnel_url, RUN)
             route = "tunnel-primary"
         except RuntimeError as e:
@@ -3863,6 +3880,26 @@ def tunnel_start_serveo(port, bin_path=None, timeout_s=30):
         lambda p: ["-R", f"{sub}:80:localhost:{p}", "serveo.net"],
         _SERVEO_URL_RE)
 
+def tunnel_label(attempt, run):
+    """REQ-066 (#533): deterministic per-attempt DNS label under
+    *.t.moos.sherbeeny.com from attempt+run, DNS-safe, <=63 chars;
+    unique per run so parallel attempts never collide on the relay."""
+    label = re.sub(r"[^a-z0-9]+", "-",
+                   f"{attempt}-{run}".lower()).strip("-")[:63].strip("-")
+    return label or "attempt"
+
+def tunnel_start_sish(port, bin_path=None, timeout_s=30, label=None):
+    """REQ-066 (#533) primary: own sish relay, fixed host
+    https://<label>.t.moos.sherbeeny.com auto-created per attempt
+    label; same named rejects as the other ssh starters."""
+    label = label or tunnel_label(CONFIG["attempt"], RUN)
+    url_re = re.compile(
+        r"https://" + re.escape(label) + r"\.t\.moos\.sherbeeny\.com")
+    return _tunnel_start_ssh(
+        port, bin_path, timeout_s,
+        lambda p: ["-p", "2222", "-R", f"{label}:80:localhost:{p}",
+                   "t.moos.sherbeeny.com"], url_re)
+
 def tunnel_start_pinggy(port, bin_path=None, timeout_s=30):
     """Pinggy SSH reverse tunnel (#521 primary: loca.lt WS upgrade
     never reaches the runner, live run 52748285120); same rejects."""
@@ -3901,28 +3938,27 @@ def tunnel_start_localtunnel(port, bin_path=None, timeout_s=60):
     proc.kill(); proc.wait()
     raise RuntimeError("REJECT tunnel-url-timeout")
 
-def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
-    """Pinggy primary, localhost.run/serveo/localtunnel next,
-    cloudflared last named fallback (#521); all-fail named."""
+def tunnel_start(port, bin_path=None, timeout_s=30, emit=None,
+                 label=None):
+    """REQ-066 (#533): sish primary on the fixed
+    *.t.moos.sherbeeny.com relay, pinggy next; both failing rejects
+    tunnel-unavailable-providers with reasons in chain order and the
+    caller engages the signed-comment fallback by verdict (last),
+    never a fake endpoint. bin_path kept for caller compatibility."""
     reasons = []
-    for name, starter in (("pinggy", tunnel_start_pinggy),
-                          ("localhost-run", tunnel_start_localhost_run),
-                          ("serveo", tunnel_start_serveo),
-                          ("localtunnel", tunnel_start_localtunnel)):
+    for name, starter in (("sish", tunnel_start_sish),
+                          ("pinggy", tunnel_start_pinggy)):
         try:
+            if name == "sish":
+                return starter(port, timeout_s=timeout_s, label=label)
             return starter(port, timeout_s=timeout_s)
         except RuntimeError as e:
             reasons.append(f"{name}={e}")
             if emit is not None:
                 emit(f"REJECT tunnel-{name}-unavailable run={RUN} "
                      f"detail={e} fallback=next-provider")
-    try:
-        return tunnel_start_cloudflared(
-            port, bin_path=bin_path, timeout_s=timeout_s)
-    except RuntimeError as second:
-        raise RuntimeError(
-            "REJECT tunnel-unavailable-providers "
-            + " ".join(reasons) + f" cloudflared={second}")
+    raise RuntimeError(
+        "REJECT tunnel-unavailable-providers " + " ".join(reasons))
 
 def _tunnel_teardown(state, proc):
     if proc is not None and proc.poll() is None:
@@ -4424,7 +4460,8 @@ class ChallengeChannel:
                     on_owner_frame=self._on_owner_frame,
                     on_owner_disconnect=self._on_owner_disconnect)
                 self.tunnel_proc, self.tunnel_url = tunnel_start(
-                    listener.getsockname()[1], emit=self.emit)
+                    listener.getsockname()[1], emit=self.emit,
+                    label=tunnel_label(CONFIG["attempt"], self.run))
                 self.tunnel_alive = True
                 tunnel_publish_url(self.emit, self.tunnel_url, self.run)
             except RuntimeError as e:
@@ -5044,9 +5081,10 @@ def _cli_owner_watch(cmd, argv, env):
     endpoint = None
     tunnel_url = env.get("TUNNEL_URL", "")
     if tunnel_url and not re.fullmatch(
-            r"https://[a-z0-9.-]+\.(?:free\.pinggy\.net|"
+            r"https://(?:[a-z0-9.-]+\.(?:free\.pinggy\.net|"
             r"run\.pinggy-free\.link|pinggy\.link|lhr\.life|"
-            r"serveo\.net|loca\.lt|trycloudflare\.com)/?",
+            r"serveo\.net|loca\.lt|trycloudflare\.com)|"
+            r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.t\.moos\.sherbeeny\.com)/?",
             tunnel_url):
         print("REJECT challenge-tunnel-url-invalid", flush=True)
         tunnel_url = ""

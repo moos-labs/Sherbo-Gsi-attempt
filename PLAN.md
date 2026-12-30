@@ -442,6 +442,12 @@ Verification: test
 Needs: utest
 The owner's log agent answers every random last-5 challenge directly over the REQ-064 control channel (Muhammad go-ahead 2026-12-30; before measurements: audit challenge median 15s p95/max 33s n=12, pinggy ack 1054.7ms done 3970.7ms with synchronous Loki push dominating, signed-comment 7.92s, Grafana lag median 2.62s): pinggy-primary tunnel WebSocket frames with role-tagged connections (owner answers, controller commands, each role forbidden the other's frames by name), signed-comment fallback engaged automatically and named by verdict when the tunnel route fails (fallback latency stated honestly, not sub-second), chunked answers under the comment limit, cross-route shared seen-set (first valid answer wins; duplicate/stranger/late named, never counted). The challenge frame carries run/nonce/cycle/challenge_ts/sources only, never expected lines or their hash (challenge-expected-leak); the owner verifies the nonce planted in the source stream (bogus-nonce refusal) and answers from its own owner-token Grafana read, exact last 5 per source, signed with the per-attempt challenge credential (CHALLENGE_CHANNEL_SECRET, purpose-separated HMAC, separate from command auth; the owner never holds the command credential). Channel readiness (tunnel auth-ok + challenge-ready, fallback poll alive) is proven in setup before the countdown clock starts; REQ-032 schedule, 180s window, warn-retry-stop and whole-second response time (plus response_ms and route= on the verdict) are unchanged. Every challenge/answer/verdict is mirrored to Grafana with run id and route (ANSWER mirror on the audit stream by the runner; prove answers-count/answer-mirror-missing/challenge-route-unrecorded); Grafana emit is async so ack/answer never wait on Loki push. The clean-owner per-challenge dispatch + audit-stream answer transport is deprecated from this requirement's landing (legacy-dispatch route emits challenge-route-deprecated) and deleted only after proof: complete replacement including forced tunnel-death-mid-challenge fallback exact inside the same window, no-loss mirror accounting, controls exact reason sets, pinned-head live heavy proof. Monitors stay two-monitor-max: challenge verdicts ride the existing watch + runner-control streams, no third layer. Packages TPKG-CHAL-11..16 + TPKG-LIVE-11 (issues #524-#530), denominator 117 -> 124; tests build + runtime, made-to-fail controls red by name before green, per component.
 
+### REQ-066 Fixed own-relay tunnel host *.t.moos.sherbeeny.com (Muhammad, 2026-12-30)
+`req~req-066~1`
+Verification: test
+Needs: utest
+Fixed tunnel host (Muhammad go-ahead 2026-12-30, issue #533): the template declares `control.host_pattern="*.t.moos.sherbeeny.com"` pinned exact in attempt.config.json, the handoff config and the clean DEFAULT_CONFIG; any other value rejects by name `config-control-host-pattern` in both validators (clean/log_agent.py and tools/validate-config.sh, identical verdicts), a missing field rejects `config-missing-field control.host_pattern`, and the normalized clean config always carries the pattern. The controller auto-creates per attempt the sish tunnel on Moos's own relay (t.moos.sherbeeny.com, ssh -p 2222 -R <label>:80:localhost:<port>) with a deterministic DNS-safe per-attempt label from attempt+run (unique per run, parallel attempts never collide), publishing https://<label>.t.moos.sherbeeny.com; sish is primary, pinggy is the next provider, and the REQ-063 signed-comment channel is the last fallback engaged automatically and named by verdict when both tunnels fail (all-fail rejects tunnel-unavailable-providers with reasons in chain order, never a fake endpoint, fallback latency stated honestly not sub-second). The owner TUNNEL_URL allowlist admits exactly one DNS label under *.t.moos.sherbeeny.com and rejects the bare relay host, multi-label hosts, suffix spoofs and leading-hyphen labels by the existing challenge-tunnel-url-invalid verdict, existing provider shapes unchanged. This coordinates with REQ-065 Phase C (#524-#530): the challenge channel rides this tunnel, no duplicate package; REQ-064/065 provider-order wording (pinggy primary) is superseded by this requirement from its landing, their live proofs stand as historical evidence on the pinggy route. Package TPKG-CTRL-10 INCOMPLETE, denominator 124 -> 125, packages 108/125 until the live proof: relay ready (sish on the OCI relay, port 2222 open scoped, deSEC *.t and t A records, wildcard certificate), a real runner tunnel at the fixed host with latency/heartbeat measured, forced sish death falling back to pinggy and then signed-comment by verdict; build-time made-to-fail tests red by name before code (test_req066_fixed_tunnel_host_pattern), partial merges carry no closing keywords and #533 stays open until that live proof lands.
+
 ## The template file — one file only
 
 The template is ONE file: `attempt.config.json`. It is the single
@@ -1185,6 +1191,7 @@ Fold record 2026-12-29 Path 1 acceptance: controls+900s sequence path1g at froze
 - #528 TPKG-CHAL-15 REQ-065 runner integration readiness gate tunnel-death fallback mirror+prove
 - #529 TPKG-CHAL-16 REQ-065 verdicts/monitors deprecation deletion-criteria gate
 - #530 TPKG-LIVE-11 REQ-065 live heavy proof + audit-transport deletion after proof
+- #533 TPKG-CTRL-10 REQ-066 fixed tunnel host *.t.moos.sherbeeny.com sish primary pinggy then signed-comment fallback, live proof after relay ready
 
 ## Tests — two types, both necessary, 90% coverage
 
@@ -1194,7 +1201,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 108/124 COMPLETE = 87.1% (REQ-065 denominator 117 -> 124, 7 packages INCOMPLETE until live proof)
+package: 108/125 COMPLETE = 86.4% (REQ-066 denominator 124 -> 125, TPKG-CTRL-10 INCOMPLETE until relay live proof; REQ-065 denominator 117 -> 124, 7 packages INCOMPLETE until live proof)
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
@@ -1248,7 +1255,7 @@ are never embedded in the template.
    `tools/test_mutmut_grafana.py`) in file
    order except `test_seq_lock` (multiprocessing), imports included.
    The one shipped shell file, `tools/validate-config.sh`, carries
-   its own named denominator: its 41 reject sites plus the CONFIG
+   its own named denominator: its 51 reject sites plus the CONFIG
    OK path, each exercised by name in
    `test_validate_config_shell_137` (a new site without a case reds
    the pinned count). No line is excluded from any denominator and
@@ -1261,7 +1268,7 @@ are never embedded in the template.
    on main `1dbfcdb8` (#283: ratchets raised to measured minus
    epsilon, targets=9 then; targets=10 with the #373 watchdog
    measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
-   (ratchet 99.90, AST denominator pin 3316 after REQ-065 challenge channel #524-530 (2763 after #519 tunnel client ALPN + idle pooled sockets)), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
+   (ratchet 99.90, AST denominator pin 3328 after REQ-066 fixed tunnel host #533 (3316 after REQ-065 challenge channel #524-530) (2763 after #519 tunnel client ALPN + idle pooled sockets)), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
    (ratchet 98.19, AST denominator pin 147 after the #207
    equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local

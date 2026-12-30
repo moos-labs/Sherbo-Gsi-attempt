@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3316,  # REQ-065 #524-530 challenge channel
+        "clean/log_agent.py": 3328,  # REQ-066 #533 fixed tunnel host
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
@@ -2707,6 +2707,7 @@ def test_tpkg_tpkg_test_03_complete():
         "config-control-auth": 1,
         "config-control-heartbeat-bound": 1,
         "config-control-latency-bound": 1,
+        "config-control-host-pattern": 1,
         "config-control-challenge-shape": 1,
         "config-control-challenge-unknown-key": 1,
         "config-control-challenge-enabled": 1,
@@ -2717,7 +2718,7 @@ def test_tpkg_tpkg_test_03_complete():
         "config-control-challenge-mirror": 1})
     assert collections.Counter(names) == want, (
         collections.Counter(names) - want, want - collections.Counter(names))
-    assert sum(want.values()) == 50
+    assert sum(want.values()) == 51
     # every uppercase REJECT token in code is one of the 3 early
     # echo sites, the reject() definition, or a CONFIG REJECTED
     # summary: no other reject form hides outside the multiset
