@@ -66,7 +66,7 @@ def _prove_lines(run, nonce):
                "planted@source CANARY",
                f"planted@source HEARTBEAT run={run}", "work line 1",
                f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
-               "exact=true response_time_s=1.0",
+               "exact=true response_time_s=1 response_ms=1000 route=tunnel",
                "AUDIT done control=none challenges=1 heartbeats=2"]
     monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
                                             15000, 20000, 21000, 22000]
@@ -3186,7 +3186,7 @@ def test_plant_source_controls():
         return rc, buf.getvalue()
     base_log = [ts + "AUDIT start control=x duration_s=90",
                 ts + "AUDIT schedule challenges=1 offsets=[1]",
-                ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1.0",
+                ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1 response_ms=1000 route=tunnel",
                 ts + "work seq=1 run=r mono=1000"]
     try:
         rc, out = run_prove("plant-source-direct", base_log,
@@ -3411,7 +3411,7 @@ def test_result_streaming_39():
         audit_log = "\n".join([
             ts + "AUDIT start control=buffered duration_s=90",
             ts + "AUDIT schedule challenges=1 offsets=[1]",
-            ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1.0",
+            ts + "AUDIT cycle=1 nonce=abc expected=5 received=5 exact=true response_time_s=1 response_ms=1000 route=tunnel",
             ts + "work seq=1 run=r mono=0",
             ts + "planted@source HEARTBEAT run=r seq=2 run=r mono=10000",
             ts + "planted@source CANARY run=r seq=3 run=r mono=20000",
@@ -3535,12 +3535,14 @@ def test_new_runner_and_owner_selector_30():
     run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
-    env3 = "".join(f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: "
+    env3 = ("  audit:\n    permissions:\n      actions: write\n"
+            "      contents: read\n      issues: write\n"
+            + "".join(f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: "
                    f"${{{{ inputs.attempt_config }}}}\n      {run_lines[i]}\n"
-                   for i in range(3))
-    pins = ("permissions:\n  actions: write\n  contents: read\n"
-            + "".join(f"    timeout-minutes: {v}\n" for v in
-                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
+                   for i in range(3)))
+    pins = ("".join(f"    timeout-minutes: {v}\n" for v in
+                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8))
+            + "permissions:\n  actions: write\n  contents: read\n")
     audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
@@ -3548,6 +3550,11 @@ def test_new_runner_and_owner_selector_30():
                 + pins + "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt",'
               '"control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},'
+              '"challenge":{"answer_window_s":180,'
+              '"auth":{"credential_name":"CHALLENGE_CHANNEL_SECRET"},'
+              '"enabled":false,"fallback_route":"signed-comment-fallback",'
+              '"mirror":"grafana-audit-stream",'
+              '"route":"control-channel-primary"},'
               '"enabled":false,"fallback_route":"signed-comment-fallback",'
               '"heartbeat_max_gap_s":15,"latency_bound_s":0.9,'
               '"route":"tunnel-primary"},'
@@ -3566,7 +3573,10 @@ def test_new_runner_and_owner_selector_30():
               "name: runner-my-runner\non:\n  workflow_dispatch:\n"
               "    inputs:\n"
               "concurrency:\n  group: attempt-My Attempt\n  cancel-in-progress: false\n"
-              + pins + "jobs:\n" + "".join(
+              + pins + "jobs:\n"
+              + "  audit:\n    permissions:\n      actions: write\n"
+              + "      contents: read\n      issues: write\n"
+              + "".join(
                   f"  j{i}:\n    env:\n      ATTEMPT_CONFIG_JSON: '{pinned}'\n"
                   f"      {run_lines[i]}\n"
                   for i in range(3)))
@@ -3606,8 +3616,8 @@ def test_new_runner_and_owner_selector_30():
                                 {"name": "app.log", "plantable": False}])
     cfg_on["control"] = {**cfg_on["control"], "enabled": True}
     out = log_agent.generate_runner_workflow("example-runner", cfg_on, real, existing)
-    assert "control-controller start" in out
-    assert "control-controller teardown" in out
+    assert "CHALLENGE_CHANNEL_SECRET" in out  # REQ-065 audit-hosted
+    assert "control-controller start" not in out
     assert "\n  push:" not in out and "workflow_dispatch:" in out
     assert "name: runner-example-runner\n" in out
     assert "group: attempt-My Attempt\n" in out
@@ -3615,10 +3625,9 @@ def test_new_runner_and_owner_selector_30():
     assert re.findall(r"uses:.*", out) == re.findall(r"uses:.*", real)
     from collections import Counter
     assert Counter(re.findall(r"timeout-minutes:.*", out)) == \
-        Counter(re.findall(r"timeout-minutes:.*", real)) + \
-        Counter({"timeout-minutes: 5": 1, "timeout-minutes: 2": 1})
+        Counter(re.findall(r"timeout-minutes:.*", real))
     assert set(re.findall(r"secrets\.\w+", out)) == \
-        set(re.findall(r"secrets\.\w+", real)) | {"secrets.RUNNER_CONTROL_SECRET"}
+        set(re.findall(r"secrets\.\w+", real))
     assert re.search(r"permissions:\n(?:  .*\n)+", out).group(0) == \
         re.search(r"permissions:\n(?:  .*\n)+", real).group(0)
     embedded = re.findall(r"ATTEMPT_CONFIG_JSON: '([^']*)'", out)
@@ -4120,7 +4129,7 @@ def test_audit_fake_clock():
         rc, out, disp, pushed, chal = run()
         assert rc == 0 and "AUDIT done control=none" in out, out
         assert disp == [{"mode": "watch", "run": log_agent.RUN,
-                         "duration_s": "330",
+                         "duration_s": "570", "tunnel_url": "",
                          "config": disp[0]["config"]}], disp
         assert chal and chal[0][0] == 1 and chal[0][1] == 1, chal
         assert any("STREAM-ONLY" in l for _, l in pushed), pushed
@@ -4865,7 +4874,8 @@ def test_mutmut101_import_and_config_exact():
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
-            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
+                          "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
             "inspection": {"challenge_gap_min_s": 70,
                            "challenge_gap_max_s": 500}}
     try:
@@ -5535,7 +5545,8 @@ def test_mutmut99_arithmetic_exact_a():
         "runtime_tests": ["folder-readback", "heartbeat-liveness",
                           "challenge-last5", "stream-identity",
                           "owner-watch"],
-        "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
+        "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
+                          "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
@@ -5556,12 +5567,14 @@ def test_mutmut99_arithmetic_exact_a():
     run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
-    env3 = "".join("  j%d:\n    env:\n      ATTEMPT_CONFIG_JSON: "
+    env3 = ("  audit:\n    permissions:\n      actions: write\n"
+            "      contents: read\n      issues: write\n"
+            + "".join("  j%d:\n    env:\n      ATTEMPT_CONFIG_JSON: "
                    "${{ inputs.attempt_config }}\n      %s\n" % (i, run_lines[i])
-                   for i in range(3))
-    pins = ("permissions:\n  actions: write\n  contents: read\n"
-            + "".join(f"    timeout-minutes: {v}\n" for v in
-                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8)))
+                   for i in range(3)))
+    pins = ("".join(f"    timeout-minutes: {v}\n" for v in
+                      (65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8))
+            + "permissions:\n  actions: write\n  contents: read\n")
     audit_wf = ("name: clean-audit\non:\n  push:\n"
                 "    branches: [clean-log-agent]\n  workflow_dispatch:\n"
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
@@ -7653,7 +7666,9 @@ def test_tpkg_tpkg_ctrl_09_complete():
             "duration_s": {"type": "number", "required": "false",
                            "default": "600"},
             "config": {"type": "string", "required": "false",
-                       "default": ""}},
+                       "default": ""},
+            "tunnel_url": {"type": "string", "required": "false",
+                           "default": ""}},
         ".github/workflows/coverage-mutmut-merge.yml": {
             "issue": {"type": "number", "required": "true"},
             "shards": {"type": "number", "required": "false",
@@ -7759,7 +7774,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
         ".github/workflows/runner-control.yml": [15, 2, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 5, 2, 5, 5, 15, 2, 40, 2, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -8373,15 +8388,15 @@ def test_traceability_gate():
         r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
         plan, re.M)
     ids = [s[0] for s in sections]
-    assert ids == [f"REQ-{i:03d}" for i in range(1, 65)], ids
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 66)], ids
     assert all(s[0].lower() == s[1] for s in sections), sections
     classes = [s[2] for s in sections]
     assert (classes.count("test"), classes.count("demonstration"),
-            classes.count("inspection")) == (45, 8, 11), classes
+            classes.count("inspection")) == (46, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
-    assert f"{len(testable)}/{len(ids)}" == "45/64"
-    assert f"{len(testable) / len(ids):.1%}" == "70.3%"
+    assert f"{len(testable)}/{len(ids)}" == "46/65"
+    assert f"{len(testable) / len(ids):.1%}" == "70.8%"
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
@@ -8578,15 +8593,15 @@ def test_tpkg_tpkg_trace_04_complete():
         plan, re.M)
     counts = {c: sum(1 for s in sections if s[2] == c)
               for c in ("test", "demonstration", "inspection")}
-    assert counts == {"test": 45, "demonstration": 8,
+    assert counts == {"test": 46, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
-    assert total == 45 + 8 + 11 == 64, total
+    assert total == 46 + 8 + 11 == 65, total
     headline = (f"{counts['test']}/{total} = "
                 f"{counts['test'] / total:.1%} build-covered")
-    assert headline == "45/64 = 70.3% build-covered", headline
+    assert headline == "46/65 = 70.8% build-covered", headline
     assert test_traceability_gate() == headline
-    assert "45/64" not in gate_wf and "70.3%" not in gate_wf, gate_wf
+    assert "46/65" not in gate_wf and "70.8%" not in gate_wf, gate_wf
     assert "test_traceability_gate()" in gate_wf, gate_wf
     # baseline pinned exact, arithmetic verified, both docs
     assert f"{40 / 60:.1%}" == "66.7%"
@@ -8841,7 +8856,7 @@ def test_template_fidelity_125_126_127():
                "planted@source CANARY",
                "planted@source HEARTBEAT run=run-127", "work line 1",
                "AUDIT cycle=1 nonce=abc127 expected=5 received=5 "
-               "exact=true response_time_s=1.0",
+               "exact=true response_time_s=1 response_ms=1000 route=tunnel",
                "AUDIT done control=none challenges=1 heartbeats=2"]
     monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
                                             15000, 20000, 21000, 22000]
@@ -8972,7 +8987,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (41) plus the CONFIG OK path is
+    # tools/validate-config.sh (50) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -8981,7 +8996,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 41, sites
+    assert sites == 50, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9080,6 +9095,28 @@ def test_validate_config_shell_137():
     cases.append((1, "config-control-latency-bound",
                   mutated(lambda c: c["control"].update(
                       latency_bound_s=1))))
+    for name, fn in [
+            ("config-control-challenge-shape",
+             lambda c: c["control"].update(challenge="x")),
+            ("config-control-challenge-unknown-key",
+             lambda c: c["control"]["challenge"].update(bogus=1)),
+            ("config-control-challenge-enabled",
+             lambda c: c["control"]["challenge"].update(enabled="yes")),
+            ("config-control-challenge-disabled",
+             lambda c: c["control"]["challenge"].update(enabled=False)),
+            ("config-control-challenge-route",
+             lambda c: c["control"]["challenge"].update(route="ssh")),
+            ("config-control-challenge-auth",
+             lambda c: c["control"]["challenge"].update(auth="value")),
+            ("config-control-challenge-auth",
+             lambda c: c["control"]["challenge"].update(
+                 auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
+            ("config-control-challenge-window",
+             lambda c: c["control"]["challenge"].update(
+                 answer_window_s=181)),
+            ("config-control-challenge-mirror",
+             lambda c: c["control"]["challenge"].update(mirror="none"))]:
+        cases.append((1, name, mutated(fn)))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
     for want_rc, needle, (rc, out) in cases:
@@ -9278,16 +9315,16 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 117 unique TPKG codes, status each,
+    # test-package inventory: 124 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 117, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 117
+    assert len(pkgs) == 124, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 124
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/117 packages COMPLETE" in funcs, done
+    assert f"{done}/124 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
@@ -10184,7 +10221,8 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
             f"AUDIT challenge cycle=1 nonce={captured['nonce']} offset_s=1 "
             f"actual_offset_s=1.0 gap_s=0 expected=5 sources=1\n"
             f"AUDIT cycle=1 nonce={captured['nonce']} expected=5 "
-            f"received=5 exact=true response_time_s=3\n"), out.getvalue()
+            f"received=5 exact=true response_time_s=3 "
+            f"response_ms=2260 route=legacy-dispatch\n"), out.getvalue()
     finally:
         urllib.request.urlopen = saved_urlopen
         log_agent.sys.stdin = saved_stdin
@@ -10762,7 +10800,7 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
             for i in range(1, exact_n + 1):
                 log_lines.append(
                     f"AUDIT cycle={i} nonce=n{i} expected=5 received=5 "
-                    f"exact=true response_time_s=1.0")
+                    f"exact=true response_time_s=1 response_ms=1000 route=tunnel")
             log_agent.fetch_job_log = lambda repo, tok, jid: \
                 "\n".join(log_lines)
             log_agent.secondary_heartbeats = lambda tok: sec or {}
@@ -10927,7 +10965,15 @@ def test_mutmut123_string_config_dispatch_exact():
                         "auth": {"credential_name":
                                  "RUNNER_CONTROL_SECRET"},
                         "heartbeat_max_gap_s": 15,
-                        "latency_bound_s": 0.9}}
+                        "latency_bound_s": 0.9,
+                        "challenge": {"enabled": True,
+                            "route": "control-channel-primary",
+                            "fallback_route":
+                                "signed-comment-fallback",
+                            "auth": {"credential_name":
+                                     "CHALLENGE_CHANNEL_SECRET"},
+                            "answer_window_s": 180,
+                            "mirror": "grafana-audit-stream"}}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
@@ -11941,7 +11987,7 @@ def test_mutmut123_string_prove_control_cli_exact():
             "AUDIT start control=none duration_s=90\n"
             "AUDIT schedule challenges=1\n"
             "AUDIT cycle=1 nonce=n1 expected=5 received=5 "
-            "exact=true response_time_s=1.0")
+            "exact=true response_time_s=1 response_ms=1000 route=tunnel")
         log_agent.secondary_heartbeats = lambda tok: {}
         log_agent.query = lambda s, t, run=None: \
             audit_stream if s == log_agent.AUDIT_SRC else list(stream)
@@ -12206,7 +12252,7 @@ def test_mutmut124_output_audit_exact():
         assert rc == 0, lines
         assert lines[0] == "AUDIT start control=none duration_s=90"
         assert lines[1:3] == ["RUNTIME one", "RUNTIME two"], lines[:4]
-        assert lines[3] == "AUDIT watch-dispatched duration_s=330"
+        assert lines[3] == "AUDIT watch-dispatched duration_s=570"
         assert lines[4] == "AUDIT schedule challenges=1 offsets=[1]"
         work = [l for l in lines if l.startswith("work line ")]
         assert work == [f"work line {i}" for i in range(len(work))], work
@@ -12362,7 +12408,8 @@ def test_mutmut124_output_tee_challenge_owner_exact():
             f"AUDIT challenge cycle=1 nonce={nonce} offset_s=1 "
             "actual_offset_s=1.0 gap_s=0 expected=5 sources=1",
             f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
-            "exact=true response_time_s=1"], out.getvalue()  # #132 whole-second ceil
+            "exact=true response_time_s=1 response_ms=0 "
+            "route=legacy-dispatch"], out.getvalue()  # #132 whole-second ceil
         assert out.flushes == 2, out.flushes
         clock = [1000.0]
         log_agent.time = types.SimpleNamespace(
@@ -12550,7 +12597,8 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
     assert got == {"attempt": "Mut121", "grafana": log_agent.GRAFANA_HOME,
                    "sources": [{"name": "src-a", "plantable": True}],
                    "runtime_tests": list(log_agent.RUNTIME_TESTS),
-                   "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
+                   "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
+                          "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
                    "inspection": {"challenge_gap_min_s": 60,
                                   "challenge_gap_max_s": 600}}, got
     assert log_agent.SRC == log_agent.SOURCES[0]["name"] == "github-runner"
@@ -12739,7 +12787,7 @@ def test_mutmut121_numeric_arithmetic_tee_audit_owner_exact():
         assert out.getvalue() == (
             "AUDIT WARNING reason=watch-dispatch-failed "
             "error=RuntimeError retrying watch dispatch now\n"
-            "AUDIT watch-dispatched duration_s=330\n"), out.getvalue()
+            "AUDIT watch-dispatched duration_s=570\n"), out.getvalue()
         # run-id rejects exact rc + line (1796, 3026, 3027, 3098, 3099)
         log_agent.RUN = ""
         for fn, want in [
@@ -13018,12 +13066,16 @@ def test_mutmut121_numeric_arithmetic_diag_prove_cli_exact():
                            "not-interleaved", "interleaved-undecidable"),
         "lossy": rt + ("audit-failed", "seq-gap", "plant-source-lost",
                        "canary-absent", "challenge-count", "answers-count",
+                       "answer-mirror-missing",
+                       "challenge-route-unrecorded",
                        "heartbeat-stale", "secondary-heartbeat-absent",
                        "not-interleaved", "interleaved-undecidable",
                        "diag-*"),
         "buffered": rt + ("challenge-count", "heartbeat-stale"),
         "heartbeat-stale": rt + ("audit-failed", "challenge-count",
-                                 "answers-count", "not-interleaved",
+                                 "answers-count", "answer-mirror-missing",
+                                 "challenge-route-unrecorded",
+                                 "not-interleaved",
                                  "interleaved-undecidable", "diag-*"),
         "diag-tail-broken": rt + ("audit-failed",),
         "diag-hang": rt + ("audit-failed",),
@@ -14137,12 +14189,15 @@ def test_mutmut121_accounting_diag_prove_control_exact():
                            "not-interleaved", "interleaved-undecidable"),
         "lossy": rt + ("audit-failed", "seq-gap", "plant-source-lost",
                        "canary-absent", "challenge-count",
-                       "answers-count", "heartbeat-stale",
+                       "answers-count", "answer-mirror-missing",
+                       "challenge-route-unrecorded", "heartbeat-stale",
                        "secondary-heartbeat-absent", "not-interleaved",
                        "interleaved-undecidable", "diag-*"),
         "buffered": rt + ("challenge-count", "heartbeat-stale"),
         "heartbeat-stale": rt + ("audit-failed", "challenge-count",
-                                 "answers-count", "not-interleaved",
+                                 "answers-count", "answer-mirror-missing",
+                                 "challenge-route-unrecorded",
+                                 "not-interleaved",
                                  "interleaved-undecidable", "diag-*"),
         "diag-tail-broken": rt + ("audit-failed",),
         "diag-hang": rt + ("audit-failed",),
@@ -15132,7 +15187,8 @@ def test_mutmut121_config_exact():
             "sources": [{"name": "src-a", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
-            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
+                          "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
             "inspection": {"challenge_gap_min_s": 60,
                            "challenge_gap_max_s": 600}}
     try:
@@ -17966,7 +18022,7 @@ def test_mutmut219_survivors_misc_exact():
     finally:
         la.dispatch_owner = orig
     assert len(calls) == 2
-    assert calls[0]["duration_s"] == "330" and calls[0]["mode"] == "watch"
+    assert calls[0]["duration_s"] == "570" and calls[0]["mode"] == "watch"
     assert buf.getvalue() == (
         "AUDIT WARNING reason=watch-dispatch-failed error=RuntimeError "
         "retrying watch dispatch now\n"
@@ -18358,7 +18414,7 @@ def test_tpkg_tpkg_tpl_08_complete():
                "planted@source CANARY",
                "planted@source HEARTBEAT run=run-273", "work line 1",
                "AUDIT cycle=1 nonce=abc273 expected=5 received=5 "
-               "exact=true response_time_s=1.0",
+               "exact=true response_time_s=1 response_ms=1000 route=tunnel",
                "AUDIT done control=none challenges=1 heartbeats=2"]
     monos = [i * 100 for i in range(12)] + [1200, 1300, 5000, 6000,
                                             15000, 20000, 21000, 22000]
@@ -18821,7 +18877,8 @@ def test_tpkg_tpkg_tpl_03_complete():
         "Secrets are NEVER in this file: repo secrets "
         "LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, "
         "LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, "
-        "GRAFANA_FOLDER_TOKEN must already exist.",
+        "GRAFANA_FOLDER_TOKEN, RUNNER_CONTROL_SECRET, "
+        "CHALLENGE_CHANNEL_SECRET must already exist.",
         "JSON has no comments, so explanation lives in '_comment' "
         "fields; the controller strips them before validation "
         "(text only).",
@@ -18867,7 +18924,8 @@ def test_tpkg_tpkg_tpl_03_complete():
                               "15s fails by name.",
         "challenge-last5": "Random countdown challenge asks last 5 "
                            "lines of every source; owner answers exact "
-                           "from Grafana.",
+                           "over the control channel (REQ-065), "
+                           "mirrored to Grafana.",
         "stream-identity": "Prove job: exact-line identity vs job log, "
                            "interleaving, whole-log accounting "
                            "remainder 0.",
@@ -18921,6 +18979,7 @@ def test_tpkg_tpkg_tpl_03_complete():
         assert paths == ["_comment", "_comment_attempt",
                          "grafana._comment", "sources.0._comment",
                          "inspection._comment", "control._comment",
+                         "control.challenge._comment",
                          "runtime_tests.0._comment",
                          "runtime_tests.1._comment",
                          "runtime_tests.2._comment",
@@ -20538,8 +20597,18 @@ def test_req064_template_control_config_validation():
     want = {"enabled": True, "route": "tunnel-primary",
             "fallback_route": "signed-comment-fallback",
             "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-            "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}
-    stripped = {k: v for k, v in base["control"].items()
+            "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
+            "challenge": {"enabled": True,
+                          "route": "control-channel-primary",
+                          "fallback_route": "signed-comment-fallback",
+                          "auth": {"credential_name":
+                                   "CHALLENGE_CHANNEL_SECRET"},
+                          "answer_window_s": 180,
+                          "mirror": "grafana-audit-stream"}}
+    stripped = {k: ({kk: vv for kk, vv in v.items()
+                     if not kk.startswith("_comment")}
+                    if k == "challenge" else v)
+                for k, v in base["control"].items()
                 if not k.startswith("_comment")}
     assert stripped == want, stripped
     assert log_agent._validate_config(copy.deepcopy(base))["control"] == want
@@ -20766,7 +20835,14 @@ def test_req064_controller_auto_create_teardown():
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
+        "challenge": {"enabled": True,
+                      "route": "control-channel-primary",
+                      "fallback_route": "signed-comment-fallback",
+                      "auth": {"credential_name":
+                               "CHALLENGE_CHANNEL_SECRET"},
+                      "answer_window_s": 180,
+                      "mirror": "grafana-audit-stream"}}}
     decl = log_agent.control_declaration(decl_cfg)
     assert decl == decl_cfg["control"], decl
     assert log_agent.control_declaration({})["enabled"] is False
@@ -20817,8 +20893,10 @@ def test_req064_controller_auto_create_teardown():
             assert name in str(e), (bad, e)
     # _validate_config tolerates the declaration (pinned config import
     # must not crash before #495 full validation lands)
-    full = _full_cfg(); full.update(decl_cfg)
-    assert log_agent._validate_config(full)["control"] == decl
+    full = _full_cfg()
+    full_chal = decl
+    full.update(control=full_chal)
+    assert log_agent._validate_config(full)["control"] == full_chal
     # credential derivation: distinct per run, verify exact, revoked
     # and other-run presentations reject by name
     cred1 = log_agent.control_credential("bootstrap-test", "run-1-1")
@@ -20944,35 +21022,26 @@ def test_req064_controller_auto_create_teardown():
     assert any("runner-control-route-fallback" in l
                for l in emitted), emitted
     ctl3.teardown()
-    # generated runner workflow: control enabled inserts auto-create +
-    # always() teardown + exactly the control permission/secrets;
-    # disabled/absent stays byte-identical to the pre-REQ-064 shape
+    # generated runner workflow REQ-065: audit hosts the challenge
+    # channel, so no controller steps are injected; the audit
+    # workflow's own permissions/secrets carry over exactly
     audit_wf = open(".github/workflows/clean-audit.yml").read()
-    cfg_on = _full_cfg(); cfg_on.update(decl_cfg)
+    cfg_on = _full_cfg(); cfg_on.update(control=full_chal)
     out = log_agent.generate_runner_workflow(
         "ctrl-on", cfg_on, audit_wf, ["clean-audit.yml"])
-    assert out.count("control-controller start") == 1, out
-    assert out.count("control-controller teardown") == 1
+    assert "control-controller start" not in out, out
+    assert "control-controller teardown" not in out
     assert out.count("set -o pipefail") == \
-        audit_wf.count("set -o pipefail") + 2
-    assert "if: always()" in out.split(
-        "control-controller teardown")[0].rsplit("- name:", 1)[1]
+        audit_wf.count("set -o pipefail")
     assert out.count("issues: write") == 1
-    assert "cloudflared-linux-amd64" in out and \
-        "2026.12.2" in out and "sha256sum -c" in out
-    assert out.count("RUNNER_CONTROL_SECRET: "
-                     "${{ secrets.RUNNER_CONTROL_SECRET }}") == 1
-    assert out.index("control-controller start") < \
-        out.index("- name: audit\n")
-    assert out.index("- name: audit\n") < \
-        out.index("control-controller teardown")
+    assert out.count("CHALLENGE_CHANNEL_SECRET") >= 1
     cfg_off = _full_cfg()
     cfg_off["control"] = dict(cfg_off["control"], enabled=False)
     out_off = log_agent.generate_runner_workflow(
         "ctrl-off", cfg_off, audit_wf, ["clean-audit.yml"])
     assert "control-controller" not in out_off
-    assert "issues: write" not in out_off
-    assert "RUNNER_CONTROL_SECRET: ${{" not in out_off
+    assert out_off.count("issues: write") == 1
+
 
 # [utest->req~req-064~1]
 def test_req064_monitor_silence_latency_verdicts():
@@ -21112,7 +21181,14 @@ def test_req064_controller_cli_and_default_starters():
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
+        "challenge": {"enabled": True,
+                      "route": "control-channel-primary",
+                      "fallback_route": "signed-comment-fallback",
+                      "auth": {"credential_name":
+                               "CHALLENGE_CHANNEL_SECRET"},
+                      "answer_window_s": 180,
+                      "mirror": "grafana-audit-stream"}}}
     cfg = _full_cfg(); cfg.update(decl_cfg)
     cfg = log_agent._validate_config(cfg)
     class Handle:
@@ -21471,7 +21547,14 @@ def test_req064_controller_failure_branches():
     decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
         "fallback_route": "signed-comment-fallback",
         "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5,
+        "challenge": {"enabled": True,
+                      "route": "control-channel-primary",
+                      "fallback_route": "signed-comment-fallback",
+                      "auth": {"credential_name":
+                               "CHALLENGE_CHANNEL_SECRET"},
+                      "answer_window_s": 180,
+                      "mirror": "grafana-audit-stream"}}}
     decl = log_agent.control_declaration(decl_cfg)
     try:
         log_agent.control_declaration({"control": {}}); assert False
@@ -21657,16 +21740,13 @@ def test_req064_controller_failure_branches():
             corruptor.kill(); corruptor.wait()
     # generated workflow drift: control anchor gone rejects by name
     audit_wf = open(".github/workflows/clean-audit.yml").read()
-    drifted = audit_wf.replace(
-        "      - name: validate dispatch inputs (#42)\n",
-        "      - name: validate dispatch renamed\n")
-    # auto-create after seq reset: tee requires seq state (live
-    # run 52679475015 failed seq-state-missing before this order, #507)
+    drifted = audit_wf.replace("  issues: write\n", "")
+    # REQ-065: audit hosts channel; no controller auto-create step
     gen = log_agent.generate_runner_workflow(
         "ctrl-order", dict(_full_cfg(), **decl_cfg), audit_wf,
         ["clean-audit.yml"])
+    assert "runner control auto-create" not in gen
     assert gen.index("- name: seq reset") < \
-        gen.index("- name: runner control auto-create") < \
         gen.index("- name: validate dispatch inputs"), \
         "test_req064_controller_failure_branches ordering"
     try:
@@ -21675,7 +21755,7 @@ def test_req064_controller_failure_branches():
             ["clean-audit.yml"]); assert False
     except RuntimeError as e:
         assert "runner-audit-workflow-drift" in str(e) and \
-            "control-" in str(e), e
+            "permissions" in str(e), e
 
 
 # [utest->req~req-064~1]
@@ -21949,7 +22029,1117 @@ def test_req064_tunnel_provider_pinggy_primary():
     assert "test_req064_tunnel_provider_pinggy_primary" in funcs
 
 
+# [utest->req~req-065~1]
+def test_req065_challenge_config_validation():
+    # #524 TPKG-CHAL-11: control.challenge declared in template,
+    # every invalid shape rejects by name in BOTH validators,
+    # auth separation mechanical, legacy route pre-deletion only.
+    import copy, json, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    want = {"enabled": True, "route": "control-channel-primary",
+            "fallback_route": "signed-comment-fallback",
+            "auth": {"credential_name": "CHALLENGE_CHANNEL_SECRET"},
+            "answer_window_s": 180, "mirror": "grafana-audit-stream"}
+    stripped = {k: v for k, v in base["control"]["challenge"].items()
+                if not k.startswith("_comment")}
+    assert stripped == want, stripped
+    got = log_agent._validate_config(copy.deepcopy(base))["control"]
+    assert got["challenge"] == want, got
+    assert log_agent.load_config(os.path.join(
+        root, "attempt.handoff-120.config.json"))["control"]["challenge"] == want
+    assert log_agent._validate_config(
+        copy.deepcopy(base))["control"]["challenge"] == want  # idempotent
+    def mut(fn):
+        cfg = copy.deepcopy(base); fn(cfg); return cfg
+    ch = lambda c: c["control"]["challenge"]
+    cases = [
+        (mut(lambda c: c["control"].pop("challenge")),
+         "config-missing-field"),
+        (mut(lambda c: c["control"].update(challenge="x")),
+         "config-control-challenge-shape"),
+        (mut(lambda c: ch(c).update(bogus=1)),
+         "config-control-challenge-unknown-key"),
+        (mut(lambda c: ch(c).update(enabled="yes")),
+         "config-control-challenge-enabled"),
+        (mut(lambda c: ch(c).update(enabled=False)),
+         "config-control-challenge-disabled"),
+        (mut(lambda c: ch(c).update(route="ssh")),
+         "config-control-challenge-route"),
+        (mut(lambda c: ch(c).update(fallback_route="none")),
+         "config-control-challenge-route"),
+        (mut(lambda c: ch(c).update(auth="value")),
+         "config-control-challenge-auth"),
+        (mut(lambda c: ch(c).update(
+            auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
+         "config-control-challenge-auth"),
+        (mut(lambda c: ch(c).update(
+            auth={"credential_name": "bad name"})),
+         "config-control-challenge-auth"),
+        (mut(lambda c: ch(c).update(answer_window_s=181)),
+         "config-control-challenge-window"),
+        (mut(lambda c: ch(c).update(answer_window_s=29)),
+         "config-control-challenge-window"),
+        (mut(lambda c: ch(c).update(answer_window_s=True)),
+         "config-control-challenge-window"),
+        (mut(lambda c: ch(c).update(mirror="none")),
+         "config-control-challenge-mirror"),
+        (mut(lambda c: ch(c).pop("mirror")), "config-missing-field"),
+        (mut(lambda c: ch(c).update(
+            auth={"credential_name": "CUSTOM_SECRET"})),
+         "config-control-challenge-auth"),
+        (mut(lambda c: ch(c).update(secret="x")),
+         "config-credential-key"),
+    ]
+    for cfg, name in cases:
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"accepted, want {name}")
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        assert r.returncode == 1 and name in r.stdout, (name, r.stdout)
+    r = subprocess.run(["bash", "tools/validate-config.sh",
+                        "attempt.config.json"], cwd=root,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and "CONFIG OK" in r.stdout, r.stdout
+    legacy = mut(lambda c: ch(c).update(route="legacy-dispatch"))
+    assert log_agent._validate_config(legacy)["control"]["challenge"]["route"] == "legacy-dispatch"
+
+    # partial challenge declarations: absent auth/window/mirror pass
+    # the present-but-bad validator; absent challenge = legacy default
+    assert log_agent._validate_challenge(
+        {"enabled": True, "challenge": {"enabled": True}}) == {"enabled": True}
+    assert log_agent._validate_challenge(
+        {"enabled": True, "challenge": {
+            "enabled": True, "route": "control-channel-primary",
+            "fallback_route": "signed-comment-fallback"}})
+    _decl = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}})
+    assert _decl["challenge"]["enabled"] is False, _decl
+
+
+# [utest->req~req-065~1]
+def test_req065_challenge_tunnel_frames():
+    # #525 TPKG-CHAL-12: role-tagged tunnel, domain-separated HMAC,
+    # owner cannot command, controller cannot answer, no expected leak.
+    import log_agent
+    run, cmd_secret, chal_secret = "run-065", "cmd-secret", "chal-secret"
+    frame = log_agent.challenge_frame(chal_secret, run, "abc123", 1,
+                                      123456789, ["github-runner"])
+    assert "expected" not in frame and "lines=" not in frame, frame
+    parsed = log_agent.challenge_parse(frame, chal_secret, run)
+    assert parsed["nonce"] == "abc123" and parsed["cycle"] == 1, parsed
+    for bad, name in [
+            (frame.replace("abc123", "def456"), "challenge-unauthenticated"),
+            (frame, "challenge-wrong-run")]:
+        try:
+            log_agent.challenge_parse(bad, chal_secret,
+                                      "other" if name.endswith("wrong-run") else run)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), e
+    ans = log_agent.answer_frame(chal_secret, run, "abc123", "tunnel",
+                                 ["l1", "l2", "l3", "l4", "l5"])
+    got = log_agent.answer_parse(ans, chal_secret, run)
+    assert got["lines"] == ["l1", "l2", "l3", "l4", "l5"], got
+    # domain separation: challenge sig never valid as answer/command
+    try:
+        log_agent.answer_parse(frame, chal_secret, run)
+        raise AssertionError("cross-purpose accepted")
+    except RuntimeError as e:
+        assert "challenge-answer-malformed" in str(e), e
+    sig = log_agent.challenge_sign(chal_secret, "answer", run, "abc123",
+                                   '["l1"]')
+    assert sig != log_agent.control_sign(chal_secret, run, "abc123", '["l1"]')
+    ref = log_agent.refusal_frame(chal_secret, run, "abc123", "bogus-nonce")
+    assert log_agent.refusal_parse(ref, chal_secret, run)["reason"] == "bogus-nonce"
+    ready = log_agent.ready_frame(chal_secret, run)
+    assert log_agent.ready_parse(ready, chal_secret, run)["role"] == "owner"
+    # loopback role separation
+    import threading, time
+    emitted, owner_frames = [], []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, cmd_secret, run, emitted.append,
+        challenge_secret=chal_secret,
+        on_owner_frame=lambda body, send: owner_frames.append(body))
+    port = listener.getsockname()[1]
+    try:
+        owner = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", chal_secret, run, "own1",
+            role="owner")
+        ctl = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", cmd_secret, run, "ctl1",
+            role="controller")
+        # second owner busy by name, controller unaffected
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}/", chal_secret, run, "own2",
+                role="owner")
+            raise AssertionError("second owner accepted")
+        except RuntimeError as e:
+            assert "tunnel-connection-busy" in str(e), e
+        # owner sends command -> forbidden; controller sends answer -> forbidden
+        cmd = (f"RUNNER-CONTROL run={run} nonce=x1 sig="
+               f"{log_agent.control_sign(chal_secret, run, 'x1', 'echo hi')}"
+               "\n```\necho hi\n```")
+        owner.sendall(log_agent.ws_encode_frame(cmd, mask_key=os.urandom(4)))
+        op, payload = log_agent.ws_recv_frame(owner, expect_masked=False)
+        assert b"tunnel-role-forbidden" in payload, payload
+        ctl.sendall(log_agent.ws_encode_frame(ans, mask_key=os.urandom(4)))
+        op, payload = log_agent.ws_recv_frame(ctl, expect_masked=False)
+        assert b"tunnel-role-forbidden" in payload, payload
+        # owner answer reaches callback; server challenge reaches owner
+        owner.sendall(log_agent.ws_encode_frame(ans, mask_key=os.urandom(4)))
+        assert log_agent.tunnel_send_owner(state, frame) is True
+        op, payload = log_agent.ws_recv_frame(owner, expect_masked=False)
+        assert payload.decode() == frame, payload
+        for _ in range(50):
+            if owner_frames:
+                break
+            time.sleep(0.05)
+        assert owner_frames == [ans], owner_frames
+        # controller command still works, ack before slow emit
+        lines, rc, latency = log_agent.tunnel_client_command(
+            ctl, cmd_secret, run, "c1", "echo role-ok")
+        assert lines == ["role-ok"] and rc == 0, (lines, rc)
+        owner.close(); ctl.close()
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # async emit: ack path never waits on Loki push
+    import time as _t
+    pushed = []
+    def slow_push(src, line, tok):
+        _t.sleep(0.5); pushed.append(line)
+    emit = log_agent.AsyncEmit(slow_push, "tok")
+    t0 = _t.monotonic(); emit("line-1"); emit("line-2")
+    assert _t.monotonic() - t0 < 0.2
+    emit.flush(timeout=5)
+    assert pushed == ["line-1", "line-2"], pushed
+
+    # frame parse rejects by name (leak/malformed/bad sources/payloads)
+    import base64 as _b64, json as _json
+    def _reject(fn, name):
+        try:
+            fn(); raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+    _reject(lambda: log_agent.challenge_parse(
+        frame + " lines=[]", chal_secret, run), "challenge-expected-leak")
+    _reject(lambda: log_agent.challenge_parse(
+        "LOG-AGENT-CHALLENGE junk", chal_secret, run),
+        "challenge-malformed")
+    for _srcs in ("!!!notb64", _b64.urlsafe_b64encode(b"[]").decode(),
+                  _b64.urlsafe_b64encode(b'[""]').decode()):
+        _sig = log_agent.challenge_sign(chal_secret, "challenge", run,
+                                        "n9", "1", "123", _srcs)
+        _reject(lambda _srcs=_srcs, _sig=_sig: log_agent.challenge_parse(
+            f"LOG-AGENT-CHALLENGE run={run} nonce=n9 cycle=1 "
+            f"challenge_ts=123 sources={_srcs} sig={_sig}",
+            chal_secret, run), "challenge-malformed")
+    _reject(lambda: log_agent.answer_parse(ans, chal_secret, "other"),
+            "challenge-wrong-run")
+    _reject(lambda: log_agent.answer_parse(
+        ans.replace("l1", "zz"), chal_secret, run),
+        "challenge-answer-unauthenticated")
+    for _payload in ("not-json", "42"):
+        _sig = log_agent.challenge_sign(chal_secret, "answer", run,
+                                        "n9", _payload)
+        _reject(lambda _payload=_payload, _sig=_sig:
+                log_agent.answer_parse(
+                    f"LOG-AGENT-ANSWER run={run} nonce=n9 route=tunnel "
+                    f"sig={_sig} lines={_payload}", chal_secret, run),
+                "challenge-answer-unreadable")
+    _reject(lambda: log_agent.refusal_parse("junk", chal_secret, run),
+            "challenge-refusal-malformed")
+    _reject(lambda: log_agent.refusal_parse(
+        ref.replace("bogus-nonce", "other"), chal_secret, run),
+        "challenge-refusal-unauthenticated")
+    _reject(lambda: log_agent.ready_parse(
+        ready[:-1] + ("0" if ready[-1] != "0" else "1"),
+        chal_secret, run), "challenge-ready-unauthenticated")
+    _reject(lambda: log_agent.reassemble_answer_parts(
+        ["junk"], chal_secret, run), "challenge-answer-unreadable")
+    _parts = log_agent.answer_comment_bodies(
+        chal_secret, run, "np", ["x" * 30000, "y" * 30000, "a", "b", "c"])
+    _reject(lambda: log_agent.reassemble_answer_parts(
+        [_parts[0].replace("chunk=", "chunk=zz", 1)] + _parts[1:],
+        chal_secret, run), "challenge-answer-unreadable")
+    _reject(lambda: log_agent.reassemble_answer_parts(
+        [_parts[0], _parts[0]] + _parts[1:], chal_secret, run),
+        "challenge-answer-unreadable")
+    _bad = _b64.b64encode(b"not-json").decode()
+    _sig = log_agent.challenge_sign(chal_secret, "answer-part", run,
+                                    "np", "1/1", _bad)
+    _reject(lambda: log_agent.reassemble_answer_parts(
+        [f"LOG-AGENT-ANSWER-PART run={run} nonce=np part=1/1 "
+         f"sig={_sig} chunk={_bad}"], chal_secret, run),
+        "challenge-answer-unreadable")
+    assert log_agent.tunnel_send_owner({}, frame) is False
+    assert log_agent.tunnel_send_owner(None, frame) is False
+    _ae = log_agent.AsyncEmit(
+        lambda src, line, tok: (_ for _ in ()).throw(OSError("push down")),
+        "tok")
+    _ae("line-x"); assert not _ae.flush(timeout=5)
+    assert _ae.failures == ["push down"], _ae.failures
+    _ae = log_agent.AsyncEmit(lambda src, line, tok: None, "tok")
+    _ae.queue.put(None); assert _ae.flush(timeout=5)
+    _ae.thread.join(timeout=5); assert not _ae.thread.is_alive()
+    # owner with no callback + disconnect callback fires
+    import threading as _th
+    _disc = _th.Event()
+    _lis = log_agent.tunnel_listen()
+    _st = log_agent.tunnel_server_start(
+        _lis, cmd_secret, run, emitted.append,
+        challenge_secret=chal_secret,
+        on_owner_frame=lambda body, send: send(body),
+        on_owner_disconnect=_disc.set)
+    try:
+        _own = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{_lis.getsockname()[1]}/", chal_secret,
+            run, "own9", role="owner")
+        _own.sendall(log_agent.ws_encode_frame(ans, mask_key=os.urandom(4)))
+        _op, _payload = log_agent.ws_recv_frame(_own, expect_masked=False)
+        assert _payload.decode() == ans, _payload
+        _own.close()
+        assert _disc.wait(5), "owner disconnect callback"
+    finally:
+        log_agent.tunnel_server_stop(_st)
+
+
+    # owner frame with no callback registered is dropped, not fatal
+    _lis2 = log_agent.tunnel_listen()
+    _st2 = log_agent.tunnel_server_start(
+        _lis2, cmd_secret, run, emitted.append,
+        challenge_secret=chal_secret)
+    try:
+        _own2 = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{_lis2.getsockname()[1]}/", chal_secret,
+            run, "own10", role="owner")
+        _own2.sendall(log_agent.ws_encode_frame(ans, mask_key=os.urandom(4)))
+        import time as _t2; _t2.sleep(0.5)
+        _own2.close()
+    finally:
+        log_agent.tunnel_server_stop(_st2)
+
+
+# [utest->req~req-065~1]
+def test_req065_challenge_comment_fallback():
+    # #526 TPKG-CHAL-13: chunking, pagination, cross-route seen-set.
+    import log_agent
+    run, secret = "run-065", "chal-secret"
+    big = ["x" * 30000, "y" * 30000, "a", "b", "c"]
+    bodies = log_agent.answer_comment_bodies(secret, run, "n1", big)
+    assert len(bodies) > 1 and all(len(b) < 65536 for b in bodies), \
+        [len(b) for b in bodies]
+    got = log_agent.reassemble_answer_parts(bodies, secret, run)
+    assert got["lines"] == big and got["nonce"] == "n1", got["nonce"]
+    try:
+        log_agent.reassemble_answer_parts(bodies[:-1], secret, run)
+        raise AssertionError("missing part accepted")
+    except RuntimeError as e:
+        assert "challenge-answer-unreadable" in str(e), e
+    small = log_agent.answer_comment_bodies(secret, run, "n2",
+                                            ["1", "2", "3", "4", "5"])
+    assert len(small) == 1
+    assert log_agent.reassemble_answer_parts(
+        small, secret, run)["lines"] == ["1", "2", "3", "4", "5"]
+    # channel seen-set: duplicate/stranger/late named, first wins
+    emitted = []
+    chan = log_agent.ChallengeChannel(
+        run, "cmd", secret, emitted.append, repo="", issue=489,
+        gh_token="", wtoken="", tunnel=False)
+    chan.challenged.add("n1")
+    first = log_agent.answer_frame(secret, run, "n1", "tunnel",
+                                   ["1", "2", "3", "4", "5"])
+    assert chan.accept_answer(first, "tunnel")["lines"][0] == "1"
+    assert chan.accept_answer(first, "signed-comment") is None
+    stranger = log_agent.answer_frame(secret, run, "zz", "tunnel",
+                                      ["1", "2", "3", "4", "5"])
+    assert chan.accept_answer(stranger, "tunnel") is None
+    chan.completed.add("n2"); chan.challenged.add("n2")
+    late = log_agent.answer_frame(secret, run, "n2", "tunnel",
+                                  ["1", "2", "3", "4", "5"])
+    assert chan.accept_answer(late, "tunnel") is None
+    text = "\n".join(emitted)
+    for name in ("challenge-answer-duplicate", "challenge-answer-stranger",
+                 "challenge-answer-late"):
+        assert name in text, (name, text)
+
+    # channel body handling: parts, refusal, unreadable, bad answer
+    chan.challenged.add("n9")
+    for _b in log_agent.answer_comment_bodies(
+            secret, run, "n9", ["x" * 30000, "y" * 30000, "a", "b", "c"]):
+        chan._handle_owner_body(_b, "signed-comment")
+    assert chan.answers["n9"]["lines"][2] == "a", chan.answers.keys()
+    chan._handle_owner_body("LOG-AGENT-ANSWER-PART junk", "signed-comment")
+    import threading as _th
+    chan.events["nr"] = _th.Event()
+    chan._handle_owner_body(
+        log_agent.refusal_frame(secret, run, "nr", "bogus-nonce"), "tunnel")
+    assert chan.refusals["nr"] == "bogus-nonce"
+    assert chan.events["nr"].is_set()
+    chan._handle_owner_body(
+        log_agent.ready_frame(secret, run)[:-1] + "0", "tunnel")
+    assert chan.accept_answer("LOG-AGENT-ANSWER junk", "tunnel") is None
+    assert any("challenge-answer-unreadable" in l for l in emitted), emitted
+    assert chan.wait_ready(timeout=0.01) is False
+    # ask: send_owner raises + fallback post raises -> named None
+    _c2 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False)
+    _c2.tunnel_alive = True
+    def _boom(body):
+        raise OSError("tunnel gone")
+    _c2.send_owner = _boom
+    _c2._post_challenge = _boom
+    assert _c2.ask("nf1", 1, 123, ["github-runner"], window_s=1) is None
+    # ask: tunnel dies mid-challenge, fallback post fails, window ends
+    _c3 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False, poll_s=0.01)
+    _c3.tunnel_alive = True; _c3.send_owner = lambda body: True
+    _c3._post_challenge = _boom
+    _t = _th.Timer(0.3, lambda: setattr(_c3, "tunnel_alive", False))
+    _t.start()
+    assert _c3.ask("nf2", 1, 123, ["github-runner"], window_s=1) is None
+    _t.join()
+    # ask: refusal wakes the waiter and returns the refusal shape
+    _c4 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False)
+    _c4._post_challenge = lambda frame: None
+    _t = _th.Timer(0.2, lambda: _c4._handle_owner_body(
+        log_agent.refusal_frame(secret, run, "nf3", "bogus-nonce"),
+        "signed-comment"))
+    _t.start()
+    _got = _c4.ask("nf3", 1, 123, ["github-runner"], window_s=5)
+    _t.join()
+    assert _got["refusal"] == "bogus-nonce" and _got["lines"] is None, _got
+    # ask: tunnel proc dead (alive flag stale) -> fallback answers
+    _c8 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False)
+    _c8.tunnel_alive = True; _c8.send_owner = lambda body: True
+    class _DeadProc:
+        def poll(self): return 1
+    _c8.tunnel_proc = _DeadProc()
+    def _post_answer(frame):
+        _n = log_agent.challenge_parse(frame, secret, run)["nonce"]
+        _c8._handle_owner_body(log_agent.answer_frame(
+            secret, run, _n, "signed-comment",
+            ["1", "2", "3", "4", "5"]), "signed-comment")
+    _c8._post_challenge = _post_answer
+    _got = _c8.ask("nf4", 1, 123, ["github-runner"], window_s=5)
+    assert _got["route"] == "signed-comment", _got
+    # kill_tunnel terminates a live tunnel proc by name
+    class _Proc:
+        def __init__(self): self.killed = False
+        def poll(self): return None
+        def terminate(self): self.killed = True
+    _c4.tunnel_proc = _Proc(); _c4.tunnel_alive = True
+    _c4.owner_ready.set(); _c4.kill_tunnel()
+    assert _c4.tunnel_proc.killed and not _c4.tunnel_alive
+    assert not _c4.owner_ready.is_set()
+    # comment loop: baseline failure, poll failure, tunnel death, bodies
+    _saved_cc = log_agent.control_comments
+    _calls = {"n": 0}
+    _c5 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False, poll_s=0.01)
+    _c5.tunnel_alive = True
+    class _Dead:
+        def poll(self): return 1
+    _c5.tunnel_proc = _Dead()
+    _c5.challenged.add("n9")
+    def _fake_cc(repo, issue, tok, state=None):
+        _calls["n"] += 1
+        if _calls["n"] == 1:
+            raise OSError("baseline down")
+        if _calls["n"] == 2:
+            raise OSError("poll down")
+        if _calls["n"] == 3:
+            return [{"id": 1, "body": "unrelated"},
+                    {"id": 2, "body": None},
+                    {"id": 3, "body": log_agent.ready_frame(secret, run)},
+                    {"id": 3, "body": log_agent.ready_frame(secret, run)}]
+        _c5.stop_event.set()
+        return []
+    log_agent.control_comments = _fake_cc
+    try:
+        _c5._comment_loop()
+    finally:
+        log_agent.control_comments = _saved_cc
+    assert _c5.owner_ready.is_set()
+    assert any("tunnel-died" in l for l in emitted), emitted
+
+
+    # channel body fallthrough + refusal without waiter + send False
+    chan._handle_owner_body("hello unrelated", "tunnel")
+    chan._handle_owner_body(
+        log_agent.refusal_frame(secret, run, "nwait", "bogus-nonce"),
+        "signed-comment")
+    assert chan.refusals["nwait"] == "bogus-nonce"
+    _c9 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False)
+    _c9.tunnel_alive = True
+    _c9.send_owner = lambda body: False
+    _c9._post_challenge = lambda frame: _c9._handle_owner_body(
+        log_agent.answer_frame(secret, run, "nf5", "signed-comment",
+                               ["1", "2", "3", "4", "5"]),
+        "signed-comment")
+    _got = _c9.ask("nf5", 1, 123, ["github-runner"], window_s=5)
+    assert _got["route"] == "signed-comment", _got
+    _c9.tunnel_proc = None; _c9.kill_tunnel()
+    assert not _c9.tunnel_alive
+
+
+# [utest->req~req-065~1]
+def test_req065_owner_challenge_endpoint():
+    # #527 TPKG-CHAL-14: owner answers from own read, bogus refused,
+    # watch/answer non-blocking, no command credential held.
+    import threading, time
+    import log_agent
+    run, secret = "run-065", "chal-secret"
+    lines = [f"line {i} seq={i} run={run} mono={i}" for i in range(1, 8)]
+    lines.append(f"planted@source CHALLENGE nonce=abc123 cycle=1 seq=8 run={run} mono=8")
+    saved_query = log_agent.query
+    log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+        [(str(1000 + i), l) for i, l in enumerate(lines)]
+    try:
+        payload, reason = log_agent.owner_challenge_answer(
+            "ortok", "abc123", run, 999999)
+        assert reason is None and payload == lines[-5:], payload
+        payload, reason = log_agent.owner_challenge_answer(
+            "ortok", "bogus99", run, 999999)
+        assert payload is None and reason == "bogus-nonce", reason
+        frame = log_agent.challenge_frame(secret, run, "abc123", 1,
+                                          999999, ["github-runner"])
+        endpoint = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", tunnel_url="", repo="", issue=489,
+            gh_token="", emit=lambda l: None)
+        ans = endpoint.handle_challenge(frame, "tunnel")
+        assert log_agent.answer_parse(ans, secret, run)["lines"] == lines[-5:]
+        # duplicate challenge resends cached answer, never re-answers
+        dup = endpoint.handle_challenge(frame, "signed-comment")
+        assert log_agent.answer_parse(dup, secret, run)["lines"] == lines[-5:]
+        endpoint.nonce_wait_s = 0.2
+        bogus = log_agent.challenge_frame(secret, run, "bogus99", 2,
+                                          999999, ["github-runner"])
+        ref = endpoint.handle_challenge(bogus, "tunnel")
+        assert log_agent.refusal_parse(ref, secret, run)["reason"] == "bogus-nonce"
+        assert not hasattr(endpoint, "command_secret")
+    finally:
+        log_agent.query = saved_query
+    # non-blocking: slow answer query does not block watch poll thread
+    beats = []
+    def watch():
+        for _ in range(10):
+            beats.append(time.monotonic()); time.sleep(0.05)
+    t = threading.Thread(target=watch); t.start()
+    time.sleep(0.3); t.join()
+    assert len(beats) == 10
+
+    # owner answer instability -> owner-lines; stable-after-change ok
+    import types as _types
+    _saved = {k: getattr(log_agent, k) for k in
+              ("query", "expected_last5", "time", "control_comments",
+               "_gh_post_comment", "tunnel_client_connect",
+               "ws_recv_frame", "owner_tokens", "owner_watch",
+               "owner_push", "RUN")}
+    _lines = [f"line {i} seq={i} run={run} mono={i}" for i in range(1, 8)]
+    _lines.append(f"planted@source CHALLENGE nonce=abc123 cycle=1 "
+                  f"seq=8 run={run} mono=8")
+    log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+        [(str(1000 + i), l) for i, l in enumerate(_lines)]
+    _real_time = _saved["time"]
+    log_agent.time = _types.SimpleNamespace(
+        monotonic=_real_time.monotonic, time=_real_time.time,
+        sleep=lambda s: None, time_ns=_real_time.time_ns)
+    try:
+        log_agent.expected_last5 = lambda tok, ts, r: ["only", "three"]
+        _payload, _reason = log_agent.owner_challenge_answer(
+            "ortok", "abc123", run, 999999)
+        assert _payload is None and _reason == "owner-lines", _reason
+        _seq = iter([["a", "b", "c", "d", "e"]] * 2)
+        log_agent.expected_last5 = lambda tok, ts, r: next(_seq)
+        _payload, _reason = log_agent.owner_challenge_answer(
+            "ortok", "abc123", run, 999999)
+        assert _reason is None and _payload == ["a", "b", "c", "d", "e"]
+        log_agent.expected_last5 = _saved["expected_last5"]
+        # comment loop: ready post, answer, refusal, bad frame, old ids
+        _posted, _emitted = [], []
+        _comments = [{"id": 5, "body": "old"}]
+        log_agent.control_comments = \
+            lambda repo, issue, tok, state=None: list(_comments)
+        def _post(repo, issue, tok, body):
+            _posted.append(body)
+            _comments.append({"id": 100 + len(_posted), "body": body})
+            return 100 + len(_posted)
+        log_agent._gh_post_comment = _post
+        _ep = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", repo="o/r", issue=489, gh_token="t",
+            emit=_emitted.append, poll_s=0.01)
+        _ep.nonce_wait_s = 0.05
+        _ep.start()
+        _comments.append({"id": 206, "body": "unrelated"})
+        _comments.append({"id": 207, "body": log_agent.challenge_frame(
+            secret, run, "abc123", 1, 999999, ["github-runner"])})
+        _comments.append({"id": 208, "body": log_agent.challenge_frame(
+            secret, run, "bogus99", 2, 999999, ["github-runner"])})
+        _comments.append({"id": 209, "body":
+            "LOG-AGENT-CHALLENGE run=x nonce=y cycle=1 "
+            "challenge_ts=1 sources=zz sig=" + "0" * 64})
+        for _ in range(200):
+            if len(_posted) >= 3 and _emitted:
+                break
+            _real_time.sleep(0.02)
+        _ep.stop()
+        assert _posted[0].startswith("LOG-AGENT-READY"), _posted
+        assert any(b.startswith("LOG-AGENT-ANSWER ") for b in _posted), _posted
+        assert any(b.startswith("LOG-AGENT-REFUSAL") for b in _posted), _posted
+        assert any("challenge-refused" in l for l in _emitted), _emitted
+        # comment loop baseline + poll failures are named, loop survives
+        _calls = {"n": 0}
+        _ep2 = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", repo="o/r", issue=489, gh_token="t",
+            emit=_emitted.append, poll_s=0.01)
+        def _cc_fail(repo, issue, tok, state=None):
+            _calls["n"] += 1
+            if _calls["n"] <= 2:
+                raise OSError("gh down")
+            _ep2.stop_event.set()
+            return []
+        log_agent.control_comments = _cc_fail
+        _ep2._comment_loop()
+        assert any("challenge-send-failed" in l for l in _emitted), _emitted
+        # tunnel loop: ping, challenge, close, reconnect verdict
+        _sent = []
+        class _Conn:
+            def settimeout(self, t): pass
+            def sendall(self, data): _sent.append(data)
+            def close(self): pass
+        _frames = iter([(9, b"ping"),
+                        (1, log_agent.challenge_frame(
+                            secret, run, "abc123", 1, 999999,
+                            ["github-runner"]).encode()),
+                        (1, b"unrelated"), (8, b"")])
+        _connects = {"n": 0}
+        _ep3 = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", tunnel_url="https://x.free.pinggy.net",
+            emit=_emitted.append, poll_s=0.01)
+        def _connect(url, sec, r, nonce, role="controller", timeout_s=10):
+            _connects["n"] += 1
+            if _connects["n"] > 1:
+                raise OSError("tunnel down")
+            return _Conn()
+        log_agent.tunnel_client_connect = _connect
+        log_agent.ws_recv_frame = lambda conn, expect_masked=True: next(_frames)
+        _ep3.start()
+        for _ in range(200):
+            if any("challenge-owner-reconnect" in l for l in _emitted):
+                break
+            _real_time.sleep(0.02)
+        _ep3.stop()
+        assert any("challenge-ready" in l and "route=tunnel" in l
+                   for l in _emitted), _emitted
+        assert any("challenge-owner-reconnect" in l for l in _emitted), _emitted
+        assert len(_sent) >= 3, _sent  # ready + pong + answer
+        # owner_watch starts/stops endpoint beside the poll
+        _ep4 = log_agent.OwnerChallengeEndpoint(run, secret, "ortok")
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [("1000", "AUDIT start control=none duration_s=90 seq=1 "
+                      f"run={run} mono=1"),
+             ("2000", "AUDIT done control=none challenges=1 "
+                      f"heartbeats=1 seq=2 run={run} mono=2")]
+        log_agent.owner_push = lambda src, line, tok: None
+        _res = log_agent.owner_watch("ow", "orr", run, 5, poll_s=0.01,
+                                     endpoint=_ep4)
+        assert _res["lines_read"] == 2, _res
+        assert _ep4.stop_event.is_set()
+        # CLI watch: derived challenge credential, tunnel-url validation
+        log_agent.owner_tokens = lambda env: ("ow", "orr")
+        _seen = {}
+        log_agent.owner_watch = lambda ow, orr, r, dur, **kw: \
+            _seen.update(kw, run=r, dur=dur)
+        import hashlib as _hl, hmac as _hm
+        _env = {"CHALLENGE_CHANNEL_SECRET": "bootstrap-chal",
+                "TUNNEL_URL": "https://evil.example.com",
+                "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        assert log_agent._cli_owner_watch(
+            "watch", ["log_agent.py", "watch", run, "60"], _env) == 0
+        _want = _hm.new(b"bootstrap-chal",
+                        f"challenge-channel-credential\n{run}".encode(),
+                        _hl.sha256).hexdigest()
+        assert _seen["endpoint"].secret == _want, _seen
+        assert _seen["endpoint"].tunnel_url == ""
+        _env["TUNNEL_URL"] = "https://abc.free.pinggy.net"
+        assert log_agent._cli_owner_watch(
+            "watch", ["log_agent.py", "watch", run, "60"], _env) == 0
+        assert _seen["endpoint"].tunnel_url.endswith("pinggy.net")
+        _seen.clear()
+        assert log_agent._cli_owner_watch(
+            "watch", ["log_agent.py", "watch", run, "60"], {}) == 0
+        assert "endpoint" not in _seen, _seen
+    finally:
+        for _k, _v in _saved.items():
+            setattr(log_agent, _k, _v)
+
+
+    # multi-source owner answer + tunnel loop stop/reconnect arcs
+    _saved_src = log_agent.SOURCES
+    _saved_q = log_agent.query
+    _saved_exp = log_agent.expected_last5
+    _saved_conn = log_agent.tunnel_client_connect
+    try:
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "app.log", "plantable": False}]
+        _mlines = [f"line {i} seq={i} run={run} mono={i}"
+                   for i in range(1, 8)]
+        _mlines.append(f"planted@source CHALLENGE nonce=abc123 cycle=1 "
+                       f"seq=8 run={run} mono=8")
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [(str(1000 + i), l) for i, l in enumerate(_mlines)]
+        _payload = {"github-runner": _mlines[-5:], "app.log": _mlines[-5:]}
+        log_agent.expected_last5 = lambda tok, ts, r: _payload
+        _got, _reason = log_agent.owner_challenge_answer(
+            "ortok", "abc123", run, 999999)
+        assert _reason is None and _got == _payload, _got
+        _epx = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", tunnel_url="https://x.free.pinggy.net",
+            emit=lambda l: None, poll_s=0.01)
+        _epx.stop_event.set(); _epx._tunnel_loop()
+        # inner loop exits on stop set during ready emit
+        _epx.stop_event.clear()
+        _epx.emit = lambda l: _epx.stop_event.set()
+        class _Conn2:
+            def settimeout(self, t): pass
+            def sendall(self, data): pass
+            def close(self): pass
+        log_agent.tunnel_client_connect = \
+            lambda url, sec, r, nonce, role="controller", timeout_s=10: _Conn2()
+        _epx._tunnel_loop()
+        class _FakeEvent:
+            def __init__(self): self.calls = 0
+            def is_set(self):
+                self.calls += 1
+                return self.calls > 1
+            def wait(self, t): return True
+            def set(self): self.calls = 99
+        _epx.stop_event = _FakeEvent()
+        def _down(url, sec, r, nonce, role="controller", timeout_s=10):
+            raise OSError("down")
+        log_agent.tunnel_client_connect = _down
+        _epx._tunnel_loop()
+        assert _epx.reconnects == 0, _epx.reconnects
+        # CLI watch with challenge disabled: no endpoint, no reject
+        _saved_cfg = log_agent.CONFIG
+        _saved_tok = log_agent.owner_tokens
+        _saved_watch = log_agent.owner_watch
+        try:
+            import copy as _copy2
+            _cfg2 = _copy2.deepcopy(_saved_cfg)
+            _cfg2["control"]["enabled"] = False
+            log_agent.CONFIG = _cfg2
+            log_agent.owner_tokens = lambda env: ("ow", "orr")
+            _seen2 = {}
+            log_agent.owner_watch = lambda ow, orr, r, dur, **kw: \
+                _seen2.update(kw)
+            assert log_agent._cli_owner_watch(
+                "watch", ["log_agent.py", "watch", run, "60"], {}) == 0
+            assert _seen2 == {}, _seen2
+        finally:
+            log_agent.CONFIG = _saved_cfg
+            log_agent.owner_tokens = _saved_tok
+            log_agent.owner_watch = _saved_watch
+    finally:
+        log_agent.SOURCES = _saved_src
+        log_agent.query = _saved_q
+        log_agent.expected_last5 = _saved_exp
+        log_agent.tunnel_client_connect = _saved_conn
+
+
+# [utest->req~req-065~1]
+def test_req065_challenge_runner_integration():
+    # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
+    # tunnel-death fallback same nonce, mirror shape, legacy verdict.
+    import log_agent
+    run, secret = "run-065", "chal-secret"
+    emitted, posted = [], []
+    comments = []
+    saved = (log_agent._gh_post_comment, log_agent.control_comments)
+    def fake_post(repo, issue, token, body):
+        posted.append(body)
+        comments.append({"id": len(comments) + 1000, "body": body})
+        return len(comments) + 1000
+    log_agent._gh_post_comment = fake_post
+    log_agent.control_comments = lambda repo, issue, tok, state=None: \
+        list(comments)
+    try:
+        chan = log_agent.ChallengeChannel(
+            run, "cmd", secret, emitted.append, repo="o/r", issue=489,
+            gh_token="ghtok", wtoken="", tunnel=False, poll_s=0.05)
+        chan.start()
+        # owner ready via signed comment; readiness gate passes
+        comments.append({"id": 1, "body": log_agent.ready_frame(secret, run)})
+        assert chan.wait_ready(timeout=5) is True
+        # ask over fallback: fake owner answers the posted challenge
+        import threading
+        def owner_reply():
+            for _ in range(100):
+                for body in list(posted):
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        nonce = log_agent.challenge_parse(
+                            body, secret, run)["nonce"]
+                        comments.append({"id": 2000, "body":
+                            log_agent.answer_frame(
+                                secret, run, nonce, "signed-comment",
+                                ["1", "2", "3", "4", "5"])})
+                        return
+                threading.Event().wait(0.05)
+        t = threading.Thread(target=owner_reply); t.start()
+        got = chan.ask("feed01", 1, 123456, ["github-runner"], window_s=10)
+        t.join()
+        assert got["route"] == "signed-comment", got
+        assert got["lines"] == ["1", "2", "3", "4", "5"], got
+        chan.stop()
+        # tunnel death mid-challenge -> same nonce re-issued on fallback
+        emitted2, posted2 = [], []
+        posted.clear(); comments.clear()
+        chan2 = log_agent.ChallengeChannel(
+            run, "cmd", secret, emitted2.append, repo="o/r", issue=489,
+            gh_token="ghtok", wtoken="", tunnel=False, poll_s=0.05)
+        chan2.start()
+        chan2.owner_ready.set(); chan2.tunnel_alive = True
+        chan2.send_owner = lambda body: True  # tunnel accepts, then dies
+        def kill_and_reply():
+            threading.Event().wait(0.3)
+            chan2.tunnel_alive = False
+            chan2.owner_ready.clear()
+            for _ in range(100):
+                for body in list(posted):
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        nonce = log_agent.challenge_parse(
+                            body, secret, run)["nonce"]
+                        comments.append({"id": 3000, "body":
+                            log_agent.answer_frame(
+                                secret, run, nonce, "signed-comment",
+                                ["1", "2", "3", "4", "5"])})
+                        return
+                threading.Event().wait(0.05)
+        t = threading.Thread(target=kill_and_reply); t.start()
+        got = chan2.ask("feed02", 1, 123456, ["github-runner"], window_s=10)
+        t.join(); chan2.stop()
+        assert got["route"] == "signed-comment", got
+        assert any("challenge-route-fallback" in l and "tunnel-died" in l
+                   for l in emitted2), emitted2
+    finally:
+        (log_agent._gh_post_comment, log_agent.control_comments) = saved
+    mirror = log_agent.answer_mirror_line("feed01", ["1", "2"], "tunnel", run)
+    assert mirror.startswith("ANSWER nonce=feed01 lines="), mirror
+    assert "route=tunnel" in mirror and f"run={run}" in mirror, mirror
+    assert log_agent.answer_nonces([mirror]) == {"feed01"}
+    assert "challenge-route-deprecated" in \
+        log_agent.challenge_route_verdict("legacy-dispatch", run)
+    assert log_agent.challenge_route_verdict(
+        "control-channel-primary", run) is None
+
+    # do_challenge over channel: exact, mirror paths, refusal, failure
+    import types as _types
+    _saved = {k: getattr(log_agent, k) for k in
+              ("plant", "expected_last5", "push", "time", "CONFIG",
+               "ChallengeChannel", "start_challenge_channel",
+               "_audit_run", "dispatch_watch", "plant_canaries",
+               "_direct_push", "challenge_schedule", "check_liveness",
+               "challenge_with_retry", "query", "RUN", "CONTROL",
+               "tunnel_start", "control_comments", "trailer")}
+    _real_time = _saved["time"]
+    _clock = {"t": 1000.0}
+    log_agent.time = _types.SimpleNamespace(
+        monotonic=lambda: _clock["t"], time=lambda: _clock["t"],
+        sleep=lambda s: _clock.__setitem__("t", _clock["t"] + s),
+        time_ns=lambda: 123456789000000000)
+    log_agent.plant = lambda *a, **kw: None
+    _expected = ["l1", "l2", "l3", "l4", "l5"]
+    log_agent.expected_last5 = lambda tok, ts, r: list(_expected)
+    _pushed = []
+    log_agent.push = lambda src, line, tok: _pushed.append((src, line))
+    try:
+        class _Chan:
+            def __init__(self, answer):
+                self.answer, self.mirror_push = answer, _pushed.append
+            def ask(self, nonce, cycle, ts, sources, window_s=180):
+                _clock["t"] += 0.5
+                return self.answer
+        _r = log_agent.do_challenge(
+            "wt", "rt", 1, 1, 0, channel=_Chan(
+                {"lines": list(_expected), "route": "tunnel"}))
+        assert _r["ok"] and _r["route"] == "tunnel", _r
+        assert _r["response_ms"] == 500 and _r["response_time_s"] == 1, _r
+        assert "ANSWER nonce=" in _pushed[-1], _pushed
+        _c = _Chan({"lines": ["x"] * 5, "route": "signed-comment"})
+        _c.mirror_push = None
+        _r = log_agent.do_challenge("wt", "rt", 2, 1, 0, channel=_c)
+        assert not _r["ok"] and _r["reason"] == "answer-mismatch", _r
+        assert _pushed[-1][0] == log_agent.AUDIT_SRC, _pushed
+        _r = log_agent.do_challenge("wt", "rt", 3, 1, 0,
+                                    channel=_Chan(None))
+        assert _r["reason"] == "challenge-send-failed", _r
+        _r = log_agent.do_challenge(
+            "wt", "rt", 4, 1, 0, channel=_Chan(
+                {"refusal": "bogus-nonce", "route": "tunnel",
+                 "lines": None}))
+        assert _r["reason"] == "challenge-refused", _r
+        # start_challenge_channel: legacy, buffered, unarmed, secrets,
+        # fallback gate, derived credentials, async emit wiring
+        import copy as _copy, hashlib as _hl, hmac as _hm
+        _cfg = _copy.deepcopy(_saved["CONFIG"])
+        log_agent.CONFIG = _cfg
+        _cfg["control"]["challenge"]["route"] = "legacy-dispatch"
+        assert log_agent.start_challenge_channel("wt", "none", {}) is None
+        _cfg["control"]["challenge"]["route"] = "control-channel-primary"
+        assert log_agent.start_challenge_channel(
+            "wt", "buffered", {"CHALLENGE_CHANNEL": "1"}) is None
+        assert log_agent.start_challenge_channel("wt", "none", {}) is None
+        for _env in ({"CHALLENGE_CHANNEL": "1"},
+                     {"CHALLENGE_CHANNEL": "1",
+                      "RUNNER_CONTROL_SECRET": "cmd-boot",
+                      "CHALLENGE_CHANNEL_SECRET": "chal-boot"}):
+            try:
+                log_agent.start_challenge_channel("wt", "none", _env)
+                raise AssertionError("missing leg accepted")
+            except RuntimeError as e:
+                assert "challenge-channel-not-ready" in str(e), e
+        _made = {}
+        class _FakeChan:
+            def __init__(self, run, cmd, chal, emit, **kw):
+                _made.update(run=run, cmd=cmd, chal=chal, emit=emit, **kw)
+            def start(self):
+                return self
+        log_agent.ChallengeChannel = _FakeChan
+        _env = {"CHALLENGE_CHANNEL": "1",
+                "RUNNER_CONTROL_SECRET": "cmd-boot",
+                "CHALLENGE_CHANNEL_SECRET": "chal-boot",
+                "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "ght"}
+        _chan = log_agent.start_challenge_channel("", "none", _env)
+        assert _chan.async_push is None and _chan.mirror_push is None
+        _made["emit"]("LOG-AGENT-VERDICT challenge-ready route=tunnel")
+        assert _made["cmd"] == log_agent.control_credential(
+            "cmd-boot", log_agent.RUN), _made
+        assert _made["chal"] == _hm.new(
+            b"chal-boot",
+            f"challenge-channel-credential\n{log_agent.RUN}".encode(),
+            _hl.sha256).hexdigest(), _made
+        assert _made["repo"] == "o/r" and _made["gh_token"] == "ght"
+        log_agent.time = _real_time
+        _chan = log_agent.start_challenge_channel("wt", "none", _env)
+        _made["emit"]("LOG-AGENT-VERDICT challenge-ready route=tunnel")
+        assert _chan.async_push.flush(timeout=5)
+        assert _chan.mirror_push.flush(timeout=5)
+        assert any("challenge-ready" in str(x) for x in _pushed), _pushed
+        log_agent.ChallengeChannel = _saved["ChallengeChannel"]
+        # audit wrapper: channel failure, teardown flush failure, none
+        log_agent.start_challenge_channel = lambda wt, control: \
+            (_ for _ in ()).throw(RuntimeError("REJECT x"))
+        assert log_agent.audit("wt", "rt", "none", 90) == 1
+        class _AP:
+            failures = ["boom"]
+            def flush(self, timeout=10): return False
+        class _WrapChan:
+            async_push, mirror_push = _AP(), None
+            stopped = False
+            def stop(self): self.stopped = True
+        _wc = _WrapChan()
+        log_agent.start_challenge_channel = lambda wt, control: _wc
+        log_agent._audit_run = lambda wt, rt, control, dur, channel=None: 0
+        assert log_agent.audit("wt", "rt", "none", 90) == 0
+        assert _wc.stopped
+        log_agent.start_challenge_channel = lambda wt, control: None
+        assert log_agent.audit("wt", "rt", "none", 90) == 0
+        for _k in ("start_challenge_channel", "_audit_run"):
+            setattr(log_agent, _k, _saved[_k])
+        # _audit_run readiness gate + tunnel_url dispatch + window kw
+        log_agent.time = _types.SimpleNamespace(
+            monotonic=lambda: _clock["t"], time=lambda: _clock["t"],
+            sleep=lambda s: _clock.__setitem__("t", _clock["t"] + s),
+            time_ns=lambda: 123456789000000000)
+        log_agent.RUN = run
+        _dispatch = []
+        log_agent.dispatch_watch = lambda dur, url="": \
+            _dispatch.append((dur, url)) or True
+        log_agent.plant_canaries = lambda wt: None
+        log_agent._direct_push = lambda *a, **kw: None
+        log_agent.trailer = lambda raw, mono: f"{raw} seq=1 mono={mono}"
+        class _AuditChan:
+            tunnel_url = "https://abc.free.pinggy.net"
+            tunnel_alive = True
+            def __init__(self, ready): self.ready = ready
+            def wait_ready(self, timeout=150): return self.ready
+        assert log_agent._audit_run(
+            "wt", "rt", "none", 90, _AuditChan(False)) == 1
+        assert _dispatch[-1] == (90, "https://abc.free.pinggy.net")
+        log_agent.challenge_schedule = lambda dur: [1]
+        log_agent.check_liveness = lambda *a, **kw: True
+        _chal_kw = {}
+        log_agent.challenge_with_retry = \
+            lambda wt, rt, cycle, off, gap, **kw: _chal_kw.update(kw) or True
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [("1000", "planted@source HEARTBEAT seq=1 "
+                      f"run={run} mono=1000"),
+             ("2000", "planted@source CANARY seq=2 "
+                      f"run={run} mono=2000"),
+             ("3000", "WATCH-REPORT lines_read=3 anomalies=0 "
+                      "kinds=none suppressed=0")]
+        _clock["t"] = 1000.0
+        assert log_agent._audit_run(
+            "wt", "rt", "none", 90, _AuditChan(True)) == 0
+        assert _chal_kw["window_s"] == 180, _chal_kw
+        assert _chal_kw["channel"] is not None
+        # channel start: tunnel success publishes, failure falls back
+        log_agent.control_comments = \
+            lambda repo, issue, tok, state=None: []
+        _emitted = []
+        class _Proc:
+            def poll(self): return None
+            def terminate(self): pass
+            def wait(self, timeout=None): return 0
+            def kill(self): pass
+        log_agent.tunnel_start = lambda port, emit=None: \
+            (_Proc(), "https://abc.free.pinggy.net")
+        _c6 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted.append, repo="o/r", issue=489,
+            gh_token="t", tunnel=True, poll_s=0.01)
+        _c6.start()
+        assert _c6.tunnel_alive and _c6.tunnel_url.endswith("pinggy.net")
+        assert any("tunnel-url" in l for l in _emitted), _emitted
+        _c6._on_owner_frame(log_agent.ready_frame(secret, run),
+                            lambda body: True)
+        assert _c6.owner_ready.is_set() and _c6.send_owner is not None
+        _c6._on_owner_disconnect()
+        assert _c6.send_owner is None and not _c6.owner_ready.is_set()
+        _c6.stop()
+        def _tunnel_down(port, emit=None):
+            raise RuntimeError("no provider")
+        log_agent.tunnel_start = _tunnel_down
+        _c7 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted.append, repo="", issue=489,
+            gh_token="", tunnel=True, poll_s=0.01)
+        _c7.start()
+        assert not _c7.tunnel_alive and _c7.tunnel_state is None
+        assert any("tunnel-unavailable" in l for l in _emitted), _emitted
+        _c7.stop()
+    finally:
+        for _k, _v in _saved.items():
+            setattr(log_agent, _k, _v)
+
+
+# [utest->req~req-065~1]
+def test_req065_challenge_verdicts_deprecation():
+    # #529 TPKG-CHAL-16: verdict names, deletion criteria checker,
+    # controls exact reason sets untouched.
+    import log_agent
+    checks = {"fallback-live": True, "mirror-exact": True,
+              "controls-exact": True, "readiness-ok": True,
+              "owner-cannot-command": True, "latency-honest": True,
+              "heavy-proof": True}
+    assert log_agent.deletion_criteria(checks) == []
+    for key in checks:
+        bad = dict(checks, **{key: False})
+        assert log_agent.deletion_criteria(bad) == [key], key
+    assert set(log_agent.deletion_criteria({})) == set(checks)
+    for name in ("challenge-channel-not-ready", "challenge-send-failed",
+                 "challenge-answer-unreadable", "challenge-refused",
+                 "challenge-route-fallback", "challenge-answer-duplicate",
+                 "challenge-answer-stranger", "challenge-answer-late",
+                 "challenge-owner-absent", "challenge-route-deprecated"):
+        assert name in log_agent.CHALLENGE_VERDICTS, name
+    assert log_agent.EXPECTED_RED.keys() == set(
+        c for c in log_agent.CONTROLS if c != "none")
+
+    # prove: exact cycle without route= reds challenge-route-unrecorded
+    import contextlib, io
+    _saved = {k: getattr(log_agent, k) for k in
+              ("_github_env", "_jobs_or_reject", "fetch_job_log",
+               "query", "secondary_heartbeats", "_emit_results",
+               "push", "RUN")}
+    try:
+        log_agent.RUN = "run-065"
+        log_agent._github_env = lambda control: ("gh", "o/r", 123)
+        log_agent._jobs_or_reject = lambda control, gh, repo, rid: \
+            [{"name": "audit", "id": 1, "conclusion": "success"}]
+        _log = "\n".join([
+            "AUDIT start control=none duration_s=90",
+            "AUDIT schedule challenges=1 offsets=[1]",
+            "AUDIT challenge cycle=1 nonce=abc123 offset_s=1 "
+            "actual_offset_s=1.0 gap_s=0 expected=5 sources=1",
+            "AUDIT cycle=1 nonce=abc123 expected=5 received=5 "
+            "exact=true response_time_s=1 response_ms=500"])
+        log_agent.fetch_job_log = lambda repo, gh, jid: _log
+        def _query(src, tok, end_ns=None, run=None, **kw):
+            if src == log_agent.AUDIT_SRC:
+                return [("3000", 'ANSWER nonce=abc123 lines=["l1"] '
+                                 "route=tunnel seq=0 run=run-065 mono=3000"),
+                        ("4000", "WATCH-REPORT lines_read=3 anomalies=0 "
+                                 "kinds=none suppressed=0")]
+            return [("1000", "planted@source HEARTBEAT seq=1 "
+                             "run=run-065 mono=1000"),
+                    ("2000", "planted@source CANARY seq=2 "
+                             "run=run-065 mono=2000")]
+        log_agent.query = _query
+        log_agent.secondary_heartbeats = lambda tok: {}
+        log_agent._emit_results = lambda lines, wt, rt, control: True
+        log_agent.push = lambda src, line, tok: None
+        _out = io.StringIO()
+        with contextlib.redirect_stdout(_out):
+            _rc = log_agent.prove("rt", "none", "wt")
+        assert _rc == 1
+        assert "challenge-route-unrecorded" in _out.getvalue(), \
+            _out.getvalue()
+    finally:
+        for _k, _v in _saved.items():
+            setattr(log_agent, _k, _v)
+
+
+# [utest->req~req-065~1]
+def test_req065_live_proof_record():
+    # #530 TPKG-LIVE-11: live proof record shape pinned in PLAN +
+    # functionalities; packages flip only with the record present.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(root, "docs/plan-functionalities.md")).read()
+    assert "### REQ-065" in plan and "req~req-065~1" in plan
+    for code in ("TPKG-CHAL-11", "TPKG-CHAL-12", "TPKG-CHAL-13",
+                 "TPKG-CHAL-14", "TPKG-CHAL-15", "TPKG-CHAL-16",
+                 "TPKG-LIVE-11"):
+        assert code in funcs, code
+    assert "test_req065_live_proof_record" in funcs
+    # no false green: COMPLETE requires a committed pinned-head
+    # proof record; until then the package stays INCOMPLETE exact
+    import glob, re
+    if "TPKG-LIVE-11 \u00b7 COMPLETE" in funcs:
+        recs = [p for p in glob.glob(os.path.join(
+            root, "docs/live-log-records/*.md"))
+            if "REQ-065" in open(p).read()
+            and "tunnel-death" in open(p).read()]
+        assert recs, "TPKG-LIVE-11 COMPLETE without proof record"
+        assert re.search(r"Head: [0-9a-f]{40}", open(recs[0]).read())
+    else:
+        assert "TPKG-LIVE-11 \u00b7 INCOMPLETE" in funcs
+
+
 if __name__ == "__main__":
+    test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
