@@ -3571,7 +3571,7 @@ def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
         bin_path or os.environ.get("SSH_BIN", "ssh")]
     try:
         proc = subprocess.Popen(
-            cmd + ["-o", "StrictHostKeyChecking=no",
+            cmd + ["-tt", "-o", "StrictHostKeyChecking=no",
                    "-o", "UserKnownHostsFile=/dev/null",
                    "-o", "ServerAliveInterval=30",
                    "-o", "ExitOnForwardFailure=yes"] + extra(port),
