@@ -8594,7 +8594,7 @@ def test_tpkg_tpkg_trace_04_complete():
         plan, re.M)
     counts = {c: sum(1 for s in sections if s[2] == c)
               for c in ("test", "demonstration", "inspection")}
-    assert counts == {"test": 46, "demonstration": 8,
+    assert counts == {"test": 47, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
     assert total == 46 + 8 + 11 == 65, total
