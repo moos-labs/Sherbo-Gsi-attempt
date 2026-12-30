@@ -22775,6 +22775,9 @@ def test_req065_challenge_runner_integration():
     # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
     # tunnel-death fallback same nonce, mirror shape, legacy verdict.
     import log_agent
+    # fake AUDIT/RUNTIME lines must not reach the job log: prove counts
+    # them in the audit job log and watch gates from AUDIT start
+    log_agent.print = lambda *a, **k: None
     run, secret = "run-065", "chal-secret"
     emitted, posted = [], []
     comments = []
@@ -23044,6 +23047,8 @@ def test_req065_challenge_runner_integration():
             setattr(log_agent, _k, _v)
 
 
+    del log_agent.print
+
 # [utest->req~req-065~1]
 def test_req065_challenge_verdicts_deprecation():
     # #529 TPKG-CHAL-16: verdict names, deletion criteria checker,
@@ -23136,6 +23141,22 @@ def test_req065_live_proof_record():
         assert re.search(r"Head: [0-9a-f]{40}", open(recs[0]).read())
     else:
         assert "TPKG-LIVE-11 \u00b7 INCOMPLETE" in funcs
+    # prove counts only the real audit section: fixture fake AUDIT
+    # lines before the last AUDIT start are not challenges (live
+    # run 52806406380 prove red on fixture pollution)
+    import log_agent
+    fake = ("AUDIT start control=none duration_s=90\n"
+            "AUDIT schedule challenges=1 offsets=[1]\n"
+            "AUDIT cycle=1 nonce=fake expected=5 received=5 "
+            "exact=true response_time_s=1 route=tunnel\n")
+    real = ("AUDIT start control=none duration_s=90\n"
+            "AUDIT schedule challenges=1 offsets=[1]\n"
+            "AUDIT cycle=1 nonce=real expected=5 received=5 "
+            "exact=true response_time_s=3 route=tunnel\n")
+    section = log_agent.audit_section(fake + real)
+    assert log_agent.challenged_nonces(section) == {"real"}, section
+    assert log_agent.audit_section(real) == real
+    assert log_agent.audit_section("no audit here") == "no audit here"
 
 
 if __name__ == "__main__":
