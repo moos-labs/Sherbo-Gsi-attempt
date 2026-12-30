@@ -165,7 +165,7 @@ New runner: generate runner-<slug>.yml from audit workflow; config pinned ATTEMP
 `req~req-017~1`
 Verification: test
 Needs: utest
-Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test/control shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges). Absent template fields reject `config-missing-field` by field name in both validators (#216), never default-filled; the shell reject-site denominator is 41 plus the CONFIG OK path.
+Config validation in clean code + validate-config.sh; bad config reject by name; gaps only narrow 60-600s countdown; only the primary source may be plantable, a plantable secondary rejects `config-source-plantable-secondary` (#128). Parity (#126): both validators give identical verdicts on one shared corpus fixture (template fidelity, wrong home, credential/unknown nested keys, source/inspection/runtime-test/control shapes), with the same reject names; shell pins match PLAN (labels `attempt job source`, reply window 180 s). An unfittable gap/duration combo rejects pre-launch at dispatch validation (`config-inspection-gaps-cannot-fit`, #132; buffered exempt, it defers challenges). Absent template fields reject `config-missing-field` by field name in both validators (#216), never default-filled; the shell reject-site denominator is 50 plus the CONFIG OK path.
 
 ### REQ-018 Owner read-selector
 `req~req-018~1`
@@ -1194,7 +1194,7 @@ Test packages (Muhammad, 2026-12-25): every functionality in
 fully covered (build-time and runtime/live where applicable), partial
 is INCOMPLETE with a GitHub issue until the package completes.
 Measured 2026-12-25 on main `a7787843`, updated per completed
-package: 106/115 COMPLETE = 92.2%
+package: 108/124 COMPLETE = 87.1% (REQ-065 denominator 117 -> 124, 7 packages INCOMPLETE until live proof)
 (build-time/runtime-live type split as last recounted, not
 recounted in the #266/#268/#269 motion).
 
@@ -1261,7 +1261,7 @@ are never embedded in the template.
    on main `1dbfcdb8` (#283: ratchets raised to measured minus
    epsilon, targets=9 then; targets=10 with the #373 watchdog
    measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
-   (ratchet 99.90, AST denominator pin 3294 after REQ-065 challenge channel #524-530 (2763 after #519 tunnel client ALPN + idle pooled sockets)), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
+   (ratchet 99.90, AST denominator pin 3311 after REQ-065 challenge channel #524-530 (2763 after #519 tunnel client ALPN + idle pooled sockets)), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
    (ratchet 98.19, AST denominator pin 147 after the #207
    equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local

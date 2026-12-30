@@ -275,8 +275,11 @@ if jqok 'has("control")'; then
             || reject "config-control-challenge-auth"
         fi
         if jqok '.control.challenge | has("answer_window_s")'; then
-          jqok '.control.challenge.answer_window_s | type == "number"
+          # jq cannot tell 180 from 180.0; clean validator rejects
+          # float, so the raw token must be an integer literal too
+          { jqok '.control.challenge.answer_window_s | type == "number"
                 and . == floor and . >= 30 and . <= 180' \
+            && grep -Eq '"answer_window_s"[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*[,}]' "$cfg"; } \
             || reject "config-control-challenge-window pinned-max=180"
         fi
         if jqok '.control.challenge | has("mirror")'; then

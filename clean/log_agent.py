@@ -1626,8 +1626,11 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
             got, route = got_answer["lines"], got_answer["route"]
             response_ms = int((time.monotonic() - dispatched) * 1000)
             phase = "challenge-mirror-failed"
-            push(AUDIT_SRC, answer_mirror_line(nonce, got, route, RUN),
-                 wtoken)
+            mirror = answer_mirror_line(nonce, got, route, RUN)
+            if getattr(channel, "mirror_push", None) is not None:
+                channel.mirror_push(mirror)  # async; flush at audit end
+            else:
+                push(AUDIT_SRC, mirror, wtoken)
             phase = "challenge-query-failed"
             expected = expected_last5(rtoken, ts, RUN)
             ok = got == expected and payload_ok(expected)
@@ -1729,8 +1732,9 @@ def start_challenge_channel(wtoken, control, env=None):
     if not decl["enabled"] or decl["route"] == "legacy-dispatch" \
             or control in ("buffered", "plant-off"):
         return None
-    if env.get("GITHUB_ACTIONS") != "true" or not env.get("RUN_ID"):
-        return None  # build fixtures on CI runners carry no RUN_ID
+    if env.get("GITHUB_ACTIONS") != "true" \
+            or not env.get("GITHUB_TOKEN"):
+        return None  # build fixtures carry no audit GITHUB_TOKEN
     cmd_secret = env.get(CONFIG["control"]["auth"]["credential_name"], "")
     chal_secret = env.get(decl["auth"]["credential_name"], "")
     if not cmd_secret or not chal_secret:
@@ -1749,6 +1753,8 @@ def start_challenge_channel(wtoken, control, env=None):
         gh_token=env.get("GITHUB_TOKEN", ""), wtoken=wtoken,
         tunnel=True, poll_s=1)
     channel.async_push = async_push
+    channel.mirror_push = (AsyncEmit(push, wtoken, source=AUDIT_SRC)
+                           if wtoken else None)
     return channel.start()
 
 def audit(wtoken, rtoken, control, dur):
@@ -1762,8 +1768,11 @@ def audit(wtoken, rtoken, control, dur):
     finally:
         if channel is not None:
             channel.stop()
-            if channel.async_push is not None:
-                channel.async_push.flush(timeout=10)
+            for ap in (channel.async_push,
+                       getattr(channel, "mirror_push", None)):
+                if ap is not None and not ap.flush(timeout=10):
+                    print(f"REJECT challenge-mirror-failed run={RUN} "
+                          f"failures={len(ap.failures)}", flush=True)
 
 def _audit_run(wtoken, rtoken, control, dur, channel=None):
     if not RUN: print("REJECT run-id-missing", flush=True); return 1
@@ -1815,6 +1824,10 @@ def _audit_run(wtoken, rtoken, control, dur, channel=None):
             if not check_liveness(rtoken, control, 60, "cycle-start"):
                 return 1
             chal_kw = {"channel": channel} if channel is not None else {}
+            _win = challenge_declaration(
+                CONFIG.get("control") or {})["answer_window_s"]
+            if channel is not None or _win != RESPONSE_WINDOW_S:
+                chal_kw["window_s"] = _win
             if not challenge_with_retry(wtoken, rtoken, cycle, off, gap,
                                         actual_offset_s=actual, **chal_kw):
                 return 1
@@ -4031,7 +4044,9 @@ def challenge_sign(secret, purpose, run, *parts):
                     hashlib.sha256).hexdigest()
 
 def challenge_frame(secret, run, nonce, cycle, ts, sources):
-    csv = ",".join(sources)
+    # source names may contain spaces: JSON+b64 token, signed as-is
+    csv = base64.urlsafe_b64encode(
+        json.dumps(list(sources)).encode()).decode()
     sig = challenge_sign(secret, "challenge", run, nonce, str(cycle),
                          str(ts), csv)
     return (f"LOG-AGENT-CHALLENGE run={run} nonce={nonce} cycle={cycle} "
@@ -4067,8 +4082,15 @@ def challenge_parse(body, secret, run):
     if not hmac.compare_digest(sig, challenge_sign(
             secret, "challenge", run, nonce, cycle, ts, csv)):
         raise RuntimeError(f"REJECT challenge-unauthenticated nonce={nonce}")
+    try:
+        sources = json.loads(base64.urlsafe_b64decode(csv))
+    except Exception:
+        raise RuntimeError("REJECT challenge-malformed")
+    if not isinstance(sources, list) or not sources or \
+            not all(isinstance(x, str) and x for x in sources):
+        raise RuntimeError("REJECT challenge-malformed")
     return {"run": crun, "nonce": nonce, "cycle": int(cycle),
-            "challenge_ts": int(ts), "sources": csv.split(",")}
+            "challenge_ts": int(ts), "sources": sources}
 
 def answer_frame(secret, run, nonce, route, lines):
     payload = json.dumps(lines)
@@ -5002,10 +5024,18 @@ def _cli_owner_watch(cmd, argv, env):
     decl = challenge_declaration(CONFIG.get("control") or {})
     chal_secret = env.get(decl["auth"]["credential_name"], "")
     endpoint = None
+    tunnel_url = env.get("TUNNEL_URL", "")
+    if tunnel_url and not re.fullmatch(
+            r"https://[a-z0-9.-]+\.(?:free\.pinggy\.net|"
+            r"run\.pinggy-free\.link|pinggy\.link|lhr\.life|"
+            r"serveo\.net|loca\.lt|trycloudflare\.com)/?",
+            tunnel_url):
+        print("REJECT challenge-tunnel-url-invalid", flush=True)
+        tunnel_url = ""
     if chal_secret and decl["enabled"]:
         endpoint = OwnerChallengeEndpoint(
             argv[2], chal_secret, orr,
-            tunnel_url=env.get("TUNNEL_URL", ""),
+            tunnel_url=tunnel_url,
             repo=env.get("GITHUB_REPOSITORY", ""),
             issue=CHALLENGE_ISSUE,
             gh_token=env.get("GITHUB_TOKEN", ""))

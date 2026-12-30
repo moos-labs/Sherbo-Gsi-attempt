@@ -71,7 +71,7 @@ clean-audit run). Legacy p1–p5 deleted
   Run identity carries `github.run_attempt` and same-attempt runners
   queue on an attempt concurrency lock (#131). The challenge goes into the log source's own stream, asking
   for the last 5 lines of every source; the owner answers over the
-  REQ-065 control channel (pinggy tunnel primary, signed-comment
+  REQ-064 control channel (REQ-065 answers; pinggy tunnel primary, signed-comment
   fallback named by verdict, readiness proven in setup before the
   countdown clock), never via a per-challenge owner dispatch
   (deprecated, deleted only after live proof).

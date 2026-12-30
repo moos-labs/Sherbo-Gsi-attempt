@@ -22411,6 +22411,18 @@ def test_req065_live_proof_record():
                  "TPKG-LIVE-11"):
         assert code in funcs, code
     assert "test_req065_live_proof_record" in funcs
+    # no false green: COMPLETE requires a committed pinned-head
+    # proof record; until then the package stays INCOMPLETE exact
+    import glob, re
+    if "TPKG-LIVE-11 \u00b7 COMPLETE" in funcs:
+        recs = [p for p in glob.glob(os.path.join(
+            root, "docs/live-log-records/*.md"))
+            if "REQ-065" in open(p).read()
+            and "tunnel-death" in open(p).read()]
+        assert recs, "TPKG-LIVE-11 COMPLETE without proof record"
+        assert re.search(r"Head: [0-9a-f]{40}", open(recs[0]).read())
+    else:
+        assert "TPKG-LIVE-11 \u00b7 INCOMPLETE" in funcs
 
 
 if __name__ == "__main__":
