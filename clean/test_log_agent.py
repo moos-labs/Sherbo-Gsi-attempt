@@ -22112,6 +22112,22 @@ def test_req065_challenge_config_validation():
     legacy = mut(lambda c: ch(c).update(route="legacy-dispatch"))
     assert log_agent._validate_config(legacy)["control"]["challenge"]["route"] == "legacy-dispatch"
 
+    # partial challenge declarations: absent auth/window/mirror pass
+    # the present-but-bad validator; absent challenge = legacy default
+    assert log_agent._validate_challenge(
+        {"enabled": True, "challenge": {"enabled": True}}) == {"enabled": True}
+    assert log_agent._validate_challenge(
+        {"enabled": True, "challenge": {
+            "enabled": True, "route": "control-channel-primary",
+            "fallback_route": "signed-comment-fallback"}})
+    _decl = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}})
+    assert _decl["challenge"]["enabled"] is False, _decl
+
+
 # [utest->req~req-065~1]
 def test_req065_challenge_tunnel_frames():
     # #525 TPKG-CHAL-12: role-tagged tunnel, domain-separated HMAC,
@@ -22301,6 +22317,22 @@ def test_req065_challenge_tunnel_frames():
         log_agent.tunnel_server_stop(_st)
 
 
+    # owner frame with no callback registered is dropped, not fatal
+    _lis2 = log_agent.tunnel_listen()
+    _st2 = log_agent.tunnel_server_start(
+        _lis2, cmd_secret, run, emitted.append,
+        challenge_secret=chal_secret)
+    try:
+        _own2 = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{_lis2.getsockname()[1]}/", chal_secret,
+            run, "own10", role="owner")
+        _own2.sendall(log_agent.ws_encode_frame(ans, mask_key=os.urandom(4)))
+        import time as _t2; _t2.sleep(0.5)
+        _own2.close()
+    finally:
+        log_agent.tunnel_server_stop(_st2)
+
+
 # [utest->req~req-065~1]
 def test_req065_challenge_comment_fallback():
     # #526 TPKG-CHAL-13: chunking, pagination, cross-route seen-set.
@@ -22450,6 +22482,27 @@ def test_req065_challenge_comment_fallback():
         log_agent.control_comments = _saved_cc
     assert _c5.owner_ready.is_set()
     assert any("tunnel-died" in l for l in emitted), emitted
+
+
+    # channel body fallthrough + refusal without waiter + send False
+    chan._handle_owner_body("hello unrelated", "tunnel")
+    chan._handle_owner_body(
+        log_agent.refusal_frame(secret, run, "nwait", "bogus-nonce"),
+        "signed-comment")
+    assert chan.refusals["nwait"] == "bogus-nonce"
+    _c9 = log_agent.ChallengeChannel(run, "cmd", secret, emitted.append,
+                                     repo="o/r", issue=489, gh_token="t",
+                                     tunnel=False)
+    _c9.tunnel_alive = True
+    _c9.send_owner = lambda body: False
+    _c9._post_challenge = lambda frame: _c9._handle_owner_body(
+        log_agent.answer_frame(secret, run, "nf5", "signed-comment",
+                               ["1", "2", "3", "4", "5"]),
+        "signed-comment")
+    _got = _c9.ask("nf5", 1, 123, ["github-runner"], window_s=5)
+    assert _got["route"] == "signed-comment", _got
+    _c9.tunnel_proc = None; _c9.kill_tunnel()
+    assert not _c9.tunnel_alive
 
 
 # [utest->req~req-065~1]
@@ -22642,6 +22695,79 @@ def test_req065_owner_challenge_endpoint():
     finally:
         for _k, _v in _saved.items():
             setattr(log_agent, _k, _v)
+
+
+    # multi-source owner answer + tunnel loop stop/reconnect arcs
+    _saved_src = log_agent.SOURCES
+    _saved_q = log_agent.query
+    _saved_exp = log_agent.expected_last5
+    _saved_conn = log_agent.tunnel_client_connect
+    try:
+        log_agent.SOURCES = [{"name": "github-runner", "plantable": True},
+                             {"name": "app.log", "plantable": False}]
+        _mlines = [f"line {i} seq={i} run={run} mono={i}"
+                   for i in range(1, 8)]
+        _mlines.append(f"planted@source CHALLENGE nonce=abc123 cycle=1 "
+                       f"seq=8 run={run} mono=8")
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [(str(1000 + i), l) for i, l in enumerate(_mlines)]
+        _payload = {"github-runner": _mlines[-5:], "app.log": _mlines[-5:]}
+        log_agent.expected_last5 = lambda tok, ts, r: _payload
+        _got, _reason = log_agent.owner_challenge_answer(
+            "ortok", "abc123", run, 999999)
+        assert _reason is None and _got == _payload, _got
+        _epx = log_agent.OwnerChallengeEndpoint(
+            run, secret, "ortok", tunnel_url="https://x.free.pinggy.net",
+            emit=lambda l: None, poll_s=0.01)
+        _epx.stop_event.set(); _epx._tunnel_loop()
+        # inner loop exits on stop set during ready emit
+        _epx.stop_event.clear()
+        _epx.emit = lambda l: _epx.stop_event.set()
+        class _Conn2:
+            def settimeout(self, t): pass
+            def sendall(self, data): pass
+            def close(self): pass
+        log_agent.tunnel_client_connect = \
+            lambda url, sec, r, nonce, role="controller", timeout_s=10: _Conn2()
+        _epx._tunnel_loop()
+        class _FakeEvent:
+            def __init__(self): self.calls = 0
+            def is_set(self):
+                self.calls += 1
+                return self.calls > 1
+            def wait(self, t): return True
+            def set(self): self.calls = 99
+        _epx.stop_event = _FakeEvent()
+        def _down(url, sec, r, nonce, role="controller", timeout_s=10):
+            raise OSError("down")
+        log_agent.tunnel_client_connect = _down
+        _epx._tunnel_loop()
+        assert _epx.reconnects == 0, _epx.reconnects
+        # CLI watch with challenge disabled: no endpoint, no reject
+        _saved_cfg = log_agent.CONFIG
+        _saved_tok = log_agent.owner_tokens
+        _saved_watch = log_agent.owner_watch
+        try:
+            import copy as _copy2
+            _cfg2 = _copy2.deepcopy(_saved_cfg)
+            _cfg2["control"]["enabled"] = False
+            log_agent.CONFIG = _cfg2
+            log_agent.owner_tokens = lambda env: ("ow", "orr")
+            _seen2 = {}
+            log_agent.owner_watch = lambda ow, orr, r, dur, **kw: \
+                _seen2.update(kw)
+            assert log_agent._cli_owner_watch(
+                "watch", ["log_agent.py", "watch", run, "60"], {}) == 0
+            assert _seen2 == {}, _seen2
+        finally:
+            log_agent.CONFIG = _saved_cfg
+            log_agent.owner_tokens = _saved_tok
+            log_agent.owner_watch = _saved_watch
+    finally:
+        log_agent.SOURCES = _saved_src
+        log_agent.query = _saved_q
+        log_agent.expected_last5 = _saved_exp
+        log_agent.tunnel_client_connect = _saved_conn
 
 
 # [utest->req~req-065~1]
