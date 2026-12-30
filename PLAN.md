@@ -1254,8 +1254,8 @@ are never embedded in the template.
    that stays above 90% still goes red. Measured fresh 2026-12-25
    on main `1dbfcdb8` (#283: ratchets raised to measured minus
    epsilon, targets=9 then; targets=10 with the #373 watchdog
-   measured 2026-12-26 on this lane): log_agent 2192/2194 = 99.91%
-   (ratchet 99.90), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
+   measured 2026-12-26 on this lane): log_agent 2889/2891 = 99.93%
+   (ratchet 99.90, AST denominator pin 2259 after the REQ-064 #496/#500 controller growth, measured 2026-12-30), coverage_gate 291/292 = 99.66% on local 3.12 (ratchet 98.23, AST denominator pin 207; co_lines covered set differs by version),
    mutmut_config 74/74 = 100% (#354 prune helper, AST denominator pin 64), mutmut_merge 164/167 = 98.20%
    (ratchet 98.19, AST denominator pin 147 after the #207
    equivalent final-condition removal), governance_gate 1058/1092 = 96.89% on local

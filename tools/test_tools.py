@@ -2711,7 +2711,7 @@ def test_tpkg_tpkg_test_03_complete():
     assert code.count("REJECT") == 3 + 1 + 2, code.count("REJECT")
     # PLAN measured table fresh (fractions from the gate run)
     plan = " ".join(open(os.path.join(ROOT, "PLAN.md")).read().split())
-    for needle in ("2192/2194 = 99.91%", "ratchet 99.90",
+    for needle in ("2889/2891 = 99.93%", "ratchet 99.90",
                    "164/167 = 98.20%", "ratchet 98.19",
                    "1058/1092 = 96.89%", "ratchet 96.53",
                    "governance_gate 1058/1092 = 96.89% on local "

@@ -9178,7 +9178,7 @@ def test_plan_current_numbers_208():
     plan = open(os.path.join(root, "PLAN.md")).read()
     flat = " ".join(plan.split())
     for needle in (
-            "2192/2194 = 99.91%",
+            "2889/2891 = 99.93%",
             "targets=10",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
@@ -19932,6 +19932,8 @@ def test_req064_controller_auto_create_teardown():
         "ctrl-on", cfg_on, audit_wf, ["clean-audit.yml"])
     assert out.count("control-controller start") == 1, out
     assert out.count("control-controller teardown") == 1
+    assert out.count("set -o pipefail") == \
+        audit_wf.count("set -o pipefail") + 2
     assert "if: always()" in out.split(
         "control-controller teardown")[0].rsplit("- name:", 1)[1]
     assert out.count("issues: write") == 1
@@ -20044,6 +20046,7 @@ def test_req064_monitor_silence_latency_verdicts():
     assert any("heartbeat" in l for l in emitted), emitted
     assert any("RUNNER-CONTROL tunnel run=run-9-1 INF registered" in l
                for l in emitted), emitted
+    assert all("run=run-9-1" in l for l in emitted), emitted
     emitted.clear()
     assert ctl.poll_once() == []  # same episode, not re-emitted
     now[0] = 1030.0  # heartbeat gap 25s > bound 15s: silence
