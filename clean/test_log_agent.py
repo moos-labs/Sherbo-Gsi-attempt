@@ -21253,6 +21253,34 @@ def test_req064_controller_cli_and_default_starters():
 
 
 # [utest->req~req-064~1]
+def test_req064_controller_agent_not_ready_fallback():
+    # #496/#500: agent dies before ready -> named route-fallback
+    # verdict, endpoint signed-comment-fallback, never fake tunnel.
+    import log_agent
+    decl = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}})
+    lines = []
+    class Dead:
+        def lines(self): return []
+        def alive(self): return False
+        def stop(self): return True
+    c = log_agent.ControlController(
+        decl, "run-nr", "bootstrap-test", lines.append,
+        start_agent=lambda cred, dur, route="tunnel-primary": Dead(),
+        ready_wait_s=5)
+    c.start()
+    assert c.route_active == "signed-comment-fallback", lines
+    assert c.endpoint == "signed-comment-fallback"
+    assert any("runner-control-route-fallback" in l
+               and "reason=agent-not-ready" in l for l in lines), lines
+    c.teardown()
+    assert c.revoked is True
+
+
+# [utest->req~req-064~1]
 def test_req064_controller_failure_branches():
     # #496/#500 branch exactness: every failure path named, no
     # silent ok, teardown judged by leak verdict not by hope.
@@ -21458,7 +21486,7 @@ def test_req064_controller_failure_branches():
 
 
 if __name__ == "__main__":
-    test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
+    test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
