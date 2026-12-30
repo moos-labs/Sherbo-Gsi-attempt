@@ -37,6 +37,29 @@ jobs:
           echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared" | sha256sum -c -
           chmod +x /tmp/cloudflared
           /tmp/cloudflared --version
+      - name: tunnel WebSocket smoke (#497, local route proof)
+        timeout-minutes: 2
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "clean")
+          import log_agent
+          secret = os.environ["RUNNER_CONTROL_SECRET"]
+          listener = log_agent.tunnel_listen()
+          state = log_agent.tunnel_server_start(
+              listener, secret, log_agent.RUN, print)
+          port = listener.getsockname()[1]
+          conn = log_agent.tunnel_client_connect(
+              f"ws://127.0.0.1:{port}/", secret, log_agent.RUN,
+              "smoke-auth")
+          lines, rc, latency = log_agent.tunnel_client_command(
+              conn, secret, log_agent.RUN, "smoke",
+              "echo tunnel-smoke-ok")
+          conn.close(); log_agent.tunnel_server_stop(state)
+          assert lines == ["tunnel-smoke-ok"] and rc == 0, (lines, rc)
+          assert latency is not None and latency < 1000, latency
+          print(f"tunnel-smoke ok latency_ms={latency:.1f}")
+          PY
       - name: control agent (REQ-063 #489 + REQ-064 tunnel #497)
         timeout-minutes: 12
         run: python3 clean/log_agent.py control-agent
