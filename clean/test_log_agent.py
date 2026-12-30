@@ -21212,7 +21212,7 @@ def test_req064_controller_cli_and_default_starters():
             8765, bin_path=fake)
         assert url == "https://fake-words.lhr.life", url
         ssh_argv = open(argv_file).read()
-        assert "-tt" in ssh_argv, (
+        assert "-tt" in ssh_argv.split(), (
             "test_req064_controller_cli_and_default_starters "
             f"ssh-tty {ssh_argv}")
         assert "-p 443" in ssh_argv, (
