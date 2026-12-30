@@ -3107,7 +3107,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
                 listener, secret, RUN, emit, seen=seen,
                 seen_lock=seen_lock)
             tunnel_proc, tunnel_url = tunnel_start(
-                listener.getsockname()[1], bin_path=cloudflared_bin)
+                listener.getsockname()[1], bin_path=cloudflared_bin,
+                emit=emit)
             tunnel_publish_url(emit, tunnel_url, RUN)
             route = "tunnel-primary"
         except RuntimeError as e:
@@ -3574,8 +3575,9 @@ def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
                    "-o", "UserKnownHostsFile=/dev/null",
                    "-o", "ServerAliveInterval=30",
                    "-o", "ExitOnForwardFailure=yes",
+                   "-p", "443",
                    "-R", f"80:localhost:{port}",
-                   "nokey@localhost.run"],
+                   "nokey@ssh.localhost.run"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True)
     except OSError as e:
@@ -3597,12 +3599,15 @@ def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
     proc.kill(); proc.wait()
     raise RuntimeError("REJECT tunnel-url-timeout")
 
-def tunnel_start(port, bin_path=None, timeout_s=30):
+def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
     """Primary localhost.run (#509), cloudflared named fallback;
     both failing rejects with both reasons named."""
     try:
         return tunnel_start_localhost_run(port, timeout_s=timeout_s)
     except RuntimeError as first:
+        if emit is not None:
+            emit(f"REJECT tunnel-localhost-run-unavailable "
+                 f"detail={first} fallback=cloudflared")
         try:
             return tunnel_start_cloudflared(
                 port, bin_path=bin_path, timeout_s=timeout_s)
