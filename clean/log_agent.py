@@ -3888,6 +3888,21 @@ def tunnel_label(attempt, run):
                    f"{attempt}-{run}".lower()).strip("-")[:63].strip("-")
     return label or "attempt"
 
+def _sish_identity_args():
+    """REQ-066 (#533): relay requires key auth (never a public relay);
+    the SISH_SSH_PRIVATE_KEY repo secret becomes a 0600 identity file,
+    its value never in argv or a log line. No secret -> no identity,
+    the relay rejects and the chain falls back by verdict."""
+    key = os.environ.get("SISH_SSH_PRIVATE_KEY", "")
+    if not key.strip():
+        return []
+    path = f"/tmp/sish-client-{os.getpid()}.key"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key if key.endswith("\n") else key + "\n")
+    os.chmod(path, 0o600)
+    return ["-i", path, "-o", "IdentitiesOnly=yes"]
+
 def tunnel_start_sish(port, bin_path=None, timeout_s=30, label=None):
     """REQ-066 (#533) primary: own sish relay, fixed host
     https://<label>.t.moos.sherbeeny.com auto-created per attempt
@@ -3895,10 +3910,12 @@ def tunnel_start_sish(port, bin_path=None, timeout_s=30, label=None):
     label = label or tunnel_label(CONFIG["attempt"], RUN)
     url_re = re.compile(
         r"https://" + re.escape(label) + r"\.t\.moos\.sherbeeny\.com")
+    identity = _sish_identity_args()
     return _tunnel_start_ssh(
         port, bin_path, timeout_s,
-        lambda p: ["-p", "2222", "-R", f"{label}:80:localhost:{p}",
-                   "t.moos.sherbeeny.com"], url_re)
+        lambda p: identity + ["-p", "2222", "-R",
+                              f"{label}:80:localhost:{p}",
+                              "t.moos.sherbeeny.com"], url_re)
 
 def tunnel_start_pinggy(port, bin_path=None, timeout_s=30):
     """Pinggy SSH reverse tunnel (#521 primary: loca.lt WS upgrade
