@@ -33,6 +33,15 @@
     "challenge_gap_min_s": 60,
     "challenge_gap_max_s": 600
   },
+  "control": {
+    "_comment": "REQ-064 realtime runner control declared here: tunnel-primary route, signed-comment-fallback only when the tunnel fails (fallback latency not sub-second), auth is a credential NAME reference only (never a value), heartbeat gap bound <=15s, primary latency bound sub-second; invalid shapes reject by name (config-control-*).",
+    "enabled": true,
+    "route": "tunnel-primary",
+    "fallback_route": "signed-comment-fallback",
+    "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+    "heartbeat_max_gap_s": 15,
+    "latency_bound_s": 0.9
+  },
   "runtime_tests": [
     {
       "name": "folder-readback",
