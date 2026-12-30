@@ -23,6 +23,7 @@ jobs:
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       RUNNER_CONTROL_SECRET: ${{ secrets.RUNNER_CONTROL_SECRET }}
+      SISH_SSH_PRIVATE_KEY: ${{ secrets.SISH_SSH_PRIVATE_KEY }}
       GITHUB_TOKEN: ${{ github.token }}
       CONTROL_TUNNEL: "1"
       CLOUDFLARED_BIN: /tmp/cloudflared

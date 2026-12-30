@@ -23366,8 +23366,48 @@ def test_req066_fixed_tunnel_host_pattern():
     assert "comments = paged(f\"/issues/{i['number']}/comments\")" in gov_wf
 
 
+# [utest->req~req-066~1]
+def test_req066_sish_auth_identity():
+    # REQ-066 (#533): relay requires key auth; runner presents the
+    # SISH_SSH_PRIVATE_KEY secret as a 0600 identity file, never argv/log
+    import stat, tempfile
+    import log_agent
+    saved = os.environ.get("SISH_SSH_PRIVATE_KEY")
+    try:
+        os.environ["SISH_SSH_PRIVATE_KEY"] = "fake-key-body"
+        with tempfile.TemporaryDirectory() as td:
+            fake = os.path.join(td, "ssh-sish")
+            argv_file = os.path.join(td, "argv")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\necho \"$@\" > " + argv_file + "\n"
+                        "echo 'HTTPS: https://lbl-2.t.moos.sherbeeny.com'\n"
+                        "sleep 30\n")
+            os.chmod(fake, stat.S_IRWXU)
+            proc, url = log_agent.tunnel_start_sish(
+                8765, bin_path=fake, timeout_s=5, label="lbl-2")
+            try:
+                assert url == "https://lbl-2.t.moos.sherbeeny.com", url
+                argv = open(argv_file).read().split()
+                assert "-i" in argv and "IdentitiesOnly=yes" in argv, argv
+                key_path = argv[argv.index("-i") + 1]
+                assert open(key_path).read() == "fake-key-body\n"
+                assert stat.S_IMODE(os.stat(key_path).st_mode) == 0o600
+                assert "fake-key-body" not in " ".join(argv), argv
+            finally:
+                proc.terminate(); proc.wait(timeout=5)
+        # no secret in env: no identity args (relay rejects, chain falls
+        # back by verdict; never a fake endpoint)
+        os.environ.pop("SISH_SSH_PRIVATE_KEY", None)
+        assert log_agent._sish_identity_args() == []
+    finally:
+        if saved is None:
+            os.environ.pop("SISH_SSH_PRIVATE_KEY", None)
+        else:
+            os.environ["SISH_SSH_PRIVATE_KEY"] = saved
+
+
 if __name__ == "__main__":
-    test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
