@@ -20018,6 +20018,8 @@ def test_req064_tunnel_ws_transport_auth():
         calls["n"] += 1
         return comments[:1] if calls["n"] == 1 else comments
     pushed = []
+    saved_ssh_bin = os.environ.get("SSH_BIN")
+    os.environ["SSH_BIN"] = "/nonexistent/ssh-509"
     saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
     log_agent.gh_get = fake_get
     log_agent.push = lambda src, line, tok: pushed.append(line)
@@ -20041,6 +20043,10 @@ def test_req064_tunnel_ws_transport_auth():
                  and " heartbeat " not in l]
         assert kinds == ["tunnel-unavailable", "ready", "exec",
                          "out", "done", "end"], kinds
+        if saved_ssh_bin is None:
+            os.environ.pop("SSH_BIN", None)
+        else:
+            os.environ["SSH_BIN"] = saved_ssh_bin
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
                  "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
@@ -21245,13 +21251,25 @@ def test_req064_controller_cli_and_default_starters():
             assert False
         except RuntimeError as e:
             assert "tunnel-unavailable-providers" in str(e), e
-            assert "localhost-run=" in str(e), e
+            assert "localhost-run=" in str(e), (
+                "test_req064_controller_cli_and_default_starters "
+                f"serveo-chain {e}")
+            assert "serveo=" in str(e), e
             assert "cloudflared=" in str(e), e
         finally:
             if saved_ssh is None:
                 _os.environ.pop("SSH_BIN", None)
             else:
                 _os.environ["SSH_BIN"] = saved_ssh
+    with tempfile.TemporaryDirectory() as td:
+        fake = _os.path.join(td, "ssh-serveo")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho 'Forwarding HTTP traffic from "
+                    "https://fake-words.serveo.net'\nsleep 30\n")
+        _os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_serveo(8765, bin_path=fake)
+        assert url == "https://fake-words.serveo.net", url
+        proc.terminate(); proc.wait(timeout=5)
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
     saved_env = {k: _os.environ.get(k) for k in

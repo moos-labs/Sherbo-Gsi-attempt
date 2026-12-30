@@ -3562,11 +3562,10 @@ def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
     raise RuntimeError("REJECT tunnel-url-timeout")
 
 _LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
+_SERVEO_URL_RE = re.compile(
+    r"Forwarding HTTP traffic from (https://[a-z0-9-]+\.serveo\.net)")
 
-def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
-    """Spawn localhost.run SSH reverse tunnel (#509: VM egress
-    stalls TLS to *.trycloudflare.com, *.lhr.life passes) and
-    return (proc, https URL); missing/exited/timeout reject."""
+def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
     cmd = bin_path if isinstance(bin_path, list) else [
         bin_path or os.environ.get("SSH_BIN", "ssh")]
     try:
@@ -3574,10 +3573,7 @@ def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
             cmd + ["-o", "StrictHostKeyChecking=no",
                    "-o", "UserKnownHostsFile=/dev/null",
                    "-o", "ServerAliveInterval=30",
-                   "-o", "ExitOnForwardFailure=yes",
-                   "-p", "443",
-                   "-R", f"80:localhost:{port}",
-                   "nokey@ssh.localhost.run"],
+                   "-o", "ExitOnForwardFailure=yes"] + extra(port),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True)
     except OSError as e:
@@ -3590,31 +3586,55 @@ def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
             chunk = os.read(proc.stdout.fileno(), 65536).decode(
                 "utf-8", "replace")
             buf += chunk
-            m = _LHR_URL_RE.search(buf)
+            m = url_re.search(buf)
             if m:
-                return proc, m.group(0)
+                return proc, m.group(m.lastindex or 0)
         if proc.poll() is not None:
+            tail = " ".join(buf.split())[-160:]
             raise RuntimeError(
-                f"REJECT tunnel-ssh-exited rc={proc.returncode}")
+                f"REJECT tunnel-ssh-exited rc={proc.returncode} "
+                f"tail={tail}")
     proc.kill(); proc.wait()
     raise RuntimeError("REJECT tunnel-url-timeout")
 
+def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
+    """Spawn localhost.run SSH reverse tunnel (#509: VM egress
+    stalls TLS to *.trycloudflare.com, *.lhr.life passes) and
+    return (proc, https URL); missing/exited/timeout reject."""
+    return _tunnel_start_ssh(
+        port, bin_path, timeout_s,
+        lambda p: ["-p", "443", "-R", f"80:localhost:{p}",
+                   "nokey@ssh.localhost.run"], _LHR_URL_RE)
+
+def tunnel_start_serveo(port, bin_path=None, timeout_s=30):
+    """Serveo SSH reverse tunnel (#509 second provider: ssh to
+    localhost.run exits rc=255 from the runner, *.serveo.net TLS
+    passes VM egress); same reject names."""
+    return _tunnel_start_ssh(
+        port, bin_path, timeout_s,
+        lambda p: ["-R", f"80:localhost:{p}", "serveo.net"],
+        _SERVEO_URL_RE)
+
 def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
-    """Primary localhost.run (#509), cloudflared named fallback;
-    both failing rejects with both reasons named."""
-    try:
-        return tunnel_start_localhost_run(port, timeout_s=timeout_s)
-    except RuntimeError as first:
-        if emit is not None:
-            emit(f"REJECT tunnel-localhost-run-unavailable run={RUN} "
-                 f"detail={first} fallback=cloudflared")
+    """Primary localhost.run, serveo second, cloudflared named
+    fallback (#509); all failing rejects with reasons named."""
+    reasons = []
+    for name, starter in (("localhost-run", tunnel_start_localhost_run),
+                          ("serveo", tunnel_start_serveo)):
         try:
-            return tunnel_start_cloudflared(
-                port, bin_path=bin_path, timeout_s=timeout_s)
-        except RuntimeError as second:
-            raise RuntimeError(
-                f"REJECT tunnel-unavailable-providers "
-                f"localhost-run={first} cloudflared={second}")
+            return starter(port, timeout_s=timeout_s)
+        except RuntimeError as e:
+            reasons.append(f"{name}={e}")
+            if emit is not None:
+                emit(f"REJECT tunnel-{name}-unavailable run={RUN} "
+                     f"detail={e} fallback=next-provider")
+    try:
+        return tunnel_start_cloudflared(
+            port, bin_path=bin_path, timeout_s=timeout_s)
+    except RuntimeError as second:
+        raise RuntimeError(
+            "REJECT tunnel-unavailable-providers "
+            + " ".join(reasons) + f" cloudflared={second}")
 
 def _tunnel_teardown(state, proc):
     if proc is not None and proc.poll() is None:
