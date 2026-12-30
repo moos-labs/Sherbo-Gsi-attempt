@@ -84,11 +84,9 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
-            if here == "control.auth":
-                continue  # #495 name-ref subtree, shape judged there
-            if _CRED_KEY.search(k):
+            if _CRED_KEY.search(k) and here != "control.auth":
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
-            _reject_credential_keys(v, here)
+            _reject_credential_keys(v, here) if here != "control.auth" else None  # #495 name-ref subtree
     elif isinstance(node, list):
         for i, v in enumerate(node):
             _reject_credential_keys(v, f"{prefix}.{i}")
