@@ -3354,19 +3354,34 @@ def tunnel_listen():
     listener.settimeout(0.5)
     return listener
 
-def _ws_read_headers(conn):
-    data = b""
+def _ws_read_headers(conn, after_first_byte_timeout=None):
+    data, deadline = b"", None
     while b"\r\n\r\n" not in data:
+        if deadline is not None:
+            # total headers budget, not inactivity: a byte trickle
+            # cannot retain the handler past the auth timeout
+            conn.settimeout(max(0.01, deadline - time.monotonic()))
         # byte-wise: a coalesced first frame (auth-ok / named reject)
         # must never be swallowed past the header terminator
         chunk = conn.recv(1)
+        if not chunk and not data \
+                and after_first_byte_timeout is not None:
+            # #519: a pre-opened pooled tunnel socket retired before
+            # any request byte is not an error, never Grafana churn
+            raise RuntimeError("REJECT tunnel-idle-closed")
         if not chunk or len(data) > 16384:
             raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
+        if not data and after_first_byte_timeout is not None:
+            # #519: idle pooled wait ends at the first byte; the
+            # headers deadline starts there, auth frame inactivity
+            # is bounded by the same timeout on the socket
+            deadline = time.monotonic() + after_first_byte_timeout
+            conn.settimeout(after_first_byte_timeout)
         data += chunk
     return data.split(b"\r\n\r\n", 1)[0].decode("latin1")
 
-def _ws_handshake_server(conn):
-    head = _ws_read_headers(conn)
+def _ws_handshake_server(conn, auth_timeout_s=None):
+    head = _ws_read_headers(conn, auth_timeout_s)
     lines = head.split("\r\n")
     headers = {}
     for line in lines[1:]:
@@ -3389,8 +3404,10 @@ def _tunnel_handle(conn, state):
     emit, claimed = state["emit"], False
     state["conns"].add(conn)
     try:
-        conn.settimeout(state["auth_timeout_s"])
-        _ws_handshake_server(conn)
+        # #519: pooled tunnel sockets idle before the first byte;
+        # that wait is handshake_idle_s, auth bounds the rest
+        conn.settimeout(state["handshake_idle_s"])
+        _ws_handshake_server(conn, state["auth_timeout_s"])
         with state["lock"]:
             busy = state["active"]
             locked = time.monotonic() < state["lockout_until"]
@@ -3476,8 +3493,9 @@ def _tunnel_handle(conn, state):
                 f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
                 f"run={state['run']}"))
     except (OSError, RuntimeError) as e:
-        emit(f"REJECT tunnel-connection-failed run={state['run']} "
-             f"detail={e}")
+        if str(e) != "REJECT tunnel-idle-closed":
+            emit(f"REJECT tunnel-connection-failed run={state['run']} "
+                 f"detail={e}")
     finally:
         state["conns"].discard(conn)
         if claimed:
@@ -3494,10 +3512,12 @@ def _tunnel_handle(conn, state):
         conn.close()
 
 def tunnel_server_start(listener, secret, run, emit, ping_s=TUNNEL_PING_S,
-                        auth_timeout_s=5, seen=None, seen_lock=None):
+                        auth_timeout_s=5, seen=None, seen_lock=None,
+                        handshake_idle_s=120):
     state = {"listener": listener, "secret": secret, "run": run,
              "emit": emit, "ping_s": ping_s,
              "auth_timeout_s": auth_timeout_s,
+             "handshake_idle_s": handshake_idle_s,
              "seen": seen if seen is not None else set(),
              "seen_lock": seen_lock or threading.Lock(),
              "conns": set(), "exec_procs": set(),
@@ -3689,6 +3709,14 @@ def _tunnel_teardown(state, proc):
     if state is not None:
         tunnel_server_stop(state)
 
+def _tunnel_tls_context():
+    # #519: loca.lt TLS stalls a ClientHello with no ALPN (live run
+    # 52732942975: python handshake timed out 6/6, curl with ALPN
+    # 0.42s); offer http/1.1 exactly, the WS upgrade is HTTP/1.1
+    ctx = ssl.create_default_context()
+    ctx.set_alpn_protocols(["http/1.1"])
+    return ctx
+
 def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
     """VM-side stdlib WSS client: proxy CONNECT (when the egress proxy
     env is set) -> TLS -> RFC6455 upgrade -> HMAC auth frame. Returns
@@ -3719,14 +3747,16 @@ def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
     else:
         conn = socket.create_connection((host, port), timeout=timeout_s)
     if secure:
-        conn = ssl.create_default_context().wrap_socket(
+        conn = _tunnel_tls_context().wrap_socket(
             conn, server_hostname=host)
     conn.settimeout(timeout_s)
     key = base64.b64encode(os.urandom(16)).decode()
     conn.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
                   "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                   f"Sec-WebSocket-Key: {key}\r\n"
-                  "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+                  "Sec-WebSocket-Version: 13\r\n"
+                  # localtunnel reminder page must never intercept
+                  "bypass-tunnel-reminder: true\r\n\r\n").encode())
     head = _ws_read_headers(conn)
     if " 101" not in head.split("\r\n", 1)[0] or \
             ws_accept_key(key) not in head:
