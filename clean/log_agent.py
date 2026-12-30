@@ -1732,9 +1732,8 @@ def start_challenge_channel(wtoken, control, env=None):
     if not decl["enabled"] or decl["route"] == "legacy-dispatch" \
             or control in ("buffered", "plant-off"):
         return None
-    if env.get("GITHUB_ACTIONS") != "true" \
-            or not env.get("GITHUB_TOKEN"):
-        return None  # build fixtures carry no audit GITHUB_TOKEN
+    if env.get("CHALLENGE_CHANNEL") != "1":
+        return None  # only the audit step arms the channel (env flag)
     cmd_secret = env.get(CONFIG["control"]["auth"]["credential_name"], "")
     chal_secret = env.get(decl["auth"]["credential_name"], "")
     if not cmd_secret or not chal_secret:

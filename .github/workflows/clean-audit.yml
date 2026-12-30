@@ -158,6 +158,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUNNER_CONTROL_SECRET: ${{ secrets.RUNNER_CONTROL_SECRET }}
           CHALLENGE_CHANNEL_SECRET: ${{ secrets.CHALLENGE_CHANNEL_SECRET }}
+          CHALLENGE_CHANNEL: "1"
         run: |
           set -o pipefail
           python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
