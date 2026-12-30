@@ -20043,10 +20043,6 @@ def test_req064_tunnel_ws_transport_auth():
                  and " heartbeat " not in l]
         assert kinds == ["tunnel-unavailable", "ready", "exec",
                          "out", "done", "end"], kinds
-        if saved_ssh_bin is None:
-            os.environ.pop("SSH_BIN", None)
-        else:
-            os.environ["SSH_BIN"] = saved_ssh_bin
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
                  "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
@@ -20060,6 +20056,10 @@ def test_req064_tunnel_ws_transport_auth():
         assert "fallback=signed-comment" in text, text
     finally:
         log_agent.gh_get, log_agent.push, log_agent._gh_post_comment = saved
+        if saved_ssh_bin is None:
+            os.environ.pop("SSH_BIN", None)
+        else:
+            os.environ["SSH_BIN"] = saved_ssh_bin
     # cross-channel replay race: nonce lands between first check
     # and atomic add -> named replay, never executes twice
     class RaceSeen(set):
