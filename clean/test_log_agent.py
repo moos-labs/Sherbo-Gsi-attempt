@@ -21190,6 +21190,7 @@ def test_req064_controller_cli_and_default_starters():
                 8765, bin_path=slow, timeout_s=0.3); assert False
         except RuntimeError as e:
             assert "tunnel-url-timeout" in str(e), e
+    print("test_req064_controller_cli_and_default_starters localhost-run")
     # localhost.run starter (#509 primary): fake ssh URL parsed;
     # missing/exited/timeout reject by name; chain falls back to
     # cloudflared and both-fail names both providers
