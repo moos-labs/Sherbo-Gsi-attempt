@@ -618,7 +618,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             "        run: |\n"
             "          set -o pipefail\n"
             "          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64\n"
-            "          echo \"758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared\" | sha256sum -c -\n"
+            "          echo \"758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared\" | sha256sum -c --quiet -\n"
             "          chmod +x /tmp/cloudflared\n"
             "          python3 clean/log_agent.py "
             "control-controller start 2>&1 | "
@@ -3106,7 +3106,7 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
             tunnel_state = tunnel_server_start(
                 listener, secret, RUN, emit, seen=seen,
                 seen_lock=seen_lock)
-            tunnel_proc, tunnel_url = tunnel_start_cloudflared(
+            tunnel_proc, tunnel_url = tunnel_start(
                 listener.getsockname()[1], bin_path=cloudflared_bin)
             tunnel_publish_url(emit, tunnel_url, RUN)
             route = "tunnel-primary"
@@ -3559,6 +3559,57 @@ def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
                 f"REJECT tunnel-cloudflared-exited rc={proc.returncode}")
     proc.kill(); proc.wait()
     raise RuntimeError("REJECT tunnel-url-timeout")
+
+_LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
+
+def tunnel_start_localhost_run(port, bin_path=None, timeout_s=30):
+    """Spawn localhost.run SSH reverse tunnel (#509: VM egress
+    stalls TLS to *.trycloudflare.com, *.lhr.life passes) and
+    return (proc, https URL); missing/exited/timeout reject."""
+    cmd = bin_path if isinstance(bin_path, list) else [
+        bin_path or os.environ.get("SSH_BIN", "ssh")]
+    try:
+        proc = subprocess.Popen(
+            cmd + ["-o", "StrictHostKeyChecking=no",
+                   "-o", "UserKnownHostsFile=/dev/null",
+                   "-o", "ServerAliveInterval=30",
+                   "-o", "ExitOnForwardFailure=yes",
+                   "-R", f"80:localhost:{port}",
+                   "nokey@localhost.run"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True)
+    except OSError as e:
+        raise RuntimeError(f"REJECT tunnel-ssh-missing detail={e}")
+    os.set_blocking(proc.stdout.fileno(), False)
+    deadline, buf = time.monotonic() + timeout_s, ""
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if ready:
+            chunk = os.read(proc.stdout.fileno(), 65536).decode(
+                "utf-8", "replace")
+            buf += chunk
+            m = _LHR_URL_RE.search(buf)
+            if m:
+                return proc, m.group(0)
+        if proc.poll() is not None:
+            raise RuntimeError(
+                f"REJECT tunnel-ssh-exited rc={proc.returncode}")
+    proc.kill(); proc.wait()
+    raise RuntimeError("REJECT tunnel-url-timeout")
+
+def tunnel_start(port, bin_path=None, timeout_s=30):
+    """Primary localhost.run (#509), cloudflared named fallback;
+    both failing rejects with both reasons named."""
+    try:
+        return tunnel_start_localhost_run(port, timeout_s=timeout_s)
+    except RuntimeError as first:
+        try:
+            return tunnel_start_cloudflared(
+                port, bin_path=bin_path, timeout_s=timeout_s)
+        except RuntimeError as second:
+            raise RuntimeError(
+                f"REJECT tunnel-unavailable-providers "
+                f"localhost-run={first} cloudflared={second}")
 
 def _tunnel_teardown(state, proc):
     if proc is not None and proc.poll() is None:

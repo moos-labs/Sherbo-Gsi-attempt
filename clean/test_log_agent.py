@@ -9278,7 +9278,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501, 507, 509]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 117 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -21190,6 +21190,61 @@ def test_req064_controller_cli_and_default_starters():
                 8765, bin_path=slow, timeout_s=0.3); assert False
         except RuntimeError as e:
             assert "tunnel-url-timeout" in str(e), e
+    print("test_req064_controller_cli_and_default_starters localhost-run")
+    # localhost.run starter (#509 primary): fake ssh URL parsed;
+    # missing/exited/timeout reject by name; chain falls back to
+    # cloudflared and both-fail names both providers
+    with tempfile.TemporaryDirectory() as td:
+        fake = _os.path.join(td, "ssh")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho 'tunneled with tls termination, "
+                    "https://fake-words.lhr.life'\nsleep 30\n")
+        _os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_localhost_run(
+            8765, bin_path=fake)
+        assert url == "https://fake-words.lhr.life", url
+        proc.terminate(); proc.wait(timeout=5)
+        for bp, name in ((_os.path.join(td, "no-ssh"),
+                          "tunnel-ssh-missing"),):
+            try:
+                log_agent.tunnel_start_localhost_run(8765, bin_path=bp)
+                assert False
+            except RuntimeError as e:
+                assert name in str(e), e
+        dead = _os.path.join(td, "deadssh")
+        with open(dead, "w") as f:
+            f.write("#!/bin/sh\nexit 3\n")
+        _os.chmod(dead, stat.S_IRWXU)
+        try:
+            log_agent.tunnel_start_localhost_run(8765, bin_path=dead)
+            assert False
+        except RuntimeError as e:
+            assert "tunnel-ssh-exited" in str(e), e
+        slow = _os.path.join(td, "slowssh")
+        with open(slow, "w") as f:
+            f.write("#!/bin/sh\nsleep 30\n")
+        _os.chmod(slow, stat.S_IRWXU)
+        try:
+            log_agent.tunnel_start_localhost_run(
+                8765, bin_path=slow, timeout_s=0.3); assert False
+        except RuntimeError as e:
+            assert "tunnel-url-timeout" in str(e), e
+        saved_ssh = _os.environ.get("SSH_BIN")
+        _os.environ["SSH_BIN"] = dead
+        try:
+            proc, url = log_agent.tunnel_start(
+                8765, bin_path=fake.replace("ssh", "cloudflared")
+                if False else _os.path.join(td, "cloudflared2"))
+            assert False
+        except RuntimeError as e:
+            assert "tunnel-unavailable-providers" in str(e), e
+            assert "localhost-run=" in str(e), e
+            assert "cloudflared=" in str(e), e
+        finally:
+            if saved_ssh is None:
+                _os.environ.pop("SSH_BIN", None)
+            else:
+                _os.environ["SSH_BIN"] = saved_ssh
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
     saved_env = {k: _os.environ.get(k) for k in
