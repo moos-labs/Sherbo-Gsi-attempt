@@ -84,7 +84,9 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
-            if _CRED_KEY.search(k) and here != "control.auth":  # #495 name-ref only
+            if here == "control.auth":
+                continue  # #495 name-ref subtree, shape judged there
+            if _CRED_KEY.search(k):
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
             _reject_credential_keys(v, here)
     elif isinstance(node, list):
@@ -2917,26 +2919,32 @@ def _gh_post_comment(repo, issue, token, body):
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["id"]
 
-def control_heartbeat_verdict(beat_times_s, bound_s):
-    """#498: named verdict when heartbeat gaps widen past bound
-    (coupled-to-exec heartbeats red here by name, stress 24.4s)."""
+def control_heartbeat_verdict(beat_times_s, bound_s, end_s=None):
+    """#498: named verdict when heartbeat gaps widen past bound,
+    incl. silence from the last beat to run end (coupled-to-exec
+    heartbeats red here by name, stress 24.4s)."""
     if not beat_times_s or any(
             b - a > bound_s
-            for a, b in zip(beat_times_s, beat_times_s[1:])):
+            for a, b in zip(beat_times_s, beat_times_s[1:])) or (
+            end_s is not None and end_s - beat_times_s[-1] > bound_s):
         return "runner-control-heartbeat-gap"
     return None
 
-def control_comments(repo, issue, token):
-    """#499: every issue comment, paginated past the 100 ceiling
+def control_comments(repo, issue, token, state=None):
+    """#499: issue comments paginated past the 100 ceiling
     (per_page=100&page=N until a short page); a command past
-    comment 100 is seen, never silently dead."""
-    out, page = [], 1
+    comment 100 is seen, never silently dead. With state, polling
+    resumes at the last non-full page instead of refetching the
+    whole history every poll (token budget)."""
+    out, page = [], (state or {}).get("page", 1)
     while True:
         batch = gh_get(
             f"/repos/{repo}/issues/{issue}/comments"
             f"?per_page=100&page={page}", token)
         out.extend(batch)
         if len(batch) < 100:
+            if state is not None:
+                state["page"] = page
             return out
         page += 1
 
@@ -2978,7 +2986,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
     # commands posted before this agent started are not ours to run:
     # baseline at the newest existing comment, no blind period after.
     try:
-        existing = control_comments(repo, issue, gh_token)
+        poll_state = {}
+        existing = control_comments(repo, issue, gh_token, poll_state)
         last_id = max([c["id"] for c in existing], default=0)
     except RuntimeError as e:
         emit(f"REJECT runner-control-poll-failed run={RUN} detail={e}")
@@ -3004,7 +3013,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         while time.monotonic() - start < duration_s:
             poll_t0 = time.monotonic()
             try:
-                comments = control_comments(repo, issue, gh_token)
+                comments = control_comments(
+                    repo, issue, gh_token, poll_state)
             except RuntimeError as e:
                 emit(f"REJECT runner-control-poll-failed run={RUN} "
                      f"detail={e}")
@@ -3057,7 +3067,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         stop_beat.set(); beat.join(timeout=5)
     verdict = control_heartbeat_verdict(
         [t - start for t in beat_times],
-        max(heartbeat_s, 0.1) + 5)
+        max(heartbeat_s, 0.1) + 5,
+        end_s=time.monotonic() - start)
     if verdict:
         emit(f"REJECT {verdict} run={RUN} beats={len(beat_times)}")
         return 1

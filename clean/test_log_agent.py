@@ -19849,6 +19849,12 @@ def test_req064_template_control_config_validation():
          "config-control-latency-bound"),
         (mut(lambda c: c["control"].update(_comment=5)),
          "config-comment-shape"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET\n"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET",
+            "credential_value": "x"})), "config-control-auth"),
     ]
     for cfg, name in cases:
         try:
@@ -19884,6 +19890,11 @@ def test_req064_heartbeat_independent_of_exec():
         [0.0, 10.0, 20.0], 15) is None
     assert log_agent.control_heartbeat_verdict([], 15) == \
         "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0], 15, end_s=40.0) == \
+        "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0], 15, end_s=20.0) is None
     secret = "s3cret-test"
     sig = log_agent.control_sign(secret, log_agent.RUN, "h1",
                                  "sleep 3; echo done-498")
@@ -19923,7 +19934,7 @@ def test_req064_heartbeat_independent_of_exec():
     # verdict wiring: a named heartbeat-gap verdict exits red
     saved_v = log_agent.control_heartbeat_verdict
     log_agent.control_heartbeat_verdict = \
-        lambda times, bound: "runner-control-heartbeat-gap"
+        lambda times, bound, end_s=None: "runner-control-heartbeat-gap"
     log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
     log_agent.push = lambda src, line, tok: pushed.append(
         (time.monotonic(), line))

@@ -224,7 +224,7 @@ if jqok 'has("control")'; then
             and (([keys[] | select(startswith("_comment") | not)])
                  == ["credential_name"])
             and (.credential_name | type == "string"
-                 and test("^[A-Z][A-Z0-9_]*$"))' \
+                 and test("^[A-Z][A-Z0-9_]*$") and (contains("\n") | not))' \
         || reject "config-control-auth want=credential_name-reference-only"
     fi
     if jqok '.control | has("heartbeat_max_gap_s")'; then

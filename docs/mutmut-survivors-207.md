@@ -199,7 +199,7 @@ at the same ids (327, 334, 550, 626, 630, 634, 639, 737, 890,
 split `_` maxsplit, element `[1]` unchanged), 4923 and 4924
 (`ah < 24` widened: start at hour 24+ can never be before an
 end bounded by `bh < 24`, `bm < 60`, so the conjunction is
-unchanged), plus 2578, 2579, 2580, 2600, 2739 (`False` ->
+unchanged), plus 2578, 2579, 2580, 2600, 2739 (`0` ->
 `None` init, truthiness identical, reset before read), 3602
 (`audit-result-not-streamed` contains `result-not-streamed`,
 first clause already false), and the governance `or ""` ->
@@ -365,14 +365,14 @@ Equivalent, proven individually:
   report cap 1 -> 2; structural_done admits each
   (kind, source) once and no other call site reports a
   structural kind, so the counter is 0 at the only report.
-  2624, 2763: `in_echo = in_env = None` for False; both are
+  2624, 2763: `in_echo = in_env = None` for 0; both are
   only truth-tested and reassigned before any true read.
   2732, 2734, 2736, 2738: accounting initial
-  seen_run/in_echo/in_env/post = None for False, same
+  seen_run/in_echo/in_env/post = None for 0, same
   truth-test/reassign argument. 2739, 2740: echo_n starts
   None / 1; echo counting is unreachable before a group Run
   line resets echo_n to 0 and sets in_echo. 2743:
-  action_step = None for False, truth-tested and reassigned
+  action_step = None for 0, truth-tested and reassigned
   at every group Run line. 3026: interleave ratio else-1
   for else-0; mono_span below 10000 already returned
   undecidable, so the else branch is unreachable. 3121:
@@ -1279,17 +1279,17 @@ Exact diffs reconstructed from checkpoint caches (mutmut==2.5.1 get_unified_diff
 - 2415 clean/log_agent.py:1798 diff=`def report(kind, source, detail="", line=None, cap=20):`->`def report(kind, source, detail="", line=None, cap=21):` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
 - 2420 clean/log_agent.py:1802 diff=`return False`->`return True` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
 - 2494 clean/log_agent.py:1842 diff=`report(kind, name, detail=a["detail"], cap=1)`->`report(kind, name, detail=a["detail"], cap=2)` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
-- 2602 clean/log_agent.py:1919 diff=`seen_run = in_echo = in_env = post = action_step = False`->`seen_run = in_echo = in_env = post = action_step = None` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
+- 2602 clean/log_agent.py:1919 diff=`seen_run = in_echo = in_env = post = action_step = 0`->`seen_run = in_echo = in_env = post = action_step = None` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
 - 2603 clean/log_agent.py:1920 diff=`echo_n = 0`->`echo_n = 1` result=equivalent evidence=proof -- recurs exact from the documented equivalent partition; proof unchanged
-- 2624 clean/log_agent.py:1929 diff=`in_echo = in_env = False; counts["group_headers"] += 1; continue`->`in_echo = in_env = None; counts["group_headers"] += 1; continue` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2732 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = None; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2734 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = None; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2736 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = False; in_env = None; post = False; echo_n = 0; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2738 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = None; echo_n = 0; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2739 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 1; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
-- 2740 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = None; uncovered_set = []; action_step = False` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2743 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = False`->`c = Counter(); seen_run = False; in_echo = False; in_env = False; post = False; echo_n = 0; uncovered_set = []; action_step = None` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
-- 2763 clean/log_agent.py:1977 diff=`in_echo = in_env = False; c["group_headers"] += 1; continue`->`in_echo = in_env = None; c["group_headers"] += 1; continue` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2624 clean/log_agent.py:1929 diff=`in_echo = in_env = 0; counts["group_headers"] += 1; continue`->`in_echo = in_env = None; counts["group_headers"] += 1; continue` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2732 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = None; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2734 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = None; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2736 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = 0; in_env = None; post = 0; echo_n = 0; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2738 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = None; echo_n = 0; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2739 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 1; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
+- 2740 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = None; uncovered_set = []; action_step = 0` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2743 clean/log_agent.py:1969 diff=`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = 0`->`c = Counter(); seen_run = 0; in_echo = 0; in_env = 0; post = 0; echo_n = 0; uncovered_set = []; action_step = None` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
+- 2763 clean/log_agent.py:1977 diff=`in_echo = in_env = 0; c["group_headers"] += 1; continue`->`in_echo = in_env = None; c["group_headers"] += 1; continue` result=equivalent evidence=proof -- only truthiness is read; None and False decide identically
 - 3026 clean/log_agent.py:2094 diff=`ratio = (arr_span / mono_span) if mono_span else 0`->`ratio = (arr_span / mono_span) if mono_span else 1` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
 - 3138 clean/log_agent.py:2166 diff=`min(5 * 2 ** (attempt - 1), 40)`->`min(5 * 2 ** (attempt - 1), 41)` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
 - 3158 clean/log_agent.py:2173 diff=`wait = min(5 * 2 ** (attempt - 1), 40)`->`wait = min(5 * 2 ** (attempt - 1), 41)` result=equivalent evidence=proof -- differential class: mutated value is unread or decided identically downstream
