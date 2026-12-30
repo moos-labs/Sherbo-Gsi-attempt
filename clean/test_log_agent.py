@@ -23353,11 +23353,11 @@ def test_req066_fixed_tunnel_host_pattern():
     funcs = open(os.path.join(root, "docs/plan-functionalities.md")).read()
     assert "### REQ-066" in plan and "req~req-066~1" in plan
     assert "*.t.moos.sherbeeny.com" in plan and "sish" in plan.lower()
-    assert re.search(r"TPKG-CTRL-10 \u00b7 INCOMPLETE \u00b7 issue #\d+, "
+    assert re.search(r"TPKG-CTRL-10 \u00b7 COMPLETE \u00b7 issue #\d+, "
                      r"test_req066_fixed_tunnel_host_pattern", funcs), funcs[-2000:]
-    assert "108/125 packages COMPLETE" in funcs
+    assert "109/125 packages COMPLETE" in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-    assert "REQ-066" in gaps and "TPKG-CTRL-10" in gaps, gaps[-1000:]
+    assert "TPKG-CTRL-10" not in gaps, gaps[-1000:]
     # governance closing-evidence fetch paginates comments: the
     # signed-comment transport issue carries >100 comments and the
     # evidence is the true last one, not page one's last (#489)
@@ -23406,8 +23406,29 @@ def test_req066_sish_auth_identity():
             os.environ["SISH_SSH_PRIVATE_KEY"] = saved
 
 
+# [utest->req~req-066~1]
+def test_req066_live_proof_record():
+    # REQ-066 (#533) TPKG-CTRL-10: COMPLETE only with the exact live
+    # proof record pinned in PLAN + functionalities (fixed-host run,
+    # forced-start pinggy fallback, mid-run death signed-comment).
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(root, "docs/plan-functionalities.md")).read()
+    for text in (plan, funcs):
+        assert "TPKG-CTRL-10" in text and "52865350985" in text
+        assert "52863422510" in text and "109/125" in text
+        assert "sherbo-gsi-attempt-control-52865350985-1.t.moos.sherbeeny.com" in text
+        assert "tunnel-died rc=255 fallback=signed-comment" in text
+        assert "tunnel-unauthenticated" in text
+    assert "TPKG-CTRL-10 \u00b7 COMPLETE" in funcs
+    assert "test_req066_live_proof_record" in funcs
+    assert "| Controls and hardening | 10/10 |" in funcs
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "#533" not in gaps and "TPKG-CTRL-10" not in gaps
+
+
 if __name__ == "__main__":
-    test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
