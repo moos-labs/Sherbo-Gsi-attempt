@@ -23314,6 +23314,12 @@ def test_req066_fixed_tunnel_host_pattern():
     assert "108/125 packages COMPLETE" in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "REQ-066" in gaps and "TPKG-CTRL-10" in gaps, gaps[-1000:]
+    # governance closing-evidence fetch paginates comments: the
+    # signed-comment transport issue carries >100 comments and the
+    # evidence is the true last one, not page one's last (#489)
+    gov_wf = open(os.path.join(
+        root, ".github/workflows/governance.yml")).read()
+    assert "comments = paged(f\"/issues/{i['number']}/comments\")" in gov_wf
 
 
 if __name__ == "__main__":
