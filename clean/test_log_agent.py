@@ -23250,6 +23250,36 @@ def test_req066_fixed_tunnel_host_pattern():
             assert "t.moos.sherbeeny.com" in argv.split(), argv
         finally:
             proc.terminate(); proc.wait(timeout=5)
+    # default label derives from CONFIG attempt + RUN
+    default_label = log_agent.tunnel_label(
+        log_agent.CONFIG["attempt"], log_agent.RUN)
+    with tempfile.TemporaryDirectory() as td:
+        fake = os.path.join(td, "ssh-sish")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "echo 'HTTPS: https://" + default_label +
+                    ".t.moos.sherbeeny.com'\nsleep 30\n")
+        os.chmod(fake, stat.S_IRWXU)
+        proc, url = log_agent.tunnel_start_sish(
+            8765, bin_path=fake, timeout_s=5)
+        try:
+            assert url == ("https://" + default_label +
+                           ".t.moos.sherbeeny.com"), url
+        finally:
+            proc.terminate(); proc.wait(timeout=5)
+    # legacy/disabled declarations normalize to the pinned pattern
+    assert log_agent.control_declaration(
+        {})["host_pattern"] == "*.t.moos.sherbeeny.com"
+    legacy = {k: v for k, v in copy.deepcopy(base["control"]).items()
+              if not k.startswith("_")}
+    legacy.pop("host_pattern")
+    if isinstance(legacy.get("challenge"), dict):
+        legacy["challenge"] = {k: v for k, v in
+                                legacy["challenge"].items()
+                                if not k.startswith("_")}
+    assert log_agent.control_declaration(
+        {"control": legacy})["host_pattern"] == \
+        "*.t.moos.sherbeeny.com"
     # chain: sish primary, pinggy next, all-fail named (caller then
     # engages signed-comment by verdict, never a fake endpoint)
     order = []
