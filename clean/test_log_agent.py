@@ -3542,7 +3542,12 @@ def test_new_runner_and_owner_selector_30():
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
-    pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
+    pinned = ('{"attempt":"My Attempt",'
+              '"control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},'
+              '"enabled":true,"fallback_route":"signed-comment-fallback",'
+              '"heartbeat_max_gap_s":15,"latency_bound_s":0.9,'
+              '"route":"tunnel-primary"},'
+              '"grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
               '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
               '"user_id":"1929518"},'
@@ -4845,6 +4850,7 @@ def test_mutmut101_import_and_config_exact():
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
+            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
             "inspection": {"challenge_gap_min_s": 70,
                            "challenge_gap_max_s": 500}}
     try:
@@ -5514,6 +5520,7 @@ def test_mutmut99_arithmetic_exact_a():
         "runtime_tests": ["folder-readback", "heartbeat-liveness",
                           "challenge-last5", "stream-identity",
                           "owner-watch"],
+        "control": dict(log_agent.DEFAULT_CONFIG["control"]),
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
@@ -8712,7 +8719,8 @@ def test_template_fidelity_125_126_127():
                          {"name": "app.log", "plantable": False}],
              "inspection": {"challenge_gap_min_s": 60,
                             "challenge_gap_max_s": 600},
-             "runtime_tests": [{"name": n} for n in full]}
+             "runtime_tests": [{"name": n} for n in full],
+             "control": dict(log_agent.DEFAULT_CONFIG["control"])}
         c.update(over); return c
     corpus = [
         (base(), True, ""),
@@ -8949,7 +8957,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (34) plus the CONFIG OK path is
+    # tools/validate-config.sh (41) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -8958,7 +8966,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 34, sites
+    assert sites == 41, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9041,6 +9049,22 @@ def test_validate_config_shell_137():
                       runtime_tests=c["runtime_tests"][:1]))))
     cases.append((1, "config-missing-field field=attempt",
                   mutated(lambda c: c.pop("attempt"))))
+    cases.append((1, "config-control-shape",
+                  mutated(lambda c: c.update(control="x"))))
+    cases.append((1, "config-control-unknown-key",
+                  mutated(lambda c: c["control"].update(bogus=1))))
+    cases.append((1, "config-control-enabled",
+                  mutated(lambda c: c["control"].update(enabled="yes"))))
+    cases.append((1, "config-control-route",
+                  mutated(lambda c: c["control"].update(route="ssh"))))
+    cases.append((1, "config-control-auth",
+                  mutated(lambda c: c["control"].update(auth="value"))))
+    cases.append((1, "config-control-heartbeat-bound",
+                  mutated(lambda c: c["control"].update(
+                      heartbeat_max_gap_s=16))))
+    cases.append((1, "config-control-latency-bound",
+                  mutated(lambda c: c["control"].update(
+                      latency_bound_s=1))))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
     for want_rc, needle, (rc, out) in cases:
@@ -10882,7 +10906,13 @@ def test_mutmut123_string_config_dispatch_exact():
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
             "inspection": {"challenge_gap_min_s": 60,
-                           "challenge_gap_max_s": 600}}
+                           "challenge_gap_max_s": 600},
+            "control": {"enabled": True, "route": "tunnel-primary",
+                        "fallback_route": "signed-comment-fallback",
+                        "auth": {"credential_name":
+                                 "RUNNER_CONTROL_SECRET"},
+                        "heartbeat_max_gap_s": 15,
+                        "latency_bound_s": 0.9}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
@@ -12505,6 +12535,7 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
     assert got == {"attempt": "Mut121", "grafana": log_agent.GRAFANA_HOME,
                    "sources": [{"name": "src-a", "plantable": True}],
                    "runtime_tests": list(log_agent.RUNTIME_TESTS),
+                   "control": dict(log_agent.DEFAULT_CONFIG["control"]),
                    "inspection": {"challenge_gap_min_s": 60,
                                   "challenge_gap_max_s": 600}}, got
     assert log_agent.SRC == log_agent.SOURCES[0]["name"] == "github-runner"
@@ -13188,13 +13219,15 @@ def test_mutmut121_numeric_string_config_dispatch_exact():
             "inspection": {"challenge_gap_min_s": 61,
                            "challenge_gap_max_s": 599},
             "runtime_tests": [{"name": n}
-                              for n in log_agent.RUNTIME_TESTS]}
+                              for n in log_agent.RUNTIME_TESTS],
+            "control": dict(log_agent.DEFAULT_CONFIG["control"])}
     want = {"attempt": "Abc 1_.-x",
             "grafana": dict(log_agent.GRAFANA_HOME,
                             datasource_uid="ds-1_2.x"),
             "sources": [{"name": "Src A-1", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
+            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
             "inspection": {"challenge_gap_min_s": 61,
                            "challenge_gap_max_s": 599}}
     assert log_agent._validate_config(copy.deepcopy(full)) == want
@@ -15084,6 +15117,7 @@ def test_mutmut121_config_exact():
             "sources": [{"name": "src-a", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
+            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
             "inspection": {"challenge_gap_min_s": 60,
                            "challenge_gap_max_s": 600}}
     try:
@@ -18871,7 +18905,7 @@ def test_tpkg_tpkg_tpl_03_complete():
         collect(raw)
         assert paths == ["_comment", "_comment_attempt",
                          "grafana._comment", "sources.0._comment",
-                         "inspection._comment",
+                         "inspection._comment", "control._comment",
                          "runtime_tests.0._comment",
                          "runtime_tests.1._comment",
                          "runtime_tests.2._comment",
@@ -19170,7 +19204,7 @@ def test_tpkg_tpkg_tpl_07_complete():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     top = ("attempt", "grafana", "sources", "inspection",
-           "runtime_tests")
+           "runtime_tests", "control")
     def expected(cfg):
         absent = [f for f in top if f not in cfg]
         if isinstance(cfg.get("grafana"), dict):
@@ -19181,6 +19215,11 @@ def test_tpkg_tpkg_tpl_07_complete():
             absent += [f"inspection.{f}" for f in
                        ("challenge_gap_min_s", "challenge_gap_max_s")
                        if f not in cfg["inspection"]]
+        if isinstance(cfg.get("control"), dict):
+            absent += [f"control.{f}" for f in
+                       ("enabled", "route", "fallback_route", "auth",
+                        "heartbeat_max_gap_s", "latency_bound_s")
+                       if f not in cfg["control"]]
         if isinstance(cfg.get("sources"), list):
             absent += [f"sources.{i}.plantable"
                        for i, item in enumerate(cfg["sources"])
@@ -19744,7 +19783,201 @@ def test_runner_control_489_cli_branches():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+# [utest->req~req-064~1]
+def test_req064_template_control_config_validation():
+    # #495 REQ-064: template declares control channel exactly;
+    # every invalid shape rejects by its own name in BOTH validators
+    # (clean + shell parity), _comment text-only unchanged.
+    import copy, json, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    want = {"enabled": True, "route": "tunnel-primary",
+            "fallback_route": "signed-comment-fallback",
+            "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+            "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}
+    stripped = {k: v for k, v in base["control"].items()
+                if not k.startswith("_comment")}
+    assert stripped == want, stripped
+    assert log_agent._validate_config(copy.deepcopy(base))["control"] == want
+    assert log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json")
+    )["control"] == want
+    off = copy.deepcopy(base); off["control"]["enabled"] = False
+    assert log_agent._validate_config(off)["control"]["enabled"] is False
+    def mut(fn):
+        cfg = copy.deepcopy(base); fn(cfg); return cfg
+    cases = [
+        (mut(lambda c: c.pop("control")),
+         "config-missing-field fields=control"),
+        (mut(lambda c: c.update(control="x")), "config-control-shape"),
+        (mut(lambda c: c["control"].update(bogus=1)),
+         "config-control-unknown-key"),
+        (mut(lambda c: c["control"].update(enabled="yes")),
+         "config-control-enabled"),
+        (mut(lambda c: c["control"].update(route="ssh")),
+         "config-control-route"),
+        (mut(lambda c: c["control"].update(fallback_route="none")),
+         "config-control-route"),
+        (mut(lambda c: c["control"].update(auth="s3cret-value")),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(
+            auth={"credential_value": "s3cret"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(
+            auth={"credential_name": "not a name!"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET", "extra": 1})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].pop("heartbeat_max_gap_s")),
+         "config-missing-field fields=control.heartbeat_max_gap_s"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=0)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=16)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=True)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].pop("latency_bound_s")),
+         "config-missing-field fields=control.latency_bound_s"),
+        (mut(lambda c: c["control"].update(latency_bound_s=0)),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(latency_bound_s=1)),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(latency_bound_s="fast")),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(_comment=5)),
+         "config-comment-shape"),
+    ]
+    for cfg, name in cases:
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"accepted, want {name}")
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        shell_name = name.split(" fields=")[0]
+        assert r.returncode == 1 and shell_name in r.stdout, \
+            (name, r.returncode, r.stdout)
+
+# [utest->req~req-064~1]
+def test_req064_heartbeat_independent_of_exec():
+    # #498 REQ-064: heartbeat thread independent of exec; scaled
+    # fixture (0.5s beat, 3s command; live 60s proof is #501):
+    # beats keep landing during exec, gap bounded, run id +
+    # latency on every beat; coupled-heartbeat fixture reds by name.
+    import time
+    import log_agent
+    # made-to-fail: coupled beats (stress max gap 24.4s) red by name
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0, 34.4], 15) == "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0, 20.0], 15) is None
+    assert log_agent.control_heartbeat_verdict([], 15) == \
+        "runner-control-heartbeat-gap"
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "h1",
+                                 "sleep 3; echo done-498")
+    comments = [{"id": 1, "body": "old"},
+                {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+                 f"nonce=h1 sig={sig}\n```\nsleep 3; echo done-498\n```"}]
+    calls = {"n": 0}
+    def fake_get(path, token):
+        calls["n"] += 1
+        return comments[:1] if calls["n"] == 1 else comments
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(
+        (time.monotonic(), line))
+    log_agent._gh_post_comment = lambda *a: 99
+    try:
+        rc = log_agent.control_agent(
+            "w", 5, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 0, rc
+    beats = [(t, l) for t, l in pushed if " heartbeat " in l]
+    assert len(beats) >= 4, pushed
+    gaps = [b[0] - a[0] for a, b in zip(beats, beats[1:])]
+    assert max(gaps) <= 1.5, gaps
+    for _, line in beats:
+        assert f"run={log_agent.RUN}" in line, line
+        assert "latency_ms=" in line, line
+    assert any("done-498" in l for _, l in pushed), pushed
+
+# [utest->req~req-064~1]
+def test_req064_fallback_pagination_run_id():
+    # #499 REQ-064: signed-comment fallback paginates past comment
+    # 100 (command at id 150 executes), every emitted line carries
+    # run id, fallback latency stated honestly (not sub-second).
+    import urllib.parse
+    import log_agent
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "p1",
+                                 "echo paged-499")
+    all_comments = [{"id": i, "body": f"plain {i}"}
+                    for i in range(1, 150)]
+    all_comments.append(
+        {"id": 150, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+         f"nonce=p1 sig={sig}\n```\necho paged-499\n```"})
+    all_comments.append(
+        {"id": 151, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+         f"nonce=p2 sig={'0' * 64}\n```\necho pwned-499\n```"})
+    state = {"live": False, "pages": []}
+    def fake_get(path, token):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+        page = int(q.get("page", ["1"])[0])
+        per = int(q.get("per_page", ["100"])[0])
+        state["pages"].append(page)
+        src = all_comments if state["live"] else all_comments[:149]
+        return src[(page - 1) * per:page * per]
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    log_agent._gh_post_comment = lambda *a: 99
+    # baseline sees 149 comments (2 pages), then 150+151 arrive
+    orig_get = fake_get
+    def staged_get(path, token):
+        out = orig_get(path, token)
+        if len(state["pages"]) >= 2:
+            state["live"] = True
+        return out
+    log_agent.gh_get = staged_get
+    try:
+        rc = log_agent.control_agent(
+            "w", 3, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 0, rc
+    assert 2 in state["pages"], state
+    text = "\n".join(pushed)
+    assert "paged-499" in text, text
+    assert "pwned-499" not in text, text
+    assert "runner-control-unauthenticated" in text, text
+    assert "route=signed-comment-fallback" in text, text
+    assert "latency=not-sub-second" in text, text
+    for kind in ("ready", "heartbeat", "exec", "out", "done", "end"):
+        assert any(f"RUNNER-CONTROL {kind} " in l for l in pushed), \
+            (kind, text)
+    for line in pushed:
+        assert f"run={log_agent.RUN}" in line, line
+
+
 if __name__ == "__main__":
+    test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
