@@ -1165,6 +1165,7 @@ Fold record 2026-12-29 Path 1 acceptance: controls+900s sequence path1g at froze
 
 
 - #477 Mutmut diag owned/unmeasured denominator inflated on last-finishing shard per group: false shard-stalled, dead-shard remainder masked (proof 52402077344)
+- #493 Runner-control stress gaps (run 52651520596): heartbeat blocked by serial exec max gap 24.4s, comment polling per_page=100 pagination ceiling, exec/out/done/REJECT lines carry no run id, latency median 7.9s max 22.2s
 
 ## Tests — two types, both necessary, 90% coverage
 
