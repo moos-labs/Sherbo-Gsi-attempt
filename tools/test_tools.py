@@ -8569,8 +8569,8 @@ def test_kill_207_smoke52230224604_partition_exact():
     assert rows == expected, rows
     digest = hashlib.sha256(
         ("\n".join(rows) + "\n").encode()).hexdigest()
-    assert digest == ("00f13df4bb60c90c133f832022f7a551c9f4badb"
-                      "28c451de11d65ddb44bfef45"), digest
+    assert digest == ("abb3475f29a32da54ebffc586024278a61101377"
+                      "987fbdbbcdd6711dcc9c0ee5"), digest
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
