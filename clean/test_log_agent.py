@@ -41,6 +41,9 @@ def _full_cfg(**over):
     import copy
     import log_agent
     cfg = copy.deepcopy(log_agent.DEFAULT_CONFIG)
+    # synthetic-workflow fixtures mean control off unless a test
+    # explicitly enables it (template default stays enabled)
+    cfg["control"] = {**cfg["control"], "enabled": False}
     cfg.update(over)
     return cfg
 
@@ -3528,6 +3531,7 @@ def test_new_runner_and_owner_selector_30():
     cfg = _full_cfg(attempt="My Attempt",
                     sources=[{"name": "github-runner", "plantable": True},
                              {"name": "app.log", "plantable": False}])
+    cfg["control"] = {**cfg["control"], "enabled": False}
     run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
@@ -3542,7 +3546,12 @@ def test_new_runner_and_owner_selector_30():
                 "    inputs:\n      attempt_config: {type: string, required: false, default: ''}\n"
                 "concurrency:\n  group: attempt-${{ fromJSON(inputs.attempt_config || '{}').attempt || 'Sherbo-Gsi-attempt' }}\n  cancel-in-progress: false\n"
                 + pins + "jobs:\n" + env3)
-    pinned = ('{"attempt":"My Attempt","grafana":{"datasource_uid":"grafanacloud-logs",'
+    pinned = ('{"attempt":"My Attempt",'
+              '"control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},'
+              '"enabled":false,"fallback_route":"signed-comment-fallback",'
+              '"heartbeat_max_gap_s":15,"latency_bound_s":0.9,'
+              '"route":"tunnel-primary"},'
+              '"grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
               '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
               '"user_id":"1929518"},'
@@ -3592,13 +3601,24 @@ def test_new_runner_and_owner_selector_30():
     # real audit workflow: derived, dispatch-only, nothing widened
     real = open(".github/workflows/clean-audit.yml").read()
     existing = sorted(os.listdir(".github/workflows"))
-    out = log_agent.generate_runner_workflow("example-runner", cfg, real, existing)
+    cfg_on = _full_cfg(attempt="My Attempt",
+                       sources=[{"name": "github-runner", "plantable": True},
+                                {"name": "app.log", "plantable": False}])
+    cfg_on["control"] = {**cfg_on["control"], "enabled": True}
+    out = log_agent.generate_runner_workflow("example-runner", cfg_on, real, existing)
+    assert "control-controller start" in out
+    assert "control-controller teardown" in out
     assert "\n  push:" not in out and "workflow_dispatch:" in out
     assert "name: runner-example-runner\n" in out
     assert "group: attempt-My Attempt\n" in out
     assert "inputs.attempt_config" not in out
-    for pat in (r"uses:.*", r"timeout-minutes:.*", r"secrets\.\w+"):
-        assert re.findall(pat, out) == re.findall(pat, real), pat
+    assert re.findall(r"uses:.*", out) == re.findall(r"uses:.*", real)
+    from collections import Counter
+    assert Counter(re.findall(r"timeout-minutes:.*", out)) == \
+        Counter(re.findall(r"timeout-minutes:.*", real)) + \
+        Counter({"timeout-minutes: 5": 1, "timeout-minutes: 2": 1})
+    assert set(re.findall(r"secrets\.\w+", out)) == \
+        set(re.findall(r"secrets\.\w+", real)) | {"secrets.RUNNER_CONTROL_SECRET"}
     assert re.search(r"permissions:\n(?:  .*\n)+", out).group(0) == \
         re.search(r"permissions:\n(?:  .*\n)+", real).group(0)
     embedded = re.findall(r"ATTEMPT_CONFIG_JSON: '([^']*)'", out)
@@ -4845,6 +4865,7 @@ def test_mutmut101_import_and_config_exact():
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
             "inspection": {"challenge_gap_min_s": 70,
                            "challenge_gap_max_s": 500}}
     try:
@@ -5514,6 +5535,7 @@ def test_mutmut99_arithmetic_exact_a():
         "runtime_tests": ["folder-readback", "heartbeat-liveness",
                           "challenge-last5", "stream-identity",
                           "owner-watch"],
+        "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
@@ -6052,7 +6074,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7735,9 +7757,9 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
-        ".github/workflows/runner-control.yml": [15, 2, 2, 12],
+        ".github/workflows/runner-control.yml": [15, 2, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 5, 2, 2, 5, 5, 15, 2, 40, 2, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -8712,7 +8734,8 @@ def test_template_fidelity_125_126_127():
                          {"name": "app.log", "plantable": False}],
              "inspection": {"challenge_gap_min_s": 60,
                             "challenge_gap_max_s": 600},
-             "runtime_tests": [{"name": n} for n in full]}
+             "runtime_tests": [{"name": n} for n in full],
+             "control": dict(log_agent.DEFAULT_CONFIG["control"])}
         c.update(over); return c
     corpus = [
         (base(), True, ""),
@@ -8949,7 +8972,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (34) plus the CONFIG OK path is
+    # tools/validate-config.sh (41) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -8958,7 +8981,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 34, sites
+    assert sites == 41, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9041,6 +9064,22 @@ def test_validate_config_shell_137():
                       runtime_tests=c["runtime_tests"][:1]))))
     cases.append((1, "config-missing-field field=attempt",
                   mutated(lambda c: c.pop("attempt"))))
+    cases.append((1, "config-control-shape",
+                  mutated(lambda c: c.update(control="x"))))
+    cases.append((1, "config-control-unknown-key",
+                  mutated(lambda c: c["control"].update(bogus=1))))
+    cases.append((1, "config-control-enabled",
+                  mutated(lambda c: c["control"].update(enabled="yes"))))
+    cases.append((1, "config-control-route",
+                  mutated(lambda c: c["control"].update(route="ssh"))))
+    cases.append((1, "config-control-auth",
+                  mutated(lambda c: c["control"].update(auth="value"))))
+    cases.append((1, "config-control-heartbeat-bound",
+                  mutated(lambda c: c["control"].update(
+                      heartbeat_max_gap_s=16))))
+    cases.append((1, "config-control-latency-bound",
+                  mutated(lambda c: c["control"].update(
+                      latency_bound_s=1))))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
     for want_rc, needle, (rc, out) in cases:
@@ -9178,7 +9217,7 @@ def test_plan_current_numbers_208():
     plan = open(os.path.join(root, "PLAN.md")).read()
     flat = " ".join(plan.split())
     for needle in (
-            "2889/2891 = 99.93%",
+            "2192/2194 = 99.91%",
             "targets=10",
             "tools/mutmut_grafana.py",
             "tools/mutmut_runner.py",
@@ -10882,7 +10921,13 @@ def test_mutmut123_string_config_dispatch_exact():
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
             "inspection": {"challenge_gap_min_s": 60,
-                           "challenge_gap_max_s": 600}}
+                           "challenge_gap_max_s": 600},
+            "control": {"enabled": True, "route": "tunnel-primary",
+                        "fallback_route": "signed-comment-fallback",
+                        "auth": {"credential_name":
+                                 "RUNNER_CONTROL_SECRET"},
+                        "heartbeat_max_gap_s": 15,
+                        "latency_bound_s": 0.9}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
@@ -12505,6 +12550,7 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
     assert got == {"attempt": "Mut121", "grafana": log_agent.GRAFANA_HOME,
                    "sources": [{"name": "src-a", "plantable": True}],
                    "runtime_tests": list(log_agent.RUNTIME_TESTS),
+                   "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
                    "inspection": {"challenge_gap_min_s": 60,
                                   "challenge_gap_max_s": 600}}, got
     assert log_agent.SRC == log_agent.SOURCES[0]["name"] == "github-runner"
@@ -13188,13 +13234,15 @@ def test_mutmut121_numeric_string_config_dispatch_exact():
             "inspection": {"challenge_gap_min_s": 61,
                            "challenge_gap_max_s": 599},
             "runtime_tests": [{"name": n}
-                              for n in log_agent.RUNTIME_TESTS]}
+                              for n in log_agent.RUNTIME_TESTS],
+            "control": dict(log_agent.DEFAULT_CONFIG["control"])}
     want = {"attempt": "Abc 1_.-x",
             "grafana": dict(log_agent.GRAFANA_HOME,
                             datasource_uid="ds-1_2.x"),
             "sources": [{"name": "Src A-1", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
+            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
             "inspection": {"challenge_gap_min_s": 61,
                            "challenge_gap_max_s": 599}}
     assert log_agent._validate_config(copy.deepcopy(full)) == want
@@ -15084,6 +15132,7 @@ def test_mutmut121_config_exact():
             "sources": [{"name": "src-a", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
             "inspection": {"challenge_gap_min_s": 60,
                            "challenge_gap_max_s": 600}}
     try:
@@ -17850,7 +17899,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -18871,7 +18920,7 @@ def test_tpkg_tpkg_tpl_03_complete():
         collect(raw)
         assert paths == ["_comment", "_comment_attempt",
                          "grafana._comment", "sources.0._comment",
-                         "inspection._comment",
+                         "inspection._comment", "control._comment",
                          "runtime_tests.0._comment",
                          "runtime_tests.1._comment",
                          "runtime_tests.2._comment",
@@ -19170,7 +19219,7 @@ def test_tpkg_tpkg_tpl_07_complete():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     top = ("attempt", "grafana", "sources", "inspection",
-           "runtime_tests")
+           "runtime_tests", "control")
     def expected(cfg):
         absent = [f for f in top if f not in cfg]
         if isinstance(cfg.get("grafana"), dict):
@@ -19181,6 +19230,11 @@ def test_tpkg_tpkg_tpl_07_complete():
             absent += [f"inspection.{f}" for f in
                        ("challenge_gap_min_s", "challenge_gap_max_s")
                        if f not in cfg["inspection"]]
+        if isinstance(cfg.get("control"), dict):
+            absent += [f"control.{f}" for f in
+                       ("enabled", "route", "fallback_route", "auth",
+                        "heartbeat_max_gap_s", "latency_bound_s")
+                       if f not in cfg["control"]]
         if isinstance(cfg.get("sources"), list):
             absent += [f"sources.{i}.plantable"
                        for i, item in enumerate(cfg["sources"])
@@ -19706,7 +19760,8 @@ def test_runner_control_489_failure_paths():
     finally:
         (log_agent.gh_get, log_agent.push,
          log_agent._gh_post_comment) = saved
-    assert rc == 0, rc
+    # push failures are never masked as ok: agent exits red
+    assert rc == 1, rc
 
 # [utest->req~req-063~1]
 def test_runner_control_489_cli_branches():
@@ -19745,6 +19800,946 @@ def test_runner_control_489_cli_branches():
 
 
 # [utest->req~req-064~1]
+def test_req064_tunnel_ws_transport_auth():
+    # #497 REQ-064 made-to-fail: stdlib RFC6455 text frames, HMAC
+    # handshake with the existing secret, unauthenticated/wrong/
+    # replayed rejected by name and never execute, single connection,
+    # ping cadence, latency bound enforced by verdict, cloudflared
+    # URL published to Grafana, tunnel failure falls back to the
+    # signed-comment channel by verdict. Accepting bad auth, accepting
+    # a replay, or not enforcing the latency bound each reds here.
+    import log_agent, socket, sys, time
+    secret, run = "s3cret-test", "control-497-1"
+    assert log_agent.TUNNEL_PING_S == 20
+    assert log_agent.control_credential("boot", "run-1") != \
+        log_agent.control_credential("boot", "run-2")
+    # RFC6455 accept-key example from the RFC itself
+    assert log_agent.ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == \
+        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    # frame round-trips: masked client text, unmasked server text,
+    # 16-bit and 64-bit lengths, ping/pong/close opcodes
+    a, b = socket.socketpair()
+    a.sendall(log_agent.ws_encode_frame("hi", mask_key=b"\x01\x02\x03\x04"))
+    assert log_agent.ws_recv_frame(b, expect_masked=True) == (1, b"hi")
+    b.sendall(log_agent.ws_encode_frame("x" * 300))
+    op, payload = log_agent.ws_recv_frame(a, expect_masked=False)
+    assert (op, len(payload)) == (1, 300)
+    b.sendall(log_agent.ws_encode_frame("y" * 70000))
+    op, payload = log_agent.ws_recv_frame(a, expect_masked=False)
+    assert (op, len(payload)) == (1, 70000)
+    for opcode in (9, 10, 8):
+        b.sendall(log_agent.ws_encode_frame(b"", opcode=opcode))
+        assert log_agent.ws_recv_frame(a, expect_masked=False)[0] == opcode
+    # named frame rejects: fragmented, binary, RSV, bad opcode,
+    # unmasked client frame, masked server frame, oversize, truncated
+    def frame_reject(raw, expect_masked, name):
+        x, y = socket.socketpair()
+        x.sendall(raw)
+        try:
+            log_agent.ws_recv_frame(y, expect_masked=expect_masked)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        finally:
+            x.close(); y.close()
+    frame_reject(bytes([0x01, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-fragmented")
+    frame_reject(log_agent.ws_encode_frame(b"\x00", opcode=2,
+                                           mask_key=b"\0\0\0\0"),
+                 True, "tunnel-ws-binary-unsupported")
+    frame_reject(bytes([0xC1, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-rsv-set")
+    frame_reject(bytes([0x83, 0x80]) + b"\0\0\0\0", True,
+                 "tunnel-ws-opcode-invalid")
+    frame_reject(log_agent.ws_encode_frame("hi"), True,
+                 "tunnel-ws-unmasked-client-frame")
+    frame_reject(log_agent.ws_encode_frame("hi", mask_key=b"\0\0\0\0"),
+                 False, "tunnel-ws-masked-server-frame")
+    frame_reject(bytes([0x81, 0xFF]) + (2 << 20).to_bytes(8, "big")
+                 + b"\0\0\0\0", True, "tunnel-ws-frame-oversize")
+    x, y = socket.socketpair(); x.sendall(b"\x81"); x.close()
+    try:
+        log_agent.ws_recv_frame(y, expect_masked=True)
+        raise AssertionError("truncated")
+    except RuntimeError as e:
+        assert "tunnel-ws-truncated" in str(e), e
+    y.close(); a.close(); b.close()
+    # HMAC handshake auth: good, replay, wrong-run, unauth, malformed
+    seen = set()
+    frame = log_agent.tunnel_auth_frame(secret, run, "auth1")
+    assert log_agent.tunnel_auth_parse(frame, secret, run, seen) == "auth1"
+    for bad, name in (
+            (frame, "tunnel-auth-replay"),
+            (log_agent.tunnel_auth_frame(secret, "other", "auth2"),
+             "tunnel-auth-wrong-run"),
+            (log_agent.tunnel_auth_frame("wrong-secret", run, "auth3"),
+             "tunnel-unauthenticated"),
+            ("RUNNER-CONTROL-AUTH garbage", "tunnel-auth-malformed"),
+            ("echo pwned", "tunnel-auth-malformed")):
+        try:
+            log_agent.tunnel_auth_parse(bad, secret, run, seen)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+    # latency bound enforced by verdict (median + max reported)
+    assert log_agent.tunnel_latency_verdict([10.0, 20.0, 30.0], 1000) is None
+    assert log_agent.tunnel_latency_stats([10.0, 20.0, 90.0]) == (20.0, 90.0)
+    assert log_agent.tunnel_latency_verdict([10.0, 2000.0], 1000) == \
+        "tunnel-latency-bound-exceeded"
+    assert log_agent.tunnel_latency_verdict([], 1000) == \
+        "tunnel-latency-no-samples"
+    # URL publish goes to the Grafana emit channel, secret never in it
+    emitted = []
+    log_agent.tunnel_publish_url(
+        emitted.append, "https://abc-def.trycloudflare.com", run)
+    assert emitted == [f"RUNNER-CONTROL tunnel-url run={run} "
+                       "url=https://abc-def.trycloudflare.com ping_s=20"], emitted
+    assert secret not in emitted[0]
+    # live local server: auth, signed command, output, ack latency
+    def start(ping_s=20):
+        lines = []
+        listener = log_agent.tunnel_listen()
+        state = log_agent.tunnel_server_start(
+            listener, secret, run, lines.append, ping_s=ping_s,
+            auth_timeout_s=2)
+        return listener, state, lines
+    listener, state, lines = start(ping_s=0.2)
+    port = listener.getsockname()[1]
+    try:
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}", secret, run, "c-auth1")
+        # second simultaneous connection rejected by name (single conn)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "c-auth2")
+            raise AssertionError("busy")
+        except RuntimeError as e:
+            assert "tunnel-connection-busy" in str(e), e
+        out, rc, latency = log_agent.tunnel_client_command(
+            conn, secret, run, "c-cmd1", "echo tunnel-$((2+3))")
+        assert (out, rc) == (["tunnel-5"], 0), (out, rc)
+        assert 0 <= latency < 1000, latency
+        # replayed command nonce rejected by name, never executes
+        try:
+            log_agent.tunnel_client_command(
+                conn, secret, run, "c-cmd1", "echo pwned-replay")
+            raise AssertionError("replay")
+        except RuntimeError as e:
+            assert "runner-control-replay" in str(e), e
+        # unauthenticated command frame rejected by name
+        bad_sig = "0" * 64
+        conn.sendall(log_agent.ws_encode_frame(
+            f"RUNNER-CONTROL run={run} nonce=c-cmd2 sig={bad_sig}\n"
+            "```\necho pwned-unauth\n```", mask_key=b"\x05\x06\x07\x08"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        while op == 9:  # server ping at 0.2s cadence; answer pong
+            conn.sendall(log_agent.ws_encode_frame(
+                payload, opcode=10, mask_key=b"\x05\x06\x07\x08"))
+            op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"runner-control-unauthenticated" in payload, payload
+        conn.close()
+        time.sleep(0.3)
+        text = "\n".join(lines)
+        assert "tunnel-5" in text and "pwned" not in text, text
+        assert "tunnel-connection-busy" in text, text
+        assert secret not in text
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # unauthenticated handshake rejected by name; replayed auth too
+    listener, state, lines = start()
+    port = listener.getsockname()[1]
+    try:
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", "wrong-secret", run, "u1")
+            raise AssertionError("unauth")
+        except RuntimeError as e:
+            assert "tunnel-unauthenticated" in str(e), e
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}", secret, run, "u2")
+        conn.close(); time.sleep(0.3)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "u2")
+            raise AssertionError("auth replay")
+        except RuntimeError as e:
+            assert "tunnel-auth-replay" in str(e), e
+        assert any("tunnel-unauthenticated" in l for l in lines), lines
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # auth lockout after 3 failures, named
+    listener, state, lines = start()
+    port = listener.getsockname()[1]
+    try:
+        for i in range(3):
+            try:
+                log_agent.tunnel_client_connect(
+                    f"ws://127.0.0.1:{port}", "wrong", run, f"lock{i}")
+            except RuntimeError:
+                pass
+            time.sleep(0.2)
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}", secret, run, "lock-good")
+            raise AssertionError("lockout")
+        except RuntimeError as e:
+            assert "tunnel-auth-lockout" in str(e), e
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # cloudflared spawn: URL parsed from stderr; missing/exited/timeout
+    fake = [sys.executable, "-c",
+            "import sys,time; print('INF https://fake-one.trycloudflare.com ready', file=sys.stderr, flush=True); time.sleep(5)"]
+    proc, url = log_agent.tunnel_start_cloudflared(9, bin_path=fake,
+                                                   timeout_s=5)
+    assert url == "https://fake-one.trycloudflare.com", url
+    proc.terminate(); proc.wait(timeout=5)
+    for bin_path, timeout_s, name in (
+            ("/nonexistent/cloudflared-497", 2,
+             "tunnel-cloudflared-missing"),
+            ([sys.executable, "-c", "raise SystemExit(3)"], 5,
+             "tunnel-cloudflared-exited"),
+            ([sys.executable, "-c", "import time; time.sleep(5)"], 0.5,
+             "tunnel-url-timeout")):
+        try:
+            log_agent.tunnel_start_cloudflared(
+                9, bin_path=bin_path, timeout_s=timeout_s)
+            raise AssertionError(name)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+    # fallback: tunnel unavailable -> named verdict + signed-comment
+    # channel still executes; tunnel death mid-run -> named fallback
+    sig = log_agent.control_sign(secret, log_agent.RUN, "f1",
+                                 "echo fallback-ok")
+    comments = [{"id": 1, "body": "old"},
+                {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+                 f"nonce=f1 sig={sig}\n```\necho fallback-ok\n```"}]
+    calls = {"n": 0}
+    def fake_get(path, token):
+        calls["n"] += 1
+        return comments[:1] if calls["n"] == 1 else comments
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    log_agent._gh_post_comment = lambda *a: 99
+    try:
+        rc = log_agent.control_agent(
+            "w", 2, repo="o/r", secret=secret, gh_token="gh", poll_s=0.2,
+            tunnel=True, cloudflared_bin="/nonexistent/cloudflared-497")
+        assert rc == 0, rc
+        text = "\n".join(pushed)
+        assert "tunnel-unavailable" in text, text
+        assert "fallback=signed-comment" in text, text
+        assert "fallback-ok" in text, text
+        assert all(f"run={log_agent.RUN}" in l for l in pushed), pushed
+        kinds = [next(k for k in ("tunnel-unavailable", "ready",
+                                  "exec", "out", "done", "end")
+                      if k in l) for l in pushed
+                 if any(k in l for k in ("tunnel-unavailable",
+                                         "ready", "exec", "out",
+                                         "done", "end"))
+                 and " heartbeat " not in l]
+        assert kinds == ["tunnel-unavailable", "ready", "exec",
+                         "out", "done", "end"], kinds
+        pushed.clear(); calls["n"] = 0
+        dying = [sys.executable, "-c",
+                 "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
+        rc = log_agent.control_agent(
+            "w", 3, repo="o/r", secret=secret, gh_token="gh", poll_s=0.2,
+            tunnel=True, cloudflared_bin=dying)
+        assert rc == 0, rc
+        text = "\n".join(pushed)
+        assert "tunnel-url" in text and "dying-one" in text, text
+        assert "tunnel-died" in text, text
+        assert "fallback=signed-comment" in text, text
+    finally:
+        log_agent.gh_get, log_agent.push, log_agent._gh_post_comment = saved
+    # cross-channel replay race: nonce lands between first check
+    # and atomic add -> named replay, never executes twice
+    class RaceSeen(set):
+        def __contains__(self, item):
+            if getattr(self, "armed", False):
+                return True
+            self.armed = True
+            return False
+    race = RaceSeen()
+    body = (f"RUNNER-CONTROL run={run} nonce=race1 "
+            f"sig={log_agent.control_sign(secret, run, 'race1', 'echo x')}"
+            "\n```\necho x\n```")
+    try:
+        log_agent.control_parse(body, secret, run, race,
+                                log_agent.threading.Lock())
+        raise AssertionError("race replay")
+    except RuntimeError as e:
+        assert "runner-control-replay" in str(e), e
+    race2 = RaceSeen()
+    try:
+        log_agent.tunnel_auth_parse(
+            log_agent.tunnel_auth_frame(secret, run, "race2"),
+            secret, run, race2, log_agent.threading.Lock())
+        raise AssertionError("race auth replay")
+    except RuntimeError as e:
+        assert "tunnel-auth-replay" in str(e), e
+    # exec registry: normal + timeout paths register/discard
+    reg = set()
+    assert log_agent.control_exec("echo reg-ok", lambda l: None,
+                                  registry=reg) == 0 and not reg
+    assert log_agent.control_exec("sleep 5", lambda l: None,
+                                  timeout_s=0.2, registry=reg) == 124
+    assert not reg
+    # teardown stops active handler command
+    lines = []
+    listener, state, lines = start()
+    port = listener.getsockname()[1]
+    conn = log_agent.tunnel_client_connect(
+        f"ws://127.0.0.1:{port}/", secret, run, "td-auth")
+    import threading as _th
+    result = {}
+    def long_cmd():
+        try:
+            result["r"] = log_agent.tunnel_client_command(
+                conn, secret, run, "td1", "sleep 30; echo never")
+        except Exception as e:
+            result["e"] = e
+    th = _th.Thread(target=long_cmd, daemon=True); th.start()
+    for _ in range(50):
+        if state["exec_procs"]:
+            break
+        time.sleep(0.1)
+    assert state["exec_procs"], lines
+    log_agent.tunnel_server_stop(state)
+    th.join(timeout=10)
+    assert not th.is_alive(), result
+    for _ in range(50):
+        if not state["exec_procs"]:
+            break
+        time.sleep(0.1)
+    assert not state["exec_procs"]
+    conn.close()
+    # workflow: cloudflared pinned version + sha256 verified, tunnel on
+    wf = open(".github/workflows/runner-control.yml").read()
+    assert "cloudflared-linux-amd64" in wf and "2026.12.2" in wf, wf
+    assert "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2" in wf
+    assert "sha256sum -c" in wf and "CONTROL_TUNNEL" in wf, wf
+    assert "latest/download" not in wf, wf
+    assert "tunnel WebSocket smoke" in wf and "tunnel-smoke-ok" in wf, wf
+
+# [utest->req~req-064~1]
+def test_req064_tunnel_ws_client_cli_branches():
+    # #497 branch coverage: proxy CONNECT, TLS wrap, handshake/auth
+    # rejects, ping/pong/close, CLI success + latency verdict.
+    import log_agent, os, socket, threading, time
+    secret, run = "s3cret-test", "control-497-2"
+    assert log_agent.tunnel_latency_stats([10.0, 30.0]) == (20.0, 30.0)
+    def serve_once(handler):
+        listener = log_agent.tunnel_listen()
+        def loop():
+            conn, _ = listener.accept()
+            try:
+                handler(conn)
+            finally:
+                conn.close(); listener.close()
+        threading.Thread(target=loop, daemon=True).start()
+        return listener.getsockname()[1]
+    def ws_server(conn, after_auth):
+        log_agent._ws_handshake_server(conn)
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=True)
+        assert op == 1 and b"RUNNER-CONTROL-AUTH" in payload
+        after_auth(conn)
+    saved_env = dict(os.environ)
+    try:
+        # proxy CONNECT with credentials + ping before auth-ok
+        seen_connect = []
+        def proxy_handler(conn):
+            head = log_agent._ws_read_headers(conn)
+            seen_connect.append(head)
+            conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            def after(c):
+                c.sendall(log_agent.ws_encode_frame(b"p", opcode=9))
+                op, _ = log_agent.ws_recv_frame(c, expect_masked=True)
+                assert op == 10
+                c.sendall(log_agent.ws_encode_frame(
+                    f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+            ws_server(conn, after)
+        pport = serve_once(proxy_handler)
+        os.environ["http_proxy"] = f"http://user:pass@127.0.0.1:{pport}"
+        os.environ["no_proxy"] = ""
+        conn = log_agent.tunnel_client_connect(
+            "ws://example.invalid:1234/", secret, run, "p1")
+        conn.close()
+        assert "CONNECT example.invalid:1234" in seen_connect[0]
+        assert "Proxy-Authorization: Basic" in seen_connect[0]
+        # proxy refusal rejects by name
+        def proxy_refuse(conn):
+            log_agent._ws_read_headers(conn)
+            conn.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+        pport = serve_once(proxy_refuse)
+        os.environ["http_proxy"] = f"http://127.0.0.1:{pport}"
+        try:
+            log_agent.tunnel_client_connect(
+                "ws://example.invalid/", secret, run, "p2")
+            raise AssertionError("proxy")
+        except RuntimeError as e:
+            assert "tunnel-proxy-connect-failed" in str(e), e
+        os.environ.pop("http_proxy", None)
+        os.environ["https_proxy"] = os.environ["HTTPS_PROXY"] = ""
+        os.environ["no_proxy"] = "127.0.0.1"
+        # TLS wrap branch (fake context passes socket through)
+        class FakeCtx:
+            def wrap_socket(self, conn, server_hostname=None):
+                assert server_hostname == "127.0.0.1"
+                return conn
+        saved_ssl = log_agent.ssl.create_default_context
+        log_agent.ssl.create_default_context = lambda: FakeCtx()
+        try:
+            port = serve_once(lambda c: ws_server(c, lambda c2: c2.sendall(
+                log_agent.ws_encode_frame(
+                    f"RUNNER-CONTROL tunnel-auth-ok run={run}"))))
+            conn = log_agent.tunnel_client_connect(
+                f"https://127.0.0.1:{port}/", secret, run, "t1")
+            conn.close()
+        finally:
+            log_agent.ssl.create_default_context = saved_ssl
+        # handshake invalid + auth reply malformed reject by name
+        port = serve_once(lambda c: c.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}/", secret, run, "h1")
+            raise AssertionError("handshake")
+        except RuntimeError as e:
+            assert "tunnel-ws-handshake-invalid" in str(e), e
+        port = serve_once(lambda c: ws_server(c, lambda c2: c2.sendall(
+            log_agent.ws_encode_frame("hello"))))
+        try:
+            log_agent.tunnel_client_connect(
+                f"ws://127.0.0.1:{port}/", secret, run, "h2")
+            raise AssertionError("auth malformed")
+        except RuntimeError as e:
+            assert "tunnel-auth-malformed" in str(e), e
+        # connection closed mid-command + ping during command
+        def close_after(c):
+            c.sendall(log_agent.ws_encode_frame(
+                f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+            log_agent.ws_recv_frame(c, expect_masked=True)
+            c.sendall(log_agent.ws_encode_frame(b"p", opcode=9))
+            op, _ = log_agent.ws_recv_frame(c, expect_masked=True)
+            assert op == 10
+            c.sendall(log_agent.ws_encode_frame(b"", opcode=8))
+        port = serve_once(lambda c: ws_server(c, close_after))
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "h3")
+        try:
+            log_agent.tunnel_client_command(conn, secret, run, "h3c",
+                                            "echo x")
+            raise AssertionError("closed")
+        except RuntimeError as e:
+            assert "tunnel-connection-closed" in str(e), e
+        conn.close()
+    finally:
+        os.environ.clear(); os.environ.update(saved_env)
+    # server-side rejects: bad handshake, auth timeout, non-text auth,
+    # ping/pong, malformed + non-UTF8 command frames
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=5, auth_timeout_s=0.3)
+    port = listener.getsockname()[1]
+    try:
+        raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+        raw.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        raw.close(); time.sleep(0.3)
+        assert any("tunnel-ws-handshake-invalid" in l for l in lines), lines
+        def raw_handshake():
+            c = socket.create_connection(("127.0.0.1", port), timeout=5)
+            key = log_agent.base64.b64encode(b"0123456789abcdef").decode()
+            c.sendall((f"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n"
+                       f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                       "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+            assert b"101" in c.recv(4096)
+            return c
+        c = raw_handshake()  # auth timeout
+        op, payload = log_agent.ws_recv_frame(c, expect_masked=False)
+        assert b"tunnel-auth-timeout" in payload, payload
+        c.close(); time.sleep(0.3)
+        c = raw_handshake()  # non-text first frame
+        c.sendall(log_agent.ws_encode_frame(b"p", opcode=9,
+                                            mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(c, expect_masked=False)
+        assert b"tunnel-auth-malformed" in payload, payload
+        c.close(); time.sleep(0.3)
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "s1")
+        conn.sendall(log_agent.ws_encode_frame(b"pingdata", opcode=9,
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert (op, payload) == (10, b"pingdata")
+        conn.sendall(log_agent.ws_encode_frame(b"", opcode=10,
+                                               mask_key=b"\0\0\0\0"))
+        conn.sendall(log_agent.ws_encode_frame("hello",
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"tunnel-command-malformed" in payload, payload
+        conn.sendall(log_agent.ws_encode_frame(b"\xff\xfe",
+                                               mask_key=b"\0\0\0\0"))
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert b"tunnel-command-malformed" in payload, payload
+        conn.sendall(log_agent.ws_encode_frame(b"", opcode=8,
+                                               mask_key=b"\0\0\0\0"))
+        conn.close(); time.sleep(0.3)
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # server ping cadence frame + drain of trailing bytes on close
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=0.2,
+        auth_timeout_s=2)
+    port = listener.getsockname()[1]
+    try:
+        conn = log_agent.tunnel_client_connect(
+            f"ws://127.0.0.1:{port}/", secret, run, "ping1")
+        op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
+        assert op == 9, (op, payload)
+        conn.sendall(log_agent.ws_encode_frame(payload, opcode=10,
+                                               mask_key=b"\0\0\0\0")
+                     + log_agent.ws_encode_frame(b"", opcode=8,
+                                                 mask_key=b"\0\0\0\0")
+                     + b"trailing-junk")
+        conn.close(); time.sleep(0.5)
+    finally:
+        log_agent.tunnel_server_stop(state)
+    # accept-loop socket error exits by name-free break; env-default
+    # cloudflared bin missing rejects; tunnel+silence tears down
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(listener, secret, run,
+                                          lines.append)
+    listener.close(); time.sleep(0.7)
+    assert not state["thread"].is_alive()
+    log_agent.tunnel_server_stop(state)
+    saved_bin = os.environ.get("CLOUDFLARED_BIN")
+    os.environ["CLOUDFLARED_BIN"] = "/nonexistent/cloudflared-497"
+    try:
+        log_agent.tunnel_start_cloudflared(9, timeout_s=2)
+        raise AssertionError("env bin")
+    except RuntimeError as e:
+        assert "tunnel-cloudflared-missing" in str(e), e
+    finally:
+        if saved_bin is None:
+            del os.environ["CLOUDFLARED_BIN"]
+        else:
+            os.environ["CLOUDFLARED_BIN"] = saved_bin
+    calls = {"n": 0}
+    def dead_get(path, token):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [{"id": 1, "body": "old"}]
+        raise RuntimeError("REJECT github-api-500")
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent.CONTROL_SILENCE_BOUND_S)
+    log_agent.gh_get = dead_get
+    log_agent.push = lambda src, line, tok: lines.append(line)
+    log_agent.CONTROL_SILENCE_BOUND_S = 0
+    try:
+        import sys as _sys
+        fake = [_sys.executable, "-c",
+                "import sys,time; print('https://silence-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(5)"]
+        assert log_agent.control_agent(
+            "w", 5, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.1, tunnel=True, cloudflared_bin=fake) == 1
+        assert any("runner-control-silence" in l for l in lines), lines
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent.CONTROL_SILENCE_BOUND_S) = saved
+    # branch directions: junk header line, stop-set loop exits,
+    # unknown frame ignored by the client command loop
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(
+        listener, secret, run, lines.append, ping_s=0.2,
+        auth_timeout_s=2)
+    port = listener.getsockname()[1]
+    raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+    key = log_agent.base64.b64encode(b"0123456789abcdef").decode()
+    raw.sendall((f"GET / HTTP/1.1\r\nHost: x\r\njunk-header-line\r\n"
+                 "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\n"
+                 "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+    assert raw.recv(4096) == b""
+    raw.close(); time.sleep(0.3)
+    assert any("tunnel-ws-handshake-invalid" in l for l in lines), lines
+    raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+    raw.sendall((f"GET / HTTP/1.1\r\nHost: x\r\n"
+                 "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\n"
+                 "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+    assert b"101" in log_agent._ws_read_headers(raw).encode()
+    raw.sendall(log_agent.ws_encode_frame(
+        log_agent.tunnel_auth_frame(secret, run, "junk1"),
+        mask_key=b"\0\0\0\0"))
+    op, payload = log_agent.ws_recv_frame(raw, expect_masked=False)
+    assert b"tunnel-auth-ok" in payload, payload
+    state["stop"].set()
+    op, payload = log_agent.ws_recv_frame(raw, expect_masked=False)
+    assert op == 9, (op, payload)
+    raw.sendall(log_agent.ws_encode_frame(payload, opcode=10,
+                                          mask_key=b"\0\0\0\0"))
+    raw.close(); time.sleep(0.7)
+    assert not state["thread"].is_alive()
+    log_agent.tunnel_server_stop(state)
+    def unknown_then_done(c):
+        c.sendall(log_agent.ws_encode_frame(
+            f"RUNNER-CONTROL tunnel-auth-ok run={run}"))
+        log_agent.ws_recv_frame(c, expect_masked=True)
+        c.sendall(log_agent.ws_encode_frame("unrelated frame"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-ack nonce=u9"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL done nonce=u9 rc=7"))
+    port = serve_once(lambda c: ws_server(c, unknown_then_done))
+    conn = log_agent.tunnel_client_connect(
+        f"ws://127.0.0.1:{port}/", secret, run, "u9auth")
+    out, rc, latency = log_agent.tunnel_client_command(
+        conn, secret, run, "u9", "echo x")
+    assert (out, rc) == ([], 7), (out, rc)
+    conn.close()
+    # header reader truncated/oversize
+    for raw_bytes in (b"partial", b"x" * 17000):
+        x, y = socket.socketpair()
+        x.sendall(raw_bytes); x.close()
+        try:
+            log_agent._ws_read_headers(y)
+            raise AssertionError("headers")
+        except RuntimeError as e:
+            assert "tunnel-ws-handshake-invalid" in str(e), e
+        y.close()
+    # teardown kill path
+    class FakeProc:
+        def __init__(self):
+            self.killed = False; self.waits = 0
+        def poll(self):
+            return None
+        def terminate(self):
+            pass
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise log_agent.subprocess.TimeoutExpired("x", 5)
+            return 0
+        def kill(self):
+            self.killed = True
+    fake = FakeProc()
+    log_agent._tunnel_teardown(None, fake)
+    assert fake.killed
+    # CLI tunnel-client: args, secret, success, failure, latency verdict
+    import contextlib, io, runpy, sys
+    agent = os.path.abspath("clean/log_agent.py")
+    saved_argv = sys.argv
+    def run_cli(argv, env):
+        sys.argv = [agent] + argv
+        for k in list(os.environ):
+            if k.startswith(("RUNNER_CONTROL", "CONTROL_TUNNEL")) or \
+                    k.lower().endswith("_proxy"):
+                del os.environ[k]
+        os.environ.update(env)
+        os.environ["no_proxy"] = "127.0.0.1"
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        return code, out.getvalue()
+    lines = []
+    listener = log_agent.tunnel_listen()
+    state = log_agent.tunnel_server_start(listener, secret, "cli-run",
+                                          lines.append)
+    port = listener.getsockname()[1]
+    try:
+        code, out = run_cli(["tunnel-client"], {})
+        assert code == 1 and "tunnel-client-args-required" in out, out
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n1", "echo", "cli-ok"], {})
+        assert code == 1 and "runner-control-secret-missing" in out, out
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n1", "echo", "cli-ok"],
+            {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 0 and "cli-ok" in out, out
+        assert "tunnel-latency" in out and "bound_ms=1000" in out, out
+        derived = log_agent.control_credential(secret, "cli-run")
+        dlistener = log_agent.tunnel_listen()
+        dstate = log_agent.tunnel_server_start(
+            dlistener, derived, "cli-run", lines.append)
+        try:
+            code, out = run_cli(
+                ["tunnel-client",
+                 f"ws://127.0.0.1:{dlistener.getsockname()[1]}/",
+                 "cli-run", "nd1", "echo", "derived-ok"],
+                {"RUNNER_CONTROL_SECRET": secret,
+                 "CONTROL_CREDENTIAL_DERIVED": "1"})
+            assert code == 0 and "derived-ok" in out, out
+        finally:
+            log_agent.tunnel_server_stop(dstate)
+            os.environ.pop("CONTROL_CREDENTIAL_DERIVED", None)
+        code, out = run_cli(
+            ["tunnel-client", "ws://127.0.0.1:1/", "cli-run", "n2",
+             "echo", "x"], {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 1 and "tunnel-client-failed" in out, out
+    finally:
+        log_agent.tunnel_server_stop(state)
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+    def slow_ack(c):
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-auth-ok run=cli-run"))
+        log_agent.ws_recv_frame(c, expect_masked=True)
+        time.sleep(1.1)
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL tunnel-ack nonce=n3"))
+        c.sendall(log_agent.ws_encode_frame(
+            "RUNNER-CONTROL done nonce=n3 rc=0"))
+    port = serve_once(lambda c: ws_server(c, slow_ack))
+    try:
+        code, out = run_cli(
+            ["tunnel-client", f"ws://127.0.0.1:{port}/", "cli-run",
+             "n3", "echo", "x"], {"RUNNER_CONTROL_SECRET": secret})
+        assert code == 1 and "tunnel-latency-bound-exceeded" in out, out
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear(); os.environ.update(saved_env)
+
+# [utest->req~req-064~1]
+def test_req064_template_control_config_validation():
+    # #495 REQ-064: template declares control channel exactly;
+    # every invalid shape rejects by its own name in BOTH validators
+    # (clean + shell parity), _comment text-only unchanged.
+    import copy, json, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = json.load(open(os.path.join(root, "attempt.config.json")))
+    want = {"enabled": True, "route": "tunnel-primary",
+            "fallback_route": "signed-comment-fallback",
+            "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+            "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}
+    stripped = {k: v for k, v in base["control"].items()
+                if not k.startswith("_comment")}
+    assert stripped == want, stripped
+    assert log_agent._validate_config(copy.deepcopy(base))["control"] == want
+    assert log_agent.load_config(
+        os.path.join(root, "attempt.handoff-120.config.json")
+    )["control"] == want
+    off = copy.deepcopy(base); off["control"]["enabled"] = False
+    assert log_agent._validate_config(off)["control"]["enabled"] is False
+    def mut(fn):
+        cfg = copy.deepcopy(base); fn(cfg); return cfg
+    cases = [
+        (mut(lambda c: c.pop("control")),
+         "config-missing-field fields=control"),
+        (mut(lambda c: c.update(control="x")), "config-control-shape"),
+        (mut(lambda c: c["control"].update(bogus=1)),
+         "config-control-unknown-key"),
+        (mut(lambda c: c["control"].update(enabled="yes")),
+         "config-control-enabled"),
+        (mut(lambda c: c["control"].update(route="ssh")),
+         "config-control-route"),
+        (mut(lambda c: c["control"].update(fallback_route="none")),
+         "config-control-route"),
+        (mut(lambda c: c["control"].update(auth="s3cret-value")),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(
+            auth={"credential_value": "s3cret"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(
+            auth={"credential_name": "not a name!"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET", "extra": 1})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].pop("heartbeat_max_gap_s")),
+         "config-missing-field fields=control.heartbeat_max_gap_s"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=0)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=16)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].update(heartbeat_max_gap_s=True)),
+         "config-control-heartbeat-bound"),
+        (mut(lambda c: c["control"].pop("latency_bound_s")),
+         "config-missing-field fields=control.latency_bound_s"),
+        (mut(lambda c: c["control"].update(latency_bound_s=0)),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(latency_bound_s=1)),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(latency_bound_s="fast")),
+         "config-control-latency-bound"),
+        (mut(lambda c: c["control"].update(_comment=5)),
+         "config-comment-shape"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET\n"})),
+         "config-control-auth"),
+        (mut(lambda c: c["control"].update(auth={
+            "credential_name": "RUNNER_CONTROL_SECRET",
+            "credential_value": "x"})), "config-control-auth"),
+    ]
+    for cfg, name in cases:
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            raise AssertionError(f"accepted, want {name}")
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                         delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           timeout=30, check=False)
+        shell_name = name.split(" fields=")[0]
+        import re as _re
+        shell_names = set(_re.findall(
+            r"REJECT: ([a-z][a-z0-9-]*)", r.stdout))
+        assert r.returncode == 1 and shell_names == {shell_name}, \
+            (name, r.returncode, r.stdout)
+
+# [utest->req~req-064~1]
+def test_req064_heartbeat_independent_of_exec():
+    # #498 REQ-064: heartbeat thread independent of exec; scaled
+    # fixture (0.5s beat, 3s command; live 60s proof is #501):
+    # beats keep landing during exec, gap bounded, run id +
+    # latency on every beat; coupled-heartbeat fixture reds by name.
+    import time
+    import log_agent
+    # made-to-fail: coupled beats (stress max gap 24.4s) red by name
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0, 34.4], 15) == "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0, 20.0], 15) is None
+    assert log_agent.control_heartbeat_verdict([], 15) == \
+        "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0], 15, end_s=40.0) == \
+        "runner-control-heartbeat-gap"
+    assert log_agent.control_heartbeat_verdict(
+        [0.0, 10.0], 15, end_s=20.0) is None
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "h1",
+                                 "sleep 3; echo done-498")
+    comments = [{"id": 1, "body": "old"},
+                {"id": 2, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+                 f"nonce=h1 sig={sig}\n```\nsleep 3; echo done-498\n```"}]
+    calls = {"n": 0}
+    def fake_get(path, token):
+        calls["n"] += 1
+        time.sleep(0.05)  # known poll delay: latency_ms must show it
+        return comments[:1] if calls["n"] == 1 else comments
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(
+        (time.monotonic(), line))
+    log_agent._gh_post_comment = lambda *a: 99
+    try:
+        rc = log_agent.control_agent(
+            "w", 5, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 0, rc
+    beats = [(t, l) for t, l in pushed if " heartbeat " in l]
+    assert len(beats) >= 4, pushed
+    gaps = [b[0] - a[0] for a, b in zip(beats, beats[1:])]
+    assert max(gaps) <= 1.5, gaps
+    for _, line in beats:
+        assert f"run={log_agent.RUN}" in line, line
+        assert "latency_ms=" in line, line
+    assert any(int(l.rsplit("latency_ms=", 1)[1]) >= 40
+               for _, l in beats), beats
+    assert any("done-498" in l for _, l in pushed), pushed
+    # verdict wiring: a named heartbeat-gap verdict exits red
+    saved_v = log_agent.control_heartbeat_verdict
+    log_agent.control_heartbeat_verdict = \
+        lambda times, bound, end_s=None: "runner-control-heartbeat-gap"
+    log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
+    log_agent.push = lambda src, line, tok: pushed.append(
+        (time.monotonic(), line))
+    try:
+        rc = log_agent.control_agent(
+            "w", 1, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        log_agent.control_heartbeat_verdict = saved_v
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 1, rc
+    assert any("runner-control-heartbeat-gap" in l
+               for _, l in pushed), pushed
+
+# [utest->req~req-064~1]
+def test_req064_fallback_pagination_run_id():
+    # #499 REQ-064: signed-comment fallback paginates past comment
+    # 100 (command at id 150 executes), every emitted line carries
+    # run id, fallback latency stated honestly (not sub-second).
+    import urllib.parse
+    import log_agent
+    secret = "s3cret-test"
+    sig = log_agent.control_sign(secret, log_agent.RUN, "p1",
+                                 "echo paged-499")
+    all_comments = [{"id": i, "body": f"plain {i}"}
+                    for i in range(1, 150)]
+    all_comments.append(
+        {"id": 150, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+         f"nonce=p1 sig={sig}\n```\necho paged-499\n```"})
+    all_comments.append(
+        {"id": 151, "body": f"RUNNER-CONTROL run={log_agent.RUN} "
+         f"nonce=p2 sig={'0' * 64}\n```\necho pwned-499\n```"})
+    state = {"live": False, "pages": []}
+    def fake_get(path, token):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+        page = int(q.get("page", ["1"])[0])
+        per = int(q.get("per_page", ["100"])[0])
+        state["pages"].append(page)
+        src = all_comments if state["live"] else all_comments[:149]
+        return src[(page - 1) * per:page * per]
+    pushed = []
+    saved = (log_agent.gh_get, log_agent.push,
+             log_agent._gh_post_comment)
+    log_agent.gh_get = fake_get
+    log_agent.push = lambda src, line, tok: pushed.append(line)
+    log_agent._gh_post_comment = lambda *a: 99
+    # baseline sees 149 comments (2 pages), then 150+151 arrive
+    orig_get = fake_get
+    def staged_get(path, token):
+        out = orig_get(path, token)
+        if len(state["pages"]) >= 2:
+            state["live"] = True
+        return out
+    log_agent.gh_get = staged_get
+    try:
+        rc = log_agent.control_agent(
+            "w", 3, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 0, rc
+    assert 2 in state["pages"], state
+    text = "\n".join(pushed)
+    assert "paged-499" in text, text
+    assert "pwned-499" not in text, text
+    assert "runner-control-unauthenticated" in text, text
+    assert "route=signed-comment-fallback" in text, text
+    assert "latency=not-sub-second" in text, text
+    for kind in ("ready", "heartbeat", "exec", "out", "done", "end"):
+        assert any(f"RUNNER-CONTROL {kind} " in l for l in pushed), \
+            (kind, text)
+    for line in pushed:
+        assert f"run={log_agent.RUN}" in line, line
+
+
+# [utest->req~req-064~1]
 def test_req064_controller_auto_create_teardown():
     # #496: from the template control declaration alone the controller
     # auto-creates tunnel+agent+fresh per-attempt credential, publishes
@@ -19753,44 +20748,52 @@ def test_req064_controller_auto_create_teardown():
     # Made-to-fail: teardown skipped / credential reused / endpoint
     # unpublished each red by name below.
     import log_agent, tempfile, os as _os, json as _json
-    decl_cfg = {"control": {"enabled": True, "route": "tunnel",
-        "credential_ref": "RUNNER_CONTROL_SECRET",
-        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
     decl = log_agent.control_declaration(decl_cfg)
-    assert decl == {"enabled": True, "route": "tunnel",
-        "credential_ref": "RUNNER_CONTROL_SECRET",
-        "heartbeat_bound_s": 15.0, "latency_bound_s": 0.5}, decl
+    assert decl == decl_cfg["control"], decl
     assert log_agent.control_declaration({})["enabled"] is False
     assert log_agent.control_declaration(
         {"control": {"enabled": False}})["enabled"] is False
-    # aliases from the #495 interface + invalid declarations by name
-    alias = log_agent.control_declaration({"control": {
-        "enabled": True, "route": "signed-comment",
-        "auth_ref": "RUNNER_CONTROL_SECRET", "heartbeat_s": 10,
-        "latency_s": 0.25}})
-    assert alias["route"] == "signed-comment" and \
-        alias["heartbeat_bound_s"] == 10.0, alias
+    # canonical #495 shape only: missing fields reject by name
+    try:
+        log_agent.control_declaration({"control": {
+            "enabled": True, "route": "tunnel-primary"}})
+        assert False
+    except RuntimeError as e:
+        assert "config-missing-field" in str(e), e
     for bad, name in (
             ({"control": "yes"}, "config-control-shape"),
             ({"control": {"enabled": "yes"}},
              "config-control-enabled"),
             ({"control": {"enabled": True, "route": "ssh",
-              "credential_ref": "X_Y", "heartbeat_bound_s": 15,
+              "fallback_route": "signed-comment-fallback",
+              "auth": {"credential_name": "X_Y"},
+              "heartbeat_max_gap_s": 15,
               "latency_bound_s": 0.5}}, "config-control-route"),
-            ({"control": {"enabled": True, "route": "tunnel",
-              "credential_ref": "value-not-a-name",
-              "heartbeat_bound_s": 15, "latency_bound_s": 0.5}},
-             "config-control-credential-ref"),
-            ({"control": {"enabled": True, "route": "tunnel",
-              "credential_ref": "X_Y", "heartbeat_bound_s": 16,
+            ({"control": {"enabled": True, "route": "tunnel-primary",
+              "fallback_route": "signed-comment-fallback",
+              "auth": {"credential_name": "value-not-a-name"},
+              "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}},
+             "config-control-auth"),
+            ({"control": {"enabled": True, "route": "tunnel-primary",
+              "fallback_route": "signed-comment-fallback",
+              "auth": {"credential_name": "X_Y"},
+              "heartbeat_max_gap_s": 16,
               "latency_bound_s": 0.5}},
              "config-control-heartbeat-bound"),
-            ({"control": {"enabled": True, "route": "tunnel",
-              "credential_ref": "X_Y", "heartbeat_bound_s": 15,
+            ({"control": {"enabled": True, "route": "tunnel-primary",
+              "fallback_route": "signed-comment-fallback",
+              "auth": {"credential_name": "X_Y"},
+              "heartbeat_max_gap_s": 15,
               "latency_bound_s": 1.5}},
              "config-control-latency-bound"),
-            ({"control": {"enabled": True, "route": "tunnel",
-              "credential_ref": "X_Y", "heartbeat_bound_s": True,
+            ({"control": {"enabled": True, "route": "tunnel-primary",
+              "fallback_route": "signed-comment-fallback",
+              "auth": {"credential_name": "X_Y"},
+              "heartbeat_max_gap_s": True,
               "latency_bound_s": 0.5}},
              "config-control-heartbeat-bound")):
         try:
@@ -19827,37 +20830,39 @@ def test_req064_controller_auto_create_teardown():
         def lines(self):
             out, self._lines = self._lines, []; return out
     made = []
-    def fake_agent(credential, duration_s):
+    def fake_agent(credential, duration_s, route="tunnel-primary"):
         h = Handle(port=8765); h.credential = credential
+        name = "fake-one" if not made else "fake-two"
+        h._lines = [
+            f"RUNNER-CONTROL tunnel-url run=x "
+            f"url=https://{name}.trycloudflare.com ping_s=20",
+            "RUNNER-CONTROL ready run=x route=tunnel-primary"]
         made.append(("agent", h)); return h
-    def fake_tunnel(port):
-        h = Handle(endpoint="wss://fake-one.trycloudflare.com/")
-        made.append(("tunnel", port, h)); return h
     with tempfile.TemporaryDirectory() as td:
         state = _os.path.join(td, "state.json")
         emitted = []
         ctl = log_agent.ControlController(
             decl, "run-1-1", "bootstrap-test", emitted.append,
-            start_agent=fake_agent, start_tunnel=fake_tunnel,
-            clock=lambda: 1000.0, state_path=state)
+            start_agent=fake_agent, clock=lambda: 1000.0,
+            state_path=state)
         ready = ctl.start()
         assert ready["endpoint"] == \
             "wss://fake-one.trycloudflare.com/", ready
         assert ready["credential_name"] == \
             "runner-control-run-1-1", ready
         text = "\n".join(emitted)
-        assert "RUNNER-CONTROL ready run=run-1-1 route=tunnel" in text
+        assert "RUNNER-CONTROL ready run=run-1-1 route=tunnel-primary" in text
         assert "endpoint=wss://fake-one.trycloudflare.com/" in text
         assert cred1 not in text and "bootstrap-test" not in text
         saved = _json.load(open(state))
         assert saved["phase"] == "ready" and \
             saved["endpoint"] == ready["endpoint"], saved
         assert cred1 not in _json.dumps(saved)
-        agent_h = made[0][1]; tunnel_h = made[1][2]
-        assert agent_h.credential == cred1 and made[1][1] == 8765
+        agent_h = made[0][1]
+        assert agent_h.credential == cred1
         assert ctl.verify_credential(cred1) is True
         lines = ctl.teardown()
-        assert agent_h.stopped == 1 and tunnel_h.stopped == 1
+        assert agent_h.stopped == 1
         assert any("RUNNER-CONTROL teardown run=run-1-1" in l and
                    "credential_revoked=true" in l for l in lines), lines
         assert _json.load(open(state))["phase"] == "teardown-complete"
@@ -19868,42 +20873,39 @@ def test_req064_controller_auto_create_teardown():
             assert "runner-control-credential-revoked" in str(e), e
         assert ctl.teardown() == []
         # second attempt: distinct credential + endpoint, no reuse
-        made.clear(); emitted.clear()
-        def fake_tunnel2(port):
-            return Handle(
-                endpoint="wss://fake-two.trycloudflare.com/")
+        emitted.clear()
         ctl2 = log_agent.ControlController(
             decl, "run-2-1", "bootstrap-test", emitted.append,
-            start_agent=fake_agent, start_tunnel=fake_tunnel2,
-            clock=lambda: 2000.0, state_path=state)
+            start_agent=fake_agent, clock=lambda: 2000.0,
+            state_path=state)
         ready2 = ctl2.start()
         assert ready2["endpoint"] != ready["endpoint"]
-        assert made[0][1].credential == cred2 != cred1
+        assert made[-1][1].credential == cred2 != cred1
         ctl2.teardown()
     # disabled: creates nothing; missing bootstrap: creates nothing
     made.clear(); emitted = []
     off = log_agent.ControlController(
         log_agent.control_declaration({}), "run-3-1", "",
         emitted.append, start_agent=fake_agent,
-        start_tunnel=fake_tunnel, clock=lambda: 0.0)
+        clock=lambda: 0.0)
     assert off.start() == {"enabled": False, "run": "run-3-1"}
     assert off.run(1) == 0 and off.teardown() == [] and not made
     assert any("RUNNER-CONTROL disabled" in l for l in emitted)
     try:
         log_agent.ControlController(
             decl, "run-4-1", "", emitted.append,
-            start_agent=fake_agent, start_tunnel=fake_tunnel,
+            start_agent=fake_agent,
             clock=lambda: 0.0).start(); assert False
     except RuntimeError as e:
         assert "runner-control-credential-missing" in str(e), e
     assert not made
     # agent create failure: tunnel never created, named reject
-    def dead_agent(credential, duration_s):
+    def dead_agent(credential, duration_s, route=None):
         raise RuntimeError("REJECT fake-agent-down")
     try:
         log_agent.ControlController(
             decl, "run-5-1", "bootstrap-test", emitted.append,
-            start_agent=dead_agent, start_tunnel=fake_tunnel,
+            start_agent=dead_agent,
             clock=lambda: 0.0).start(); assert False
     except RuntimeError as e:
         assert "fake-agent-down" in str(e), e
@@ -19911,15 +20913,19 @@ def test_req064_controller_auto_create_teardown():
     # tunnel failure: route fallback verdict, agent keeps running,
     # endpoint published as signed-comment (never a fake endpoint)
     emitted = []
-    def dead_tunnel(port):
-        raise RuntimeError("REJECT runner-control-tunnel-unavailable")
+    def fallback_agent(credential, duration_s, route=None):
+        h = Handle()
+        h._lines = ["REJECT tunnel-unavailable run=run-6-1 "
+                    "fallback=signed-comment",
+                    "RUNNER-CONTROL ready run=run-6-1 "
+                    "route=signed-comment-fallback"]
+        return h
     ctl3 = log_agent.ControlController(
         decl, "run-6-1", "bootstrap-test", emitted.append,
-        start_agent=fake_agent, start_tunnel=dead_tunnel,
-        clock=lambda: 0.0)
+        start_agent=fallback_agent, clock=lambda: 0.0)
     ready3 = ctl3.start()
-    assert ready3["route"] == "signed-comment" and \
-        ready3["endpoint"] == "signed-comment", ready3
+    assert ready3["route"] == "signed-comment-fallback" and \
+        ready3["endpoint"] == "signed-comment-fallback", ready3
     assert any("runner-control-route-fallback" in l
                for l in emitted), emitted
     ctl3.teardown()
@@ -19937,17 +20943,21 @@ def test_req064_controller_auto_create_teardown():
     assert "if: always()" in out.split(
         "control-controller teardown")[0].rsplit("- name:", 1)[1]
     assert out.count("issues: write") == 1
+    assert "cloudflared-linux-amd64" in out and \
+        "2026.12.2" in out and "sha256sum -c" in out
     assert out.count("RUNNER_CONTROL_SECRET: "
                      "${{ secrets.RUNNER_CONTROL_SECRET }}") == 1
     assert out.index("control-controller start") < \
         out.index("- name: audit\n")
     assert out.index("- name: audit\n") < \
         out.index("control-controller teardown")
+    cfg_off = _full_cfg()
+    cfg_off["control"] = dict(cfg_off["control"], enabled=False)
     out_off = log_agent.generate_runner_workflow(
-        "ctrl-off", _full_cfg(), audit_wf, ["clean-audit.yml"])
+        "ctrl-off", cfg_off, audit_wf, ["clean-audit.yml"])
     assert "control-controller" not in out_off
     assert "issues: write" not in out_off
-    assert "RUNNER_CONTROL_SECRET" not in out_off
+    assert "RUNNER_CONTROL_SECRET: ${{" not in out_off
 
 # [utest->req~req-064~1]
 def test_req064_monitor_silence_latency_verdicts():
@@ -19955,30 +20965,30 @@ def test_req064_monitor_silence_latency_verdicts():
     # silence, latency (median+max), route/fallback, teardown leak —
     # planted defects red by name, silence never masked as ok.
     import log_agent
-    decl = log_agent.control_declaration({"control": {
-        "enabled": True, "route": "tunnel",
-        "credential_ref": "RUNNER_CONTROL_SECRET",
-        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}})
+    decl = log_agent.control_declaration({"control": {"enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}})
     ok = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=110.0,
-        latency_samples=[0.1, 0.2, 0.3], route_active="tunnel",
+        latency_samples=[0.1, 0.2, 0.3], route_active="tunnel-primary",
         tunnel_alive=True)
     assert ok == [], ok
     # planted silence
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=116.0,
-        latency_samples=[], route_active="tunnel", tunnel_alive=True)
+        latency_samples=[], route_active="tunnel-primary", tunnel_alive=True)
     assert len(v) == 1 and "REJECT runner-control-silence" in v[0] \
         and "age_s=16.0" in v[0] and "bound_s=15.0" in v[0], v
     # never beat at all is silence, not ok
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=None, now_s=10.0,
-        latency_samples=[], route_active="tunnel", tunnel_alive=True)
+        latency_samples=[], route_active="tunnel-primary", tunnel_alive=True)
     assert any("runner-control-silence" in l for l in v), v
     # planted latency: median and max both reported vs bound
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[0.1, 0.9, 2.0], route_active="tunnel",
+        latency_samples=[0.1, 0.9, 2.0], route_active="tunnel-primary",
         tunnel_alive=True)
     assert len(v) == 1 and "REJECT runner-control-latency" in v[0] \
         and "median_s=0.900" in v[0] and "max_s=2.000" in v[0] \
@@ -19986,27 +20996,27 @@ def test_req064_monitor_silence_latency_verdicts():
     # max-only breach (median inside bound) still reds
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[0.1, 0.1, 0.9], route_active="tunnel",
+        latency_samples=[0.1, 0.1, 0.9], route_active="tunnel-primary",
         tunnel_alive=True)
     assert any("runner-control-latency" in l for l in v), v
     # planted tunnel death: route fallback named
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[], route_active="signed-comment",
+        latency_samples=[], route_active="signed-comment-fallback",
         tunnel_alive=False)
     assert len(v) == 1 and \
         "REJECT runner-control-route-fallback" in v[0] and \
-        "route=signed-comment" in v[0], v
+        "route=signed-comment-fallback" in v[0], v
     # signed-comment declared route: no route verdict
-    decl_fb = dict(decl, route="signed-comment")
+    decl_fb = dict(decl, route="signed-comment-fallback")
     assert log_agent.control_verdicts(
         "run-1-1", decl_fb, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[], route_active="signed-comment",
+        latency_samples=[], route_active="signed-comment-fallback",
         tunnel_alive=False) == []
     # teardown leak: each leaked piece named; clean teardown ok
     v = log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[], route_active="tunnel", tunnel_alive=True,
+        latency_samples=[], route_active="tunnel-primary", tunnel_alive=True,
         teardown={"tunnel_alive": True, "agent_alive": False,
                   "credential_revoked": False})
     assert len(v) == 1 and \
@@ -20015,7 +21025,7 @@ def test_req064_monitor_silence_latency_verdicts():
         "credential_revoked=false" in v[0], v
     assert log_agent.control_verdicts(
         "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
-        latency_samples=[], route_active="tunnel", tunnel_alive=False,
+        latency_samples=[], route_active="tunnel-primary", tunnel_alive=False,
         teardown={"tunnel_alive": False, "agent_alive": False,
                   "credential_revoked": True}) == []
     # controller poll: heartbeat lines update silence/latency state,
@@ -20030,22 +21040,24 @@ def test_req064_monitor_silence_latency_verdicts():
         def lines(self):
             out, self._lines = self._lines, []; return out
     agent_h = Handle(port=8765)
-    tunnel_h = Handle(endpoint="wss://fake.trycloudflare.com/")
+    agent_h._lines = [
+        "RUNNER-CONTROL tunnel-url run=run-9-1 "
+        "url=https://fake.trycloudflare.com ping_s=20",
+        "RUNNER-CONTROL ready run=run-9-1 route=tunnel-primary"]
     now = [1000.0]; emitted = []
     ctl = log_agent.ControlController(
         decl, "run-9-1", "bootstrap-test", emitted.append,
-        start_agent=lambda c, d: agent_h,
-        start_tunnel=lambda p: tunnel_h, clock=lambda: now[0])
+        start_agent=lambda c, d, r=None: agent_h,
+        clock=lambda: now[0])
     ctl.start(); emitted.clear()
-    tunnel_h._lines = ["INF registered tunnel connection"]
-    agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1 "
-                      "latency_s=0.900"]
+    agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1",
+                      "RUNNER-CONTROL tunnel-latency run=run-9-1 "
+                      "nonce=n1 latency_ms=900"]
     now[0] = 1005.0
     v = ctl.poll_once()
     assert any("runner-control-latency" in l for l in v), v
     assert any("heartbeat" in l for l in emitted), emitted
-    assert any("RUNNER-CONTROL tunnel run=run-9-1 INF registered" in l
-               for l in emitted), emitted
+    assert any("tunnel-latency" in l for l in emitted), emitted
     assert all("run=run-9-1 " in l or l.endswith("run=run-9-1")
                for l in emitted), emitted
     emitted.clear()
@@ -20055,10 +21067,11 @@ def test_req064_monitor_silence_latency_verdicts():
     assert any("runner-control-silence" in l for l in v), v
     agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1",
                       "plain agent line", "output run=run-9-10"]
-    tunnel_h._alive = False  # tunnel death mid-run
+    agent_h._lines.append(
+        "REJECT tunnel-died run=run-9-1 fallback=signed-comment")
     v = ctl.poll_once()
     assert any("runner-control-route-fallback" in l for l in v), v
-    assert ctl.route_active == "signed-comment"
+    assert ctl.route_active == "signed-comment-fallback"
     assert any("agent run=run-9-1 output run=run-9-10" in l
                for l in emitted), emitted
     # agent death is silence by name, never masked
@@ -20069,7 +21082,8 @@ def test_req064_monitor_silence_latency_verdicts():
     # teardown with a handle that refuses to die: leak verdict
     class Stubborn(Handle):
         def stop(self): pass
-    ctl.tunnel = Stubborn(endpoint="wss://fake.trycloudflare.com/")
+    ctl.agent = Stubborn(endpoint="wss://fake.trycloudflare.com/")
+    ctl.tunnel_alive = True
     lines = ctl.teardown()
     assert any("runner-control-teardown-leak" in l for l in lines), \
         lines
@@ -20080,18 +21094,21 @@ def test_req064_controller_cli_and_default_starters():
     # default agent/tunnel starters against real subprocesses,
     # credential-leak emit guard, run loop teardown on stop file.
     import log_agent, tempfile, os as _os, json as _json, stat
-    decl_cfg = {"control": {"enabled": True,
-        "route": "signed-comment",
-        "credential_ref": "RUNNER_CONTROL_SECRET",
-        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
     cfg = _full_cfg(); cfg.update(decl_cfg)
     cfg = log_agent._validate_config(cfg)
     class Handle:
         def __init__(self):
             self._alive, self.endpoint, self.port = True, None, None
+            self._lines = ["RUNNER-CONTROL ready run=x "
+                           "route=signed-comment-fallback"]
         def alive(self): return self._alive
         def stop(self): self._alive = False
-        def lines(self): return []
+        def lines(self):
+            out, self._lines = self._lines, []; return out
     with tempfile.TemporaryDirectory() as td:
         state = _os.path.join(td, "state.json")
         env = {"RUNNER_CONTROL_SECRET": "bootstrap-test",
@@ -20101,8 +21118,7 @@ def test_req064_controller_cli_and_default_starters():
         emitted = []
         rc = log_agent.control_controller_cli(
             ["run"], env, cfg=cfg, emit=emitted.append,
-            start_agent=lambda c, d: Handle(),
-            start_tunnel=lambda p: Handle())
+            start_agent=lambda c, d, r=None: Handle())
         assert rc == 0, emitted
         saved = _json.load(open(state))
         assert saved["phase"] == "teardown-complete" and \
@@ -20146,8 +21162,8 @@ def test_req064_controller_cli_and_default_starters():
         assert rc == 0, emitted
         live = _json.load(open(env3["RUNNER_CONTROL_STATE"]))
         assert live["phase"] == "teardown-complete", live
-    # default tunnel starter: fake cloudflared script, URL parsed;
-    # missing binary and URL timeout reject by name
+    # cloudflared starter: fake script URL parsed; missing binary
+    # and URL timeout reject by name
     with tempfile.TemporaryDirectory() as td:
         fake = _os.path.join(td, "cloudflared")
         with open(fake, "w") as f:
@@ -20155,35 +21171,25 @@ def test_req064_controller_cli_and_default_starters():
                     "echo 'INF https://fake-words"
                     ".trycloudflare.com' >&2\nsleep 30\n")
         _os.chmod(fake, stat.S_IRWXU)
-        saved = _os.environ.get("CLOUDFLARED_BIN")
-        _os.environ["CLOUDFLARED_BIN"] = fake
+        proc, url = log_agent.tunnel_start_cloudflared(
+            8765, bin_path=fake)
+        assert url == "https://fake-words.trycloudflare.com", url
+        proc.terminate(); proc.wait(timeout=5)
         try:
-            h = log_agent._start_control_tunnel(8765)
-            assert h.endpoint == \
-                "wss://fake-words.trycloudflare.com/", h.endpoint
-            assert h.alive(); h.stop(); assert not h.alive()
-            _os.environ["CLOUDFLARED_BIN"] = _os.path.join(
-                td, "no-such-binary")
-            try:
-                log_agent._start_control_tunnel(8765); assert False
-            except RuntimeError as e:
-                assert "runner-control-tunnel-unavailable" in str(e), e
-            slow = _os.path.join(td, "slowflared")
-            with open(slow, "w") as f:
-                f.write("#!/bin/sh\nsleep 30\n")
-            _os.chmod(slow, stat.S_IRWXU)
-            _os.environ["CLOUDFLARED_BIN"] = slow
-            try:
-                log_agent._start_control_tunnel(
-                    8765, timeout_s=0.3); assert False
-            except RuntimeError as e:
-                assert "runner-control-tunnel-url-timeout" in \
-                    str(e), e
-        finally:
-            if saved is None:
-                _os.environ.pop("CLOUDFLARED_BIN", None)
-            else:
-                _os.environ["CLOUDFLARED_BIN"] = saved
+            log_agent.tunnel_start_cloudflared(
+                8765, bin_path=_os.path.join(td, "no-such-binary"))
+            assert False
+        except RuntimeError as e:
+            assert "tunnel-cloudflared-missing" in str(e), e
+        slow = _os.path.join(td, "slowflared")
+        with open(slow, "w") as f:
+            f.write("#!/bin/sh\nsleep 30\n")
+        _os.chmod(slow, stat.S_IRWXU)
+        try:
+            log_agent.tunnel_start_cloudflared(
+                8765, bin_path=slow, timeout_s=0.3); assert False
+        except RuntimeError as e:
+            assert "tunnel-url-timeout" in str(e), e
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
     saved_env = {k: _os.environ.get(k) for k in
@@ -20214,8 +21220,8 @@ def test_req064_controller_cli_and_default_starters():
     emitted = []
     ctl = log_agent.ControlController(
         decl, "run-leak-1", "bootstrap-test", emitted.append,
-        start_agent=lambda c, d: Handle(),
-        start_tunnel=lambda p: Handle(), clock=lambda: 0.0)
+        start_agent=lambda c, d, r=None: Handle(),
+        clock=lambda: 0.0)
     ctl.start()
     cred = log_agent.control_credential(
         "bootstrap-test", "run-leak-1")
@@ -20247,41 +21253,58 @@ def test_req064_controller_cli_and_default_starters():
 
 
 # [utest->req~req-064~1]
+def test_req064_controller_agent_not_ready_fallback():
+    # #496/#500: agent dies before ready -> named route-fallback
+    # verdict, endpoint signed-comment-fallback, never fake tunnel.
+    import log_agent
+    decl = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}})
+    lines = []
+    class Dead:
+        def lines(self): return []
+        def alive(self): return False
+        def stop(self): return True
+    c = log_agent.ControlController(
+        decl, "run-nr", "bootstrap-test", lines.append,
+        start_agent=lambda cred, dur, route="tunnel-primary": Dead(),
+        ready_wait_s=5)
+    c.start()
+    assert c.route_active == "signed-comment-fallback", lines
+    assert c.endpoint == "signed-comment-fallback"
+    assert any("runner-control-route-fallback" in l
+               and "reason=agent-not-ready" in l for l in lines), lines
+    c.teardown()
+    assert c.revoked is True
+
+
+# [utest->req~req-064~1]
 def test_req064_controller_failure_branches():
     # #496/#500 branch exactness: every failure path named, no
     # silent ok, teardown judged by leak verdict not by hope.
     import log_agent, tempfile, os as _os, json as _json, io
-    decl_cfg = {"control": {"enabled": True, "route": "tunnel",
-        "credential_ref": "RUNNER_CONTROL_SECRET",
-        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    decl_cfg = {"control": {"enabled": True, "route": "tunnel-primary",
+        "fallback_route": "signed-comment-fallback",
+        "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+        "heartbeat_max_gap_s": 15, "latency_bound_s": 0.5}}
     decl = log_agent.control_declaration(decl_cfg)
     try:
         log_agent.control_declaration({"control": {}}); assert False
     except RuntimeError as e:
         assert "config-control-enabled" in str(e), e
-    # tunnel starter rejects: no port, no binary on PATH, dead binary
-    for port, env_bin, name in (
-            (None, "/bin/true", "agent-port-missing"),
-            (8765, None, "binary-missing"),
-            (8765, "/bin/false", "tunnel-url-timeout")):
-        saved = {k: _os.environ.get(k)
-                 for k in ("CLOUDFLARED_BIN", "PATH")}
-        if env_bin is None:
-            _os.environ.pop("CLOUDFLARED_BIN", None)
-            _os.environ["PATH"] = "/nonexistent-496"
-        else:
-            _os.environ["CLOUDFLARED_BIN"] = env_bin
+    # cloudflared starter rejects: missing + dead binary by name
+    for bin_path, name in (
+            ("/nonexistent-496/cloudflared",
+             "tunnel-cloudflared-missing"),
+            ("/bin/false", "tunnel-cloudflared-exited")):
         try:
-            log_agent._start_control_tunnel(port, timeout_s=2)
-            assert False, (port, env_bin)
+            log_agent.tunnel_start_cloudflared(
+                8765, bin_path=bin_path, timeout_s=2)
+            assert False, bin_path
         except RuntimeError as e:
             assert name in str(e), e
-        finally:
-            for k, v in saved.items():
-                if v is None:
-                    _os.environ.pop(k, None)
-                else:
-                    _os.environ[k] = v
     # proc handle: terminate that times out escalates to kill
     class StubProc:
         def __init__(self):
@@ -20322,9 +21345,12 @@ def test_req064_controller_failure_branches():
         def __init__(self, endpoint=None, port=8765):
             self.endpoint, self.port = endpoint, port
             self._alive = True
+            self._lines = ["RUNNER-CONTROL ready run=x "
+                           "route=tunnel-primary"]
         def alive(self): return self._alive
         def stop(self): self._alive = False
-        def lines(self): return []
+        def lines(self):
+            out, self._lines = self._lines, []; return out
     cfg = log_agent._validate_config(dict(_full_cfg(), **decl_cfg))
     with tempfile.TemporaryDirectory() as td:
         state = _os.path.join(td, "state.json")
@@ -20338,7 +21364,7 @@ def test_req064_controller_failure_branches():
         assert any("runner-control-credential-missing" in l
                    for l in emitted), emitted
         # interrupt during create: teardown still runs, rc 0
-        def interrupt(credential, duration_s):
+        def interrupt(credential, duration_s, route=None):
             raise KeyboardInterrupt
         env_ok = dict(env, RUNNER_CONTROL_SECRET="bootstrap-test")
         assert log_agent.control_controller_cli(
@@ -20394,9 +21420,7 @@ def test_req064_controller_failure_branches():
         emitted = []
         ctl = log_agent.ControlController(
             decl, "run-stop-1", "bootstrap-test", emitted.append,
-            start_agent=lambda c, d: Handle(),
-            start_tunnel=lambda p: Handle(
-                endpoint="wss://fake.trycloudflare.com/"),
+            start_agent=lambda c, d, r=None: Handle(),
             clock=lambda: 0.0)
         assert ctl.poll_once() == []
         assert ctl.run(60, stop_file=stop) == 0, emitted
@@ -20405,9 +21429,7 @@ def test_req064_controller_failure_branches():
                 raise RuntimeError("refuses")
         ctl2 = log_agent.ControlController(
             decl, "run-leak-2", "bootstrap-test", emitted.append,
-            start_agent=lambda c, d: Handle(),
-            start_tunnel=lambda p: Stubborn(
-                endpoint="wss://fake.trycloudflare.com/"),
+            start_agent=lambda c, d, r=None: Stubborn(),
             clock=lambda: 0.0,
             state_path=_os.path.join(td, "leak-state.json"))
         assert ctl2.run(0) == 1, emitted
@@ -20425,7 +21447,7 @@ def test_req064_controller_failure_branches():
         emitted = []
         # signal handler: SIGTERM during create tears down, rc 0
         import signal as _signal
-        def sigterm_agent(credential, duration_s):
+        def sigterm_agent(credential, duration_s, route=None):
             _os.kill(_os.getpid(), _signal.SIGTERM)
             raise AssertionError("handler did not raise")
         assert log_agent.control_controller_cli(
@@ -20464,7 +21486,7 @@ def test_req064_controller_failure_branches():
 
 
 if __name__ == "__main__":
-    test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches()
+    test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()

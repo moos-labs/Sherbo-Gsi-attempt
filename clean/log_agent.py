@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, shutil, signal, statistics, subprocess, sys, threading, time
+import base64, contextlib, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, shutil, signal, socket, ssl, statistics, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -21,7 +21,11 @@ DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
                   "sources": [{"name": "github-runner", "plantable": True}],
                   "runtime_tests": ["folder-readback", "heartbeat-liveness",
                       "challenge-last5", "stream-identity", "owner-watch"],
-                  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
+                  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600},
+                  "control": {"enabled": True, "route": "tunnel-primary",
+                      "fallback_route": "signed-comment-fallback",
+                      "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+                      "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}}
 
 def load_config(path=None):
     """Attempt template file: sources (name + plantable) and inspection gaps.
@@ -80,57 +84,91 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
-            if _CRED_KEY.search(k):
+            if _CRED_KEY.search(k) and here != "control.auth":
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
-            _reject_credential_keys(v, here)
+            _reject_credential_keys(v, here) if here != "control.auth" else None  # #495 name-ref subtree
     elif isinstance(node, list):
         for i, v in enumerate(node):
             _reject_credential_keys(v, f"{prefix}.{i}")
 
+def _validate_control(cfg):
+    """#495 REQ-064: template control channel; present-but-bad
+    rejects by its own name, absent sub-fields join
+    config-missing-field in _validate_config."""
+    control = cfg.get("control", {})
+    if not isinstance(control, dict):
+        raise RuntimeError("REJECT config-control-shape")
+    c_unknown = set(control) - {"enabled", "route", "fallback_route",
+                                "auth", "heartbeat_max_gap_s",
+                                "latency_bound_s"}
+    if c_unknown:
+        raise RuntimeError(
+            f"REJECT config-control-unknown-key keys={sorted(c_unknown)}")
+    if "enabled" in control and not isinstance(control["enabled"], bool):
+        raise RuntimeError("REJECT config-control-enabled")
+    if ("route" in control and control["route"] != "tunnel-primary") or \
+            ("fallback_route" in control and
+             control["fallback_route"] != "signed-comment-fallback"):
+        raise RuntimeError(
+            f"REJECT config-control-route route={control.get('route')!r} "
+            f"fallback_route={control.get('fallback_route')!r}")
+    if "auth" in control:
+        auth = control["auth"]
+        if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
+                or not isinstance(auth.get("credential_name"), str) \
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
+                                    auth["credential_name"]):
+            raise RuntimeError(
+                "REJECT config-control-auth "
+                "want=credential_name-reference-only")
+    if "heartbeat_max_gap_s" in control:
+        hb = control["heartbeat_max_gap_s"]
+        if type(hb) not in (int, float) or not 0 < hb <= 15:
+            raise RuntimeError(
+                f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
+                "pinned-max=15")
+    if "latency_bound_s" in control:
+        lat = control["latency_bound_s"]
+        if type(lat) not in (int, float) or not 0 < lat < 1:
+            raise RuntimeError(
+                f"REJECT config-control-latency-bound bound_s={lat!r} "
+                "pinned=sub-second")
+    return control
+
 def control_declaration(cfg):
-    """REQ-064 (#496 interface with #495): the template's optional
-    control declaration, normalized. Absent/disabled creates nothing.
-    Enabled requires route tunnel|signed-comment, a credential
-    reference by env NAME only (never a value), heartbeat bound
-    <=15s and sub-second latency bound; anything else rejects by
-    name. Full template validation remains #495; this reader is the
-    controller-side contract so a pinned control config imports."""
+    """REQ-064 (#496): template control declaration in canonical
+    #495 shape, normalized. Absent/disabled creates nothing.
+    Enabled requires route tunnel-primary (fallback
+    signed-comment-fallback), auth credential NAME reference only,
+    heartbeat bound <=15s, sub-second latency bound; anything else
+    rejects by name (same names as _validate_control)."""
     raw = (cfg or {}).get("control")
-    disabled = {"enabled": False, "route": "signed-comment",
-                "credential_ref": "RUNNER_CONTROL_SECRET",
-                "heartbeat_bound_s": 15.0, "latency_bound_s": 0.5}
+    disabled = {"enabled": False, "route": "tunnel-primary",
+                "fallback_route": "signed-comment-fallback",
+                "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+                "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}
     if raw is None:
         return disabled
     if not isinstance(raw, dict):
         raise RuntimeError("REJECT config-control-shape")
-    enabled = raw.get("enabled")
-    if not isinstance(enabled, bool):
-        raise RuntimeError(
-            f"REJECT config-control-enabled enabled={enabled!r}")
-    if not enabled:
+    if not isinstance(raw.get("enabled"), bool):
+        raise RuntimeError("REJECT config-control-enabled")
+    if not raw["enabled"]:
         return disabled
-    route = raw.get("route")
-    if route not in ("tunnel", "signed-comment"):
-        raise RuntimeError(f"REJECT config-control-route route={route!r}")
-    ref = raw.get("credential_ref") or raw.get("auth_ref")
-    if not isinstance(ref, str) or not re.fullmatch(
-            r"[A-Z][A-Z0-9_]{2,63}", ref):
+    _validate_control({"control": raw})
+    missing = [f for f in ("route", "fallback_route", "auth",
+                           "heartbeat_max_gap_s", "latency_bound_s")
+               if f not in raw]
+    if missing:
         raise RuntimeError(
-            "REJECT config-control-credential-ref "
-            "want=env-name-only")
-    hb = raw.get("heartbeat_bound_s", raw.get("heartbeat_s"))
-    if type(hb) not in (int, float) or not 0 < hb <= 15:
-        raise RuntimeError(
-            f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
-            "allowed=0..15")
-    lat = raw.get("latency_bound_s", raw.get("latency_s"))
-    if type(lat) not in (int, float) or not 0 < lat < 1:
-        raise RuntimeError(
-            f"REJECT config-control-latency-bound bound_s={lat!r} "
-            "allowed=sub-second")
-    return {"enabled": True, "route": route, "credential_ref": ref,
-            "heartbeat_bound_s": float(hb),
-            "latency_bound_s": float(lat)}
+            f"REJECT config-missing-field fields="
+            f"{','.join('control.' + f for f in missing)}")
+    return {"enabled": True, "route": raw["route"],
+            "fallback_route": raw["fallback_route"],
+            "auth": {"credential_name":
+                     raw["auth"]["credential_name"]},
+            "heartbeat_max_gap_s": raw["heartbeat_max_gap_s"],
+            "latency_bound_s": raw["latency_bound_s"]}
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -140,7 +178,8 @@ def _validate_config(cfg):
     # run_id/datasource_uid are not template fields (#125): run identity
     # is the workflow RUN_ID, datasource lives under grafana — either
     # at top level rejects unknown instead of being silently dropped
-    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt", "runtime_tests", "control"}
+    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt",
+                          "runtime_tests", "control"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
@@ -219,8 +258,14 @@ def _validate_config(cfg):
     # #216: no template field is default-filled. Present-but-bad values
     # already rejected above by their own name; an absent field (top,
     # grafana, inspection, or a source's plantable) rejects here.
+    control = _validate_control(cfg)
     absent = [f for f in ("attempt", "grafana", "sources", "inspection",
-                          "runtime_tests") if f not in cfg]
+                          "runtime_tests", "control") if f not in cfg]
+    absent += [f"control.{f}" for f in
+               ("enabled", "route", "fallback_route", "auth",
+                "heartbeat_max_gap_s", "latency_bound_s")
+               if isinstance(cfg.get("control"), dict)
+               and f not in cfg["control"]]
     absent += [f"grafana.{f}" for f in GRAFANA_HOME
                if isinstance(cfg.get("grafana"), dict)
                and f not in cfg["grafana"]]
@@ -233,12 +278,10 @@ def _validate_config(cfg):
     if absent:
         raise RuntimeError(
             f"REJECT config-missing-field fields={','.join(absent)}")
-    out = {"attempt": attempt, "grafana": home, "sources": sources,
+    return {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
+            "control": control_declaration(cfg),
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
-    if "control" in cfg:  # REQ-064 declaration (#495 owns full shape)
-        out["control"] = control_declaration(cfg)
-    return out
 
 # #42: the exact dispatchable controls; clean-audit choice options must
 # equal this tuple (fixture-asserted), anything else rejects by name
@@ -535,13 +578,11 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     out = out.replace(anchors[3], f"group: attempt-{conf['attempt']}", 1)
     out = out.replace(env_line,
                       "ATTEMPT_CONFIG_JSON: '" + pinned.replace("'", "''") + "'")
-    # REQ-064 (#496): a control-enabled pinned config auto-creates
+    # REQ-064 (#496): control-enabled pinned config auto-creates
     # tunnel+agent+credential in the audit job before any workload
     # step and tears them down always() after audit — generated from
     # the template declaration alone, no manual per-runner setup.
-    # Exactly one job-level permission (issues: write for the
-    # signed-comment fallback) and two env names are added, audit job
-    # only; control absent/disabled leaves the workflow unchanged.
+    # Pinned cloudflared installed+sha256-verified (#497).
     control_on = bool(conf.get("control", {}).get("enabled"))
     if control_on:
         job_anchor = ("  audit:\n    needs: traceability\n"
@@ -568,13 +609,17 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             env_anchor
             + "      RUNNER_CONTROL_SECRET: "
               "${{ secrets.RUNNER_CONTROL_SECRET }}\n"
-            + "      GITHUB_TOKEN: ${{ github.token }}\n", 1)
+            + "      GITHUB_TOKEN: ${{ github.token }}\n"
+            + "      CLOUDFLARED_BIN: /tmp/cloudflared\n", 1)
         out = out.replace(
             start_anchor,
             "      - name: runner control auto-create (#496)\n"
             "        timeout-minutes: 5\n"
             "        run: |\n"
             "          set -o pipefail\n"
+            "          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64\n"
+            "          echo \"758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared\" | sha256sum -c -\n"
+            "          chmod +x /tmp/cloudflared\n"
             "          python3 clean/log_agent.py "
             "control-controller start 2>&1 | "
             "python3 clean/log_agent.py tee\n" + start_anchor, 1)
@@ -2892,7 +2937,7 @@ def control_sign(secret, run, nonce, command):
                     f"{run}\n{nonce}\n{command}".encode(),
                     hashlib.sha256).hexdigest()
 
-def control_parse(body, secret, run, seen):
+def control_parse(body, secret, run, seen, seen_lock=None):
     """(nonce, command) for a signed command for this run; None for a
     non-control comment; named RuntimeError reject otherwise. A nonce
     is consumed only by a valid command (replay rejects by name)."""
@@ -2910,7 +2955,13 @@ def control_parse(body, secret, run, seen):
             sig, control_sign(secret, run, nonce, command)):
         raise RuntimeError(
             f"REJECT runner-control-unauthenticated nonce={nonce}")
-    seen.add(nonce)
+    # atomic check-and-add: same nonce on tunnel + fallback
+    # concurrently executes exactly once (cross-channel replay)
+    with seen_lock or contextlib.nullcontext():
+        if nonce in seen:
+            raise RuntimeError(
+                f"REJECT runner-control-replay nonce={nonce}")
+        seen.add(nonce)
     return nonce, command
 
 def control_silence_verdict(last_beat_s, now_s,
@@ -2920,7 +2971,7 @@ def control_silence_verdict(last_beat_s, now_s,
     return None
 
 def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
-                 timeout_s=300):
+                 timeout_s=300, registry=None):
     """Run one signed command in bash, streaming each output line to
     emit() as it appears; cwd persists between commands (shell-like).
     Returns the exit code; timeout kills and returns 124 by name."""
@@ -2935,6 +2986,8 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
     wrapped = command + '\n__rc=$?; pwd > ' + cwd_file + '; exit $__rc'
     env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
     proc = subprocess.Popen(["bash", "-c", wrapped], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    if registry is not None:
+        registry.add(proc)
     os.set_blocking(proc.stdout.fileno(), False)
     buf = b""
     deadline = time.monotonic() + timeout_s
@@ -2942,7 +2995,9 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             proc.kill(); proc.wait()
-            emit(f"REJECT runner-control-command-timeout bound_s={timeout_s}")
+            if registry is not None:
+                registry.discard(proc)
+            emit(f"REJECT runner-control-command-timeout run={RUN} bound_s={timeout_s}")
             return 124
         ready, _, _ = select.select([proc.stdout], [], [], min(remaining, 1.0))
         if ready:
@@ -2953,7 +3008,10 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
                 line, buf = buf.split(b"\n", 1); emit(line.decode("utf-8", "replace").rstrip("\r"))
         elif proc.poll() is not None: break
     if buf: emit(buf.decode("utf-8", "replace").rstrip("\r"))
-    return proc.wait()
+    rc = proc.wait()
+    if registry is not None:
+        registry.discard(proc)
+    return rc
 
 def _gh_post_comment(repo, issue, token, body):
     req = urllib.request.Request(
@@ -2965,116 +3023,659 @@ def _gh_post_comment(repo, issue, token, body):
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["id"]
 
+def control_heartbeat_verdict(beat_times_s, bound_s, end_s=None):
+    """#498: named verdict when heartbeat gaps widen past bound,
+    incl. silence from the last beat to run end (coupled-to-exec
+    heartbeats red here by name, stress 24.4s)."""
+    if not beat_times_s or any(
+            b - a > bound_s
+            for a, b in zip(beat_times_s, beat_times_s[1:])) or (
+            end_s is not None and end_s - beat_times_s[-1] > bound_s):
+        return "runner-control-heartbeat-gap"
+    return None
+
+def control_comments(repo, issue, token, state=None):
+    """#499: issue comments paginated past the 100 ceiling
+    (per_page=100&page=N until a short page); a command past
+    comment 100 is seen, never silently dead. With state, polling
+    resumes at the last non-full page instead of refetching the
+    whole history every poll (token budget)."""
+    out, page = [], (state or {}).get("page", 1)
+    while True:
+        batch = gh_get(
+            f"/repos/{repo}/issues/{issue}/comments"
+            f"?per_page=100&page={page}", token)
+        out.extend(batch)
+        if len(batch) < 100:
+            if state is not None:
+                state["page"] = page
+            return out
+        page += 1
+
 def control_agent(wtoken, duration_s, repo=None, issue=489,
-                  secret=None, gh_token=None, poll_s=CONTROL_POLL_S):
+                  secret=None, gh_token=None, poll_s=CONTROL_POLL_S,
+                  heartbeat_s=None, tunnel=False, cloudflared_bin=None):
     """Poll the control issue for signed commands for this run and
-    execute them realtime; heartbeat + output to the Loki stream.
-    Returns 0 at duration end; missing secret/token rejects by name."""
+    execute them realtime; tunnel primary (#497) when enabled,
+    signed-comment fallback (#499), heartbeat own thread (#498),
+    run id on every line. Returns 0 at duration end; missing
+    secret/token rejects by name."""
     repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
     secret = secret if secret is not None else os.environ.get(
         "RUNNER_CONTROL_SECRET", "")
     gh_token = gh_token if gh_token is not None else os.environ.get(
         "GITHUB_TOKEN", "")
     if not secret:
-        print("REJECT runner-control-secret-missing", flush=True)
+        print(f"REJECT runner-control-secret-missing run={RUN}",
+              flush=True)
         return 1
     if not gh_token or not repo:
-        print("REJECT runner-control-github-token-missing", flush=True)
+        print(f"REJECT runner-control-github-token-missing run={RUN}",
+              flush=True)
         return 1
+    if heartbeat_s is None:
+        heartbeat_s = CONTROL_HEARTBEAT_S
+    push_failures = [0]
     def emit(line):
+        # no shared lock: a slow command-output push must not
+        # block the heartbeat thread (#498)
         print(line, flush=True)
         if wtoken:
             try:
                 push(CONTROL_SRC, line, wtoken)
             except Exception as e:
-                print(f"REJECT runner-control-push-failed detail={e}",
-                      flush=True)
-    seen, last_id = set(), 0
-    # commands posted before this agent started are not ours to run:
-    # baseline at the newest existing comment, no blind period after.
+                push_failures[0] += 1
+                print(f"REJECT runner-control-push-failed run={RUN} "
+                      f"detail={e}", flush=True)
+    seen, seen_lock, last_id = set(), threading.Lock(), 0
     try:
-        existing = gh_get(
-            f"/repos/{repo}/issues/{issue}/comments?per_page=100",
-            gh_token)
+        poll_state = {}
+        existing = control_comments(repo, issue, gh_token, poll_state)
         last_id = max([c["id"] for c in existing], default=0)
     except RuntimeError as e:
-        emit(f"REJECT runner-control-poll-failed detail={e}")
+        emit(f"REJECT runner-control-poll-failed run={RUN} detail={e}")
         return 1
-    emit(f"RUNNER-CONTROL ready run={RUN} issue={issue} "
-         f"poll_s={poll_s} heartbeat_s={CONTROL_HEARTBEAT_S}")
-    start = last_beat = last_poll_ok = time.monotonic()
-    while time.monotonic() - start < duration_s:
-        if time.monotonic() - last_beat >= CONTROL_HEARTBEAT_S:
-            emit(f"RUNNER-CONTROL heartbeat run={RUN} "
-                 f"elapsed_s={int(time.monotonic() - start)}")
-            last_beat = time.monotonic()
+    # #497 tunnel primary; failure/death names its verdict and the
+    # signed-comment loop runs either way, never silently.
+    tunnel_state = tunnel_proc = None
+    tunnel_dead_named = False
+    route = "signed-comment-fallback"
+    if tunnel:
         try:
-            comments = gh_get(
-                f"/repos/{repo}/issues/{issue}/comments?per_page=100",
-                gh_token)
+            listener = tunnel_listen()
+            tunnel_state = tunnel_server_start(
+                listener, secret, RUN, emit, seen=seen,
+                seen_lock=seen_lock)
+            tunnel_proc, tunnel_url = tunnel_start_cloudflared(
+                listener.getsockname()[1], bin_path=cloudflared_bin)
+            tunnel_publish_url(emit, tunnel_url, RUN)
+            route = "tunnel-primary"
         except RuntimeError as e:
-            emit(f"REJECT runner-control-poll-failed detail={e}")
-            if control_silence_verdict(last_poll_ok, time.monotonic(), CONTROL_SILENCE_BOUND_S):
-                emit(f"REJECT runner-control-silence run={RUN} "
-                     f"bound_s={CONTROL_SILENCE_BOUND_S}")
-                return 1
-            time.sleep(poll_s)
-            continue
-        last_poll_ok = time.monotonic()
-        for c in sorted(comments, key=lambda c: c["id"]):
-            if c["id"] <= last_id:
-                continue
-            last_id = c["id"]
-            body = c.get("body") or ""
-            if body.startswith("RUNNER-CONTROL-RESULT"):
-                continue
+            emit(f"REJECT tunnel-unavailable run={RUN} detail={e} "
+                 f"fallback=signed-comment")
+            _tunnel_teardown(tunnel_state, tunnel_proc)
+            tunnel_state = tunnel_proc = None
+    emit(f"RUNNER-CONTROL ready run={RUN} issue={issue} "
+         f"route={route} "
+         f"latency={'sub-second' if route == 'tunnel-primary' else 'not-sub-second'} "
+         f"poll_s={poll_s} heartbeat_s={heartbeat_s}")
+    start = last_poll_ok = time.monotonic()
+    poll_latency_ms = [0]
+    beat_times, stop_beat = [], threading.Event()
+    def heartbeat():
+        while not stop_beat.is_set():
+            beat_times.append(time.monotonic())
+            emit(f"RUNNER-CONTROL heartbeat run={RUN} "
+                 f"elapsed_s={int(time.monotonic() - start)} "
+                 f"latency_ms={poll_latency_ms[0]}")
+            stop_beat.wait(max(heartbeat_s, 0.1))
+    beat = threading.Thread(target=heartbeat, daemon=True)
+    beat.start()
+    try:
+        while time.monotonic() - start < duration_s:
+            if tunnel_proc is not None and not tunnel_dead_named and \
+                    tunnel_proc.poll() is not None:
+                tunnel_dead_named = True
+                emit(f"REJECT tunnel-died run={RUN} "
+                     f"rc={tunnel_proc.returncode} "
+                     f"fallback=signed-comment")
+                _tunnel_teardown(tunnel_state, None)
+                tunnel_state = None
+            poll_t0 = time.monotonic()
             try:
-                parsed = control_parse(body, secret, RUN, seen)
+                comments = control_comments(
+                    repo, issue, gh_token, poll_state)
             except RuntimeError as e:
-                emit(f"{e} comment={c['id']}")
+                emit(f"REJECT runner-control-poll-failed run={RUN} "
+                     f"detail={e}")
+                if control_silence_verdict(
+                        last_poll_ok, time.monotonic(),
+                        CONTROL_SILENCE_BOUND_S):
+                    emit(f"REJECT runner-control-silence run={RUN} "
+                         f"bound_s={CONTROL_SILENCE_BOUND_S}")
+                    return 1
+                time.sleep(poll_s)
                 continue
-            if parsed is None:
-                continue
-            nonce, command = parsed
-            emit(f"RUNNER-CONTROL exec nonce={nonce} cmd={command!r}")
-            out = []
-            def emit_out(line, out=out):
-                out.append(line)
-                emit(f"RUNNER-CONTROL out nonce={nonce} {line}")
-            rc = control_exec(command, emit_out)
-            emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc}")
-            try:
-                _gh_post_comment(
-                    repo, issue, gh_token,
-                    f"RUNNER-CONTROL-RESULT run={RUN} nonce={nonce} "
-                    f"rc={rc}\n```\n" + "\n".join(out[-50:]) + "\n```")
-            except Exception as e:
-                emit(f"REJECT runner-control-reply-failed detail={e}")
-        time.sleep(poll_s)
+            poll_latency_ms[0] = int(
+                (time.monotonic() - poll_t0) * 1000)
+            last_poll_ok = time.monotonic()
+            for c in sorted(comments, key=lambda c: c["id"]):
+                if c["id"] <= last_id:
+                    continue
+                last_id = c["id"]
+                body = c.get("body") or ""
+                if body.startswith("RUNNER-CONTROL-RESULT"):
+                    continue
+                try:
+                    parsed = control_parse(
+                        body, secret, RUN, seen, seen_lock)
+                except RuntimeError as e:
+                    emit(f"{e} comment={c['id']} run={RUN}")
+                    continue
+                if parsed is None:
+                    continue
+                nonce, command = parsed
+                emit(f"RUNNER-CONTROL exec nonce={nonce} run={RUN} "
+                     f"cmd={command!r}")
+                out = []
+                def emit_out(line, out=out, nonce=nonce):
+                    out.append(line)
+                    emit(f"RUNNER-CONTROL out nonce={nonce} run={RUN} "
+                         f"{line}")
+                rc = control_exec(command, emit_out)
+                emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
+                     f"run={RUN}")
+                try:
+                    _gh_post_comment(
+                        repo, issue, gh_token,
+                        f"RUNNER-CONTROL-RESULT run={RUN} nonce={nonce} "
+                        f"rc={rc}\n```\n" + "\n".join(out[-50:]) + "\n```")
+                except Exception as e:
+                    emit(f"REJECT runner-control-reply-failed run={RUN} "
+                         f"detail={e}")
+            time.sleep(poll_s)
+    finally:
+        stop_beat.set(); beat.join(timeout=5)
+        _tunnel_teardown(tunnel_state, tunnel_proc)
+    verdict = control_heartbeat_verdict(
+        [bt - start for bt in beat_times],
+        max(heartbeat_s, 0.1) + 5,
+        end_s=time.monotonic() - start)
+    if verdict:
+        emit(f"REJECT {verdict} run={RUN} beats={len(beat_times)}")
+        return 1
     emit(f"RUNNER-CONTROL end run={RUN} "
          f"commands={len(seen)} duration_s={duration_s}")
+    if push_failures[0]:
+        print(f"REJECT runner-control-push-failed run={RUN} "
+              f"failures={push_failures[0]}", flush=True)
+        return 1
     return 0
 
 
-# --- REQ-064 (#496/#500) controller auto-create/teardown + verdicts -----
-# From the template control declaration alone the controller creates
-# per attempt: a fresh credential, the control agent and (route=tunnel)
-# the cloudflared quick tunnel, publishes endpoint+readiness in the
-# same Grafana stream before the workload, monitors silence/latency/
-# route, and tears all three down revoking the credential. The
-# controller is the control channel process itself, not a new monitor
-# layer (two-monitor-max). Tunnel transport/auth is #497 and heartbeat
-# independence #498 behind the starter/heartbeat-line interfaces here;
-# a tunnel that cannot start falls back to signed-comment by verdict,
-# never silently and never with a fake endpoint.
+# --- REQ-064 (#497) tunnel WebSocket transport+auth ----------------------
+# Primary route: cloudflared quick-tunnel on the runner (full egress;
+# the controller VM only dials WSS to a named :443 host through its
+# HTTPS proxy, proven 2026-12-30) carrying a stdlib RFC6455 text-frame
+# channel. The tunnel URL is a locator, not a credential: the first
+# frame must HMAC-authenticate with RUNNER_CONTROL_SECRET, every
+# command frame is the existing signed control_parse payload, one
+# connection at a time, ping every TUNNEL_PING_S (Cloudflare edge
+# idle-closes ~100s). Tunnel failure/death names its verdict and the
+# REQ-063 signed-comment channel keeps running as fallback.
+TUNNEL_PING_S = 20
+TUNNEL_MAX_FRAME = 1 << 20
+TUNNEL_LATENCY_BOUND_MS = 1000
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+_TUNNEL_AUTH_RE = re.compile(
+    r"^RUNNER-CONTROL-AUTH run=(\S+) nonce=(\S+) sig=([0-9a-f]{64})$")
+_TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+def ws_accept_key(key):
+    return base64.b64encode(hashlib.sha1(
+        (key + _WS_GUID).encode()).digest()).decode()
+
+def ws_encode_frame(payload, opcode=1, mask_key=None):
+    if isinstance(payload, str):
+        payload = payload.encode()
+    head = bytes([0x80 | opcode])
+    mask_bit = 0x80 if mask_key else 0
+    n = len(payload)
+    if n < 126:
+        head += bytes([mask_bit | n])
+    elif n < 65536:
+        head += bytes([mask_bit | 126]) + n.to_bytes(2, "big")
+    else:
+        head += bytes([mask_bit | 127]) + n.to_bytes(8, "big")
+    if mask_key:
+        masked = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+        return head + mask_key + masked
+    return head + payload
+
+def _ws_recv_exact(conn, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = conn.recv(n - len(buf))
+        if not chunk:
+            raise RuntimeError("REJECT tunnel-ws-truncated")
+        buf += chunk
+    return buf
+
+def ws_recv_frame(conn, expect_masked):
+    """One RFC6455 frame (opcode, payload); text/ping/pong/close only,
+    no fragmentation, bounded size, masking per direction, every
+    violation rejected by name."""
+    h = _ws_recv_exact(conn, 2)
+    fin, rsv, opcode = h[0] & 0x80, h[0] & 0x70, h[0] & 0x0F
+    masked, n = h[1] & 0x80, h[1] & 0x7F
+    if not fin:
+        raise RuntimeError("REJECT tunnel-ws-fragmented")
+    if rsv:
+        raise RuntimeError("REJECT tunnel-ws-rsv-set")
+    if opcode == 2:
+        raise RuntimeError("REJECT tunnel-ws-binary-unsupported")
+    if opcode not in (1, 8, 9, 10):
+        raise RuntimeError(f"REJECT tunnel-ws-opcode-invalid opcode={opcode}")
+    if expect_masked and not masked:
+        raise RuntimeError("REJECT tunnel-ws-unmasked-client-frame")
+    if masked and not expect_masked:
+        raise RuntimeError("REJECT tunnel-ws-masked-server-frame")
+    if n == 126:
+        n = int.from_bytes(_ws_recv_exact(conn, 2), "big")
+    elif n == 127:
+        n = int.from_bytes(_ws_recv_exact(conn, 8), "big")
+    if n > TUNNEL_MAX_FRAME:
+        raise RuntimeError(f"REJECT tunnel-ws-frame-oversize bytes={n}")
+    mask = _ws_recv_exact(conn, 4) if masked else None
+    payload = _ws_recv_exact(conn, n) if n else b""
+    if mask:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return opcode, payload
+
 def control_credential(bootstrap, run):
-    """Fresh per-attempt credential, derived from the bootstrap Moos
-    holds and this run id: distinct per attempt, value never
-    transmitted or logged, both sides derive it independently."""
+    """Fresh per-attempt credential derived from the bootstrap and
+    run id: distinct per attempt, value never transmitted/logged,
+    both sides derive it independently (#496)."""
     return hmac.new(bootstrap.encode(),
                     f"runner-control-credential\n{run}".encode(),
                     hashlib.sha256).hexdigest()
 
+def tunnel_auth_frame(secret, run, nonce):
+    return (f"RUNNER-CONTROL-AUTH run={run} nonce={nonce} "
+            f"sig={control_sign(secret, run, nonce, 'auth')}")
+
+def tunnel_auth_parse(frame, secret, run, seen, seen_lock=None):
+    """Nonce for a valid HMAC handshake frame; named reject otherwise.
+    A nonce is consumed only by a valid frame (replay rejects)."""
+    m = _TUNNEL_AUTH_RE.match(frame.strip())
+    if not m:
+        raise RuntimeError("REJECT tunnel-auth-malformed")
+    crun, nonce, sig = m.groups()
+    if crun != run:
+        raise RuntimeError(f"REJECT tunnel-auth-wrong-run run={crun}")
+    if nonce in seen:
+        raise RuntimeError(f"REJECT tunnel-auth-replay nonce={nonce}")
+    if not hmac.compare_digest(
+            sig, control_sign(secret, run, nonce, "auth")):
+        raise RuntimeError(f"REJECT tunnel-unauthenticated nonce={nonce}")
+    with seen_lock or contextlib.nullcontext():
+        if nonce in seen:
+            raise RuntimeError(
+                f"REJECT tunnel-auth-replay nonce={nonce}")
+        seen.add(nonce)
+    return nonce
+
+def tunnel_latency_stats(samples_ms):
+    ordered = sorted(samples_ms)
+    mid = len(ordered) // 2
+    median = ordered[mid] if len(ordered) % 2 else \
+        (ordered[mid - 1] + ordered[mid]) / 2
+    return median, ordered[-1]
+
+def tunnel_latency_verdict(samples_ms, bound_ms=TUNNEL_LATENCY_BOUND_MS):
+    if not samples_ms:
+        return "tunnel-latency-no-samples"
+    if tunnel_latency_stats(samples_ms)[1] > bound_ms:
+        return "tunnel-latency-bound-exceeded"
+    return None
+
+def tunnel_publish_url(emit, url, run):
+    # URL is a locator published to the Grafana stream Moos reads
+    # realtime; the HMAC secret never appears in any emitted line.
+    emit(f"RUNNER-CONTROL tunnel-url run={run} url={url} "
+         f"ping_s={TUNNEL_PING_S}")
+
+def tunnel_listen():
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    listener.settimeout(0.5)
+    return listener
+
+def _ws_read_headers(conn):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        # byte-wise: a coalesced first frame (auth-ok / named reject)
+        # must never be swallowed past the header terminator
+        chunk = conn.recv(1)
+        if not chunk or len(data) > 16384:
+            raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
+        data += chunk
+    return data.split(b"\r\n\r\n", 1)[0].decode("latin1")
+
+def _ws_handshake_server(conn):
+    head = _ws_read_headers(conn)
+    lines = head.split("\r\n")
+    headers = {}
+    for line in lines[1:]:
+        if ":" not in line:
+            raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
+        k, v = line.split(":", 1)
+        headers[k.strip().lower()] = v.strip()
+    key = headers.get("sec-websocket-key", "")
+    if (not lines[0].startswith("GET ")
+            or headers.get("upgrade", "").lower() != "websocket"
+            or not key
+            or headers.get("sec-websocket-version") != "13"):
+        raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
+    conn.sendall(("HTTP/1.1 101 Switching Protocols\r\n"
+                  "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                  f"Sec-WebSocket-Accept: {ws_accept_key(key)}\r\n"
+                  "\r\n").encode())
+
+def _tunnel_handle(conn, state):
+    emit, claimed = state["emit"], False
+    state["conns"].add(conn)
+    try:
+        conn.settimeout(state["auth_timeout_s"])
+        _ws_handshake_server(conn)
+        with state["lock"]:
+            busy = state["active"]
+            locked = time.monotonic() < state["lockout_until"]
+            if not busy and not locked:
+                state["active"] = claimed = True
+        if busy or locked:
+            name = "tunnel-connection-busy" if busy else \
+                "tunnel-auth-lockout"
+            emit(f"REJECT {name} run={state['run']}")
+            conn.sendall(ws_encode_frame(f"REJECT {name}"))
+            return
+        try:
+            opcode, payload = ws_recv_frame(conn, expect_masked=True)
+            if opcode != 1:
+                raise RuntimeError("REJECT tunnel-auth-malformed")
+            tunnel_auth_parse(payload.decode("utf-8", "replace"),
+                              state["secret"], state["run"],
+                              state["seen"], state["seen_lock"])
+        except (RuntimeError, OSError) as e:
+            detail = str(e) if isinstance(e, RuntimeError) else \
+                "REJECT tunnel-auth-timeout"
+            with state["lock"]:
+                state["fails"] += 1
+                if state["fails"] >= 3:
+                    state["lockout_until"] = time.monotonic() + 5
+                    state["fails"] = 0
+            emit(f"{detail} run={state['run']}")
+            conn.sendall(ws_encode_frame(detail))
+            return
+        emit(f"RUNNER-CONTROL tunnel-auth-ok run={state['run']}")
+        conn.sendall(ws_encode_frame(
+            f"RUNNER-CONTROL tunnel-auth-ok run={state['run']}"))
+        conn.settimeout(state["ping_s"])
+        while not state["stop"].is_set():
+            try:
+                opcode, payload = ws_recv_frame(conn, expect_masked=True)
+            except socket.timeout:
+                conn.sendall(ws_encode_frame(b"", opcode=9))
+                continue
+            if opcode == 8:
+                break
+            if opcode == 9:
+                conn.sendall(ws_encode_frame(payload, opcode=10))
+                continue
+            if opcode == 10:
+                continue
+            try:
+                parsed = control_parse(
+                    payload.decode("utf-8", "replace"), state["secret"],
+                    state["run"], state["seen"], state["seen_lock"])
+            except RuntimeError as e:
+                detail = str(e)
+                emit(f"{detail} run={state['run']}")
+                conn.sendall(ws_encode_frame(detail))
+                continue
+            if parsed is None:
+                emit(f"REJECT tunnel-command-malformed "
+                     f"run={state['run']}")
+                conn.sendall(ws_encode_frame(
+                    "REJECT tunnel-command-malformed"))
+                continue
+            nonce, command = parsed
+            ack_t0 = time.monotonic()
+            emit(f"RUNNER-CONTROL exec nonce={nonce} "
+                 f"run={state['run']} cmd={command!r}")
+            conn.sendall(ws_encode_frame(
+                f"RUNNER-CONTROL tunnel-ack nonce={nonce} "
+                f"run={state['run']}"))
+            emit(f"RUNNER-CONTROL tunnel-latency run={state['run']} "
+                 f"nonce={nonce} latency_ms="
+                 f"{int((time.monotonic() - ack_t0) * 1000)}")
+            def emit_out(line, nonce=nonce):
+                emit(f"RUNNER-CONTROL out nonce={nonce} "
+                     f"run={state['run']} {line}")
+                conn.sendall(ws_encode_frame(
+                    f"RUNNER-CONTROL out nonce={nonce} "
+                    f"run={state['run']} {line}"))
+            rc = control_exec(command, emit_out,
+                              registry=state["exec_procs"])
+            emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
+                 f"run={state['run']}")
+            conn.sendall(ws_encode_frame(
+                f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
+                f"run={state['run']}"))
+    except (OSError, RuntimeError) as e:
+        emit(f"REJECT tunnel-connection-failed run={state['run']} "
+             f"detail={e}")
+    finally:
+        state["conns"].discard(conn)
+        if claimed:
+            with state["lock"]:
+                state["active"] = False
+        # drain unread client bytes (e.g. an auth frame sent to a
+        # busy/locked server) so close() is a FIN, not an RST that
+        # would destroy the named reject frame in flight
+        with contextlib.suppress(OSError):
+            conn.shutdown(socket.SHUT_WR)
+            conn.settimeout(0.2)
+            while conn.recv(4096):
+                pass
+        conn.close()
+
+def tunnel_server_start(listener, secret, run, emit, ping_s=TUNNEL_PING_S,
+                        auth_timeout_s=5, seen=None, seen_lock=None):
+    state = {"listener": listener, "secret": secret, "run": run,
+             "emit": emit, "ping_s": ping_s,
+             "auth_timeout_s": auth_timeout_s,
+             "seen": seen if seen is not None else set(),
+             "seen_lock": seen_lock or threading.Lock(),
+             "conns": set(), "exec_procs": set(),
+             "active": False, "fails": 0, "lockout_until": 0.0,
+             "stop": threading.Event(), "lock": threading.Lock()}
+    def accept_loop():
+        while not state["stop"].is_set():
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=_tunnel_handle, args=(conn, state),
+                             daemon=True).start()
+    state["thread"] = threading.Thread(target=accept_loop, daemon=True)
+    state["thread"].start()
+    return state
+
+def tunnel_server_stop(state):
+    state["stop"].set()
+    state["listener"].close()
+    # teardown stops active handlers and their commands: no
+    # authenticated connection mutates the runner after tunnel down
+    for proc in list(state["exec_procs"]):
+        with contextlib.suppress(OSError):
+            proc.kill()
+    for conn in list(state["conns"]):
+        with contextlib.suppress(OSError):
+            conn.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            conn.close()
+    state["thread"].join(timeout=2)
+
+def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
+    """Spawn cloudflared quick tunnel to the local control port and
+    return (proc, https URL); missing/exited/timeout reject by name."""
+    cmd = bin_path if isinstance(bin_path, list) else [
+        bin_path or os.environ.get("CLOUDFLARED_BIN", "cloudflared")]
+    try:
+        proc = subprocess.Popen(
+            cmd + ["tunnel", "--no-autoupdate", "--url",
+                   f"http://127.0.0.1:{port}"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except OSError as e:
+        raise RuntimeError(f"REJECT tunnel-cloudflared-missing detail={e}")
+    os.set_blocking(proc.stdout.fileno(), False)
+    deadline, buf = time.monotonic() + timeout_s, ""
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if ready:
+            chunk = os.read(proc.stdout.fileno(), 65536).decode(
+                "utf-8", "replace")
+            buf += chunk
+            m = _TUNNEL_URL_RE.search(buf)
+            if m:
+                return proc, m.group(0)
+        if proc.poll() is not None:
+            raise RuntimeError(
+                f"REJECT tunnel-cloudflared-exited rc={proc.returncode}")
+    proc.kill(); proc.wait()
+    raise RuntimeError("REJECT tunnel-url-timeout")
+
+def _tunnel_teardown(state, proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill(); proc.wait()
+    if state is not None:
+        tunnel_server_stop(state)
+
+def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
+    """VM-side stdlib WSS client: proxy CONNECT (when the egress proxy
+    env is set) -> TLS -> RFC6455 upgrade -> HMAC auth frame. Returns
+    the authenticated socket; every failure rejects by name."""
+    parsed = urllib.parse.urlparse(url)
+    secure = parsed.scheme in ("https", "wss")
+    host, port = parsed.hostname, parsed.port or (443 if secure else 80)
+    path = parsed.path or "/"
+    proxy = urllib.parse.urlparse(
+        os.environ.get("https_proxy" if secure else "http_proxy", "")
+        or os.environ.get("HTTPS_PROXY" if secure else "HTTP_PROXY", ""))
+    no_proxy = [h.strip() for h in
+                os.environ.get("no_proxy", "").split(",")]
+    if proxy.hostname and host not in no_proxy:
+        conn = socket.create_connection(
+            (proxy.hostname, proxy.port or 8080), timeout=timeout_s)
+        auth = ""
+        if proxy.username:
+            cred = base64.b64encode(
+                f"{proxy.username}:{proxy.password or ''}".encode()
+            ).decode()
+            auth = f"Proxy-Authorization: Basic {cred}\r\n"
+        conn.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\n"
+                     f"Host: {host}:{port}\r\n{auth}\r\n".encode())
+        if " 200" not in _ws_read_headers(conn).split("\r\n", 1)[0]:
+            conn.close()
+            raise RuntimeError("REJECT tunnel-proxy-connect-failed")
+    else:
+        conn = socket.create_connection((host, port), timeout=timeout_s)
+    if secure:
+        conn = ssl.create_default_context().wrap_socket(
+            conn, server_hostname=host)
+    conn.settimeout(timeout_s)
+    key = base64.b64encode(os.urandom(16)).decode()
+    conn.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+                  "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                  f"Sec-WebSocket-Key: {key}\r\n"
+                  "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+    head = _ws_read_headers(conn)
+    if " 101" not in head.split("\r\n", 1)[0] or \
+            ws_accept_key(key) not in head:
+        conn.close()
+        raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
+    conn.sendall(ws_encode_frame(tunnel_auth_frame(secret, run, nonce),
+                                 mask_key=os.urandom(4)))
+    while True:
+        opcode, payload = ws_recv_frame(conn, expect_masked=False)
+        if opcode == 9:
+            conn.sendall(ws_encode_frame(payload, opcode=10,
+                                         mask_key=os.urandom(4)))
+            continue
+        text = payload.decode()
+        if text.startswith("REJECT"):
+            conn.close()
+            raise RuntimeError(text)
+        if "tunnel-auth-ok" not in text:
+            conn.close()
+            raise RuntimeError("REJECT tunnel-auth-malformed")
+        # connect timeout ends at auth: a quiet long command
+        # (control_exec bound 300s) must not fail at 10s
+        conn.settimeout(320)
+        return conn
+
+def tunnel_client_command(conn, secret, run, nonce, command):
+    """Send one signed command frame; return (output lines, rc,
+    ack latency ms). Named rejects raise; ping answered with pong."""
+    sig = control_sign(secret, run, nonce, command)
+    body = (f"RUNNER-CONTROL run={run} nonce={nonce} sig={sig}\n"
+            f"```\n{command}\n```")
+    start = time.monotonic()
+    conn.sendall(ws_encode_frame(body, mask_key=os.urandom(4)))
+    lines, latency = [], None
+    while True:
+        opcode, payload = ws_recv_frame(conn, expect_masked=False)
+        if opcode == 9:
+            conn.sendall(ws_encode_frame(payload, opcode=10,
+                                         mask_key=os.urandom(4)))
+            continue
+        if opcode == 8:
+            raise RuntimeError("REJECT tunnel-connection-closed")
+        text = payload.decode()
+        if f"tunnel-ack nonce={nonce}" in text:
+            latency = (time.monotonic() - start) * 1000
+        elif text.startswith("REJECT"):
+            raise RuntimeError(text)
+        elif text.startswith(f"RUNNER-CONTROL out nonce={nonce} "):
+            rest = text.split(" ", 3)[3]
+            lines.append(rest.split(" ", 1)[1]
+                         if rest.startswith("run=") else rest)
+        elif text.startswith(f"RUNNER-CONTROL done nonce={nonce} "):
+            rc = int(re.search(r"rc=(-?\d+)", text).group(1))
+            return lines, rc, latency
+
+
+# --- REQ-064 (#496/#500) controller auto-create/teardown + verdicts -----
+# From the template control declaration alone (canonical #495 shape)
+# the controller creates per attempt: a fresh derived credential and
+# the control agent subprocess, which itself starts the cloudflared
+# quick tunnel + WebSocket listener (#497) when route=tunnel-primary
+# and publishes its tunnel-url line; the controller forwards agent
+# lines to the same Grafana stream, publishes endpoint+readiness
+# before the workload, monitors silence/latency/route, and tears
+# agent+tunnel down revoking the credential. The controller is the
+# control channel process itself, not a new monitor layer
+# (two-monitor-max). Tunnel failure/death falls back to
+# signed-comment by verdict, never silently, never a fake endpoint.
 def control_credential_verify(bootstrap, run, presented, revoked=False):
     if revoked:
         raise RuntimeError(
@@ -3102,11 +3703,11 @@ def control_verdicts(run, decl, last_beat_s, now_s, latency_samples,
         return []
     out = []
     age = None if last_beat_s is None else now_s - last_beat_s
-    if age is None or age > decl["heartbeat_bound_s"]:
+    if age is None or age > decl["heartbeat_max_gap_s"]:
         out.append(
             f"REJECT runner-control-silence run={run} "
             f"age_s={'unknown' if age is None else f'{age:.1f}'} "
-            f"bound_s={decl['heartbeat_bound_s']:.1f}")
+            f"bound_s={decl['heartbeat_max_gap_s']:.1f}")
     if latency_samples:
         median = statistics.median(latency_samples)
         peak = max(latency_samples)
@@ -3117,16 +3718,16 @@ def control_verdicts(run, decl, last_beat_s, now_s, latency_samples,
                 f"median_s={median:.3f} max_s={peak:.3f} "
                 f"bound_s={decl['latency_bound_s']:.3f} "
                 f"samples={len(latency_samples)}")
-    if decl["route"] == "tunnel" and (
-            route_active != "tunnel" or not tunnel_alive):
+    if decl["route"] == "tunnel-primary" and (
+            route_active != "tunnel-primary" or not tunnel_alive):
         out.append(
             f"REJECT runner-control-route-fallback run={run} "
-            "route=signed-comment reason=tunnel-down")
+            "route=signed-comment-fallback reason=tunnel-down")
     return out
 
 class _ControlProc:
-    """Subprocess handle for the auto-created agent/tunnel: stdout
-    lines drained non-blocking, alive/stop exact."""
+    """Subprocess handle for the auto-created agent: stdout lines
+    drained non-blocking, alive/stop exact."""
     def __init__(self, proc, endpoint=None, port=None):
         self.proc, self.endpoint, self.port = proc, endpoint, port
         self._q = queue.Queue()
@@ -3151,14 +3752,16 @@ class _ControlProc:
             except subprocess.TimeoutExpired:
                 self.proc.kill(); self.proc.wait()
 
-def _start_control_agent(credential, duration_s):
-    """Default agent (#497 replaces the transport behind this seam):
-    the REQ-063 signed-comment agent as a subprocess, per-attempt
-    credential in env only, Grafana emission owned by the controller
-    (agent write token blanked, no duplicate stream lines)."""
+def _start_control_agent(credential, duration_s, route="tunnel-primary"):
+    """Default agent: REQ-063 signed-comment agent + #497 tunnel in
+    one subprocess, per-attempt credential in env only, Grafana
+    emission owned by the controller (agent write token blanked, no
+    duplicate stream lines)."""
     env = dict(os.environ)
     env.update({"RUNNER_CONTROL_SECRET": credential,
                 "DURATION_S": str(int(duration_s)),
+                "CONTROL_TUNNEL":
+                    "1" if route == "tunnel-primary" else "0",
                 "LOKI_WRITE_TOKEN": ""})
     proc = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "control-agent"],
@@ -3166,58 +3769,24 @@ def _start_control_agent(credential, duration_s):
         text=True, env=env)
     return _ControlProc(proc)
 
-def _start_control_tunnel(port, timeout_s=30):
-    """Default tunnel: cloudflared quick tunnel to the agent's local
-    port, endpoint parsed from its stderr. Missing binary/port or a
-    URL that never appears rejects by name; the controller then
-    falls back by verdict. Pinned binary install is #497."""
-    if not port:
-        raise RuntimeError(
-            "REJECT runner-control-tunnel-unavailable "
-            "reason=agent-port-missing")
-    binary = os.environ.get("CLOUDFLARED_BIN") or \
-        shutil.which("cloudflared")
-    if not binary or not os.path.exists(binary):
-        raise RuntimeError(
-            "REJECT runner-control-tunnel-unavailable "
-            "reason=binary-missing")
-    proc = subprocess.Popen(
-        [binary, "tunnel", "--no-autoupdate", "--url",
-         f"http://127.0.0.1:{port}"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    handle = _ControlProc(proc, port=port)
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        for line in handle.lines():
-            m = re.search(r"https://([a-z0-9-]+\.trycloudflare\.com)",
-                          line)
-            if m:
-                handle.endpoint = f"wss://{m.group(1)}/"
-                return handle
-        if not handle.alive():
-            break
-        time.sleep(0.05)
-    handle.stop()
-    raise RuntimeError(
-        f"REJECT runner-control-tunnel-url-timeout port={port} "
-        f"bound_s={timeout_s}")
-
 class ControlController:
-    """Per-attempt lifecycle: auto-create credential+agent+tunnel,
-    publish readiness, monitor verdicts, teardown revoking the
-    credential on every exit path (duration, stop file, signal via
-    the CLI, failure). Starters are the #497 seam; fakes in tests."""
+    """Per-attempt lifecycle: auto-create credential+agent(+tunnel
+    inside the agent), publish readiness, monitor verdicts, teardown
+    revoking the credential on every exit path (duration, stop file,
+    signal via the CLI, failure)."""
     def __init__(self, decl, run, bootstrap, emit, start_agent=None,
-                 start_tunnel=None, clock=time.monotonic,
-                 state_path=None, duration_s=3900):
+                 clock=time.monotonic, state_path=None,
+                 duration_s=3900, ready_wait_s=90):
         self.decl, self.run_id, self.bootstrap = decl, run, bootstrap
         self.emit, self.clock = emit, clock
         self._start_agent = start_agent or _start_control_agent
-        self._start_tunnel = start_tunnel or _start_control_tunnel
         self.state_path, self.duration_s = state_path, duration_s
-        self.agent = self.tunnel = self.credential = None
+        self.ready_wait_s = ready_wait_s
+        self.agent = self.credential = None
         self.credential_name = f"runner-control-{run}"
-        self.route_active, self.endpoint = decl["route"], "signed-comment"
+        self.route_active = decl["route"]
+        self.endpoint = "signed-comment-fallback"
+        self.tunnel_alive = False
         self.last_beat_s, self.latency_samples = None, []
         self.revoked = self._started = self._torn_down = False
         self._active_verdicts = set()
@@ -3238,6 +3807,32 @@ class ControlController:
         with open(tmp, "w") as f:
             json.dump(state, f, sort_keys=True)
         os.replace(tmp, self.state_path)
+    def _forward(self, line):
+        self._emit(line if re.search(
+            rf"(?:^|\s)run={re.escape(self.run_id)}(?:\s|$)", line)
+            else f"RUNNER-CONTROL agent run={self.run_id} {line}")
+        if "RUNNER-CONTROL heartbeat" in line:
+            self.last_beat_s = self.clock()
+        if "RUNNER-CONTROL tunnel-latency" in line:
+            m = re.search(r"latency_ms=([0-9]*\.?[0-9]+)", line)
+            if m:
+                self.latency_samples.append(float(m.group(1)) / 1000)
+                self.latency_samples = self.latency_samples[-100:]
+        m = re.search(r"tunnel-url .*url=(https://\S+)", line)
+        if m:
+            self.endpoint = "wss://" + m.group(1)[len("https://"):] + "/"
+            self.tunnel_alive = True
+            self.route_active = "tunnel-primary"
+        if "tunnel-unavailable" in line or "tunnel-died" in line:
+            self.tunnel_alive = False
+            self.route_active = "signed-comment-fallback"
+            self.endpoint = "signed-comment-fallback"
+            if not self._started:
+                self._emit(
+                    "REJECT runner-control-route-fallback "
+                    f"run={self.run_id} "
+                    "route=signed-comment-fallback "
+                    "reason=tunnel-unavailable")
     def start(self):
         if not self.decl["enabled"]:
             self._emit(f"RUNNER-CONTROL disabled run={self.run_id}")
@@ -3245,25 +3840,37 @@ class ControlController:
         if not self.bootstrap:
             raise RuntimeError(
                 "REJECT runner-control-credential-missing "
-                f"ref={self.decl['credential_ref']} run={self.run_id}")
+                f"ref={self.decl['auth']['credential_name']} "
+                f"run={self.run_id}")
         self.credential = control_credential(self.bootstrap, self.run_id)
         try:
             self.agent = self._start_agent(
-                self.credential, self.duration_s)
+                self.credential, self.duration_s, self.decl["route"])
         except BaseException:
             self.revoked = True
             raise
-        if self.decl["route"] == "tunnel":
-            try:
-                self.tunnel = self._start_tunnel(self.agent.port)
-                self.endpoint = self.tunnel.endpoint
-            except RuntimeError as e:
-                self.route_active = "signed-comment"
-                self.endpoint = "signed-comment"
-                self._emit(
-                    "REJECT runner-control-route-fallback "
-                    f"run={self.run_id} route=signed-comment "
-                    f"reason=tunnel-unavailable detail={e}")
+        # readiness only after the agent reports its route: tunnel
+        # endpoint published, or named fallback, or agent ready line
+        deadline = self.clock() + self.ready_wait_s
+        ready = False
+        while self.clock() < deadline:
+            for line in self.agent.lines():
+                self._forward(line)
+                if "RUNNER-CONTROL ready" in line:
+                    ready = True
+            if ready:
+                break
+            if not self.agent.alive():
+                break
+            time.sleep(0.05)
+        if not ready:
+            self._emit(
+                "REJECT runner-control-route-fallback "
+                f"run={self.run_id} route=signed-comment-fallback "
+                "reason=agent-not-ready")
+            self.route_active = "signed-comment-fallback"
+            self.endpoint = "signed-comment-fallback"
+            self.tunnel_alive = False
         self.last_beat_s = self.clock()
         self._started = True
         self._write_state("ready")
@@ -3271,7 +3878,7 @@ class ControlController:
             f"RUNNER-CONTROL ready run={self.run_id} "
             f"route={self.route_active} endpoint={self.endpoint} "
             f"credential_name={self.credential_name} "
-            f"heartbeat_bound_s={self.decl['heartbeat_bound_s']:.1f} "
+            f"heartbeat_max_gap_s={self.decl['heartbeat_max_gap_s']:.1f} "
             f"latency_bound_s={self.decl['latency_bound_s']:.3f}")
         return {"enabled": True, "run": self.run_id,
                 "route": self.route_active, "endpoint": self.endpoint,
@@ -3280,24 +3887,12 @@ class ControlController:
         if not self._started or self._torn_down:
             return []
         for line in self.agent.lines():
-            self._emit(line if re.search(
-                rf"(?:^|\s)run={re.escape(self.run_id)}(?:\s|$)",
-                line) else
-                f"RUNNER-CONTROL agent run={self.run_id} {line}")
-            if "RUNNER-CONTROL heartbeat" in line:
-                self.last_beat_s = self.clock()
-                m = re.search(r"latency_s=([0-9]*\.?[0-9]+)", line)
-                if m:
-                    self.latency_samples.append(float(m.group(1)))
-                    self.latency_samples = self.latency_samples[-100:]
-        if self.tunnel is not None:
-            for line in self.tunnel.lines():
-                self._emit(f"RUNNER-CONTROL tunnel run={self.run_id} "
-                           f"{line}")
-        tunnel_alive = bool(self.tunnel and self.tunnel.alive())
-        if self.route_active == "tunnel" and not tunnel_alive:
-            self.route_active = "signed-comment"
-            self.endpoint = "signed-comment"
+            self._forward(line)
+        tunnel_alive = bool(self.tunnel_alive and self.agent.alive())
+        if self.route_active == "tunnel-primary" and not tunnel_alive:
+            self.route_active = "signed-comment-fallback"
+            self.endpoint = "signed-comment-fallback"
+            self.tunnel_alive = False
         verdicts = control_verdicts(
             self.run_id, self.decl, self.last_beat_s, self.clock(),
             self.latency_samples, self.route_active, tunnel_alive)
@@ -3306,7 +3901,7 @@ class ControlController:
             verdicts.append(
                 f"REJECT runner-control-silence run={self.run_id} "
                 "reason=agent-dead "
-                f"bound_s={self.decl['heartbeat_bound_s']:.1f}")
+                f"bound_s={self.decl['heartbeat_max_gap_s']:.1f}")
         emitted = []
         for v in verdicts:
             name = v.split()[1]
@@ -3318,22 +3913,19 @@ class ControlController:
         if not self._started or self._torn_down:
             return []
         self._torn_down = True
-        for handle in (self.tunnel, self.agent):
-            if handle is not None:
-                try:
-                    handle.stop()
-                except Exception:
-                    pass  # leak verdict below judges the result
+        if self.agent is not None:
+            try:
+                self.agent.stop()
+            except Exception:
+                pass  # leak verdict below judges the result
         self.revoked = True
+        agent_alive = bool(self.agent and self.agent.alive())
         leak = control_verdicts(
             self.run_id, self.decl, self.last_beat_s, self.clock(),
             [], self.route_active, False,
-            teardown={
-                "tunnel_alive": bool(
-                    self.tunnel and self.tunnel.alive()),
-                "agent_alive": bool(
-                    self.agent and self.agent.alive()),
-                "credential_revoked": self.revoked})
+            teardown={"tunnel_alive": agent_alive and self.tunnel_alive,
+                      "agent_alive": agent_alive,
+                      "credential_revoked": self.revoked})
         lines = leak or [
             f"RUNNER-CONTROL teardown run={self.run_id} "
             f"route={self.route_active} "
@@ -3374,11 +3966,11 @@ def _control_emit(line, wtoken):
         try:
             push(CONTROL_SRC, line, wtoken)
         except Exception as e:
-            print(f"REJECT runner-control-push-failed detail={e}",
-                  flush=True)
+            print(f"REJECT runner-control-push-failed run={RUN} "
+                  f"detail={e}", flush=True)
 
 def control_controller_cli(argv, env, cfg=None, emit=None,
-                           start_agent=None, start_tunnel=None):
+                           start_agent=None):
     """control-controller start|run|teardown: start spawns the
     detached controller and waits bounded for its ready state (the
     generated workflow's auto-create step); run is that controller;
@@ -3394,9 +3986,9 @@ def control_controller_cli(argv, env, cfg=None, emit=None,
         emit = lambda line: _control_emit(line, wtoken)
     if mode == "run":
         ctl = ControlController(
-            decl, run_id, env.get(decl["credential_ref"], ""), emit,
-            start_agent=start_agent, start_tunnel=start_tunnel,
-            state_path=state,
+            decl, run_id,
+            env.get(decl["auth"]["credential_name"], ""), emit,
+            start_agent=start_agent, state_path=state,
             duration_s=float(
                 env.get("RUNNER_CONTROL_DURATION_S") or 3900))
         def _stop(signum, frame):
@@ -3426,7 +4018,7 @@ def control_controller_cli(argv, env, cfg=None, emit=None,
                 stdout=log, stderr=subprocess.STDOUT,
                 env={**os.environ, **env}, start_new_session=True)
         deadline = time.monotonic() + float(
-            env.get("RUNNER_CONTROL_READY_TIMEOUT_S") or 60)
+            env.get("RUNNER_CONTROL_READY_TIMEOUT_S") or 180)
         while time.monotonic() < deadline:
             try:
                 with open(state) as f:
@@ -3666,7 +4258,41 @@ if __name__ == "__main__":
         except ValueError:
             print("REJECT control-agent-duration-invalid", flush=True)
             sys.exit(1)
-        sys.exit(control_agent(w, dur))
+        sys.exit(control_agent(
+            w, dur, tunnel=os.environ.get("CONTROL_TUNNEL") == "1"))
+    if cmd == "tunnel-client":
+        if len(sys.argv) < 6:
+            print("REJECT tunnel-client-args-required usage=tunnel-client "
+                  "<url> <run> <nonce> <command...>", flush=True)
+            sys.exit(1)
+        secret = os.environ.get("RUNNER_CONTROL_SECRET", "")
+        if not secret:
+            print("REJECT runner-control-secret-missing", flush=True)
+            sys.exit(1)
+        if os.environ.get("CONTROL_CREDENTIAL_DERIVED") == "1":
+            secret = control_credential(secret, sys.argv[3])
+        try:
+            conn = tunnel_client_connect(
+                sys.argv[2], secret, sys.argv[3], sys.argv[4] + "-auth")
+            lines, rc, latency = tunnel_client_command(
+                conn, secret, sys.argv[3], sys.argv[4],
+                " ".join(sys.argv[5:]))
+            conn.close()
+        except (RuntimeError, OSError) as e:
+            print(e if str(e).startswith("REJECT") else
+                  f"REJECT tunnel-client-failed detail={e}", flush=True)
+            sys.exit(1)
+        for line in lines:
+            print(line, flush=True)
+        median, worst = tunnel_latency_stats([latency])
+        print(f"RUNNER-CONTROL tunnel-latency median_ms={median:.1f} "
+              f"max_ms={worst:.1f} bound_ms={TUNNEL_LATENCY_BOUND_MS}",
+              flush=True)
+        verdict = tunnel_latency_verdict([latency])
+        if verdict:
+            print(f"REJECT {verdict}", flush=True)
+            sys.exit(1)
+        sys.exit(rc)
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
@@ -3676,5 +4302,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client", flush=True)
     sys.exit(1)
