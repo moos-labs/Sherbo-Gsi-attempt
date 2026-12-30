@@ -3610,9 +3610,10 @@ def tunnel_start_serveo(port, bin_path=None, timeout_s=30):
     """Serveo SSH reverse tunnel (#509 second provider: ssh to
     localhost.run exits rc=255 from the runner, *.serveo.net TLS
     passes VM egress); same reject names."""
+    sub = re.sub(r"[^a-z0-9-]", "-", RUN.lower())[:48].strip("-")
     return _tunnel_start_ssh(
         port, bin_path, timeout_s,
-        lambda p: ["-R", f"80:localhost:{p}", "serveo.net"],
+        lambda p: ["-R", f"{sub}:80:localhost:{p}", "serveo.net"],
         _SERVEO_URL_RE)
 
 def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
@@ -3622,7 +3623,7 @@ def tunnel_start(port, bin_path=None, timeout_s=30, emit=None):
     for name, starter in (("localhost-run", tunnel_start_localhost_run),
                           ("serveo", tunnel_start_serveo)):
         try:
-            return starter(port, timeout_s=max(timeout_s, 90))
+            return starter(port, timeout_s=timeout_s)
         except RuntimeError as e:
             reasons.append(f"{name}={e}")
             if emit is not None:

@@ -21282,17 +21282,24 @@ def test_req064_controller_cli_and_default_starters():
     finally:
         (log_agent.tunnel_start_localhost_run,
          log_agent.tunnel_start_serveo) = saved_starters
-    assert seen_timeouts == [90, 90], (
+    assert seen_timeouts == [30, 30], (
         "test_req064_controller_cli_and_default_starters "
         f"ssh-timeout {seen_timeouts}")
     with tempfile.TemporaryDirectory() as td:
         fake = _os.path.join(td, "ssh-serveo")
+        argv_file = _os.path.join(td, "serveo-argv")
         with open(fake, "w") as f:
-            f.write("#!/bin/sh\necho 'Forwarding HTTP traffic from "
+            f.write("#!/bin/sh\necho \"$@\" > " + argv_file + "\n"
+                    "echo 'Forwarding HTTP traffic from "
                     "https://fake-words.serveo.net'\nsleep 30\n")
         _os.chmod(fake, stat.S_IRWXU)
         proc, url = log_agent.tunnel_start_serveo(8765, bin_path=fake)
         assert url == "https://fake-words.serveo.net", url
+        serveo_argv = open(argv_file).read()
+        assert ":80:localhost:8765" in serveo_argv, (
+            "test_req064_controller_cli_and_default_starters "
+            f"serveo-subdomain {serveo_argv}")
+        assert "serveo.net" in serveo_argv, serveo_argv
         proc.terminate(); proc.wait(timeout=5)
     # default agent starter: real control-agent subprocess without a
     # GitHub token rejects by name on its stdout, then dies
