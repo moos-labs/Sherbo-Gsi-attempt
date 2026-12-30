@@ -3280,9 +3280,10 @@ class ControlController:
         if not self._started or self._torn_down:
             return []
         for line in self.agent.lines():
-            self._emit(line if f"run={self.run_id}" in line else
-                       f"RUNNER-CONTROL agent run={self.run_id} "
-                       f"{line}")
+            self._emit(line if re.search(
+                rf"(?:^|\s)run={re.escape(self.run_id)}(?:\s|$)",
+                line) else
+                f"RUNNER-CONTROL agent run={self.run_id} {line}")
             if "RUNNER-CONTROL heartbeat" in line:
                 self.last_beat_s = self.clock()
                 m = re.search(r"latency_s=([0-9]*\.?[0-9]+)", line)

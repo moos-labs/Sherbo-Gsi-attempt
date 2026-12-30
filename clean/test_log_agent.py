@@ -20046,18 +20046,21 @@ def test_req064_monitor_silence_latency_verdicts():
     assert any("heartbeat" in l for l in emitted), emitted
     assert any("RUNNER-CONTROL tunnel run=run-9-1 INF registered" in l
                for l in emitted), emitted
-    assert all("run=run-9-1" in l for l in emitted), emitted
+    assert all("run=run-9-1 " in l or l.endswith("run=run-9-1")
+               for l in emitted), emitted
     emitted.clear()
     assert ctl.poll_once() == []  # same episode, not re-emitted
     now[0] = 1030.0  # heartbeat gap 25s > bound 15s: silence
     v = ctl.poll_once()
     assert any("runner-control-silence" in l for l in v), v
     agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1",
-                      "plain agent line"]
+                      "plain agent line", "output run=run-9-10"]
     tunnel_h._alive = False  # tunnel death mid-run
     v = ctl.poll_once()
     assert any("runner-control-route-fallback" in l for l in v), v
     assert ctl.route_active == "signed-comment"
+    assert any("agent run=run-9-1 output run=run-9-10" in l
+               for l in emitted), emitted
     # agent death is silence by name, never masked
     agent_h._alive = False
     v = ctl.poll_once()
