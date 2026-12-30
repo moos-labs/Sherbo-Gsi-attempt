@@ -4536,7 +4536,7 @@ def test_mutmut_207_other_kill_partition_exact():
     assert len(bullets) == len(rows), \
         f"other kill partition bullets {len(bullets)} (#207)"
     got = [(int(i), loc) for i, loc in rows]
-    assert got == [(3131, "clean/log_agent.py:2209"), (3182, "clean/log_agent.py:2235"), (3183, "clean/log_agent.py:2235"), (5855, "tools/governance_gate.py:807"), (5878, "tools/governance_gate.py:833"), (5939, "tools/governance_gate.py:865"), (6553, "tools/governance_gate.py:1319"), (6554, "tools/governance_gate.py:1319"), (6555, "tools/governance_gate.py:1319"), (6556, "tools/governance_gate.py:1319"), (6559, "tools/governance_gate.py:1321"), (6560, "tools/governance_gate.py:1321"), (6563, "tools/governance_gate.py:1323"), (6564, "tools/governance_gate.py:1323"), (6571, "tools/governance_gate.py:1327"), (6597, "tools/governance_gate.py:1345"), (6687, "tools/governance_gate.py:1419"), (7810, "tools/mutmut_silence_watchdog.py:44"), (7811, "tools/mutmut_silence_watchdog.py:44"), (7812, "tools/mutmut_silence_watchdog.py:45"), (7813, "tools/mutmut_silence_watchdog.py:45"), (7814, "tools/mutmut_silence_watchdog.py:47"), (7824, "tools/mutmut_silence_watchdog.py:67"), (7832, "tools/mutmut_silence_watchdog.py:76"), (7833, "tools/mutmut_silence_watchdog.py:77"), (7834, "tools/mutmut_silence_watchdog.py:77"), (7835, "tools/mutmut_silence_watchdog.py:77"), (7836, "tools/mutmut_silence_watchdog.py:77"), (7838, "tools/mutmut_silence_watchdog.py:78"), (7839, "tools/mutmut_silence_watchdog.py:78"), (7845, "tools/mutmut_silence_watchdog.py:80"), (7846, "tools/mutmut_silence_watchdog.py:80"), (7894, "tools/mutmut_silence_watchdog.py:132"), (7896, "tools/mutmut_silence_watchdog.py:134"), (7897, "tools/mutmut_silence_watchdog.py:134"), (7903, "tools/mutmut_silence_watchdog.py:142"), (7945, "tools/mutmut_silence_watchdog.py:163"), (7991, "tools/mutmut_silence_watchdog.py:194"), (7992, "tools/mutmut_silence_watchdog.py:194"), (7993, "tools/mutmut_silence_watchdog.py:195"), (7997, "tools/mutmut_silence_watchdog.py:205"), (7998, "tools/mutmut_silence_watchdog.py:206"), (7999, "tools/mutmut_silence_watchdog.py:206"), (8000, "tools/mutmut_silence_watchdog.py:206"), (8051, "tools/mutmut_silence_watchdog.py:235"), (8052, "tools/mutmut_silence_watchdog.py:236"), (8053, "tools/mutmut_silence_watchdog.py:236"), (8054, "tools/mutmut_silence_watchdog.py:236"), (8055, "tools/mutmut_silence_watchdog.py:236"), (8062, "tools/mutmut_silence_watchdog.py:238"), (8065, "tools/mutmut_silence_watchdog.py:240"), (8066, "tools/mutmut_silence_watchdog.py:240"), (8085, "tools/mutmut_silence_watchdog.py:257"), (8086, "tools/mutmut_silence_watchdog.py:258"), (8087, "tools/mutmut_silence_watchdog.py:258"), (8088, "tools/mutmut_silence_watchdog.py:259"), (8092, "tools/mutmut_silence_watchdog.py:266")], \
+    assert got == [(3131, "clean/log_agent.py:2213"), (3182, "clean/log_agent.py:2239"), (3183, "clean/log_agent.py:2239"), (5855, "tools/governance_gate.py:807"), (5878, "tools/governance_gate.py:833"), (5939, "tools/governance_gate.py:865"), (6553, "tools/governance_gate.py:1319"), (6554, "tools/governance_gate.py:1319"), (6555, "tools/governance_gate.py:1319"), (6556, "tools/governance_gate.py:1319"), (6559, "tools/governance_gate.py:1321"), (6560, "tools/governance_gate.py:1321"), (6563, "tools/governance_gate.py:1323"), (6564, "tools/governance_gate.py:1323"), (6571, "tools/governance_gate.py:1327"), (6597, "tools/governance_gate.py:1345"), (6687, "tools/governance_gate.py:1419"), (7810, "tools/mutmut_silence_watchdog.py:44"), (7811, "tools/mutmut_silence_watchdog.py:44"), (7812, "tools/mutmut_silence_watchdog.py:45"), (7813, "tools/mutmut_silence_watchdog.py:45"), (7814, "tools/mutmut_silence_watchdog.py:47"), (7824, "tools/mutmut_silence_watchdog.py:67"), (7832, "tools/mutmut_silence_watchdog.py:76"), (7833, "tools/mutmut_silence_watchdog.py:77"), (7834, "tools/mutmut_silence_watchdog.py:77"), (7835, "tools/mutmut_silence_watchdog.py:77"), (7836, "tools/mutmut_silence_watchdog.py:77"), (7838, "tools/mutmut_silence_watchdog.py:78"), (7839, "tools/mutmut_silence_watchdog.py:78"), (7845, "tools/mutmut_silence_watchdog.py:80"), (7846, "tools/mutmut_silence_watchdog.py:80"), (7894, "tools/mutmut_silence_watchdog.py:132"), (7896, "tools/mutmut_silence_watchdog.py:134"), (7897, "tools/mutmut_silence_watchdog.py:134"), (7903, "tools/mutmut_silence_watchdog.py:142"), (7945, "tools/mutmut_silence_watchdog.py:163"), (7991, "tools/mutmut_silence_watchdog.py:194"), (7992, "tools/mutmut_silence_watchdog.py:194"), (7993, "tools/mutmut_silence_watchdog.py:195"), (7997, "tools/mutmut_silence_watchdog.py:205"), (7998, "tools/mutmut_silence_watchdog.py:206"), (7999, "tools/mutmut_silence_watchdog.py:206"), (8000, "tools/mutmut_silence_watchdog.py:206"), (8051, "tools/mutmut_silence_watchdog.py:235"), (8052, "tools/mutmut_silence_watchdog.py:236"), (8053, "tools/mutmut_silence_watchdog.py:236"), (8054, "tools/mutmut_silence_watchdog.py:236"), (8055, "tools/mutmut_silence_watchdog.py:236"), (8062, "tools/mutmut_silence_watchdog.py:238"), (8065, "tools/mutmut_silence_watchdog.py:240"), (8066, "tools/mutmut_silence_watchdog.py:240"), (8085, "tools/mutmut_silence_watchdog.py:257"), (8086, "tools/mutmut_silence_watchdog.py:258"), (8087, "tools/mutmut_silence_watchdog.py:258"), (8088, "tools/mutmut_silence_watchdog.py:259"), (8092, "tools/mutmut_silence_watchdog.py:266")], \
         f"other kill partition rows {got} (#207)"
 
 # [utest->req~req-058~1]
@@ -8551,7 +8551,7 @@ def test_kill_207_smoke52230224604_partition_exact():
             if ln.startswith("- 2769 ") or
             ln.startswith("- 9461 ")]
     expected = [
-        '- 2769 clean/log_agent.py:2021 diff=`in_echo = '
+        '- 2769 clean/log_agent.py:2025 diff=`in_echo = '
         'in_env = 0; c["group_headers"] += 1; continue`->'
         '`in_echo = in_env = 1; c["group_headers"] += 1; '
         'continue` result=killed '
@@ -8564,8 +8564,8 @@ def test_kill_207_smoke52230224604_partition_exact():
     assert rows == expected, rows
     digest = hashlib.sha256(
         ("\n".join(rows) + "\n").encode()).hexdigest()
-    assert digest == ("5e4d9339f535d088ef5049cc5aa046fe8067"
-                      "d42e0812060010a0e6ee5366ac25"), digest
+    assert digest == ("d7c1947df3f1c443b47407af5c58e39770e"
+                      "21c58ffe827fc5752961864018394"), digest
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
@@ -8573,9 +8573,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[2020].strip() == \
+    assert agent[2024].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[2020]
+        'continue', agent[2024]
 
 
 # [utest->req~req-051~1]
