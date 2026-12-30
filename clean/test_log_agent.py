@@ -3528,6 +3528,7 @@ def test_new_runner_and_owner_selector_30():
     cfg = _full_cfg(attempt="My Attempt",
                     sources=[{"name": "github-runner", "plantable": True},
                              {"name": "app.log", "plantable": False}])
+    cfg["control"] = {**cfg["control"], "enabled": False}
     run_lines = ["RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}",
                  "RUN_ID: ${{ needs.audit.outputs.run_id }}"]
@@ -3544,7 +3545,7 @@ def test_new_runner_and_owner_selector_30():
                 + pins + "jobs:\n" + env3)
     pinned = ('{"attempt":"My Attempt",'
               '"control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},'
-              '"enabled":true,"fallback_route":"signed-comment-fallback",'
+              '"enabled":false,"fallback_route":"signed-comment-fallback",'
               '"heartbeat_max_gap_s":15,"latency_bound_s":0.9,'
               '"route":"tunnel-primary"},'
               '"grafana":{"datasource_uid":"grafanacloud-logs",'
@@ -3597,13 +3598,23 @@ def test_new_runner_and_owner_selector_30():
     # real audit workflow: derived, dispatch-only, nothing widened
     real = open(".github/workflows/clean-audit.yml").read()
     existing = sorted(os.listdir(".github/workflows"))
-    out = log_agent.generate_runner_workflow("example-runner", cfg, real, existing)
+    cfg_on = _full_cfg(attempt="My Attempt",
+                       sources=[{"name": "github-runner", "plantable": True},
+                                {"name": "app.log", "plantable": False}])
+    out = log_agent.generate_runner_workflow("example-runner", cfg_on, real, existing)
+    assert "control-controller start" in out
+    assert "control-controller teardown" in out
     assert "\n  push:" not in out and "workflow_dispatch:" in out
     assert "name: runner-example-runner\n" in out
     assert "group: attempt-My Attempt\n" in out
     assert "inputs.attempt_config" not in out
-    for pat in (r"uses:.*", r"timeout-minutes:.*", r"secrets\.\w+"):
-        assert re.findall(pat, out) == re.findall(pat, real), pat
+    assert re.findall(r"uses:.*", out) == re.findall(r"uses:.*", real)
+    from collections import Counter
+    assert Counter(re.findall(r"timeout-minutes:.*", out)) - \
+        Counter(re.findall(r"timeout-minutes:.*", real)) == \
+        Counter({"timeout-minutes: 5": 1, "timeout-minutes: 2": 1})
+    assert set(re.findall(r"secrets\.\w+", out)) == \
+        set(re.findall(r"secrets\.\w+", real)) | {"secrets.RUNNER_CONTROL_SECRET"}
     assert re.search(r"permissions:\n(?:  .*\n)+", out).group(0) == \
         re.search(r"permissions:\n(?:  .*\n)+", real).group(0)
     embedded = re.findall(r"ATTEMPT_CONFIG_JSON: '([^']*)'", out)
@@ -20496,6 +20507,7 @@ def test_req064_tunnel_ws_client_cli_branches():
         sys.argv = saved_argv
         os.environ.clear(); os.environ.update(saved_env)
 
+# [utest->req~req-064~1]
 def test_req064_template_control_config_validation():
     # #495 REQ-064: template declares control channel exactly;
     # every invalid shape rejects by its own name in BOTH validators
