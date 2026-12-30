@@ -8556,15 +8556,15 @@ def test_tpkg_tpkg_trace_04_complete():
         plan, re.M)
     counts = {c: sum(1 for s in sections if s[2] == c)
               for c in ("test", "demonstration", "inspection")}
-    assert counts == {"test": 44, "demonstration": 8,
+    assert counts == {"test": 45, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
-    assert total == 44 + 8 + 11 == 63, total
+    assert total == 45 + 8 + 11 == 64, total
     headline = (f"{counts['test']}/{total} = "
                 f"{counts['test'] / total:.1%} build-covered")
-    assert headline == "44/63 = 69.8% build-covered", headline
+    assert headline == "45/64 = 70.3% build-covered", headline
     assert test_traceability_gate() == headline
-    assert "44/63" not in gate_wf and "69.8%" not in gate_wf, gate_wf
+    assert "45/64" not in gate_wf and "70.3%" not in gate_wf, gate_wf
     assert "test_traceability_gate()" in gate_wf, gate_wf
     # baseline pinned exact, arithmetic verified, both docs
     assert f"{40 / 60:.1%}" == "66.7%"
