@@ -8351,15 +8351,15 @@ def test_traceability_gate():
         r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
         plan, re.M)
     ids = [s[0] for s in sections]
-    assert ids == [f"REQ-{i:03d}" for i in range(1, 64)], ids
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 65)], ids
     assert all(s[0].lower() == s[1] for s in sections), sections
     classes = [s[2] for s in sections]
     assert (classes.count("test"), classes.count("demonstration"),
-            classes.count("inspection")) == (44, 8, 11), classes
+            classes.count("inspection")) == (45, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
-    assert f"{len(testable)}/{len(ids)}" == "44/63"
-    assert f"{len(testable) / len(ids):.1%}" == "69.8%"
+    assert f"{len(testable)}/{len(ids)}" == "45/64"
+    assert f"{len(testable) / len(ids):.1%}" == "70.3%"
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
@@ -9239,16 +9239,16 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 493, 495, 496, 497, 498, 499, 500, 501]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 116 unique TPKG codes, status each,
+    # test-package inventory: 117 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 116, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 116
+    assert len(pkgs) == 117, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 117
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/116 packages COMPLETE" in funcs, done
+    assert f"{done}/117 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
