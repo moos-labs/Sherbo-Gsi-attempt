@@ -2962,16 +2962,18 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         return 1
     if heartbeat_s is None:
         heartbeat_s = CONTROL_HEARTBEAT_S
-    emit_lock = threading.Lock()
+    push_failures = [0]
     def emit(line):
-        with emit_lock:
-            print(line, flush=True)
-            if wtoken:
-                try:
-                    push(CONTROL_SRC, line, wtoken)
-                except Exception as e:
-                    print(f"REJECT runner-control-push-failed run={RUN} "
-                          f"detail={e}", flush=True)
+        # no shared lock: a slow command-output push must not
+        # block the heartbeat thread (#498, cubic P1)
+        print(line, flush=True)
+        if wtoken:
+            try:
+                push(CONTROL_SRC, line, wtoken)
+            except Exception as e:
+                push_failures[0] += 1
+                print(f"REJECT runner-control-push-failed run={RUN} "
+                      f"detail={e}", flush=True)
     seen, last_id = set(), 0
     # commands posted before this agent started are not ours to run:
     # baseline at the newest existing comment, no blind period after.
@@ -3061,6 +3063,11 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         return 1
     emit(f"RUNNER-CONTROL end run={RUN} "
          f"commands={len(seen)} duration_s={duration_s}")
+    if push_failures[0]:
+        # silence in Grafana is never masked as ok (cubic P1)
+        print(f"REJECT runner-control-push-failed run={RUN} "
+              f"failures={push_failures[0]}", flush=True)
+        return 1
     return 0
 
 
