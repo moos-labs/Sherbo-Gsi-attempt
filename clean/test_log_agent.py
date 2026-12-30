@@ -41,6 +41,9 @@ def _full_cfg(**over):
     import copy
     import log_agent
     cfg = copy.deepcopy(log_agent.DEFAULT_CONFIG)
+    # synthetic-workflow fixtures mean control off unless a test
+    # explicitly enables it (template default stays enabled)
+    cfg["control"] = {**cfg["control"], "enabled": False}
     cfg.update(over)
     return cfg
 
@@ -3601,6 +3604,7 @@ def test_new_runner_and_owner_selector_30():
     cfg_on = _full_cfg(attempt="My Attempt",
                        sources=[{"name": "github-runner", "plantable": True},
                                 {"name": "app.log", "plantable": False}])
+    cfg_on["control"] = {**cfg_on["control"], "enabled": True}
     out = log_agent.generate_runner_workflow("example-runner", cfg_on, real, existing)
     assert "control-controller start" in out
     assert "control-controller teardown" in out
@@ -3610,8 +3614,8 @@ def test_new_runner_and_owner_selector_30():
     assert "inputs.attempt_config" not in out
     assert re.findall(r"uses:.*", out) == re.findall(r"uses:.*", real)
     from collections import Counter
-    assert Counter(re.findall(r"timeout-minutes:.*", out)) - \
-        Counter(re.findall(r"timeout-minutes:.*", real)) == \
+    assert Counter(re.findall(r"timeout-minutes:.*", out)) == \
+        Counter(re.findall(r"timeout-minutes:.*", real)) + \
         Counter({"timeout-minutes: 5": 1, "timeout-minutes: 2": 1})
     assert set(re.findall(r"secrets\.\w+", out)) == \
         set(re.findall(r"secrets\.\w+", real)) | {"secrets.RUNNER_CONTROL_SECRET"}
@@ -4861,7 +4865,7 @@ def test_mutmut101_import_and_config_exact():
             "runtime_tests": ["folder-readback", "heartbeat-liveness",
                               "challenge-last5", "stream-identity",
                               "owner-watch"],
-            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
             "inspection": {"challenge_gap_min_s": 70,
                            "challenge_gap_max_s": 500}}
     try:
@@ -5531,7 +5535,7 @@ def test_mutmut99_arithmetic_exact_a():
         "runtime_tests": ["folder-readback", "heartbeat-liveness",
                           "challenge-last5", "stream-identity",
                           "owner-watch"],
-        "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+        "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
@@ -6070,7 +6074,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,tunnel-client",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7753,9 +7757,9 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
-        ".github/workflows/runner-control.yml": [15, 2, 2, 12],
+        ".github/workflows/runner-control.yml": [15, 2, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":
-            [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
+            [65, 2, 2, 5, 2, 2, 5, 5, 15, 2, 40, 2, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -12546,7 +12550,7 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
     assert got == {"attempt": "Mut121", "grafana": log_agent.GRAFANA_HOME,
                    "sources": [{"name": "src-a", "plantable": True}],
                    "runtime_tests": list(log_agent.RUNTIME_TESTS),
-                   "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+                   "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
                    "inspection": {"challenge_gap_min_s": 60,
                                   "challenge_gap_max_s": 600}}, got
     assert log_agent.SRC == log_agent.SOURCES[0]["name"] == "github-runner"
@@ -15128,7 +15132,7 @@ def test_mutmut121_config_exact():
             "sources": [{"name": "src-a", "plantable": True},
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
-            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+            "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False},
             "inspection": {"challenge_gap_min_s": 60,
                            "challenge_gap_max_s": 600}}
     try:
@@ -17895,7 +17899,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,tunnel-client\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
