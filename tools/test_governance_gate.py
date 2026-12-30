@@ -5668,7 +5668,7 @@ def test_path1_acceptance_exact():
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    assert "107/117 packages COMPLETE" in funcs
+    assert "108/117 packages COMPLETE" in funcs
     assert "non-blocking for step acceptance" in funcs
     assert "still INCOMPLETE, not complete" in funcs
     expected_pins = (
@@ -5718,7 +5718,7 @@ def test_path1_acceptance_279_exact():
     # 106/116 (REQ-063 adds TPKG-LIVE-09 INCOMPLETE) and the Mutmut packages stay INCOMPLETE.
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    assert "107/117 packages COMPLETE" in funcs
+    assert "108/117 packages COMPLETE" in funcs
     for code in ("TPKG-CTRL-01", "TPKG-CTRL-06", "TPKG-CTRL-07",
                  "TPKG-DONE-01", "TPKG-DONE-02", "TPKG-DONE-03",
                  "TPKG-TEST-01", "TPKG-TEST-06"):
@@ -5872,11 +5872,11 @@ def test_runner_control_req_063_489_exact():
                    "next phase after setup-log-agent",
                    "52613578028"):
         assert needle in plan, f"req-063 plan missing: {needle}"
-    for needle in ("107/117 packages COMPLETE = 91.5%",
+    for needle in ("108/117 packages COMPLETE = 92.3%",
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
-                   "| Live log watch | 9/10 |",
-                   "| **Total** | **107/117 = 91.5%** |"):
+                   "| Live log watch | 10/10 |",
+                   "| **Total** | **108/117 = 92.3%** |"):
         assert needle in funcs, f"req-063 funcs missing: {needle}"
 
 
@@ -5885,19 +5885,19 @@ def test_runner_control_489_record_exact():
     # [utest->req~req-063~1] #489 record: TPKG-LIVE-09 COMPLETE only on live run evidence.
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
-    for needle in ("107/117 packages COMPLETE = 91.5%",
+    for needle in ("108/117 packages COMPLETE = 92.3%",
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
                    "runner-control-unauthenticated",
-                   "| Live log watch | 9/10 |"):
+                   "| Live log watch | 10/10 |"):
         assert needle in funcs, f"req-063 record missing: {needle}"
 
 
 # [utest->req~req-064~1]
 def test_runner_control_req_064_template_exact():
     # #495-#501 REQ-064: template-auto-created realtime control is in
-    # PLAN + functionalities in place, TPKG-LIVE-10 INCOMPLETE with
-    # issues, packages recount 107/117; removing any phrase reds.
+    # PLAN + functionalities in place, TPKG-LIVE-10 COMPLETE live proof 52759862842,
+    # packages recount 108/117; removing any phrase reds.
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     funcs = open(os.path.join(
         ROOT, "docs/plan-functionalities.md")).read()
@@ -5914,18 +5914,18 @@ def test_runner_control_req_064_template_exact():
                    "secrets never in logs or Grafana",
                    "two-monitor-max",
                    "made-to-fail controls red by name before green",
-                   "TPKG-LIVE-10 stays INCOMPLETE",
-                   "107/117"):
+                   "TPKG-LIVE-10 COMPLETE on live proof run 52759862842",
+                   "108/117"):
         assert needle in plan, f"req-064 plan missing: {needle}"
-    for needle in ("107/117 packages COMPLETE = 91.5%",
-                   "[TPKG-LIVE-10 \u00b7 INCOMPLETE",
+    for needle in ("108/117 packages COMPLETE = 92.3%",
+                   "[TPKG-LIVE-10 \u00b7 COMPLETE",
                    "issue #501",
-                   "| Live log watch | 9/10 |",
-                   "| **Total** | **107/117 = 91.5%** |"):
+                   "| Live log watch | 10/10 |",
+                   "| **Total** | **108/117 = 92.3%** |"):
         assert needle in funcs, f"req-064 funcs missing: {needle}"
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     for n in (493, 495, 496, 497, 498, 499, 500, 501):
-        assert f"\n- #{n} " in "\n" + gaps, f"req-064 gap #{n} unlisted"
+        assert f"\n- #{n} " not in "\n" + gaps, f"req-064 gap #{n} still listed"
 
 
 if __name__ == "__main__":
