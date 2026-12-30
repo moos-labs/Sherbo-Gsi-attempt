@@ -23366,6 +23366,7 @@ def test_req066_fixed_tunnel_host_pattern():
     assert "comments = paged(f\"/issues/{i['number']}/comments\")" in gov_wf
 
 
+# [utest->req~req-066~1]
 def test_req066_sish_auth_identity():
     # REQ-066 (#533): relay requires key auth; runner presents the
     # SISH_SSH_PRIVATE_KEY secret as a 0600 identity file, never argv/log
