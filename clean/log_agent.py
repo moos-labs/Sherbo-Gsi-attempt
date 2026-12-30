@@ -21,7 +21,11 @@ DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
                   "sources": [{"name": "github-runner", "plantable": True}],
                   "runtime_tests": ["folder-readback", "heartbeat-liveness",
                       "challenge-last5", "stream-identity", "owner-watch"],
-                  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600}}
+                  "inspection": {"challenge_gap_min_s": 60, "challenge_gap_max_s": 600},
+                  "control": {"enabled": True, "route": "tunnel-primary",
+                      "fallback_route": "signed-comment-fallback",
+                      "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+                      "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}}
 
 def load_config(path=None):
     """Attempt template file: sources (name + plantable) and inspection gaps.
@@ -80,6 +84,8 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
+            if here == "control.auth":
+                continue  # #495: name-reference only, validated below
             if _CRED_KEY.search(k):
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
             _reject_credential_keys(v, here)
@@ -95,7 +101,8 @@ def _validate_config(cfg):
     # run_id/datasource_uid are not template fields (#125): run identity
     # is the workflow RUN_ID, datasource lives under grafana — either
     # at top level rejects unknown instead of being silently dropped
-    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt", "runtime_tests"}
+    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt",
+                          "runtime_tests", "control"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
@@ -171,11 +178,57 @@ def _validate_config(cfg):
     if missing:  # #127: subset omits a gated test — reject by name
         raise RuntimeError(
             f"REJECT config-runtime-tests-missing missing={','.join(missing)}")
+    # #495 REQ-064: control channel declared in the template;
+    # present-but-bad rejects by its own name, absent sub-fields
+    # join config-missing-field below (never default-filled).
+    control = cfg.get("control", {})
+    if not isinstance(control, dict):
+        raise RuntimeError("REJECT config-control-shape")
+    c_unknown = set(control) - {"enabled", "route", "fallback_route",
+                                "auth", "heartbeat_max_gap_s",
+                                "latency_bound_s"}
+    if c_unknown:
+        raise RuntimeError(
+            f"REJECT config-control-unknown-key keys={sorted(c_unknown)}")
+    if "enabled" in control and not isinstance(control["enabled"], bool):
+        raise RuntimeError("REJECT config-control-enabled")
+    if ("route" in control and control["route"] != "tunnel-primary") or \
+            ("fallback_route" in control and
+             control["fallback_route"] != "signed-comment-fallback"):
+        raise RuntimeError(
+            f"REJECT config-control-route route={control.get('route')!r} "
+            f"fallback_route={control.get('fallback_route')!r}")
+    if "auth" in control:
+        auth = control["auth"]
+        if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
+                or not isinstance(auth.get("credential_name"), str) \
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
+                                    auth["credential_name"]):
+            raise RuntimeError(
+                "REJECT config-control-auth "
+                "want=credential_name-reference-only")
+    if "heartbeat_max_gap_s" in control:
+        hb = control["heartbeat_max_gap_s"]
+        if type(hb) not in (int, float) or not 0 < hb <= 15:
+            raise RuntimeError(
+                f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
+                "pinned-max=15")
+    if "latency_bound_s" in control:
+        lat = control["latency_bound_s"]
+        if type(lat) not in (int, float) or not 0 < lat < 1:
+            raise RuntimeError(
+                f"REJECT config-control-latency-bound bound_s={lat!r} "
+                "pinned=sub-second")
     # #216: no template field is default-filled. Present-but-bad values
     # already rejected above by their own name; an absent field (top,
     # grafana, inspection, or a source's plantable) rejects here.
     absent = [f for f in ("attempt", "grafana", "sources", "inspection",
-                          "runtime_tests") if f not in cfg]
+                          "runtime_tests", "control") if f not in cfg]
+    absent += [f"control.{f}" for f in
+               ("enabled", "route", "fallback_route", "auth",
+                "heartbeat_max_gap_s", "latency_bound_s")
+               if isinstance(cfg.get("control"), dict)
+               and f not in cfg["control"]]
     absent += [f"grafana.{f}" for f in GRAFANA_HOME
                if isinstance(cfg.get("grafana"), dict)
                and f not in cfg["grafana"]]
@@ -189,7 +242,7 @@ def _validate_config(cfg):
         raise RuntimeError(
             f"REJECT config-missing-field fields={','.join(absent)}")
     return {"attempt": attempt, "grafana": home, "sources": sources,
-            "runtime_tests": names,
+            "runtime_tests": names, "control": control,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
 # #42: the exact dispatchable controls; clean-audit choice options must
@@ -2839,7 +2892,7 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             proc.kill(); proc.wait()
-            emit(f"REJECT runner-control-command-timeout bound_s={timeout_s}")
+            emit(f"REJECT runner-control-command-timeout run={RUN} bound_s={timeout_s}")
             return 124
         ready, _, _ = select.select([proc.stdout], [], [], min(remaining, 1.0))
         if ready:
@@ -2862,92 +2915,148 @@ def _gh_post_comment(repo, issue, token, body):
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["id"]
 
+def control_heartbeat_verdict(beat_times_s, bound_s):
+    """#498: named verdict when heartbeat gaps widen past bound
+    (coupled-to-exec heartbeats red here by name, stress 24.4s)."""
+    if not beat_times_s or any(
+            b - a > bound_s
+            for a, b in zip(beat_times_s, beat_times_s[1:])):
+        return "runner-control-heartbeat-gap"
+    return None
+
+def control_comments(repo, issue, token):
+    """#499: every issue comment, paginated past the 100 ceiling
+    (per_page=100&page=N until a short page); a command past
+    comment 100 is seen, never silently dead."""
+    out, page = [], 1
+    while True:
+        batch = gh_get(
+            f"/repos/{repo}/issues/{issue}/comments"
+            f"?per_page=100&page={page}", token)
+        out.extend(batch)
+        if len(batch) < 100:
+            return out
+        page += 1
+
 def control_agent(wtoken, duration_s, repo=None, issue=489,
-                  secret=None, gh_token=None, poll_s=CONTROL_POLL_S):
+                  secret=None, gh_token=None, poll_s=CONTROL_POLL_S,
+                  heartbeat_s=None):
     """Poll the control issue for signed commands for this run and
-    execute them realtime; heartbeat + output to the Loki stream.
-    Returns 0 at duration end; missing secret/token rejects by name."""
+    execute them realtime; heartbeat (own thread, #498) + output
+    to the Loki stream, run id on every line (#499). Returns 0 at
+    duration end; missing secret/token rejects by name."""
     repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
     secret = secret if secret is not None else os.environ.get(
         "RUNNER_CONTROL_SECRET", "")
     gh_token = gh_token if gh_token is not None else os.environ.get(
         "GITHUB_TOKEN", "")
     if not secret:
-        print("REJECT runner-control-secret-missing", flush=True)
+        print(f"REJECT runner-control-secret-missing run={RUN}",
+              flush=True)
         return 1
     if not gh_token or not repo:
-        print("REJECT runner-control-github-token-missing", flush=True)
+        print(f"REJECT runner-control-github-token-missing run={RUN}",
+              flush=True)
         return 1
+    if heartbeat_s is None:
+        heartbeat_s = CONTROL_HEARTBEAT_S
+    emit_lock = threading.Lock()
     def emit(line):
-        print(line, flush=True)
-        if wtoken:
-            try:
-                push(CONTROL_SRC, line, wtoken)
-            except Exception as e:
-                print(f"REJECT runner-control-push-failed detail={e}",
-                      flush=True)
+        with emit_lock:
+            print(line, flush=True)
+            if wtoken:
+                try:
+                    push(CONTROL_SRC, line, wtoken)
+                except Exception as e:
+                    print(f"REJECT runner-control-push-failed run={RUN} "
+                          f"detail={e}", flush=True)
     seen, last_id = set(), 0
     # commands posted before this agent started are not ours to run:
     # baseline at the newest existing comment, no blind period after.
     try:
-        existing = gh_get(
-            f"/repos/{repo}/issues/{issue}/comments?per_page=100",
-            gh_token)
+        existing = control_comments(repo, issue, gh_token)
         last_id = max([c["id"] for c in existing], default=0)
     except RuntimeError as e:
-        emit(f"REJECT runner-control-poll-failed detail={e}")
+        emit(f"REJECT runner-control-poll-failed run={RUN} detail={e}")
         return 1
     emit(f"RUNNER-CONTROL ready run={RUN} issue={issue} "
-         f"poll_s={poll_s} heartbeat_s={CONTROL_HEARTBEAT_S}")
-    start = last_beat = last_poll_ok = time.monotonic()
-    while time.monotonic() - start < duration_s:
-        if time.monotonic() - last_beat >= CONTROL_HEARTBEAT_S:
+         f"route=signed-comment-fallback latency=not-sub-second "
+         f"poll_s={poll_s} heartbeat_s={heartbeat_s}")
+    start = last_poll_ok = time.monotonic()
+    poll_latency_ms = [0]
+    beat_times, stop_beat = [], threading.Event()
+    def heartbeat():
+        # #498: separate thread from exec; a 60s command cannot
+        # block beats (stress max gap was 24.4s coupled, #493)
+        while not stop_beat.is_set():
+            beat_times.append(time.monotonic())
             emit(f"RUNNER-CONTROL heartbeat run={RUN} "
-                 f"elapsed_s={int(time.monotonic() - start)}")
-            last_beat = time.monotonic()
-        try:
-            comments = gh_get(
-                f"/repos/{repo}/issues/{issue}/comments?per_page=100",
-                gh_token)
-        except RuntimeError as e:
-            emit(f"REJECT runner-control-poll-failed detail={e}")
-            if control_silence_verdict(last_poll_ok, time.monotonic(), CONTROL_SILENCE_BOUND_S):
-                emit(f"REJECT runner-control-silence run={RUN} "
-                     f"bound_s={CONTROL_SILENCE_BOUND_S}")
-                return 1
-            time.sleep(poll_s)
-            continue
-        last_poll_ok = time.monotonic()
-        for c in sorted(comments, key=lambda c: c["id"]):
-            if c["id"] <= last_id:
-                continue
-            last_id = c["id"]
-            body = c.get("body") or ""
-            if body.startswith("RUNNER-CONTROL-RESULT"):
-                continue
+                 f"elapsed_s={int(time.monotonic() - start)} "
+                 f"latency_ms={poll_latency_ms[0]}")
+            stop_beat.wait(max(heartbeat_s, 0.1))
+    beat = threading.Thread(target=heartbeat, daemon=True)
+    beat.start()
+    try:
+        while time.monotonic() - start < duration_s:
+            poll_t0 = time.monotonic()
             try:
-                parsed = control_parse(body, secret, RUN, seen)
+                comments = control_comments(repo, issue, gh_token)
             except RuntimeError as e:
-                emit(f"{e} comment={c['id']}")
+                emit(f"REJECT runner-control-poll-failed run={RUN} "
+                     f"detail={e}")
+                if control_silence_verdict(
+                        last_poll_ok, time.monotonic(),
+                        CONTROL_SILENCE_BOUND_S):
+                    emit(f"REJECT runner-control-silence run={RUN} "
+                         f"bound_s={CONTROL_SILENCE_BOUND_S}")
+                    return 1
+                time.sleep(poll_s)
                 continue
-            if parsed is None:
-                continue
-            nonce, command = parsed
-            emit(f"RUNNER-CONTROL exec nonce={nonce} cmd={command!r}")
-            out = []
-            def emit_out(line, out=out):
-                out.append(line)
-                emit(f"RUNNER-CONTROL out nonce={nonce} {line}")
-            rc = control_exec(command, emit_out)
-            emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc}")
-            try:
-                _gh_post_comment(
-                    repo, issue, gh_token,
-                    f"RUNNER-CONTROL-RESULT run={RUN} nonce={nonce} "
-                    f"rc={rc}\n```\n" + "\n".join(out[-50:]) + "\n```")
-            except Exception as e:
-                emit(f"REJECT runner-control-reply-failed detail={e}")
-        time.sleep(poll_s)
+            poll_latency_ms[0] = int(
+                (time.monotonic() - poll_t0) * 1000)
+            last_poll_ok = time.monotonic()
+            for c in sorted(comments, key=lambda c: c["id"]):
+                if c["id"] <= last_id:
+                    continue
+                last_id = c["id"]
+                body = c.get("body") or ""
+                if body.startswith("RUNNER-CONTROL-RESULT"):
+                    continue
+                try:
+                    parsed = control_parse(body, secret, RUN, seen)
+                except RuntimeError as e:
+                    emit(f"{e} comment={c['id']} run={RUN}")
+                    continue
+                if parsed is None:
+                    continue
+                nonce, command = parsed
+                emit(f"RUNNER-CONTROL exec nonce={nonce} run={RUN} "
+                     f"cmd={command!r}")
+                out = []
+                def emit_out(line, out=out, nonce=nonce):
+                    out.append(line)
+                    emit(f"RUNNER-CONTROL out nonce={nonce} run={RUN} "
+                         f"{line}")
+                rc = control_exec(command, emit_out)
+                emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
+                     f"run={RUN}")
+                try:
+                    _gh_post_comment(
+                        repo, issue, gh_token,
+                        f"RUNNER-CONTROL-RESULT run={RUN} nonce={nonce} "
+                        f"rc={rc}\n```\n" + "\n".join(out[-50:]) + "\n```")
+                except Exception as e:
+                    emit(f"REJECT runner-control-reply-failed run={RUN} "
+                         f"detail={e}")
+            time.sleep(poll_s)
+    finally:
+        stop_beat.set(); beat.join(timeout=5)
+    verdict = control_heartbeat_verdict(
+        [t - start for t in beat_times],
+        max(heartbeat_s, 0.1) + 5)
+    if verdict:
+        emit(f"REJECT {verdict} run={RUN} beats={len(beat_times)}")
+        return 1
     emit(f"RUNNER-CONTROL end run={RUN} "
          f"commands={len(seen)} duration_s={duration_s}")
     return 0
