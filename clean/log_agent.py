@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, signal, subprocess, sys, threading, time
+import base64, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, shutil, signal, statistics, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -87,6 +87,51 @@ def _reject_credential_keys(node, prefix=""):
         for i, v in enumerate(node):
             _reject_credential_keys(v, f"{prefix}.{i}")
 
+def control_declaration(cfg):
+    """REQ-064 (#496 interface with #495): the template's optional
+    control declaration, normalized. Absent/disabled creates nothing.
+    Enabled requires route tunnel|signed-comment, a credential
+    reference by env NAME only (never a value), heartbeat bound
+    <=15s and sub-second latency bound; anything else rejects by
+    name. Full template validation remains #495; this reader is the
+    controller-side contract so a pinned control config imports."""
+    raw = (cfg or {}).get("control")
+    disabled = {"enabled": False, "route": "signed-comment",
+                "credential_ref": "RUNNER_CONTROL_SECRET",
+                "heartbeat_bound_s": 15.0, "latency_bound_s": 0.5}
+    if raw is None:
+        return disabled
+    if not isinstance(raw, dict):
+        raise RuntimeError("REJECT config-control-shape")
+    enabled = raw.get("enabled")
+    if not isinstance(enabled, bool):
+        raise RuntimeError(
+            f"REJECT config-control-enabled enabled={enabled!r}")
+    if not enabled:
+        return disabled
+    route = raw.get("route")
+    if route not in ("tunnel", "signed-comment"):
+        raise RuntimeError(f"REJECT config-control-route route={route!r}")
+    ref = raw.get("credential_ref") or raw.get("auth_ref")
+    if not isinstance(ref, str) or not re.fullmatch(
+            r"[A-Z][A-Z0-9_]{2,63}", ref):
+        raise RuntimeError(
+            "REJECT config-control-credential-ref "
+            "want=env-name-only")
+    hb = raw.get("heartbeat_bound_s", raw.get("heartbeat_s"))
+    if type(hb) not in (int, float) or not 0 < hb <= 15:
+        raise RuntimeError(
+            f"REJECT config-control-heartbeat-bound bound_s={hb!r} "
+            "allowed=0..15")
+    lat = raw.get("latency_bound_s", raw.get("latency_s"))
+    if type(lat) not in (int, float) or not 0 < lat < 1:
+        raise RuntimeError(
+            f"REJECT config-control-latency-bound bound_s={lat!r} "
+            "allowed=sub-second")
+    return {"enabled": True, "route": route, "credential_ref": ref,
+            "heartbeat_bound_s": float(hb),
+            "latency_bound_s": float(lat)}
+
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
@@ -95,7 +140,7 @@ def _validate_config(cfg):
     # run_id/datasource_uid are not template fields (#125): run identity
     # is the workflow RUN_ID, datasource lives under grafana — either
     # at top level rejects unknown instead of being silently dropped
-    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt", "runtime_tests"}
+    unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt", "runtime_tests", "control"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
@@ -188,9 +233,12 @@ def _validate_config(cfg):
     if absent:
         raise RuntimeError(
             f"REJECT config-missing-field fields={','.join(absent)}")
-    return {"attempt": attempt, "grafana": home, "sources": sources,
+    out = {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
+    if "control" in cfg:  # REQ-064 declaration (#495 owns full shape)
+        out["control"] = control_declaration(cfg)
+    return out
 
 # #42: the exact dispatchable controls; clean-audit choice options must
 # equal this tuple (fixture-asserted), anything else rejects by name
@@ -487,6 +535,59 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     out = out.replace(anchors[3], f"group: attempt-{conf['attempt']}", 1)
     out = out.replace(env_line,
                       "ATTEMPT_CONFIG_JSON: '" + pinned.replace("'", "''") + "'")
+    # REQ-064 (#496): a control-enabled pinned config auto-creates
+    # tunnel+agent+credential in the audit job before any workload
+    # step and tears them down always() after audit — generated from
+    # the template declaration alone, no manual per-runner setup.
+    # Exactly one job-level permission (issues: write for the
+    # signed-comment fallback) and two env names are added, audit job
+    # only; control absent/disabled leaves the workflow unchanged.
+    control_on = bool(conf.get("control", {}).get("enabled"))
+    if control_on:
+        job_anchor = ("  audit:\n    needs: traceability\n"
+                      "    runs-on: ubuntu-latest\n"
+                      "    timeout-minutes: 65\n")
+        env_anchor = ("      RUN_ID: clean-${{ github.run_id }}"
+                      "-${{ github.run_attempt }}\n"
+                      "      CONTROL: ${{ inputs.control }}\n")
+        start_anchor = "      - name: seq reset\n"
+        diag_anchor = "      - name: diag pages cross-check\n"
+        for anchor in (job_anchor, env_anchor, start_anchor,
+                       diag_anchor):
+            if out.count(anchor) != 1:
+                raise RuntimeError(
+                    "REJECT runner-audit-workflow-drift "
+                    f"anchor=control-{anchor.strip()!r}")
+        out = out.replace(
+            job_anchor,
+            job_anchor + "    permissions:\n"
+            "      actions: write\n      contents: read\n"
+            "      issues: write\n", 1)
+        out = out.replace(
+            env_anchor,
+            env_anchor
+            + "      RUNNER_CONTROL_SECRET: "
+              "${{ secrets.RUNNER_CONTROL_SECRET }}\n"
+            + "      GITHUB_TOKEN: ${{ github.token }}\n", 1)
+        out = out.replace(
+            start_anchor,
+            "      - name: runner control auto-create (#496)\n"
+            "        timeout-minutes: 5\n"
+            "        run: |\n"
+            "          set -o pipefail\n"
+            "          python3 clean/log_agent.py "
+            "control-controller start 2>&1 | "
+            "python3 clean/log_agent.py tee\n" + start_anchor, 1)
+        out = out.replace(
+            diag_anchor,
+            "      - name: runner control teardown (#496)\n"
+            "        if: always()\n"
+            "        timeout-minutes: 2\n"
+            "        run: |\n"
+            "          set -o pipefail\n"
+            "          python3 clean/log_agent.py "
+            "control-controller teardown 2>&1 | "
+            "python3 clean/log_agent.py tee\n" + diag_anchor, 1)
     header = (f"# Generated by clean/log_agent.py new-runner (#30) — do not edit by hand.\n"
               f"# slug={slug} attempt={conf['attempt']} "
               f"sources={','.join(s['name'] for s in conf['sources'])}\n"
@@ -505,7 +606,9 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             or "inputs.attempt_config" in out \
             or f"name: runner-{slug}\n" not in out \
             or f"group: attempt-{conf['attempt']}\n" not in out \
-            or out.count("ATTEMPT_CONFIG_JSON: '") != 3:
+            or out.count("ATTEMPT_CONFIG_JSON: '") != 3 \
+            or control_on != ("control-controller start" in out) \
+            or control_on != ("control-controller teardown" in out):
         raise RuntimeError(f"REJECT runner-generated-invalid slug={slug} "
                            f"triggers={triggers}")
     return out
@@ -2953,6 +3056,441 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
     return 0
 
 
+# --- REQ-064 (#496/#500) controller auto-create/teardown + verdicts -----
+# From the template control declaration alone the controller creates
+# per attempt: a fresh credential, the control agent and (route=tunnel)
+# the cloudflared quick tunnel, publishes endpoint+readiness in the
+# same Grafana stream before the workload, monitors silence/latency/
+# route, and tears all three down revoking the credential. The
+# controller is the control channel process itself, not a new monitor
+# layer (two-monitor-max). Tunnel transport/auth is #497 and heartbeat
+# independence #498 behind the starter/heartbeat-line interfaces here;
+# a tunnel that cannot start falls back to signed-comment by verdict,
+# never silently and never with a fake endpoint.
+def control_credential(bootstrap, run):
+    """Fresh per-attempt credential, derived from the bootstrap Moos
+    holds and this run id: distinct per attempt, value never
+    transmitted or logged, both sides derive it independently."""
+    return hmac.new(bootstrap.encode(),
+                    f"runner-control-credential\n{run}".encode(),
+                    hashlib.sha256).hexdigest()
+
+def control_credential_verify(bootstrap, run, presented, revoked=False):
+    if revoked:
+        raise RuntimeError(
+            f"REJECT runner-control-credential-revoked run={run}")
+    if not hmac.compare_digest(
+            presented or "", control_credential(bootstrap, run)):
+        raise RuntimeError(
+            f"REJECT runner-control-unauthenticated run={run}")
+    return True
+
+def control_verdicts(run, decl, last_beat_s, now_s, latency_samples,
+                     route_active, tunnel_alive, teardown=None):
+    """#500 verdicts, pure: silence past the template heartbeat bound,
+    latency median/max past the sub-second bound, tunnel route down
+    (fallback active), teardown leak. Empty only when every checked
+    bound actually holds; silence is never masked as ok."""
+    if teardown is not None:
+        if (teardown["tunnel_alive"] or teardown["agent_alive"]
+                or not teardown["credential_revoked"]):
+            return [f"REJECT runner-control-teardown-leak run={run} "
+                    f"tunnel_alive={str(teardown['tunnel_alive']).lower()} "
+                    f"agent_alive={str(teardown['agent_alive']).lower()} "
+                    "credential_revoked="
+                    f"{str(teardown['credential_revoked']).lower()}"]
+        return []
+    out = []
+    age = None if last_beat_s is None else now_s - last_beat_s
+    if age is None or age > decl["heartbeat_bound_s"]:
+        out.append(
+            f"REJECT runner-control-silence run={run} "
+            f"age_s={'unknown' if age is None else f'{age:.1f}'} "
+            f"bound_s={decl['heartbeat_bound_s']:.1f}")
+    if latency_samples:
+        median = statistics.median(latency_samples)
+        peak = max(latency_samples)
+        if median > decl["latency_bound_s"] or \
+                peak > decl["latency_bound_s"]:
+            out.append(
+                f"REJECT runner-control-latency run={run} "
+                f"median_s={median:.3f} max_s={peak:.3f} "
+                f"bound_s={decl['latency_bound_s']:.3f} "
+                f"samples={len(latency_samples)}")
+    if decl["route"] == "tunnel" and (
+            route_active != "tunnel" or not tunnel_alive):
+        out.append(
+            f"REJECT runner-control-route-fallback run={run} "
+            "route=signed-comment reason=tunnel-down")
+    return out
+
+class _ControlProc:
+    """Subprocess handle for the auto-created agent/tunnel: stdout
+    lines drained non-blocking, alive/stop exact."""
+    def __init__(self, proc, endpoint=None, port=None):
+        self.proc, self.endpoint, self.port = proc, endpoint, port
+        self._q = queue.Queue()
+        threading.Thread(target=self._reader, daemon=True).start()
+    def _reader(self):
+        for line in self.proc.stdout:
+            self._q.put(line.rstrip("\n"))
+    def lines(self):
+        out = []
+        while True:
+            try:
+                out.append(self._q.get_nowait())
+            except queue.Empty:
+                return out
+    def alive(self):
+        return self.proc.poll() is None
+    def stop(self):
+        if self.alive():
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill(); self.proc.wait()
+
+def _start_control_agent(credential, duration_s):
+    """Default agent (#497 replaces the transport behind this seam):
+    the REQ-063 signed-comment agent as a subprocess, per-attempt
+    credential in env only, Grafana emission owned by the controller
+    (agent write token blanked, no duplicate stream lines)."""
+    env = dict(os.environ)
+    env.update({"RUNNER_CONTROL_SECRET": credential,
+                "DURATION_S": str(int(duration_s)),
+                "LOKI_WRITE_TOKEN": ""})
+    proc = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "control-agent"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, env=env)
+    return _ControlProc(proc)
+
+def _start_control_tunnel(port, timeout_s=30):
+    """Default tunnel: cloudflared quick tunnel to the agent's local
+    port, endpoint parsed from its stderr. Missing binary/port or a
+    URL that never appears rejects by name; the controller then
+    falls back by verdict. Pinned binary install is #497."""
+    if not port:
+        raise RuntimeError(
+            "REJECT runner-control-tunnel-unavailable "
+            "reason=agent-port-missing")
+    binary = os.environ.get("CLOUDFLARED_BIN") or \
+        shutil.which("cloudflared")
+    if not binary or not os.path.exists(binary):
+        raise RuntimeError(
+            "REJECT runner-control-tunnel-unavailable "
+            "reason=binary-missing")
+    proc = subprocess.Popen(
+        [binary, "tunnel", "--no-autoupdate", "--url",
+         f"http://127.0.0.1:{port}"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    handle = _ControlProc(proc, port=port)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for line in handle.lines():
+            m = re.search(r"https://([a-z0-9-]+\.trycloudflare\.com)",
+                          line)
+            if m:
+                handle.endpoint = f"wss://{m.group(1)}/"
+                return handle
+        if not handle.alive():
+            break
+        time.sleep(0.05)
+    handle.stop()
+    raise RuntimeError(
+        f"REJECT runner-control-tunnel-url-timeout port={port} "
+        f"bound_s={timeout_s}")
+
+class ControlController:
+    """Per-attempt lifecycle: auto-create credential+agent+tunnel,
+    publish readiness, monitor verdicts, teardown revoking the
+    credential on every exit path (duration, stop file, signal via
+    the CLI, failure). Starters are the #497 seam; fakes in tests."""
+    def __init__(self, decl, run, bootstrap, emit, start_agent=None,
+                 start_tunnel=None, clock=time.monotonic,
+                 state_path=None, duration_s=3900):
+        self.decl, self.run_id, self.bootstrap = decl, run, bootstrap
+        self.emit, self.clock = emit, clock
+        self._start_agent = start_agent or _start_control_agent
+        self._start_tunnel = start_tunnel or _start_control_tunnel
+        self.state_path, self.duration_s = state_path, duration_s
+        self.agent = self.tunnel = self.credential = None
+        self.credential_name = f"runner-control-{run}"
+        self.route_active, self.endpoint = decl["route"], "signed-comment"
+        self.last_beat_s, self.latency_samples = None, []
+        self.revoked = self._started = self._torn_down = False
+        self._active_verdicts = set()
+    def _emit(self, line):
+        if self.credential and self.credential in line:
+            raise RuntimeError(
+                "REJECT runner-control-credential-leak "
+                f"run={self.run_id} credential_name={self.credential_name}")
+        self.emit(line)
+    def _write_state(self, phase):
+        if not self.state_path:
+            return
+        state = {"phase": phase, "run": self.run_id, "pid": os.getpid(),
+                 "route": self.route_active, "endpoint": self.endpoint,
+                 "credential_name": self.credential_name,
+                 "credential_revoked": self.revoked}
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f, sort_keys=True)
+        os.replace(tmp, self.state_path)
+    def start(self):
+        if not self.decl["enabled"]:
+            self._emit(f"RUNNER-CONTROL disabled run={self.run_id}")
+            return {"enabled": False, "run": self.run_id}
+        if not self.bootstrap:
+            raise RuntimeError(
+                "REJECT runner-control-credential-missing "
+                f"ref={self.decl['credential_ref']} run={self.run_id}")
+        self.credential = control_credential(self.bootstrap, self.run_id)
+        try:
+            self.agent = self._start_agent(
+                self.credential, self.duration_s)
+        except BaseException:
+            self.revoked = True
+            raise
+        if self.decl["route"] == "tunnel":
+            try:
+                self.tunnel = self._start_tunnel(self.agent.port)
+                self.endpoint = self.tunnel.endpoint
+            except RuntimeError as e:
+                self.route_active = "signed-comment"
+                self.endpoint = "signed-comment"
+                self._emit(
+                    "REJECT runner-control-route-fallback "
+                    f"run={self.run_id} route=signed-comment "
+                    f"reason=tunnel-unavailable detail={e}")
+        self.last_beat_s = self.clock()
+        self._started = True
+        self._write_state("ready")
+        self._emit(
+            f"RUNNER-CONTROL ready run={self.run_id} "
+            f"route={self.route_active} endpoint={self.endpoint} "
+            f"credential_name={self.credential_name} "
+            f"heartbeat_bound_s={self.decl['heartbeat_bound_s']:.1f} "
+            f"latency_bound_s={self.decl['latency_bound_s']:.3f}")
+        return {"enabled": True, "run": self.run_id,
+                "route": self.route_active, "endpoint": self.endpoint,
+                "credential_name": self.credential_name}
+    def poll_once(self):
+        if not self._started or self._torn_down:
+            return []
+        for line in self.agent.lines():
+            self._emit(line if re.search(
+                rf"(?:^|\s)run={re.escape(self.run_id)}(?:\s|$)",
+                line) else
+                f"RUNNER-CONTROL agent run={self.run_id} {line}")
+            if "RUNNER-CONTROL heartbeat" in line:
+                self.last_beat_s = self.clock()
+                m = re.search(r"latency_s=([0-9]*\.?[0-9]+)", line)
+                if m:
+                    self.latency_samples.append(float(m.group(1)))
+                    self.latency_samples = self.latency_samples[-100:]
+        if self.tunnel is not None:
+            for line in self.tunnel.lines():
+                self._emit(f"RUNNER-CONTROL tunnel run={self.run_id} "
+                           f"{line}")
+        tunnel_alive = bool(self.tunnel and self.tunnel.alive())
+        if self.route_active == "tunnel" and not tunnel_alive:
+            self.route_active = "signed-comment"
+            self.endpoint = "signed-comment"
+        verdicts = control_verdicts(
+            self.run_id, self.decl, self.last_beat_s, self.clock(),
+            self.latency_samples, self.route_active, tunnel_alive)
+        if not self.agent.alive() and not any(
+                "runner-control-silence" in v for v in verdicts):
+            verdicts.append(
+                f"REJECT runner-control-silence run={self.run_id} "
+                "reason=agent-dead "
+                f"bound_s={self.decl['heartbeat_bound_s']:.1f}")
+        emitted = []
+        for v in verdicts:
+            name = v.split()[1]
+            if name not in self._active_verdicts:
+                self._emit(v); emitted.append(v)
+        self._active_verdicts = {v.split()[1] for v in verdicts}
+        return emitted
+    def teardown(self):
+        if not self._started or self._torn_down:
+            return []
+        self._torn_down = True
+        for handle in (self.tunnel, self.agent):
+            if handle is not None:
+                try:
+                    handle.stop()
+                except Exception:
+                    pass  # leak verdict below judges the result
+        self.revoked = True
+        leak = control_verdicts(
+            self.run_id, self.decl, self.last_beat_s, self.clock(),
+            [], self.route_active, False,
+            teardown={
+                "tunnel_alive": bool(
+                    self.tunnel and self.tunnel.alive()),
+                "agent_alive": bool(
+                    self.agent and self.agent.alive()),
+                "credential_revoked": self.revoked})
+        lines = leak or [
+            f"RUNNER-CONTROL teardown run={self.run_id} "
+            f"route={self.route_active} "
+            f"credential_name={self.credential_name} "
+            "credential_revoked=true tunnel_alive=false "
+            "agent_alive=false"]
+        for line in lines:
+            self._emit(line)
+        self._write_state(
+            "teardown-leak" if leak else "teardown-complete")
+        return lines
+    def run(self, duration_s, stop_file=None, poll_s=1.0,
+            sleep=time.sleep):
+        if not self.decl["enabled"]:
+            self.start()
+            return 0
+        lines = []
+        try:
+            self.start()
+            deadline = self.clock() + duration_s
+            while self.clock() < deadline:
+                if stop_file and os.path.exists(stop_file):
+                    break
+                self.poll_once()
+                sleep(min(poll_s,
+                          max(0.0, deadline - self.clock())))
+        finally:
+            lines = self.teardown()
+        return 1 if any("teardown-leak" in l for l in lines) else 0
+    def verify_credential(self, presented):
+        return control_credential_verify(
+            self.bootstrap, self.run_id, presented,
+            revoked=self.revoked)
+
+def _control_emit(line, wtoken):
+    print(line, flush=True)
+    if wtoken:
+        try:
+            push(CONTROL_SRC, line, wtoken)
+        except Exception as e:
+            print(f"REJECT runner-control-push-failed detail={e}",
+                  flush=True)
+
+def control_controller_cli(argv, env, cfg=None, emit=None,
+                           start_agent=None, start_tunnel=None):
+    """control-controller start|run|teardown: start spawns the
+    detached controller and waits bounded for its ready state (the
+    generated workflow's auto-create step); run is that controller;
+    teardown signals it and verifies revoked/dead or leaks by name
+    (the generated workflow's always() step)."""
+    mode = argv[0] if argv else ""
+    decl = control_declaration(CONFIG if cfg is None else cfg)
+    state = env.get("RUNNER_CONTROL_STATE") or \
+        "/tmp/runner-control-state.json"
+    run_id = env.get("RUN_ID") or RUN
+    if emit is None:
+        wtoken = env.get("LOKI_WRITE_TOKEN", "")
+        emit = lambda line: _control_emit(line, wtoken)
+    if mode == "run":
+        ctl = ControlController(
+            decl, run_id, env.get(decl["credential_ref"], ""), emit,
+            start_agent=start_agent, start_tunnel=start_tunnel,
+            state_path=state,
+            duration_s=float(
+                env.get("RUNNER_CONTROL_DURATION_S") or 3900))
+        def _stop(signum, frame):
+            raise KeyboardInterrupt
+        saved = {s: signal.signal(s, _stop)
+                 for s in (signal.SIGTERM, signal.SIGINT)}
+        try:
+            return ctl.run(ctl.duration_s, stop_file=state + ".stop")
+        except KeyboardInterrupt:
+            return 0
+        except RuntimeError as e:
+            emit(str(e))
+            return 1
+        finally:
+            for s, handler in saved.items():
+                signal.signal(s, handler)
+    if mode == "start":
+        for path in (state, state + ".stop"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        with open(state + ".log", "ab") as log:
+            proc = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__),
+                 "control-controller", "run"],
+                stdout=log, stderr=subprocess.STDOUT,
+                env={**os.environ, **env}, start_new_session=True)
+        deadline = time.monotonic() + float(
+            env.get("RUNNER_CONTROL_READY_TIMEOUT_S") or 60)
+        while time.monotonic() < deadline:
+            try:
+                with open(state) as f:
+                    saved = json.load(f)
+            except (OSError, ValueError):
+                saved = {}
+            if saved.get("phase") == "ready":
+                emit(f"RUNNER-CONTROL ready run={saved['run']} "
+                     f"route={saved['route']} "
+                     f"endpoint={saved['endpoint']} "
+                     f"credential_name={saved['credential_name']}")
+                return 0
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        emit("REJECT runner-control-controller-start-failed "
+             f"run={run_id} state={state}")
+        return 1
+    if mode == "teardown":
+        try:
+            with open(state) as f:
+                saved = json.load(f)
+        except OSError:
+            emit("REJECT runner-control-teardown-state-missing "
+                 f"run={run_id} state={state}")
+            return 1
+        except ValueError:
+            emit("REJECT runner-control-teardown-state-unreadable "
+                 f"run={run_id} state={state}")
+            return 1
+        if saved.get("phase") == "teardown-complete" and \
+                saved.get("credential_revoked") is True:
+            emit(f"RUNNER-CONTROL teardown run={saved['run']} "
+                 "credential_revoked=true verified=true")
+            return 0
+        with open(state + ".stop", "w") as f:
+            f.write("stop\n")
+        if saved.get("pid"):
+            try:
+                os.kill(saved["pid"], signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + float(
+            env.get("RUNNER_CONTROL_TEARDOWN_TIMEOUT_S") or 30)
+        while time.monotonic() < deadline:
+            try:
+                with open(state) as f:
+                    saved = json.load(f)
+            except (OSError, ValueError):
+                saved = {}
+            if saved.get("phase") == "teardown-complete" and \
+                    saved.get("credential_revoked") is True:
+                emit(f"RUNNER-CONTROL teardown run={saved['run']} "
+                     "credential_revoked=true verified=true")
+                return 0
+            time.sleep(0.1)
+        emit(f"REJECT runner-control-teardown-leak run={run_id} "
+             f"phase={saved.get('phase')} state={state}")
+        return 1
+    emit(f"REJECT runner-control-controller-mode mode={mode!r} "
+         "allowed=start,run,teardown")
+    return 1
+
+
 def _cli_owner_watch(cmd, argv, env):
     """#217: owner/watch args validated by name before tokens or work;
     missing/invalid args and missing tokens reject with exit 1, never
@@ -3119,6 +3657,9 @@ if __name__ == "__main__":
         sys.exit(0)
     if cmd in ("owner", "watch"):  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
+    if cmd == "control-controller":
+        sys.exit(control_controller_cli(
+            sys.argv[2:3], os.environ, cfg=CONFIG))
     if cmd == "control-agent":
         try:
             dur = int(os.environ.get("DURATION_S") or "600")
@@ -3135,5 +3676,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller", flush=True)
     sys.exit(1)
