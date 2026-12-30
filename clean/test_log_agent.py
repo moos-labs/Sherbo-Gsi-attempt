@@ -22775,6 +22775,9 @@ def test_req065_challenge_runner_integration():
     # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
     # tunnel-death fallback same nonce, mirror shape, legacy verdict.
     import log_agent
+    # fake AUDIT/RUNTIME lines must not reach the job log: prove counts
+    # them in the audit job log and watch gates from AUDIT start
+    log_agent.print = lambda *a, **k: None
     run, secret = "run-065", "chal-secret"
     emitted, posted = [], []
     comments = []
@@ -23043,6 +23046,8 @@ def test_req065_challenge_runner_integration():
         for _k, _v in _saved.items():
             setattr(log_agent, _k, _v)
 
+
+    del log_agent.print
 
 # [utest->req~req-065~1]
 def test_req065_challenge_verdicts_deprecation():
