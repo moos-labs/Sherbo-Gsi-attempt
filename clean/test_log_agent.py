@@ -6052,7 +6052,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -17850,7 +17850,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent\n")
+        "prove,runtime-tests,control-agent,control-controller\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -19744,7 +19744,721 @@ def test_runner_control_489_cli_branches():
         os.environ.clear(); os.environ.update(saved_env)
 
 
+# [utest->req~req-064~1]
+def test_req064_controller_auto_create_teardown():
+    # #496: from the template control declaration alone the controller
+    # auto-creates tunnel+agent+fresh per-attempt credential, publishes
+    # endpoint+readiness (name only, never the value), tears all down
+    # revoking the credential; second attempt distinct, no reuse.
+    # Made-to-fail: teardown skipped / credential reused / endpoint
+    # unpublished each red by name below.
+    import log_agent, tempfile, os as _os, json as _json
+    decl_cfg = {"control": {"enabled": True, "route": "tunnel",
+        "credential_ref": "RUNNER_CONTROL_SECRET",
+        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    decl = log_agent.control_declaration(decl_cfg)
+    assert decl == {"enabled": True, "route": "tunnel",
+        "credential_ref": "RUNNER_CONTROL_SECRET",
+        "heartbeat_bound_s": 15.0, "latency_bound_s": 0.5}, decl
+    assert log_agent.control_declaration({})["enabled"] is False
+    assert log_agent.control_declaration(
+        {"control": {"enabled": False}})["enabled"] is False
+    # aliases from the #495 interface + invalid declarations by name
+    alias = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "signed-comment",
+        "auth_ref": "RUNNER_CONTROL_SECRET", "heartbeat_s": 10,
+        "latency_s": 0.25}})
+    assert alias["route"] == "signed-comment" and \
+        alias["heartbeat_bound_s"] == 10.0, alias
+    for bad, name in (
+            ({"control": "yes"}, "config-control-shape"),
+            ({"control": {"enabled": "yes"}},
+             "config-control-enabled"),
+            ({"control": {"enabled": True, "route": "ssh",
+              "credential_ref": "X_Y", "heartbeat_bound_s": 15,
+              "latency_bound_s": 0.5}}, "config-control-route"),
+            ({"control": {"enabled": True, "route": "tunnel",
+              "credential_ref": "value-not-a-name",
+              "heartbeat_bound_s": 15, "latency_bound_s": 0.5}},
+             "config-control-credential-ref"),
+            ({"control": {"enabled": True, "route": "tunnel",
+              "credential_ref": "X_Y", "heartbeat_bound_s": 16,
+              "latency_bound_s": 0.5}},
+             "config-control-heartbeat-bound"),
+            ({"control": {"enabled": True, "route": "tunnel",
+              "credential_ref": "X_Y", "heartbeat_bound_s": 15,
+              "latency_bound_s": 1.5}},
+             "config-control-latency-bound"),
+            ({"control": {"enabled": True, "route": "tunnel",
+              "credential_ref": "X_Y", "heartbeat_bound_s": True,
+              "latency_bound_s": 0.5}},
+             "config-control-heartbeat-bound")):
+        try:
+            log_agent.control_declaration(bad); assert False, bad
+        except RuntimeError as e:
+            assert name in str(e), (bad, e)
+    # _validate_config tolerates the declaration (pinned config import
+    # must not crash before #495 full validation lands)
+    full = _full_cfg(); full.update(decl_cfg)
+    assert log_agent._validate_config(full)["control"] == decl
+    # credential derivation: distinct per run, verify exact, revoked
+    # and other-run presentations reject by name
+    cred1 = log_agent.control_credential("bootstrap-test", "run-1-1")
+    cred2 = log_agent.control_credential("bootstrap-test", "run-2-1")
+    assert cred1 != cred2 and len(cred1) == 64
+    assert log_agent.control_credential_verify(
+        "bootstrap-test", "run-1-1", cred1) is True
+    for presented, revoked, name in (
+            (cred2, False, "runner-control-unauthenticated"),
+            (cred1, True, "runner-control-credential-revoked")):
+        try:
+            log_agent.control_credential_verify(
+                "bootstrap-test", "run-1-1", presented,
+                revoked=revoked); assert False
+        except RuntimeError as e:
+            assert name in str(e), e
+    # fake tunnel/agent handles (the #497 interface)
+    class Handle:
+        def __init__(self, endpoint=None, port=None):
+            self.endpoint, self.port = endpoint, port
+            self._alive, self.stopped, self._lines = True, 0, []
+        def alive(self): return self._alive
+        def stop(self): self.stopped += 1; self._alive = False
+        def lines(self):
+            out, self._lines = self._lines, []; return out
+    made = []
+    def fake_agent(credential, duration_s):
+        h = Handle(port=8765); h.credential = credential
+        made.append(("agent", h)); return h
+    def fake_tunnel(port):
+        h = Handle(endpoint="wss://fake-one.trycloudflare.com/")
+        made.append(("tunnel", port, h)); return h
+    with tempfile.TemporaryDirectory() as td:
+        state = _os.path.join(td, "state.json")
+        emitted = []
+        ctl = log_agent.ControlController(
+            decl, "run-1-1", "bootstrap-test", emitted.append,
+            start_agent=fake_agent, start_tunnel=fake_tunnel,
+            clock=lambda: 1000.0, state_path=state)
+        ready = ctl.start()
+        assert ready["endpoint"] == \
+            "wss://fake-one.trycloudflare.com/", ready
+        assert ready["credential_name"] == \
+            "runner-control-run-1-1", ready
+        text = "\n".join(emitted)
+        assert "RUNNER-CONTROL ready run=run-1-1 route=tunnel" in text
+        assert "endpoint=wss://fake-one.trycloudflare.com/" in text
+        assert cred1 not in text and "bootstrap-test" not in text
+        saved = _json.load(open(state))
+        assert saved["phase"] == "ready" and \
+            saved["endpoint"] == ready["endpoint"], saved
+        assert cred1 not in _json.dumps(saved)
+        agent_h = made[0][1]; tunnel_h = made[1][2]
+        assert agent_h.credential == cred1 and made[1][1] == 8765
+        assert ctl.verify_credential(cred1) is True
+        lines = ctl.teardown()
+        assert agent_h.stopped == 1 and tunnel_h.stopped == 1
+        assert any("RUNNER-CONTROL teardown run=run-1-1" in l and
+                   "credential_revoked=true" in l for l in lines), lines
+        assert _json.load(open(state))["phase"] == "teardown-complete"
+        # post-teardown credential rejected by name; teardown idempotent
+        try:
+            ctl.verify_credential(cred1); assert False
+        except RuntimeError as e:
+            assert "runner-control-credential-revoked" in str(e), e
+        assert ctl.teardown() == []
+        # second attempt: distinct credential + endpoint, no reuse
+        made.clear(); emitted.clear()
+        def fake_tunnel2(port):
+            return Handle(
+                endpoint="wss://fake-two.trycloudflare.com/")
+        ctl2 = log_agent.ControlController(
+            decl, "run-2-1", "bootstrap-test", emitted.append,
+            start_agent=fake_agent, start_tunnel=fake_tunnel2,
+            clock=lambda: 2000.0, state_path=state)
+        ready2 = ctl2.start()
+        assert ready2["endpoint"] != ready["endpoint"]
+        assert made[0][1].credential == cred2 != cred1
+        ctl2.teardown()
+    # disabled: creates nothing; missing bootstrap: creates nothing
+    made.clear(); emitted = []
+    off = log_agent.ControlController(
+        log_agent.control_declaration({}), "run-3-1", "",
+        emitted.append, start_agent=fake_agent,
+        start_tunnel=fake_tunnel, clock=lambda: 0.0)
+    assert off.start() == {"enabled": False, "run": "run-3-1"}
+    assert off.run(1) == 0 and off.teardown() == [] and not made
+    assert any("RUNNER-CONTROL disabled" in l for l in emitted)
+    try:
+        log_agent.ControlController(
+            decl, "run-4-1", "", emitted.append,
+            start_agent=fake_agent, start_tunnel=fake_tunnel,
+            clock=lambda: 0.0).start(); assert False
+    except RuntimeError as e:
+        assert "runner-control-credential-missing" in str(e), e
+    assert not made
+    # agent create failure: tunnel never created, named reject
+    def dead_agent(credential, duration_s):
+        raise RuntimeError("REJECT fake-agent-down")
+    try:
+        log_agent.ControlController(
+            decl, "run-5-1", "bootstrap-test", emitted.append,
+            start_agent=dead_agent, start_tunnel=fake_tunnel,
+            clock=lambda: 0.0).start(); assert False
+    except RuntimeError as e:
+        assert "fake-agent-down" in str(e), e
+    assert not made
+    # tunnel failure: route fallback verdict, agent keeps running,
+    # endpoint published as signed-comment (never a fake endpoint)
+    emitted = []
+    def dead_tunnel(port):
+        raise RuntimeError("REJECT runner-control-tunnel-unavailable")
+    ctl3 = log_agent.ControlController(
+        decl, "run-6-1", "bootstrap-test", emitted.append,
+        start_agent=fake_agent, start_tunnel=dead_tunnel,
+        clock=lambda: 0.0)
+    ready3 = ctl3.start()
+    assert ready3["route"] == "signed-comment" and \
+        ready3["endpoint"] == "signed-comment", ready3
+    assert any("runner-control-route-fallback" in l
+               for l in emitted), emitted
+    ctl3.teardown()
+    # generated runner workflow: control enabled inserts auto-create +
+    # always() teardown + exactly the control permission/secrets;
+    # disabled/absent stays byte-identical to the pre-REQ-064 shape
+    audit_wf = open(".github/workflows/clean-audit.yml").read()
+    cfg_on = _full_cfg(); cfg_on.update(decl_cfg)
+    out = log_agent.generate_runner_workflow(
+        "ctrl-on", cfg_on, audit_wf, ["clean-audit.yml"])
+    assert out.count("control-controller start") == 1, out
+    assert out.count("control-controller teardown") == 1
+    assert "if: always()" in out.split(
+        "control-controller teardown")[0].rsplit("- name:", 1)[1]
+    assert out.count("issues: write") == 1
+    assert out.count("RUNNER_CONTROL_SECRET: "
+                     "${{ secrets.RUNNER_CONTROL_SECRET }}") == 1
+    assert out.index("control-controller start") < \
+        out.index("- name: audit\n")
+    assert out.index("- name: audit\n") < \
+        out.index("control-controller teardown")
+    out_off = log_agent.generate_runner_workflow(
+        "ctrl-off", _full_cfg(), audit_wf, ["clean-audit.yml"])
+    assert "control-controller" not in out_off
+    assert "issues: write" not in out_off
+    assert "RUNNER_CONTROL_SECRET" not in out_off
+
+# [utest->req~req-064~1]
+def test_req064_monitor_silence_latency_verdicts():
+    # #500: two-monitor-max verdicts in the same Grafana stream —
+    # silence, latency (median+max), route/fallback, teardown leak —
+    # planted defects red by name, silence never masked as ok.
+    import log_agent
+    decl = log_agent.control_declaration({"control": {
+        "enabled": True, "route": "tunnel",
+        "credential_ref": "RUNNER_CONTROL_SECRET",
+        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}})
+    ok = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=110.0,
+        latency_samples=[0.1, 0.2, 0.3], route_active="tunnel",
+        tunnel_alive=True)
+    assert ok == [], ok
+    # planted silence
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=116.0,
+        latency_samples=[], route_active="tunnel", tunnel_alive=True)
+    assert len(v) == 1 and "REJECT runner-control-silence" in v[0] \
+        and "age_s=16.0" in v[0] and "bound_s=15.0" in v[0], v
+    # never beat at all is silence, not ok
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=None, now_s=10.0,
+        latency_samples=[], route_active="tunnel", tunnel_alive=True)
+    assert any("runner-control-silence" in l for l in v), v
+    # planted latency: median and max both reported vs bound
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[0.1, 0.9, 2.0], route_active="tunnel",
+        tunnel_alive=True)
+    assert len(v) == 1 and "REJECT runner-control-latency" in v[0] \
+        and "median_s=0.900" in v[0] and "max_s=2.000" in v[0] \
+        and "bound_s=0.500" in v[0], v
+    # max-only breach (median inside bound) still reds
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[0.1, 0.1, 0.9], route_active="tunnel",
+        tunnel_alive=True)
+    assert any("runner-control-latency" in l for l in v), v
+    # planted tunnel death: route fallback named
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[], route_active="signed-comment",
+        tunnel_alive=False)
+    assert len(v) == 1 and \
+        "REJECT runner-control-route-fallback" in v[0] and \
+        "route=signed-comment" in v[0], v
+    # signed-comment declared route: no route verdict
+    decl_fb = dict(decl, route="signed-comment")
+    assert log_agent.control_verdicts(
+        "run-1-1", decl_fb, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[], route_active="signed-comment",
+        tunnel_alive=False) == []
+    # teardown leak: each leaked piece named; clean teardown ok
+    v = log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[], route_active="tunnel", tunnel_alive=True,
+        teardown={"tunnel_alive": True, "agent_alive": False,
+                  "credential_revoked": False})
+    assert len(v) == 1 and \
+        "REJECT runner-control-teardown-leak" in v[0] and \
+        "tunnel_alive=true" in v[0] and \
+        "credential_revoked=false" in v[0], v
+    assert log_agent.control_verdicts(
+        "run-1-1", decl, last_beat_s=100.0, now_s=101.0,
+        latency_samples=[], route_active="tunnel", tunnel_alive=False,
+        teardown={"tunnel_alive": False, "agent_alive": False,
+                  "credential_revoked": True}) == []
+    # controller poll: heartbeat lines update silence/latency state,
+    # verdicts emitted once per episode to the same stream (emit),
+    # tunnel death mid-run falls back by verdict
+    class Handle:
+        def __init__(self, endpoint=None, port=None):
+            self.endpoint, self.port = endpoint, port
+            self._alive, self._lines = True, []
+        def alive(self): return self._alive
+        def stop(self): self._alive = False
+        def lines(self):
+            out, self._lines = self._lines, []; return out
+    agent_h = Handle(port=8765)
+    tunnel_h = Handle(endpoint="wss://fake.trycloudflare.com/")
+    now = [1000.0]; emitted = []
+    ctl = log_agent.ControlController(
+        decl, "run-9-1", "bootstrap-test", emitted.append,
+        start_agent=lambda c, d: agent_h,
+        start_tunnel=lambda p: tunnel_h, clock=lambda: now[0])
+    ctl.start(); emitted.clear()
+    tunnel_h._lines = ["INF registered tunnel connection"]
+    agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1 "
+                      "latency_s=0.900"]
+    now[0] = 1005.0
+    v = ctl.poll_once()
+    assert any("runner-control-latency" in l for l in v), v
+    assert any("heartbeat" in l for l in emitted), emitted
+    assert any("RUNNER-CONTROL tunnel run=run-9-1 INF registered" in l
+               for l in emitted), emitted
+    emitted.clear()
+    assert ctl.poll_once() == []  # same episode, not re-emitted
+    now[0] = 1030.0  # heartbeat gap 25s > bound 15s: silence
+    v = ctl.poll_once()
+    assert any("runner-control-silence" in l for l in v), v
+    agent_h._lines = ["RUNNER-CONTROL heartbeat run=run-9-1",
+                      "plain agent line"]
+    tunnel_h._alive = False  # tunnel death mid-run
+    v = ctl.poll_once()
+    assert any("runner-control-route-fallback" in l for l in v), v
+    assert ctl.route_active == "signed-comment"
+    # agent death is silence by name, never masked
+    agent_h._alive = False
+    v = ctl.poll_once()
+    assert any("runner-control-silence" in l and
+               "reason=agent-dead" in l for l in v), v
+    # teardown with a handle that refuses to die: leak verdict
+    class Stubborn(Handle):
+        def stop(self): pass
+    ctl.tunnel = Stubborn(endpoint="wss://fake.trycloudflare.com/")
+    lines = ctl.teardown()
+    assert any("runner-control-teardown-leak" in l for l in lines), \
+        lines
+
+# [utest->req~req-064~1]
+def test_req064_controller_cli_and_default_starters():
+    # #496/#500 failure paths: CLI start/run/teardown with fakes,
+    # default agent/tunnel starters against real subprocesses,
+    # credential-leak emit guard, run loop teardown on stop file.
+    import log_agent, tempfile, os as _os, json as _json, stat
+    decl_cfg = {"control": {"enabled": True,
+        "route": "signed-comment",
+        "credential_ref": "RUNNER_CONTROL_SECRET",
+        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    cfg = _full_cfg(); cfg.update(decl_cfg)
+    cfg = log_agent._validate_config(cfg)
+    class Handle:
+        def __init__(self):
+            self._alive, self.endpoint, self.port = True, None, None
+        def alive(self): return self._alive
+        def stop(self): self._alive = False
+        def lines(self): return []
+    with tempfile.TemporaryDirectory() as td:
+        state = _os.path.join(td, "state.json")
+        env = {"RUNNER_CONTROL_SECRET": "bootstrap-test",
+               "RUN_ID": "run-cli-1", "RUNNER_CONTROL_STATE": state,
+               "RUNNER_CONTROL_DURATION_S": "0.2",
+               "LOKI_WRITE_TOKEN": ""}
+        emitted = []
+        rc = log_agent.control_controller_cli(
+            ["run"], env, cfg=cfg, emit=emitted.append,
+            start_agent=lambda c, d: Handle(),
+            start_tunnel=lambda p: Handle())
+        assert rc == 0, emitted
+        saved = _json.load(open(state))
+        assert saved["phase"] == "teardown-complete" and \
+            saved["credential_revoked"] is True, saved
+        # teardown CLI after completion: verified, rc 0
+        assert log_agent.control_controller_cli(
+            ["teardown"], env, cfg=cfg,
+            emit=emitted.append) == 0
+        # teardown with no state: leak-unknown rejects by name
+        env2 = dict(env, RUNNER_CONTROL_STATE=_os.path.join(
+            td, "absent.json"))
+        assert log_agent.control_controller_cli(
+            ["teardown"], env2, cfg=cfg,
+            emit=emitted.append) == 1
+        assert any("runner-control-teardown-state-missing" in l
+                   for l in emitted), emitted
+        # unknown mode rejects by name
+        assert log_agent.control_controller_cli(
+            ["bogus"], env, cfg=cfg, emit=emitted.append) == 1
+        assert any("runner-control-controller-mode" in l
+                   for l in emitted), emitted
+        # start CLI: spawns detached run child (real subprocess, fake
+        # config via env JSON), waits ready, teardown CLI stops it
+        env3 = dict(env, ATTEMPT_CONFIG_JSON=_json.dumps(
+            dict(_full_cfg(), **decl_cfg)),
+            RUNNER_CONTROL_DURATION_S="30",
+            RUNNER_CONTROL_STATE=_os.path.join(td, "live.json"))
+        # child would spawn the real signed-comment agent, which
+        # rejects without a GitHub token; give it one so it polls a
+        # fake repo and stays up until teardown (network failure is
+        # named by the agent, controller still ready/teardown-clean)
+        env3["GITHUB_TOKEN"] = "fake-token"
+        env3["GITHUB_REPOSITORY"] = "o/r"
+        rc = log_agent.control_controller_cli(
+            ["start"], env3, cfg=cfg, emit=emitted.append)
+        assert rc == 0, emitted
+        live = _json.load(open(env3["RUNNER_CONTROL_STATE"]))
+        assert live["phase"] == "ready" and live["pid"] > 0, live
+        rc = log_agent.control_controller_cli(
+            ["teardown"], env3, cfg=cfg, emit=emitted.append)
+        assert rc == 0, emitted
+        live = _json.load(open(env3["RUNNER_CONTROL_STATE"]))
+        assert live["phase"] == "teardown-complete", live
+    # default tunnel starter: fake cloudflared script, URL parsed;
+    # missing binary and URL timeout reject by name
+    with tempfile.TemporaryDirectory() as td:
+        fake = _os.path.join(td, "cloudflared")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho INF-starting >&2\n"
+                    "echo 'INF https://fake-words"
+                    ".trycloudflare.com' >&2\nsleep 30\n")
+        _os.chmod(fake, stat.S_IRWXU)
+        saved = _os.environ.get("CLOUDFLARED_BIN")
+        _os.environ["CLOUDFLARED_BIN"] = fake
+        try:
+            h = log_agent._start_control_tunnel(8765)
+            assert h.endpoint == \
+                "wss://fake-words.trycloudflare.com/", h.endpoint
+            assert h.alive(); h.stop(); assert not h.alive()
+            _os.environ["CLOUDFLARED_BIN"] = _os.path.join(
+                td, "no-such-binary")
+            try:
+                log_agent._start_control_tunnel(8765); assert False
+            except RuntimeError as e:
+                assert "runner-control-tunnel-unavailable" in str(e), e
+            slow = _os.path.join(td, "slowflared")
+            with open(slow, "w") as f:
+                f.write("#!/bin/sh\nsleep 30\n")
+            _os.chmod(slow, stat.S_IRWXU)
+            _os.environ["CLOUDFLARED_BIN"] = slow
+            try:
+                log_agent._start_control_tunnel(
+                    8765, timeout_s=0.3); assert False
+            except RuntimeError as e:
+                assert "runner-control-tunnel-url-timeout" in \
+                    str(e), e
+        finally:
+            if saved is None:
+                _os.environ.pop("CLOUDFLARED_BIN", None)
+            else:
+                _os.environ["CLOUDFLARED_BIN"] = saved
+    # default agent starter: real control-agent subprocess without a
+    # GitHub token rejects by name on its stdout, then dies
+    saved_env = {k: _os.environ.get(k) for k in
+                 ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "RUN_ID")}
+    _os.environ.pop("GITHUB_TOKEN", None)
+    _os.environ["RUN_ID"] = "run-agent-1"
+    try:
+        h = log_agent._start_control_agent("cred-test", 5)
+        import time as _time
+        lines = []
+        for _ in range(50):
+            lines += h.lines()
+            if not h.alive() and lines:
+                break
+            _time.sleep(0.1)
+        lines += h.lines()
+        assert any("runner-control-github-token-missing" in l
+                   for l in lines), lines
+        h.stop(); assert not h.alive()
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                _os.environ.pop(k, None)
+            else:
+                _os.environ[k] = v
+    # emit guard: a line carrying the credential value never emits
+    decl = log_agent.control_declaration(decl_cfg)
+    emitted = []
+    ctl = log_agent.ControlController(
+        decl, "run-leak-1", "bootstrap-test", emitted.append,
+        start_agent=lambda c, d: Handle(),
+        start_tunnel=lambda p: Handle(), clock=lambda: 0.0)
+    ctl.start()
+    cred = log_agent.control_credential(
+        "bootstrap-test", "run-leak-1")
+    try:
+        ctl._emit(f"oops {cred}"); assert False
+    except RuntimeError as e:
+        assert "runner-control-credential-leak" in str(e), e
+    assert all(cred not in l for l in emitted)
+    ctl.teardown()
+    # __main__ CLI branch: control-controller bogus mode named reject
+    import contextlib, io, runpy
+    agent = _os.path.abspath("clean/log_agent.py")
+    saved_argv, saved_os_env = sys.argv, dict(_os.environ)
+    try:
+        sys.argv = [agent, "control-controller", "bogus"]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                runpy.run_path(agent, run_name="__main__")
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        assert code == 1 and \
+            "runner-control-controller-mode" in out.getvalue(), \
+            out.getvalue()
+    finally:
+        sys.argv = saved_argv
+        _os.environ.clear(); _os.environ.update(saved_os_env)
+
+
+# [utest->req~req-064~1]
+def test_req064_controller_failure_branches():
+    # #496/#500 branch exactness: every failure path named, no
+    # silent ok, teardown judged by leak verdict not by hope.
+    import log_agent, tempfile, os as _os, json as _json, io
+    decl_cfg = {"control": {"enabled": True, "route": "tunnel",
+        "credential_ref": "RUNNER_CONTROL_SECRET",
+        "heartbeat_bound_s": 15, "latency_bound_s": 0.5}}
+    decl = log_agent.control_declaration(decl_cfg)
+    try:
+        log_agent.control_declaration({"control": {}}); assert False
+    except RuntimeError as e:
+        assert "config-control-enabled" in str(e), e
+    # tunnel starter rejects: no port, no binary on PATH, dead binary
+    for port, env_bin, name in (
+            (None, "/bin/true", "agent-port-missing"),
+            (8765, None, "binary-missing"),
+            (8765, "/bin/false", "tunnel-url-timeout")):
+        saved = {k: _os.environ.get(k)
+                 for k in ("CLOUDFLARED_BIN", "PATH")}
+        if env_bin is None:
+            _os.environ.pop("CLOUDFLARED_BIN", None)
+            _os.environ["PATH"] = "/nonexistent-496"
+        else:
+            _os.environ["CLOUDFLARED_BIN"] = env_bin
+        try:
+            log_agent._start_control_tunnel(port, timeout_s=2)
+            assert False, (port, env_bin)
+        except RuntimeError as e:
+            assert name in str(e), e
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    _os.environ.pop(k, None)
+                else:
+                    _os.environ[k] = v
+    # proc handle: terminate that times out escalates to kill
+    class StubProc:
+        def __init__(self):
+            self.stdout = io.StringIO("line-one\n")
+            self.killed = self.terminated = False
+            self._poll = None
+        def poll(self): return self._poll
+        def terminate(self): self.terminated = True
+        def kill(self): self.killed = True; self._poll = -9
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise log_agent.subprocess.TimeoutExpired("x", 5)
+            return -9
+    stub = StubProc()
+    h = log_agent._ControlProc(stub)
+    import time as _time
+    for _ in range(50):
+        if h.lines():
+            break
+        _time.sleep(0.02)
+    h.stop()
+    assert stub.terminated and stub.killed and not h.alive()
+    # emit: print-only, push ok, push failure named
+    pushed = []
+    saved_push = log_agent.push
+    log_agent.push = lambda src, line, tok: pushed.append((src, line))
+    try:
+        log_agent._control_emit("plain", "")
+        log_agent._control_emit("streamed", "w")
+        def boom(src, line, tok):
+            raise RuntimeError("push down")
+        log_agent.push = boom
+        log_agent._control_emit("unstreamed", "w")
+    finally:
+        log_agent.push = saved_push
+    assert pushed == [("runner-control", "streamed")], pushed
+    class Handle:
+        def __init__(self, endpoint=None, port=8765):
+            self.endpoint, self.port = endpoint, port
+            self._alive = True
+        def alive(self): return self._alive
+        def stop(self): self._alive = False
+        def lines(self): return []
+    cfg = log_agent._validate_config(dict(_full_cfg(), **decl_cfg))
+    with tempfile.TemporaryDirectory() as td:
+        state = _os.path.join(td, "state.json")
+        env = {"RUN_ID": "run-fail-1",
+               "RUNNER_CONTROL_STATE": state,
+               "RUNNER_CONTROL_DURATION_S": "0.1"}
+        emitted = []
+        # run with bootstrap missing: named reject, rc 1
+        assert log_agent.control_controller_cli(
+            ["run"], env, cfg=cfg, emit=emitted.append) == 1
+        assert any("runner-control-credential-missing" in l
+                   for l in emitted), emitted
+        # interrupt during create: teardown still runs, rc 0
+        def interrupt(credential, duration_s):
+            raise KeyboardInterrupt
+        env_ok = dict(env, RUNNER_CONTROL_SECRET="bootstrap-test")
+        assert log_agent.control_controller_cli(
+            ["run"], env_ok, cfg=cfg, emit=emitted.append,
+            start_agent=interrupt) == 0
+        # start CLI child failure (bootstrap missing in child): rc 1
+        env_start = dict(env, ATTEMPT_CONFIG_JSON=_json.dumps(
+            dict(_full_cfg(), **decl_cfg)))
+        assert log_agent.control_controller_cli(
+            ["start"], env_start, cfg=cfg,
+            emit=emitted.append) == 1
+        assert any("runner-control-controller-start-failed" in l
+                   for l in emitted), emitted
+        # teardown state unreadable + leak past bound: named, rc 1
+        with open(state, "w") as f:
+            f.write("not json")
+        assert log_agent.control_controller_cli(
+            ["teardown"], env, cfg=cfg, emit=emitted.append) == 1
+        assert any("teardown-state-unreadable" in l
+                   for l in emitted), emitted
+        with open(state, "w") as f:
+            _json.dump({"phase": "ready", "run": "run-fail-1",
+                        "pid": 99999999,
+                        "credential_revoked": False}, f)
+        env_leak = dict(env, RUNNER_CONTROL_TEARDOWN_TIMEOUT_S="0.2")
+        assert log_agent.control_controller_cli(
+            ["teardown"], env_leak, cfg=cfg,
+            emit=emitted.append) == 1
+        assert any("runner-control-teardown-leak" in l
+                   for l in emitted), emitted
+        # start wait bound zero: start-failed by name, no hang
+        env_zero = dict(env_start,
+                        RUNNER_CONTROL_READY_TIMEOUT_S="0")
+        assert log_agent.control_controller_cli(
+            ["start"], env_zero, cfg=cfg,
+            emit=emitted.append) == 1
+        # teardown state without pid: leak past bound, named
+        with open(state, "w") as f:
+            _json.dump({"phase": "ready", "run": "run-fail-1",
+                        "credential_revoked": False}, f)
+        assert log_agent.control_controller_cli(
+            ["teardown"], env_leak, cfg=cfg,
+            emit=emitted.append) == 1
+        # empty argv mode rejects by name
+        assert log_agent.control_controller_cli(
+            [], env, cfg=cfg, emit=emitted.append) == 1
+    # run loop: stop file ends it, teardown clean rc 0; stubborn
+    # tunnel leaks rc 1; poll before start is empty; stop() raising
+    # is judged by the leak verdict, not swallowed as ok
+    with tempfile.TemporaryDirectory() as td:
+        stop = _os.path.join(td, "stop")
+        open(stop, "w").write("stop\n")
+        emitted = []
+        ctl = log_agent.ControlController(
+            decl, "run-stop-1", "bootstrap-test", emitted.append,
+            start_agent=lambda c, d: Handle(),
+            start_tunnel=lambda p: Handle(
+                endpoint="wss://fake.trycloudflare.com/"),
+            clock=lambda: 0.0)
+        assert ctl.poll_once() == []
+        assert ctl.run(60, stop_file=stop) == 0, emitted
+        class Stubborn(Handle):
+            def stop(self):
+                raise RuntimeError("refuses")
+        ctl2 = log_agent.ControlController(
+            decl, "run-leak-2", "bootstrap-test", emitted.append,
+            start_agent=lambda c, d: Handle(),
+            start_tunnel=lambda p: Stubborn(
+                endpoint="wss://fake.trycloudflare.com/"),
+            clock=lambda: 0.0,
+            state_path=_os.path.join(td, "leak-state.json"))
+        assert ctl2.run(0) == 1, emitted
+        assert any("runner-control-teardown-leak" in l
+                   for l in emitted), emitted
+        saved = _json.load(open(_os.path.join(td, "leak-state.json")))
+        assert saved["phase"] == "teardown-leak", saved
+    with tempfile.TemporaryDirectory() as td:
+        state = _os.path.join(td, "state.json")
+        env = {"RUN_ID": "run-fail-1",
+               "RUNNER_CONTROL_STATE": state,
+               "RUNNER_CONTROL_DURATION_S": "0.1"}
+        env_ok = dict(env, RUNNER_CONTROL_SECRET="bootstrap-test")
+        env_leak = dict(env, RUNNER_CONTROL_TEARDOWN_TIMEOUT_S="0.2")
+        emitted = []
+        # signal handler: SIGTERM during create tears down, rc 0
+        import signal as _signal
+        def sigterm_agent(credential, duration_s):
+            _os.kill(_os.getpid(), _signal.SIGTERM)
+            raise AssertionError("handler did not raise")
+        assert log_agent.control_controller_cli(
+            ["run"], env_ok, cfg=cfg, emit=emitted.append,
+            start_agent=sigterm_agent) == 0
+        # teardown wait: state corrupted mid-wait is leak, not ok
+        import subprocess as _sp, sys as _sys
+        corruptor = _sp.Popen([_sys.executable, "-c",
+            "import signal,time,sys;"
+            "signal.signal(signal.SIGTERM, lambda *a: "
+            "open(sys.argv[1],'w').write('garbage'));"
+            "print('ready', flush=True); time.sleep(30)", state],
+            stdout=_sp.PIPE, text=True)
+        try:
+            assert corruptor.stdout.readline().strip() == "ready"
+            with open(state, "w") as f:
+                _json.dump({"phase": "ready", "run": "run-fail-1",
+                            "pid": corruptor.pid,
+                            "credential_revoked": False}, f)
+            assert log_agent.control_controller_cli(
+                ["teardown"], env_leak, cfg=cfg,
+                emit=emitted.append) == 1
+        finally:
+            corruptor.kill(); corruptor.wait()
+    # generated workflow drift: control anchor gone rejects by name
+    audit_wf = open(".github/workflows/clean-audit.yml").read()
+    drifted = audit_wf.replace("      - name: seq reset\n",
+                                "      - name: seq reset renamed\n")
+    try:
+        log_agent.generate_runner_workflow(
+            "ctrl-drift", dict(_full_cfg(), **decl_cfg), drifted,
+            ["clean-audit.yml"]); assert False
+    except RuntimeError as e:
+        assert "runner-audit-workflow-drift" in str(e) and \
+            "control-" in str(e), e
+
+
 if __name__ == "__main__":
+    test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
     test_accounting_extra_identity_210(); test_diag_duplicate_multiset_211(); test_accounting_independent_remainder_212(); test_log_agent_cli_missing_args_named_reject_217()
