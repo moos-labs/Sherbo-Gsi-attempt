@@ -5984,6 +5984,7 @@ if __name__ == "__main__":
     test_path1_sequence_476_exact()
     test_runner_control_req_063_489_exact()
     test_runner_control_489_record_exact()
+    test_runner_control_req_064_template_exact()
     print("governance fixtures ok")
 
 
