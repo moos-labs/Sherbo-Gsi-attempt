@@ -8597,7 +8597,7 @@ def test_tpkg_tpkg_trace_04_complete():
     assert counts == {"test": 47, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
-    assert total == 46 + 8 + 11 == 65, total
+    assert total == 47 + 8 + 11 == 66, total
     headline = (f"{counts['test']}/{total} = "
                 f"{counts['test'] / total:.1%} build-covered")
     assert headline == "47/66 = 71.2% build-covered", headline
