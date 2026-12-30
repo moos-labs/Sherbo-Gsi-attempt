@@ -1729,8 +1729,8 @@ def start_challenge_channel(wtoken, control, env=None):
     if not decl["enabled"] or decl["route"] == "legacy-dispatch" \
             or control in ("buffered", "plant-off"):
         return None
-    if env.get("GITHUB_ACTIONS") != "true":
-        return None
+    if env.get("GITHUB_ACTIONS") != "true" or not env.get("RUN_ID"):
+        return None  # build fixtures on CI runners carry no RUN_ID
     cmd_secret = env.get(CONFIG["control"]["auth"]["credential_name"], "")
     chal_secret = env.get(decl["auth"]["credential_name"], "")
     if not cmd_secret or not chal_secret:
