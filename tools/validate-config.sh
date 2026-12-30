@@ -65,13 +65,13 @@ bad_comment=$(jq -r '[.. | objects | to_entries[]
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   reject "config-credential-key key=$key (credentials are vault-only)"
-done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select($p[0:2] != ["control","auth"]) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
 
 # 1. nothing unknown, nothing restating an invariant
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$key" in
-    grafana|sources|inspection|attempt|runtime_tests|_comment*) ;;
+    grafana|sources|inspection|attempt|runtime_tests|control|_comment*) ;;
     labels)            reject "config-unknown-key keys=$key invariant in config: labels (pinned: $PIN_LABELS)" ;;
     heartbeat_s)       reject "config-unknown-key keys=$key invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
     heartbeat_dead_s)  reject "config-unknown-key keys=$key invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;
@@ -199,6 +199,47 @@ if jqok 'has("runtime_tests")'; then
   fi
 fi
 
+# 5b. REQ-064 control channel (#495): declared shape only, auth is a
+# credential name reference never a value, bounds only narrow pins
+if jqok 'has("control")'; then
+  if ! jqok '.control | type == "object"'; then
+    reject "config-control-shape"
+  else
+    c_unknown=$(jq -r '[.control | keys[]
+      | select(startswith("_comment") | not)]
+      - ["enabled","route","fallback_route","auth",
+         "heartbeat_max_gap_s","latency_bound_s"] | join(",")' "$cfg")
+    [ -n "$c_unknown" ] && reject "config-control-unknown-key keys=$c_unknown"
+    if jqok '.control | has("enabled")'; then
+      jqok '.control.enabled | type == "boolean"' \
+        || reject "config-control-enabled"
+    fi
+    jqok '((.control | has("route") | not)
+            or .control.route == "tunnel-primary")
+          and ((.control | has("fallback_route") | not)
+            or .control.fallback_route == "signed-comment-fallback")' \
+      || reject "config-control-route"
+    if jqok '.control | has("auth")'; then
+      jqok '.control.auth | type == "object"
+            and (([keys[] | select(startswith("_comment") | not)])
+                 == ["credential_name"])
+            and (.credential_name | type == "string"
+                 and test("^[A-Z][A-Z0-9_]*$"))' \
+        || reject "config-control-auth want=credential_name-reference-only"
+    fi
+    if jqok '.control | has("heartbeat_max_gap_s")'; then
+      jqok '.control.heartbeat_max_gap_s | type == "number"
+            and . > 0 and . <= 15' \
+        || reject "config-control-heartbeat-bound pinned-max=15"
+    fi
+    if jqok '.control | has("latency_bound_s")'; then
+      jqok '.control.latency_bound_s | type == "number"
+            and . > 0 and . < 1' \
+        || reject "config-control-latency-bound pinned=sub-second"
+    fi
+  fi
+fi
+
 # 6. no template field is default-filled (#216): absent top/grafana/
 # inspection fields and a source without plantable reject by name,
 # identical to clean/log_agent.py config-missing-field.
@@ -206,8 +247,12 @@ while IFS= read -r field; do
   [ -z "$field" ] && continue
   reject "config-missing-field field=$field"
 done < <(jq -r '
-  ((["attempt","grafana","sources","inspection","runtime_tests"]
-    - keys)[]),
+  ((["attempt","grafana","sources","inspection","runtime_tests",
+     "control"] - keys)[]),
+  (if (.control|type)=="object" then
+     ((["enabled","route","fallback_route","auth",
+        "heartbeat_max_gap_s","latency_bound_s"]
+      - (.control|keys))[] | "control.\(.)") else empty end),
   (if (.grafana|type)=="object" then
      ((["push_url","query_url","user_id","datasource_uid"]
       - (.grafana|keys))[] | "grafana.\(.)") else empty end),
