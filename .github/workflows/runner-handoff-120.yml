@@ -40,7 +40,7 @@ jobs:
     outputs:
       run_id: ${{ steps.run-id.outputs.run_id }}
     env:
-      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
+      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},"enabled":true,"fallback_route":"signed-comment-fallback","heartbeat_max_gap_s":15,"latency_bound_s":0.9,"route":"tunnel-primary"},"grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
@@ -174,7 +174,7 @@ jobs:
     env:
       # same attempt/sources the audit streamed, or proof queries
       # the wrong attempt-scoped stream (#29)
-      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
+      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},"enabled":true,"fallback_route":"signed-comment-fallback","heartbeat_max_gap_s":15,"latency_bound_s":0.9,"route":"tunnel-primary"},"grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
@@ -213,7 +213,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
+      ATTEMPT_CONFIG_JSON: '{"attempt":"handoff-120-reproof","control":{"auth":{"credential_name":"RUNNER_CONTROL_SECRET"},"enabled":true,"fallback_route":"signed-comment-fallback","heartbeat_max_gap_s":15,"latency_bound_s":0.9,"route":"tunnel-primary"},"grafana":{"datasource_uid":"grafanacloud-logs","push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push","query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range","user_id":"1929518"},"inspection":{"challenge_gap_max_s":600,"challenge_gap_min_s":60},"runtime_tests":["folder-readback","heartbeat-liveness","challenge-last5","stream-identity","owner-watch"],"sources":[{"name":"github-runner","plantable":true}]}'
       LOKI_PUSH_URL: ${{ secrets.LOKI_PUSH_URL }}
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
