@@ -65,7 +65,7 @@ bad_comment=$(jq -r '[.. | objects | to_entries[]
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   reject "config-credential-key key=$key (credentials are vault-only)"
-done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select($p[0:2] != ["control","auth"]) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select($p[0:2] != ["control","auth"] and $p[0:3] != ["control","challenge","auth"]) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
 
 # 1. nothing unknown, nothing restating an invariant
 while IFS= read -r key; do
@@ -208,7 +208,7 @@ if jqok 'has("control")'; then
     c_unknown=$(jq -r '[.control | keys[]
       | select(startswith("_comment") | not)]
       - ["enabled","route","fallback_route","auth",
-         "heartbeat_max_gap_s","latency_bound_s"] | join(",")' "$cfg")
+         "heartbeat_max_gap_s","latency_bound_s","challenge"] | join(",")' "$cfg")
     [ -n "$c_unknown" ] && reject "config-control-unknown-key keys=$c_unknown"
     if jqok '.control | has("enabled")'; then
       jqok '.control.enabled | type == "boolean"' \
@@ -237,6 +237,54 @@ if jqok 'has("control")'; then
             and . > 0 and . < 1' \
         || reject "config-control-latency-bound pinned=sub-second"
     fi
+    # REQ-065 control.challenge (#524): same names as clean validator
+    if jqok '.control | has("challenge")'; then
+      if ! jqok '.control.challenge | type == "object"'; then
+        reject "config-control-challenge-shape"
+      else
+        ch_unknown=$(jq -r '[.control.challenge | keys[]
+          | select(startswith("_comment") | not)]
+          - ["enabled","route","fallback_route","auth",
+             "answer_window_s","mirror"] | join(",")' "$cfg")
+        [ -n "$ch_unknown" ] && reject "config-control-challenge-unknown-key keys=$ch_unknown"
+        if jqok '.control.challenge | has("enabled")'; then
+          jqok '.control.challenge.enabled | type == "boolean"' \
+            || reject "config-control-challenge-enabled"
+          jqok '(.control.challenge.enabled != false)
+                or (.control.enabled != true)' \
+            || reject "config-control-challenge-disabled"
+        fi
+        jqok '((.control.challenge | has("route") | not)
+                or (.control.challenge.route == "control-channel-primary"
+                    or .control.challenge.route == "legacy-dispatch"))
+              and ((.control.challenge | has("fallback_route") | not)
+                or .control.challenge.fallback_route == "signed-comment-fallback")' \
+          || reject "config-control-challenge-route"
+        if jqok '.control.challenge | has("auth")'; then
+          jqok '.control.challenge.auth | type == "object"
+                and (([keys[] | select(startswith("_comment") | not)])
+                     == ["credential_name"])
+                and (.credential_name | type == "string"
+                     and test("^[A-Z][A-Z0-9_]*$")
+                     and (contains("\n") | not))' \
+            || reject "config-control-challenge-auth"
+          jqok '(.control.challenge.auth.credential_name // "")
+                != (if (.control.auth|type)=="object"
+                    then (.control.auth.credential_name // "")
+                    else "" end)' \
+            || reject "config-control-challenge-auth"
+        fi
+        if jqok '.control.challenge | has("answer_window_s")'; then
+          jqok '.control.challenge.answer_window_s | type == "number"
+                and . == floor and . >= 30 and . <= 180' \
+            || reject "config-control-challenge-window pinned-max=180"
+        fi
+        if jqok '.control.challenge | has("mirror")'; then
+          jqok '.control.challenge.mirror == "grafana-audit-stream"' \
+            || reject "config-control-challenge-mirror"
+        fi
+      fi
+    fi
   fi
 fi
 
@@ -251,8 +299,13 @@ done < <(jq -r '
      "control"] - keys)[]),
   (if (.control|type)=="object" then
      ((["enabled","route","fallback_route","auth",
-        "heartbeat_max_gap_s","latency_bound_s"]
+        "heartbeat_max_gap_s","latency_bound_s","challenge"]
       - (.control|keys))[] | "control.\(.)") else empty end),
+  (if (.control.challenge|type)=="object" then
+     ((["enabled","route","fallback_route","auth",
+        "answer_window_s","mirror"]
+      - (.control.challenge|keys))[] | "control.challenge.\(.)")
+   else empty end),
   (if (.grafana|type)=="object" then
      ((["push_url","query_url","user_id","datasource_uid"]
       - (.grafana|keys))[] | "grafana.\(.)") else empty end),

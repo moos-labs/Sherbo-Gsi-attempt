@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "THE TEMPLATE \u2014 ONE FILE ONLY (Muhammad, 2026-12-24).",
+    "THE TEMPLATE — ONE FILE ONLY (Muhammad, 2026-12-24).",
     "Copy this file, fill it with the new runner's data, and that is the whole handoff: any agent (internal subagent or another assistant) given only this filled file + the repo link must be able to launch runner(s) whose logs link automatically to Grafana, one stream per log source listed below.",
     "Nothing else is called the template: clean/log_agent.py is the controller code, clean-audit.yml is the audit workflow, runner-<slug>.yml is a generated runner workflow.",
     "HOW TO USE (no other explanation should be needed):",
@@ -8,7 +8,7 @@
     "2. Generate the runner workflow: python3 clean/log_agent.py new-runner <slug> <this-file>  (writes .github/workflows/runner-<slug>.yml with this config pinned in; dispatch-only, nothing widened, collisions reject by name).",
     "3. Admit the sources to the owner read token, once per new source (bootstrap; token from environment only, never a runner secret): GRAFANA_CLOUD_TOKEN=... python3 clean/log_agent.py owner-selector <this-file>",
     "4. Commit + push, then dispatch runner-<slug>.yml (control=none, duration_s=900 for the goal run). The runner itself creates the attempt's Grafana folder + dashboard (one panel per source plus 'log agent audit'), streams each source live line-by-line, and runs the embedded runtime_tests below automatically.",
-    "Secrets are NEVER in this file: repo secrets LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, GRAFANA_FOLDER_TOKEN must already exist.",
+    "Secrets are NEVER in this file: repo secrets LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, GRAFANA_FOLDER_TOKEN, RUNNER_CONTROL_SECRET, CHALLENGE_CHANNEL_SECRET must already exist.",
     "JSON has no comments, so explanation lives in '_comment' fields; the controller strips them before validation (text only).",
     "runtime_tests are this template's OWN operation tests, embedded here and executed by every run; the full set is required (a subset rejects by name), each is announced phase=announced then phase=executed, and prove gates each on its real evidence (folder readback, heartbeat liveness, challenge last-5, stream identity, owner watch). Build-time tests that built the template live separately in clean/test_log_agent.py."
   ],
@@ -38,9 +38,22 @@
     "enabled": true,
     "route": "tunnel-primary",
     "fallback_route": "signed-comment-fallback",
-    "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
+    "auth": {
+      "credential_name": "RUNNER_CONTROL_SECRET"
+    },
     "heartbeat_max_gap_s": 15,
-    "latency_bound_s": 0.9
+    "latency_bound_s": 0.9,
+    "challenge": {
+      "_comment": "REQ-065: owner answers random challenges over this control channel (pinggy tunnel primary, signed-comment fallback named by verdict); auth is a credential NAME only, separate from command auth so the owner cannot command; answer_window_s may only narrow the pinned 180s; route legacy-dispatch exists only during migration and rejects after deletion; answers mirrored to Grafana audit stream.",
+      "enabled": true,
+      "route": "control-channel-primary",
+      "fallback_route": "signed-comment-fallback",
+      "auth": {
+        "credential_name": "CHALLENGE_CHANNEL_SECRET"
+      },
+      "answer_window_s": 180,
+      "mirror": "grafana-audit-stream"
+    }
   },
   "runtime_tests": [
     {
@@ -53,7 +66,7 @@
     },
     {
       "name": "challenge-last5",
-      "_comment": "Random countdown challenge asks last 5 lines of every source; owner answers exact from Grafana."
+      "_comment": "Random countdown challenge asks last 5 lines of every source; owner answers exact over the control channel (REQ-065), mirrored to Grafana."
     },
     {
       "name": "stream-identity",

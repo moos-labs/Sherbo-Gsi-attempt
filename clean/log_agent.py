@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean log agent: tee job-log lines to Grafana realtime, heartbeats planted
 in the source stream, owner answers last-5 exact, second job accounts whole log."""
-import base64, contextlib, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, shutil, signal, socket, ssl, statistics, subprocess, sys, threading, time
+import base64, binascii, contextlib, fcntl, glob, hashlib, hmac, select, http.client, json, math, os, queue, random, re, shutil, signal, socket, ssl, statistics, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
@@ -25,7 +25,14 @@ DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
                   "control": {"enabled": True, "route": "tunnel-primary",
                       "fallback_route": "signed-comment-fallback",
                       "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-                      "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}}
+                      "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
+                      "challenge": {"enabled": True,
+                          "route": "control-channel-primary",
+                          "fallback_route": "signed-comment-fallback",
+                          "auth": {"credential_name":
+                                   "CHALLENGE_CHANNEL_SECRET"},
+                          "answer_window_s": 180,
+                          "mirror": "grafana-audit-stream"}}}
 
 def load_config(path=None):
     """Attempt template file: sources (name + plantable) and inspection gaps.
@@ -84,9 +91,11 @@ def _reject_credential_keys(node, prefix=""):
     if isinstance(node, dict):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
-            if _CRED_KEY.search(k) and here != "control.auth":
+            if _CRED_KEY.search(k) and here not in (
+                    "control.auth", "control.challenge.auth"):
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
-            _reject_credential_keys(v, here) if here != "control.auth" else None  # #495 name-ref subtree
+            if here not in ("control.auth", "control.challenge.auth"):
+                _reject_credential_keys(v, here)  # #495/#524 name-ref subtrees
     elif isinstance(node, list):
         for i, v in enumerate(node):
             _reject_credential_keys(v, f"{prefix}.{i}")
@@ -100,7 +109,7 @@ def _validate_control(cfg):
         raise RuntimeError("REJECT config-control-shape")
     c_unknown = set(control) - {"enabled", "route", "fallback_route",
                                 "auth", "heartbeat_max_gap_s",
-                                "latency_bound_s"}
+                                "latency_bound_s", "challenge"}
     if c_unknown:
         raise RuntimeError(
             f"REJECT config-control-unknown-key keys={sorted(c_unknown)}")
@@ -133,7 +142,70 @@ def _validate_control(cfg):
             raise RuntimeError(
                 f"REJECT config-control-latency-bound bound_s={lat!r} "
                 "pinned=sub-second")
+    if "challenge" in control:
+        _validate_challenge(control)
     return control
+
+def _validate_challenge(control):
+    """#524 REQ-065: control.challenge declaration; present-but-bad
+    rejects by its own name, auth separation from command auth is
+    mechanical (owner can never hold the command credential)."""
+    chal = control["challenge"]
+    if not isinstance(chal, dict):
+        raise RuntimeError("REJECT config-control-challenge-shape")
+    unknown = set(chal) - {"enabled", "route", "fallback_route",
+                           "auth", "answer_window_s", "mirror"}
+    if unknown:
+        raise RuntimeError(
+            "REJECT config-control-challenge-unknown-key "
+            f"keys={sorted(unknown)}")
+    if "enabled" in chal and not isinstance(chal["enabled"], bool):
+        raise RuntimeError("REJECT config-control-challenge-enabled")
+    if chal.get("enabled") is False and control.get("enabled") is True:
+        raise RuntimeError("REJECT config-control-challenge-disabled")
+    if ("route" in chal and chal["route"] not in (
+            "control-channel-primary", "legacy-dispatch")) or (
+            "fallback_route" in chal
+            and chal["fallback_route"] != "signed-comment-fallback"):
+        raise RuntimeError(
+            f"REJECT config-control-challenge-route "
+            f"route={chal.get('route')!r} "
+            f"fallback_route={chal.get('fallback_route')!r}")
+    if "auth" in chal:
+        auth = chal["auth"]
+        cmd_name = (control.get("auth") or {}).get("credential_name")
+        if not isinstance(auth, dict) or set(auth) != {"credential_name"} \
+                or not isinstance(auth.get("credential_name"), str) \
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]*",
+                                    auth["credential_name"]) \
+                or auth["credential_name"] == cmd_name:
+            raise RuntimeError(
+                "REJECT config-control-challenge-auth "
+                "want=credential_name-reference-only-separate-from-command")
+    if "answer_window_s" in chal:
+        win = chal["answer_window_s"]
+        if type(win) is not int or not 30 <= win <= 180:
+            raise RuntimeError(
+                f"REJECT config-control-challenge-window window_s={win!r} "
+                "pinned-max=180")
+    if "mirror" in chal and chal["mirror"] != "grafana-audit-stream":
+        raise RuntimeError(
+            f"REJECT config-control-challenge-mirror mirror={chal['mirror']!r}")
+    return chal
+
+def challenge_declaration(control):
+    """REQ-065 normalized challenge declaration from a validated
+    control dict; absent/disabled control creates no channel."""
+    chal = (control or {}).get("challenge") or {}
+    return {"enabled": bool(control and control.get("enabled")
+                            and chal.get("enabled")),
+            "route": chal.get("route", "control-channel-primary"),
+            "fallback_route": chal.get("fallback_route",
+                                       "signed-comment-fallback"),
+            "auth": {"credential_name": (chal.get("auth") or {}).get(
+                "credential_name", "CHALLENGE_CHANNEL_SECRET")},
+            "answer_window_s": chal.get("answer_window_s", 180),
+            "mirror": chal.get("mirror", "grafana-audit-stream")}
 
 def control_declaration(cfg):
     """REQ-064 (#496): template control declaration in canonical
@@ -146,7 +218,9 @@ def control_declaration(cfg):
     disabled = {"enabled": False, "route": "tunnel-primary",
                 "fallback_route": "signed-comment-fallback",
                 "auth": {"credential_name": "RUNNER_CONTROL_SECRET"},
-                "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9}
+                "heartbeat_max_gap_s": 15, "latency_bound_s": 0.9,
+                "challenge": challenge_declaration(
+                    {"enabled": False, "challenge": {}})}
     if raw is None:
         return disabled
     if not isinstance(raw, dict):
@@ -156,9 +230,16 @@ def control_declaration(cfg):
     if not raw["enabled"]:
         return disabled
     _validate_control({"control": raw})
+    # challenge absent = legacy declaration (template validation
+    # still requires it; REQ-065 #524) -> disabled channel default
     missing = [f for f in ("route", "fallback_route", "auth",
                            "heartbeat_max_gap_s", "latency_bound_s")
                if f not in raw]
+    if isinstance(raw.get("challenge"), dict):
+        missing += ["challenge." + f for f in
+                    ("enabled", "route", "fallback_route", "auth",
+                     "answer_window_s", "mirror")
+                    if f not in raw["challenge"]]
     if missing:
         raise RuntimeError(
             f"REJECT config-missing-field fields="
@@ -168,7 +249,8 @@ def control_declaration(cfg):
             "auth": {"credential_name":
                      raw["auth"]["credential_name"]},
             "heartbeat_max_gap_s": raw["heartbeat_max_gap_s"],
-            "latency_bound_s": raw["latency_bound_s"]}
+            "latency_bound_s": raw["latency_bound_s"],
+            "challenge": challenge_declaration(raw)}
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -263,9 +345,15 @@ def _validate_config(cfg):
                           "runtime_tests", "control") if f not in cfg]
     absent += [f"control.{f}" for f in
                ("enabled", "route", "fallback_route", "auth",
-                "heartbeat_max_gap_s", "latency_bound_s")
+                "heartbeat_max_gap_s", "latency_bound_s", "challenge")
                if isinstance(cfg.get("control"), dict)
                and f not in cfg["control"]]
+    absent += [f"control.challenge.{f}" for f in
+               ("enabled", "route", "fallback_route", "auth",
+                "answer_window_s", "mirror")
+               if isinstance(cfg.get("control"), dict)
+               and isinstance(cfg["control"].get("challenge"), dict)
+               and f not in cfg["control"]["challenge"]]
     absent += [f"grafana.{f}" for f in GRAFANA_HOME
                if isinstance(cfg.get("grafana"), dict)
                and f not in cfg["grafana"]]
@@ -561,7 +649,8 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     # a widened/narrowed/added/removed value in clean-audit rejects
     # by name instead of silently generating a drifted runner.
     if audit_workflow.count(
-            "permissions:\n  actions: write\n  contents: read\n") != 1 \
+            "permissions:\n  actions: write\n  contents: read\n"
+            "  issues: write\n") != 1 \
             or len(re.findall(r"(?m)^\s*permissions:", audit_workflow)) != 1:
         raise RuntimeError(
             "REJECT runner-audit-workflow-drift anchor=permissions")
@@ -578,61 +667,10 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
     out = out.replace(anchors[3], f"group: attempt-{conf['attempt']}", 1)
     out = out.replace(env_line,
                       "ATTEMPT_CONFIG_JSON: '" + pinned.replace("'", "''") + "'")
-    # REQ-064 (#496): control-enabled pinned config auto-creates
-    # tunnel+agent+credential in the audit job before any workload
-    # step and tears them down always() after audit — generated from
-    # the template declaration alone, no manual per-runner setup.
-    # Pinned cloudflared installed+sha256-verified (#497).
-    control_on = bool(conf.get("control", {}).get("enabled"))
-    if control_on:
-        job_anchor = ("  audit:\n    needs: traceability\n"
-                      "    runs-on: ubuntu-latest\n"
-                      "    timeout-minutes: 65\n")
-        env_anchor = ("      RUN_ID: clean-${{ github.run_id }}"
-                      "-${{ github.run_attempt }}\n"
-                      "      CONTROL: ${{ inputs.control }}\n")
-        start_anchor = "      - name: validate dispatch inputs (#42)\n"
-        diag_anchor = "      - name: diag pages cross-check\n"
-        for anchor in (job_anchor, env_anchor, start_anchor,
-                       diag_anchor):
-            if out.count(anchor) != 1:
-                raise RuntimeError(
-                    "REJECT runner-audit-workflow-drift "
-                    f"anchor=control-{anchor.strip()!r}")
-        out = out.replace(
-            job_anchor,
-            job_anchor + "    permissions:\n"
-            "      actions: write\n      contents: read\n"
-            "      issues: write\n", 1)
-        out = out.replace(
-            env_anchor,
-            env_anchor
-            + "      RUNNER_CONTROL_SECRET: "
-              "${{ secrets.RUNNER_CONTROL_SECRET }}\n"
-            + "      GITHUB_TOKEN: ${{ github.token }}\n"
-            + "      CLOUDFLARED_BIN: /tmp/cloudflared\n", 1)
-        out = out.replace(
-            start_anchor,
-            "      - name: runner control auto-create (#496)\n"
-            "        timeout-minutes: 5\n"
-            "        run: |\n"
-            "          set -o pipefail\n"
-            "          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64\n"
-            "          echo \"758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared\" | sha256sum -c --quiet -\n"
-            "          chmod +x /tmp/cloudflared\n"
-            "          python3 clean/log_agent.py "
-            "control-controller start 2>&1 | "
-            "python3 clean/log_agent.py tee\n" + start_anchor, 1)
-        out = out.replace(
-            diag_anchor,
-            "      - name: runner control teardown (#496)\n"
-            "        if: always()\n"
-            "        timeout-minutes: 2\n"
-            "        run: |\n"
-            "          set -o pipefail\n"
-            "          python3 clean/log_agent.py "
-            "control-controller teardown 2>&1 | "
-            "python3 clean/log_agent.py tee\n" + diag_anchor, 1)
+    # REQ-065 (#528): control+challenge channel auto-created by the
+    # audit process itself from the template declaration (pinggy
+    # tunnel + signed-comment fallback, secrets by name in the audit
+    # step env); generated runners inherit it, no controller steps.
     header = (f"# Generated by clean/log_agent.py new-runner (#30) — do not edit by hand.\n"
               f"# slug={slug} attempt={conf['attempt']} "
               f"sources={','.join(s['name'] for s in conf['sources'])}\n"
@@ -652,8 +690,7 @@ def generate_runner_workflow(slug, cfg, audit_workflow, existing):
             or f"name: runner-{slug}\n" not in out \
             or f"group: attempt-{conf['attempt']}\n" not in out \
             or out.count("ATTEMPT_CONFIG_JSON: '") != 3 \
-            or control_on != ("control-controller start" in out) \
-            or control_on != ("control-controller teardown" in out):
+:
         raise RuntimeError(f"REJECT runner-generated-invalid slug={slug} "
                            f"triggers={triggers}")
     return out
@@ -1551,7 +1588,8 @@ def dispatch_owner(inputs):
           flush=True)
 
 def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
-                 window_s=RESPONSE_WINDOW_S, poll_s=1, actual_offset_s=None):
+                 window_s=RESPONSE_WINDOW_S, poll_s=1, actual_offset_s=None,
+                 channel=None):
     """One challenge. #132: dispatch/query/plant/answer-parse failures are
     named results (challenge-*-failed / challenge-answer-unreadable), so
     challenge_with_retry warns, retries once and stops explicit exactly
@@ -1571,10 +1609,37 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
         phase = "challenge-query-failed"
         expected = expected_last5(rtoken, ts, RUN)
         dispatched = time.monotonic()  # response: dispatch -> observed
+        print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
+        if channel is not None:
+            # REQ-065: owner answers over control channel; runner
+            # mirrors the accepted answer to Grafana audit stream
+            phase = "challenge-send-failed"
+            got_answer = channel.ask(
+                nonce, cycle, ts, [src["name"] for src in SOURCES],
+                window_s=window_s)
+            if got_answer is None:
+                raise RuntimeError("challenge-send-failed")
+            if got_answer.get("refusal"):
+                phase = "challenge-refused"
+                raise RuntimeError(
+                    f"challenge-refused reason={got_answer['refusal']}")
+            got, route = got_answer["lines"], got_answer["route"]
+            response_ms = int((time.monotonic() - dispatched) * 1000)
+            phase = "challenge-mirror-failed"
+            push(AUDIT_SRC, answer_mirror_line(nonce, got, route, RUN),
+                 wtoken)
+            phase = "challenge-query-failed"
+            expected = expected_last5(rtoken, ts, RUN)
+            ok = got == expected and payload_ok(expected)
+            response_time_s = max(1, math.ceil(response_ms / 1000))
+            print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s} response_ms={response_ms} route={route}", flush=True)
+            return {"ok": ok, "reason": "exact" if ok else "answer-mismatch",
+                    "nonce": nonce, "expected": expected, "received": got,
+                    "response_time_s": response_time_s,
+                    "response_ms": response_ms, "route": route}
         phase = "challenge-dispatch-failed"
         dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,
                         "challenge_ts": str(ts), "config": json.dumps(CONFIG)})
-        print(f"AUDIT challenge cycle={cycle} nonce={nonce} offset_s={offset_s} actual_offset_s={actual_offset_s} gap_s={gap_s} expected={payload_count(expected)} sources={len(SOURCES)}", flush=True)
         deadline = time.time() + window_s
         while time.time() < deadline:
             phase = "challenge-query-failed"
@@ -1590,8 +1655,9 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
                 phase = "challenge-query-failed"
                 expected = expected_last5(rtoken, ts, RUN)
                 ok = got == expected and payload_ok(expected)
-                response_time_s = max(1, math.ceil(time.monotonic() - dispatched))
-                print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s}", flush=True)
+                response_ms = int((time.monotonic() - dispatched) * 1000)
+                response_time_s = max(1, math.ceil(response_ms / 1000))
+                print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s} response_ms={response_ms} route=legacy-dispatch", flush=True)
                 return {"ok": ok, "reason": "exact" if ok else "answer-mismatch",
                         "nonce": nonce, "expected": expected, "received": got,
                         "response_time_s": response_time_s}
@@ -1605,17 +1671,19 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
     return {"ok": False, "reason": "answer-timeout", "nonce": nonce,
             "expected": expected, "received": None, "response_time_s": None}
 
-def dispatch_watch(dur):
+def dispatch_watch(dur, tunnel_url=""):
     """#132: watch dispatch failure warns, retries once, then stops by
     name — the same warn-retry-stop shape as a failed challenge."""
     for attempt in (1, 2):
         try:
             # duration_s is a number input, but the dispatch API takes
             # string values (int -> 422, proven live #42)
+            watch_dur = min(dur + 480, 1500)
             dispatch_owner({"mode": "watch", "run": RUN,
-                            "duration_s": str(dur + 240),
+                            "duration_s": str(watch_dur),
+                            "tunnel_url": tunnel_url or "",
                             "config": json.dumps(CONFIG)})
-            print(f"AUDIT watch-dispatched duration_s={dur + 240}", flush=True)
+            print(f"AUDIT watch-dispatched duration_s={watch_dur}", flush=True)
             return True
         except Exception as e:
             if attempt == 1:
@@ -1646,7 +1714,58 @@ def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
           f"expected={r['expected']} received={received}{rt}", flush=True)
     return False
 
+def start_challenge_channel(wtoken, control, env=None):
+    """REQ-065 channel auto-created by the audit on a real runner
+    (GITHUB_ACTIONS): pinggy tunnel + signed-comment fallback, async
+    Grafana emit to runner-control stream. Legacy route / challenge-
+    free controls / local fixtures return None (named verdict for
+    legacy); missing secrets on a runner reject by name, never a
+    silent revert to dispatch."""
+    env = os.environ if env is None else env
+    decl = challenge_declaration(CONFIG.get("control") or {})
+    verdict = challenge_route_verdict(decl["route"], RUN)
+    if verdict:
+        print(f"AUDIT challenge-channel {verdict}", flush=True)
+    if not decl["enabled"] or decl["route"] == "legacy-dispatch" \
+            or control in ("buffered", "plant-off"):
+        return None
+    if env.get("GITHUB_ACTIONS") != "true":
+        return None
+    cmd_secret = env.get(CONFIG["control"]["auth"]["credential_name"], "")
+    chal_secret = env.get(decl["auth"]["credential_name"], "")
+    if not cmd_secret or not chal_secret:
+        raise RuntimeError(
+            "REJECT challenge-channel-not-ready leg=secret "
+            f"run={RUN} cmd={'set' if cmd_secret else 'missing'} "
+            f"challenge={'set' if chal_secret else 'missing'}")
+    async_push = AsyncEmit(push, wtoken) if wtoken else None
+    def emit(line):
+        print(f"AUDIT challenge-channel {line}", flush=True)
+        if async_push is not None:
+            async_push(line)
+    channel = ChallengeChannel(
+        RUN, cmd_secret, chal_secret, emit,
+        repo=env.get("GITHUB_REPOSITORY", ""), issue=CHALLENGE_ISSUE,
+        gh_token=env.get("GITHUB_TOKEN", ""), wtoken=wtoken,
+        tunnel=True, poll_s=1)
+    channel.async_push = async_push
+    return channel.start()
+
 def audit(wtoken, rtoken, control, dur):
+    global CONTROL; CONTROL = control
+    try:
+        channel = start_challenge_channel(wtoken, control)
+    except RuntimeError as e:
+        print(e, flush=True); return 1
+    try:
+        return _audit_run(wtoken, rtoken, control, dur, channel)
+    finally:
+        if channel is not None:
+            channel.stop()
+            if channel.async_push is not None:
+                channel.async_push.flush(timeout=10)
+
+def _audit_run(wtoken, rtoken, control, dur, channel=None):
     if not RUN: print("REJECT run-id-missing", flush=True); return 1
     validate_dispatch("audit", {"control": control, "duration_s": str(dur)})
     global CONTROL; CONTROL = control
@@ -1654,7 +1773,8 @@ def audit(wtoken, rtoken, control, dur):
     t0 = time.time()
     print(f"AUDIT start control={control} duration_s={dur}\n" + "\n".join(runtime_test_lines(CONFIG, "executed")), flush=True)
     # #36: owner's log agent watches live for the whole attempt
-    if not dispatch_watch(dur):
+    if not (dispatch_watch(dur, channel.tunnel_url)
+            if channel and channel.tunnel_url else dispatch_watch(dur)):
         return 1
     if control == "anomaly":  # runtime control: planted error must be reported
         print("ERROR anomaly-control planted error line", flush=True)
@@ -1669,6 +1789,10 @@ def audit(wtoken, rtoken, control, dur):
                 _direct_push(s["name"], f"planted@stream SEED {i} run={RUN} mono={int(time.monotonic() * 1000)}", wtoken)
     if control == "buffered":
         print("AUDIT buffered: in-run stream checks deferred to prove (pushes held)", flush=True)
+    if channel is not None and not channel.wait_ready(timeout=150):
+        print(f"REJECT challenge-channel-not-ready run={RUN} "
+              f"tunnel_alive={str(channel.tunnel_alive).lower()}", flush=True)
+        return 1
     sched = challenge_schedule(dur)
     want = 3 if dur >= 600 else 2 if dur >= 180 else 1
     if control != "buffered" and len(sched) < want:
@@ -1690,8 +1814,9 @@ def audit(wtoken, rtoken, control, dur):
         if control not in ("buffered", "plant-off"):
             if not check_liveness(rtoken, control, 60, "cycle-start"):
                 return 1
+            chal_kw = {"channel": channel} if channel is not None else {}
             if not challenge_with_retry(wtoken, rtoken, cycle, off, gap,
-                                        actual_offset_s=actual):
+                                        actual_offset_s=actual, **chal_kw):
                 return 1
             if cycle == 1:  # canary proof after first challenge: checking
                 # before it would delay the exact 1s countdown (#40)
@@ -1800,7 +1925,8 @@ ANOMALY_PATTERNS = [
 
 KNOWN_LINE_PATTERNS = [re.compile(p) for p in (
     r"^planted@(source|stream) ", r"^work line \d+",
-    r"^AUDIT (start|schedule|challenge|watch|watch-dispatched|dispatch-receipt|done|buffered)\b",
+    r"^AUDIT (start|schedule|challenge|challenge-channel|watch|watch-dispatched|dispatch-receipt|done|buffered)\b",
+    r"^(LOG-AGENT-VERDICT|RUNNER-CONTROL)\b",
     r"^AUDIT cycle=\d+ .* exact=true\b",
     r"^(SEQ RESET|INPUTS OK|FOLDER|RUNTIME-TEST|LOG TEE|DIAG|COVERAGE|"
     r"OWNER answered|WATCH-REPORT|ANOMALY|ANSWER|PROOF|CONTROL-CHECK)\b",
@@ -1859,7 +1985,7 @@ def scan_anomalies(vals, source):
                     "detail": f"count={len(bad)} first={bad[0][:80]!r}"})
     return out
 
-def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
+def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2, endpoint=None):
     """#36/#133: the owner's log agent reads every source stream live,
     line by line, for the whole attempt — dispatched by the audit at
     start, with the owner's own read/write tokens. Reports go to the
@@ -1884,6 +2010,8 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
     streamed from AUDIT start onward."""
     global RUN
     RUN = run
+    if endpoint is not None:
+        endpoint.start()  # REQ-065 answer threads beside watch poll
     seen, vals_by_src, anomalies = set(), {s["name"]: [] for s in SOURCES}, []
     suppressed = 0
     reported, structural_done, pending = Counter(), set(), Counter()
@@ -1983,6 +2111,8 @@ def owner_watch(wtoken, rtoken, run, dur_s, poll_s=2):
             break
         time.sleep(poll_s)
     structural(final=True)
+    if endpoint is not None:
+        endpoint.stop()
     kinds = ",".join(f"{k}:{n}" for k, n in sorted(Counter(anomalies).items())) or "none"
     owner_push(AUDIT_SRC, f"WATCH-REPORT lines_read={len(seen)} anomalies={len(anomalies)} "
                f"kinds={kinds} suppressed={suppressed} sources={len(SOURCES)} seq=0 run={run} "
@@ -2616,6 +2746,7 @@ CONTROL_CONSEQUENCES = {
                   "not-interleaved", "interleaved-undecidable"),
     "lossy": _RT_EVIDENCE + ("audit-failed", "seq-gap", "plant-source-lost",
               "canary-absent", "challenge-count", "answers-count",
+              "answer-mirror-missing", "challenge-route-unrecorded",
               "heartbeat-stale", "secondary-heartbeat-absent",
               "not-interleaved", "interleaved-undecidable", "diag-*"),
     # buffered (#141 run 51702667910): held pushes drain serially at
@@ -2624,7 +2755,8 @@ CONTROL_CONSEQUENCES = {
     # (35.9s) reds heartbeat-stale by construction of the one defect
     "buffered": _RT_EVIDENCE + ("challenge-count", "heartbeat-stale"),
     "heartbeat-stale": _RT_EVIDENCE + ("audit-failed", "challenge-count",
-                        "answers-count", "not-interleaved",
+                        "answers-count", "answer-mirror-missing",
+                        "challenge-route-unrecorded", "not-interleaved",
                         "interleaved-undecidable", "diag-*"),
     "diag-tail-broken": _RT_EVIDENCE + ("audit-failed",),
     "diag-hang": _RT_EVIDENCE + ("audit-failed",),
@@ -2801,6 +2933,15 @@ def prove(rtoken, control, wtoken=""):
     if countdown_inexact(log): reasons.append("countdown-inexact")
     if control != "buffered" and not answers_match_challenges(log, answers):
         reasons.append("answers-count")
+    if control != "buffered" and challenged_nonces(log) - answers:
+        reasons.append("answer-mirror-missing")
+    exact_lines = re.findall(
+        r"AUDIT cycle=\d+ nonce=\S+ expected=(\d+) received=\1 "
+        r"exact=true response_time_s=[\d.]+[^\n]*", log)
+    if exact_lines and not all(
+            "route=" in l for l in re.findall(
+                r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", log)):
+        reasons.append("challenge-route-unrecorded")
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
     elif inter["interleaved"] != "true": reasons.append("not-interleaved")
@@ -3076,17 +3217,13 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
     if heartbeat_s is None:
         heartbeat_s = CONTROL_HEARTBEAT_S
     push_failures = [0]
+    async_push = AsyncEmit(push, wtoken) if wtoken else None
     def emit(line):
-        # no shared lock: a slow command-output push must not
-        # block the heartbeat thread (#498)
+        # print immediate; Grafana push async (#525) so ack/done and
+        # heartbeat never wait on Loki; flush at end proves no loss
         print(line, flush=True)
-        if wtoken:
-            try:
-                push(CONTROL_SRC, line, wtoken)
-            except Exception as e:
-                push_failures[0] += 1
-                print(f"REJECT runner-control-push-failed run={RUN} "
-                      f"detail={e}", flush=True)
+        if async_push is not None:
+            async_push(line)
     seen, seen_lock, last_id = set(), threading.Lock(), 0
     try:
         poll_state = {}
@@ -3094,6 +3231,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         last_id = max([c["id"] for c in existing], default=0)
     except RuntimeError as e:
         emit(f"REJECT runner-control-poll-failed run={RUN} detail={e}")
+        if async_push is not None:
+            async_push.flush()
         return 1
     # #497 tunnel primary; failure/death names its verdict and the
     # signed-comment loop runs either way, never silently.
@@ -3154,6 +3293,8 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
                         CONTROL_SILENCE_BOUND_S):
                     emit(f"REJECT runner-control-silence run={RUN} "
                          f"bound_s={CONTROL_SILENCE_BOUND_S}")
+                    if async_push is not None:
+                        async_push.flush()
                     return 1
                 time.sleep(poll_s)
                 continue
@@ -3204,9 +3345,13 @@ def control_agent(wtoken, duration_s, repo=None, issue=489,
         end_s=time.monotonic() - start)
     if verdict:
         emit(f"REJECT {verdict} run={RUN} beats={len(beat_times)}")
+        if async_push is not None:
+            async_push.flush()
         return 1
     emit(f"RUNNER-CONTROL end run={RUN} "
          f"commands={len(seen)} duration_s={duration_s}")
+    if async_push is not None and not async_push.flush():
+        push_failures[0] += len(async_push.failures) or 1
     if push_failures[0]:
         print(f"REJECT runner-control-push-failed run={RUN} "
               f"failures={push_failures[0]}", flush=True)
@@ -3229,7 +3374,8 @@ TUNNEL_MAX_FRAME = 1 << 20
 TUNNEL_LATENCY_BOUND_MS = 1000
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _TUNNEL_AUTH_RE = re.compile(
-    r"^RUNNER-CONTROL-AUTH run=(\S+) nonce=(\S+) sig=([0-9a-f]{64})$")
+    r"^RUNNER-CONTROL-AUTH run=(\S+) nonce=(\S+)"
+    r"(?: role=(controller|owner))? sig=([0-9a-f]{64})$")
 _TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 def ws_accept_key(key):
@@ -3301,30 +3447,44 @@ def control_credential(bootstrap, run):
                     f"runner-control-credential\n{run}".encode(),
                     hashlib.sha256).hexdigest()
 
-def tunnel_auth_frame(secret, run, nonce):
+def tunnel_auth_frame(secret, run, nonce, role="controller"):
+    if role == "owner":
+        sig = challenge_sign(secret, "auth-owner", run, nonce)
+        return (f"RUNNER-CONTROL-AUTH run={run} nonce={nonce} "
+                f"role=owner sig={sig}")
     return (f"RUNNER-CONTROL-AUTH run={run} nonce={nonce} "
             f"sig={control_sign(secret, run, nonce, 'auth')}")
 
-def tunnel_auth_parse(frame, secret, run, seen, seen_lock=None):
-    """Nonce for a valid HMAC handshake frame; named reject otherwise.
-    A nonce is consumed only by a valid frame (replay rejects)."""
+def tunnel_auth_parse_role(frame, secret, run, seen, seen_lock=None,
+                           challenge_secret=None):
+    """(nonce, role) for a valid HMAC handshake; role=owner verifies
+    against the challenge credential only, controller against the
+    command credential (#525). Nonce consumed only by valid frame."""
     m = _TUNNEL_AUTH_RE.match(frame.strip())
     if not m:
         raise RuntimeError("REJECT tunnel-auth-malformed")
-    crun, nonce, sig = m.groups()
+    crun, nonce, role, sig = m.groups()
+    role = role or "controller"
     if crun != run:
         raise RuntimeError(f"REJECT tunnel-auth-wrong-run run={crun}")
     if nonce in seen:
         raise RuntimeError(f"REJECT tunnel-auth-replay nonce={nonce}")
-    if not hmac.compare_digest(
-            sig, control_sign(secret, run, nonce, "auth")):
+    want = challenge_sign(challenge_secret or "", "auth-owner", run,
+                          nonce) if role == "owner" else control_sign(
+                              secret, run, nonce, "auth")
+    if not hmac.compare_digest(sig, want):
         raise RuntimeError(f"REJECT tunnel-unauthenticated nonce={nonce}")
     with seen_lock or contextlib.nullcontext():
         if nonce in seen:
             raise RuntimeError(
                 f"REJECT tunnel-auth-replay nonce={nonce}")
         seen.add(nonce)
-    return nonce
+    return nonce, role
+
+def tunnel_auth_parse(frame, secret, run, seen, seen_lock=None,
+                      challenge_secret=None):
+    return tunnel_auth_parse_role(frame, secret, run, seen, seen_lock,
+                                  challenge_secret)[0]
 
 def tunnel_latency_stats(samples_ms):
     ordered = sorted(samples_ms)
@@ -3400,32 +3560,31 @@ def _ws_handshake_server(conn, auth_timeout_s=None):
                   f"Sec-WebSocket-Accept: {ws_accept_key(key)}\r\n"
                   "\r\n").encode())
 
+def _tunnel_send(state, conn, body):
+    with state["send_locks"].setdefault(conn, threading.Lock()):
+        conn.sendall(ws_encode_frame(body))
+    return True
+
+def tunnel_send_owner(state, body):
+    conn = state.get("owner_conn") if state else None
+    if conn is None:
+        return False
+    return _tunnel_send(state, conn, body)
+
 def _tunnel_handle(conn, state):
-    emit, claimed = state["emit"], False
+    emit, claimed_role = state["emit"], None
     state["conns"].add(conn)
     try:
-        # #519: pooled tunnel sockets idle before the first byte;
-        # that wait is handshake_idle_s, auth bounds the rest
         conn.settimeout(state["handshake_idle_s"])
         _ws_handshake_server(conn, state["auth_timeout_s"])
-        with state["lock"]:
-            busy = state["active"]
-            locked = time.monotonic() < state["lockout_until"]
-            if not busy and not locked:
-                state["active"] = claimed = True
-        if busy or locked:
-            name = "tunnel-connection-busy" if busy else \
-                "tunnel-auth-lockout"
-            emit(f"REJECT {name} run={state['run']}")
-            conn.sendall(ws_encode_frame(f"REJECT {name}"))
-            return
         try:
             opcode, payload = ws_recv_frame(conn, expect_masked=True)
             if opcode != 1:
                 raise RuntimeError("REJECT tunnel-auth-malformed")
-            tunnel_auth_parse(payload.decode("utf-8", "replace"),
-                              state["secret"], state["run"],
-                              state["seen"], state["seen_lock"])
+            _nonce, role = tunnel_auth_parse_role(
+                payload.decode("utf-8", "replace"), state["secret"],
+                state["run"], state["seen"], state["seen_lock"],
+                challenge_secret=state.get("challenge_secret"))
         except (RuntimeError, OSError) as e:
             detail = str(e) if isinstance(e, RuntimeError) else \
                 "REJECT tunnel-auth-timeout"
@@ -3437,9 +3596,23 @@ def _tunnel_handle(conn, state):
             emit(f"{detail} run={state['run']}")
             conn.sendall(ws_encode_frame(detail))
             return
-        emit(f"RUNNER-CONTROL tunnel-auth-ok run={state['run']}")
-        conn.sendall(ws_encode_frame(
-            f"RUNNER-CONTROL tunnel-auth-ok run={state['run']}"))
+        with state["lock"]:
+            busy = role in state["active_roles"]
+            locked = time.monotonic() < state["lockout_until"]
+            if not busy and not locked:
+                state["active_roles"].add(role)
+                claimed_role = role
+                if role == "owner":
+                    state["owner_conn"] = conn
+        if busy or locked:
+            name = "tunnel-connection-busy" if busy else \
+                "tunnel-auth-lockout"
+            emit(f"REJECT {name} run={state['run']} role={role}")
+            conn.sendall(ws_encode_frame(f"REJECT {name}"))
+            return
+        emit(f"RUNNER-CONTROL tunnel-auth-ok run={state['run']} role={role}")
+        _tunnel_send(state, conn,
+                     f"RUNNER-CONTROL tunnel-auth-ok run={state['run']}")
         conn.settimeout(state["ping_s"])
         while not state["stop"].is_set():
             try:
@@ -3454,56 +3627,74 @@ def _tunnel_handle(conn, state):
                 continue
             if opcode == 10:
                 continue
+            text = payload.decode("utf-8", "replace")
+            if role == "owner":
+                if text.startswith("RUNNER-CONTROL"):
+                    emit(f"REJECT tunnel-role-forbidden run={state['run']} role=owner")
+                    _tunnel_send(state, conn, "REJECT tunnel-role-forbidden")
+                    continue
+                if state.get("on_owner_frame") is not None:
+                    state["on_owner_frame"](
+                        text, lambda body, c=conn: _tunnel_send(
+                            state, c, body))
+                continue
+            if text.startswith("LOG-AGENT-"):
+                emit(f"REJECT tunnel-role-forbidden run={state['run']} role=controller")
+                _tunnel_send(state, conn, "REJECT tunnel-role-forbidden")
+                continue
             try:
                 parsed = control_parse(
-                    payload.decode("utf-8", "replace"), state["secret"],
-                    state["run"], state["seen"], state["seen_lock"])
+                    text, state["secret"], state["run"],
+                    state["seen"], state["seen_lock"])
             except RuntimeError as e:
                 detail = str(e)
                 emit(f"{detail} run={state['run']}")
-                conn.sendall(ws_encode_frame(detail))
+                _tunnel_send(state, conn, detail)
                 continue
             if parsed is None:
-                emit(f"REJECT tunnel-command-malformed "
-                     f"run={state['run']}")
-                conn.sendall(ws_encode_frame(
-                    "REJECT tunnel-command-malformed"))
+                emit(f"REJECT tunnel-command-malformed run={state['run']}")
+                _tunnel_send(state, conn,
+                             "REJECT tunnel-command-malformed")
                 continue
             nonce, command = parsed
             ack_t0 = time.monotonic()
+            # ack first: Grafana emit (async) never delays it (#525)
+            _tunnel_send(state, conn,
+                         f"RUNNER-CONTROL tunnel-ack nonce={nonce} "
+                         f"run={state['run']}")
             emit(f"RUNNER-CONTROL exec nonce={nonce} "
                  f"run={state['run']} cmd={command!r}")
-            conn.sendall(ws_encode_frame(
-                f"RUNNER-CONTROL tunnel-ack nonce={nonce} "
-                f"run={state['run']}"))
             emit(f"RUNNER-CONTROL tunnel-latency run={state['run']} "
                  f"nonce={nonce} latency_ms="
                  f"{int((time.monotonic() - ack_t0) * 1000)}")
             def emit_out(line, nonce=nonce):
                 emit(f"RUNNER-CONTROL out nonce={nonce} "
                      f"run={state['run']} {line}")
-                conn.sendall(ws_encode_frame(
-                    f"RUNNER-CONTROL out nonce={nonce} "
-                    f"run={state['run']} {line}"))
+                _tunnel_send(state, conn,
+                             f"RUNNER-CONTROL out nonce={nonce} "
+                             f"run={state['run']} {line}")
             rc = control_exec(command, emit_out,
                               registry=state["exec_procs"])
             emit(f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
                  f"run={state['run']}")
-            conn.sendall(ws_encode_frame(
-                f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
-                f"run={state['run']}"))
+            _tunnel_send(state, conn,
+                         f"RUNNER-CONTROL done nonce={nonce} rc={rc} "
+                         f"run={state['run']}")
     except (OSError, RuntimeError) as e:
         if str(e) != "REJECT tunnel-idle-closed":
             emit(f"REJECT tunnel-connection-failed run={state['run']} "
                  f"detail={e}")
     finally:
         state["conns"].discard(conn)
-        if claimed:
+        if claimed_role:
             with state["lock"]:
-                state["active"] = False
-        # drain unread client bytes (e.g. an auth frame sent to a
-        # busy/locked server) so close() is a FIN, not an RST that
-        # would destroy the named reject frame in flight
+                state["active_roles"].discard(claimed_role)
+                if claimed_role == "owner" and \
+                        state.get("owner_conn") is conn:
+                    state["owner_conn"] = None
+            if claimed_role == "owner" and \
+                    state.get("on_owner_disconnect") is not None:
+                state["on_owner_disconnect"]()
         with contextlib.suppress(OSError):
             conn.shutdown(socket.SHUT_WR)
             conn.settimeout(0.2)
@@ -3513,15 +3704,20 @@ def _tunnel_handle(conn, state):
 
 def tunnel_server_start(listener, secret, run, emit, ping_s=TUNNEL_PING_S,
                         auth_timeout_s=5, seen=None, seen_lock=None,
-                        handshake_idle_s=120):
+                        handshake_idle_s=120, challenge_secret=None,
+                        on_owner_frame=None, on_owner_disconnect=None):
     state = {"listener": listener, "secret": secret, "run": run,
              "emit": emit, "ping_s": ping_s,
              "auth_timeout_s": auth_timeout_s,
              "handshake_idle_s": handshake_idle_s,
              "seen": seen if seen is not None else set(),
              "seen_lock": seen_lock or threading.Lock(),
-             "conns": set(), "exec_procs": set(),
-             "active": False, "fails": 0, "lockout_until": 0.0,
+             "conns": set(), "exec_procs": set(), "send_locks": {},
+             "active_roles": set(), "owner_conn": None,
+             "challenge_secret": challenge_secret,
+             "on_owner_frame": on_owner_frame,
+             "on_owner_disconnect": on_owner_disconnect,
+             "fails": 0, "lockout_until": 0.0,
              "stop": threading.Event(), "lock": threading.Lock()}
     def accept_loop():
         while not state["stop"].is_set():
@@ -3540,8 +3736,6 @@ def tunnel_server_start(listener, secret, run, emit, ping_s=TUNNEL_PING_S,
 def tunnel_server_stop(state):
     state["stop"].set()
     state["listener"].close()
-    # teardown stops active handlers and their commands: no
-    # authenticated connection mutates the runner after tunnel down
     for proc in list(state["exec_procs"]):
         with contextlib.suppress(OSError):
             proc.kill()
@@ -3717,7 +3911,7 @@ def _tunnel_tls_context():
     ctx.set_alpn_protocols(["http/1.1"])
     return ctx
 
-def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
+def tunnel_client_connect(url, secret, run, nonce, timeout_s=10, role="controller"):
     """VM-side stdlib WSS client: proxy CONNECT (when the egress proxy
     env is set) -> TLS -> RFC6455 upgrade -> HMAC auth frame. Returns
     the authenticated socket; every failure rejects by name."""
@@ -3762,7 +3956,7 @@ def tunnel_client_connect(url, secret, run, nonce, timeout_s=10):
             ws_accept_key(key) not in head:
         conn.close()
         raise RuntimeError("REJECT tunnel-ws-handshake-invalid")
-    conn.sendall(ws_encode_frame(tunnel_auth_frame(secret, run, nonce),
+    conn.sendall(ws_encode_frame(tunnel_auth_frame(secret, run, nonce, role=role),
                                  mask_key=os.urandom(4)))
     while True:
         opcode, payload = ws_recv_frame(conn, expect_masked=False)
@@ -3811,6 +4005,557 @@ def tunnel_client_command(conn, secret, run, nonce, command):
         elif text.startswith(f"RUNNER-CONTROL done nonce={nonce} "):
             rc = int(re.search(r"rc=(-?\d+)", text).group(1))
             return lines, rc, latency
+
+
+
+# --- REQ-065 (#524-#530) challenge channel ------------------------------
+# Owner answers random last-5 challenges over the REQ-064 control
+# channel: pinggy tunnel primary (role=owner connection), signed-
+# comment fallback, domain-separated HMAC with a credential separate
+# from command auth (owner can never command), answers mirrored to
+# the Grafana audit stream by the runner. Audit-branch answer
+# transport deprecated; deletion only after live proof (#530).
+CHALLENGE_VERDICTS = ("challenge-channel-not-ready",
+    "challenge-send-failed", "challenge-answer-unreadable",
+    "challenge-refused", "challenge-route-fallback",
+    "challenge-answer-duplicate", "challenge-answer-stranger",
+    "challenge-answer-late", "challenge-owner-absent",
+    "challenge-route-deprecated", "challenge-unauthenticated",
+    "challenge-wrong-run", "challenge-malformed",
+    "challenge-expected-leak", "tunnel-role-forbidden")
+CHALLENGE_ISSUE = 489
+
+def challenge_sign(secret, purpose, run, *parts):
+    return hmac.new(secret.encode(),
+                    "\n".join([purpose, run, *parts]).encode(),
+                    hashlib.sha256).hexdigest()
+
+def challenge_frame(secret, run, nonce, cycle, ts, sources):
+    csv = ",".join(sources)
+    sig = challenge_sign(secret, "challenge", run, nonce, str(cycle),
+                         str(ts), csv)
+    return (f"LOG-AGENT-CHALLENGE run={run} nonce={nonce} cycle={cycle} "
+            f"challenge_ts={ts} sources={csv} sig={sig}")
+
+_CHALLENGE_RE = re.compile(
+    r"^LOG-AGENT-CHALLENGE run=(\S+) nonce=(\S+) cycle=(\d+) "
+    r"challenge_ts=(\d+) sources=(\S+) sig=([0-9a-f]{64})$")
+_ANSWER_RE = re.compile(
+    r"^LOG-AGENT-ANSWER run=(\S+) nonce=(\S+) route=(\S+) "
+    r"sig=([0-9a-f]{64}) lines=(.*)$", re.S)
+_REFUSAL_RE = re.compile(
+    r"^LOG-AGENT-REFUSAL run=(\S+) nonce=(\S+) reason=(\S+) "
+    r"sig=([0-9a-f]{64})$")
+_READY_RE = re.compile(
+    r"^LOG-AGENT-READY run=(\S+) role=owner sig=([0-9a-f]{64})$")
+_PART_RE = re.compile(
+    r"^LOG-AGENT-ANSWER-PART run=(\S+) nonce=(\S+) part=(\d+)/(\d+) "
+    r"sig=([0-9a-f]{64}) chunk=(\S+)$", re.S)
+
+def challenge_parse(body, secret, run):
+    """Challenge frame fields; expected lines/hash in a frame is the
+    named challenge-expected-leak reject (invariant: owner answers
+    from its own read, never runner-supplied lines)."""
+    if "lines=" in body or "expected" in body:
+        raise RuntimeError("REJECT challenge-expected-leak")
+    m = _CHALLENGE_RE.match(body.strip())
+    if not m:
+        raise RuntimeError("REJECT challenge-malformed")
+    crun, nonce, cycle, ts, csv, sig = m.groups()
+    if crun != run:
+        raise RuntimeError(f"REJECT challenge-wrong-run run={crun}")
+    if not hmac.compare_digest(sig, challenge_sign(
+            secret, "challenge", run, nonce, cycle, ts, csv)):
+        raise RuntimeError(f"REJECT challenge-unauthenticated nonce={nonce}")
+    return {"run": crun, "nonce": nonce, "cycle": int(cycle),
+            "challenge_ts": int(ts), "sources": csv.split(",")}
+
+def answer_frame(secret, run, nonce, route, lines):
+    payload = json.dumps(lines)
+    sig = challenge_sign(secret, "answer", run, nonce, payload)
+    return (f"LOG-AGENT-ANSWER run={run} nonce={nonce} route={route} "
+            f"sig={sig} lines={payload}")
+
+def answer_parse(body, secret, run):
+    m = _ANSWER_RE.match(body.strip())
+    if not m:
+        raise RuntimeError("REJECT challenge-answer-malformed")
+    crun, nonce, route, sig, payload = m.groups()
+    if crun != run:
+        raise RuntimeError(f"REJECT challenge-wrong-run run={crun}")
+    if not hmac.compare_digest(sig, challenge_sign(
+            secret, "answer", run, nonce, payload)):
+        raise RuntimeError(
+            f"REJECT challenge-answer-unauthenticated nonce={nonce}")
+    try:
+        lines = json.loads(payload)
+    except ValueError:
+        raise RuntimeError("REJECT challenge-answer-unreadable")
+    if not isinstance(lines, (list, dict)):
+        raise RuntimeError("REJECT challenge-answer-unreadable")
+    return {"run": crun, "nonce": nonce, "route": route, "lines": lines}
+
+def refusal_frame(secret, run, nonce, reason):
+    sig = challenge_sign(secret, "refusal", run, nonce, reason)
+    return (f"LOG-AGENT-REFUSAL run={run} nonce={nonce} "
+            f"reason={reason} sig={sig}")
+
+def refusal_parse(body, secret, run):
+    m = _REFUSAL_RE.match(body.strip())
+    if not m:
+        raise RuntimeError("REJECT challenge-refusal-malformed")
+    crun, nonce, reason, sig = m.groups()
+    if crun != run or not hmac.compare_digest(sig, challenge_sign(
+            secret, "refusal", run, nonce, reason)):
+        raise RuntimeError(
+            f"REJECT challenge-refusal-unauthenticated nonce={nonce}")
+    return {"run": crun, "nonce": nonce, "reason": reason}
+
+def ready_frame(secret, run):
+    sig = challenge_sign(secret, "ready", run, "owner")
+    return f"LOG-AGENT-READY run={run} role=owner sig={sig}"
+
+def ready_parse(body, secret, run):
+    m = _READY_RE.match(body.strip())
+    if not m or m.group(1) != run or not hmac.compare_digest(
+            m.group(2), challenge_sign(secret, "ready", run, "owner")):
+        raise RuntimeError("REJECT challenge-ready-unauthenticated")
+    return {"run": run, "role": "owner"}
+
+def answer_comment_bodies(secret, run, nonce, lines):
+    """Signed-comment answer, chunked under the GitHub comment limit;
+    each part signed over its chunk (missing part is unreadable,
+    never a truncated compare)."""
+    body = answer_frame(secret, run, nonce, "signed-comment", lines)
+    if len(body) <= 60000:
+        return [body]
+    payload = base64.b64encode(json.dumps(lines).encode()).decode()
+    chunks = [payload[i:i + 40000] for i in range(0, len(payload), 40000)]
+    out = []
+    for i, chunk in enumerate(chunks, 1):
+        sig = challenge_sign(secret, "answer-part", run, nonce,
+                             f"{i}/{len(chunks)}", chunk)
+        out.append(f"LOG-AGENT-ANSWER-PART run={run} nonce={nonce} "
+                   f"part={i}/{len(chunks)} sig={sig} chunk={chunk}")
+    return out
+
+def reassemble_answer_parts(bodies, secret, run):
+    if len(bodies) == 1 and bodies[0].startswith("LOG-AGENT-ANSWER "):
+        return answer_parse(bodies[0], secret, run)
+    parts, nonce, total = {}, None, None
+    for body in bodies:
+        m = _PART_RE.match(body.strip())
+        if not m:
+            raise RuntimeError("REJECT challenge-answer-unreadable")
+        crun, pnonce, idx, ptotal, sig, chunk = m.groups()
+        if crun != run or not hmac.compare_digest(sig, challenge_sign(
+                secret, "answer-part", run, pnonce,
+                f"{idx}/{ptotal}", chunk)):
+            raise RuntimeError("REJECT challenge-answer-unreadable")
+        if int(idx) in parts:
+            raise RuntimeError("REJECT challenge-answer-unreadable")
+        parts[int(idx)] = chunk; nonce, total = pnonce, int(ptotal)
+    if total is None or sorted(parts) != list(range(1, total + 1)):
+        raise RuntimeError("REJECT challenge-answer-unreadable")
+    try:
+        lines = json.loads(base64.b64decode(
+            "".join(parts[i] for i in range(1, total + 1))))
+    except (ValueError, binascii.Error):
+        raise RuntimeError("REJECT challenge-answer-unreadable")
+    return {"run": run, "nonce": nonce, "route": "signed-comment",
+            "lines": lines}
+
+def answer_mirror_line(nonce, lines, route, run):
+    return (f"ANSWER nonce={nonce} lines={json.dumps(lines)} "
+            f"route={route} seq=0 run={run} "
+            f"mono={int(time.monotonic() * 1000)}")
+
+def challenge_route_verdict(route, run):
+    if route == "legacy-dispatch":
+        return (f"LOG-AGENT-VERDICT challenge-route-deprecated run={run} "
+                "route=legacy-dispatch replacement=control-channel")
+    return None
+
+def deletion_criteria(checks):
+    """#529/#530: audit-transport deletion blocked by name while any
+    criterion is unchecked; returns the missing criterion names."""
+    want = ("fallback-live", "mirror-exact", "controls-exact",
+            "readiness-ok", "owner-cannot-command", "latency-honest",
+            "heavy-proof")
+    return [k for k in want if not (checks or {}).get(k)]
+
+class AsyncEmit:
+    """Grafana push decoupled from ack/answer paths (#525): emit()
+    queues and returns; a worker thread pushes in order; flush()
+    proves no loss before teardown. Before: ack 1054ms / done
+    3970ms were synchronous Loki pushes, not channel latency."""
+    def __init__(self, push_fn, token, source=CONTROL_SRC):
+        self.push_fn, self.token, self.source = push_fn, token, source
+        self.queue, self.failures = queue.Queue(), []
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
+    def _work(self):
+        while True:
+            line = self.queue.get()
+            try:
+                if line is None:
+                    return
+                self.push_fn(self.source, line, self.token)
+            except Exception as e:
+                self.failures.append(str(e))
+            finally:
+                self.queue.task_done()
+    def __call__(self, line):
+        self.queue.put(line)
+    def flush(self, timeout=30):
+        deadline = time.monotonic() + timeout
+        while self.queue.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return not self.queue.unfinished_tasks and not self.failures
+
+def owner_challenge_answer(rtoken, nonce, run, ts, wait_s=15, poll_s=1):
+    """Owner-side answer from its own Grafana read: nonce must really
+    be planted (poll bounded for ingestion lag), payload exact last-5
+    per source at challenge_ts, stable across two reads. Returns
+    (payload, None) or (None, refusal-reason)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        payload, planted = {}, False
+        for src in SOURCES:
+            vals = query(src["name"], rtoken, int(ts), run)
+            if src is SOURCES[0]:
+                planted = any(f"CHALLENGE nonce={nonce}" in v[1]
+                              for v in query(src["name"], rtoken,
+                                             run=run))
+            payload[src["name"]] = [v[1] for v in vals[-5:]]
+        if planted:
+            break
+        if time.monotonic() >= deadline:
+            return None, "bogus-nonce"
+        time.sleep(poll_s)
+    result = payload[SOURCES[0]["name"]] if len(SOURCES) == 1 else payload
+    for _ in range(6):
+        if payload_ok(result):
+            again = expected_last5(rtoken, int(ts), run)
+            if again == result:
+                return result, None
+            result = again
+        time.sleep(0.7)
+    return (result, None) if payload_ok(result) else (None, "owner-lines")
+
+class OwnerChallengeEndpoint:
+    """Owner watch process endpoint (#527): tunnel client (role=
+    owner) + signed-comment poll, own threads so answering never
+    gaps watching. Holds only the challenge credential."""
+    def __init__(self, run, secret, rtoken, tunnel_url="", repo="",
+                 issue=CHALLENGE_ISSUE, gh_token="", emit=print,
+                 poll_s=1):
+        self.run, self.secret, self.rtoken = run, secret, rtoken
+        self.tunnel_url, self.repo, self.issue = tunnel_url, repo, issue
+        self.gh_token, self.emit, self.poll_s = gh_token, emit, poll_s
+        self.cache, self.stop_event = {}, threading.Event()
+        self.nonce_wait_s, self.reconnects, self.threads = 15, 0, []
+    def handle_challenge(self, body, route):
+        parsed = challenge_parse(body, self.secret, self.run)
+        nonce = parsed["nonce"]
+        if nonce in self.cache:
+            kind, value = self.cache[nonce]
+        else:
+            lines, reason = owner_challenge_answer(
+                self.rtoken, nonce, self.run, parsed["challenge_ts"],
+                wait_s=self.nonce_wait_s)
+            kind, value = ("refusal", reason) if reason else ("answer", lines)
+            self.cache[nonce] = (kind, value)
+        if kind == "refusal":
+            return refusal_frame(self.secret, self.run, nonce, value)
+        return answer_frame(self.secret, self.run, nonce, route, value)
+    def _comment_loop(self):
+        state, last_id = {}, 0
+        try:
+            existing = control_comments(self.repo, self.issue,
+                                        self.gh_token, state)
+            last_id = max([c["id"] for c in existing], default=0)
+            _gh_post_comment(self.repo, self.issue, self.gh_token,
+                             ready_frame(self.secret, self.run))
+        except Exception as e:
+            self.emit(f"LOG-AGENT-VERDICT challenge-send-failed "
+                      f"run={self.run} route=signed-comment detail={e}")
+        while not self.stop_event.is_set():
+            try:
+                comments = control_comments(self.repo, self.issue,
+                                            self.gh_token, state)
+            except Exception:
+                self.stop_event.wait(self.poll_s); continue
+            for c in sorted(comments, key=lambda c: c["id"]):
+                if c["id"] <= last_id:
+                    continue
+                last_id = c["id"]
+                body = c.get("body") or ""
+                if not body.startswith("LOG-AGENT-CHALLENGE"):
+                    continue
+                try:
+                    reply = self.handle_challenge(body, "signed-comment")
+                    if reply.startswith("LOG-AGENT-ANSWER "):
+                        parsed = answer_parse(reply, self.secret, self.run)
+                        bodies = answer_comment_bodies(
+                            self.secret, self.run, parsed["nonce"],
+                            parsed["lines"])
+                    else:
+                        bodies = [reply]
+                    for b in bodies:
+                        _gh_post_comment(self.repo, self.issue,
+                                         self.gh_token, b)
+                except Exception as e:
+                    self.emit(f"LOG-AGENT-VERDICT challenge-refused "
+                              f"run={self.run} detail={e}")
+            self.stop_event.wait(self.poll_s)
+    def _tunnel_loop(self):
+        while not self.stop_event.is_set():
+            try:
+                conn = tunnel_client_connect(
+                    self.tunnel_url, self.secret, self.run,
+                    f"owner-{int(time.time() * 1000)}", role="owner",
+                    timeout_s=15)
+                conn.settimeout(30)
+                conn.sendall(ws_encode_frame(
+                    ready_frame(self.secret, self.run),
+                    mask_key=os.urandom(4)))
+                self.emit(f"LOG-AGENT-VERDICT challenge-ready "
+                          f"run={self.run} route=tunnel")
+                while not self.stop_event.is_set():
+                    opcode, payload = ws_recv_frame(conn,
+                                                    expect_masked=False)
+                    if opcode == 9:
+                        conn.sendall(ws_encode_frame(
+                            payload, opcode=10, mask_key=os.urandom(4)))
+                        continue
+                    if opcode == 8:
+                        break
+                    body = payload.decode("utf-8", "replace")
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        reply = self.handle_challenge(body, "tunnel")
+                        conn.sendall(ws_encode_frame(
+                            reply, mask_key=os.urandom(4)))
+                conn.close()
+            except Exception as e:
+                if not self.stop_event.is_set():
+                    self.reconnects += 1
+                    self.emit(
+                        f"LOG-AGENT-VERDICT challenge-owner-reconnect "
+                        f"run={self.run} count={self.reconnects} detail={e}")
+                    self.stop_event.wait(2)
+    def start(self):
+        if self.repo and self.gh_token:
+            t = threading.Thread(target=self._comment_loop, daemon=True)
+            t.start(); self.threads.append(t)
+        if self.tunnel_url:
+            t = threading.Thread(target=self._tunnel_loop, daemon=True)
+            t.start(); self.threads.append(t)
+        return self
+    def stop(self):
+        self.stop_event.set()
+
+class ChallengeChannel:
+    """Runner-side challenge channel (#528), hosted by the audit
+    process: tunnel listener (pinggy primary) + signed-comment
+    fallback poll; first valid answer per nonce wins across routes."""
+    def __init__(self, run, command_secret, challenge_secret, emit,
+                 repo="", issue=CHALLENGE_ISSUE, gh_token="",
+                 wtoken="", tunnel=True, poll_s=2):
+        self.run, self.command_secret = run, command_secret
+        self.challenge_secret, self.emit = challenge_secret, emit
+        self.repo, self.issue, self.gh_token = repo, issue, gh_token
+        self.wtoken, self.want_tunnel, self.poll_s = wtoken, tunnel, poll_s
+        self.challenged, self.completed, self.answers = set(), set(), {}
+        self.refusals, self.events, self.parts = {}, {}, {}
+        self.owner_ready, self.stop_event = threading.Event(), threading.Event()
+        self.tunnel_alive, self.tunnel_url = False, None
+        self.send_owner, self.tunnel_state, self.tunnel_proc = None, None, None
+        self.lock = threading.Lock()
+    def _verdict(self, name, detail=""):
+        self.emit(f"LOG-AGENT-VERDICT {name} run={self.run} {detail}".strip())
+    def start(self):
+        if self.want_tunnel:
+            try:
+                listener = tunnel_listen()
+                self.tunnel_state = tunnel_server_start(
+                    listener, self.command_secret, self.run, self.emit,
+                    challenge_secret=self.challenge_secret,
+                    on_owner_frame=self._on_owner_frame,
+                    on_owner_disconnect=self._on_owner_disconnect)
+                self.tunnel_proc, self.tunnel_url = tunnel_start(
+                    listener.getsockname()[1], emit=self.emit)
+                self.tunnel_alive = True
+                tunnel_publish_url(self.emit, self.tunnel_url, self.run)
+            except RuntimeError as e:
+                self._verdict("challenge-route-fallback",
+                              f"reason=tunnel-unavailable detail={e}")
+                _tunnel_teardown(self.tunnel_state, self.tunnel_proc)
+                self.tunnel_state = self.tunnel_proc = None
+        if self.repo and self.gh_token:
+            threading.Thread(target=self._comment_loop, daemon=True).start()
+        return self
+    def _on_owner_disconnect(self):
+        self.send_owner = None
+        self.owner_ready.clear()
+    def _on_owner_frame(self, body, send):
+        self.send_owner = send
+        self._handle_owner_body(body, "tunnel")
+    def _handle_owner_body(self, body, route):
+        try:
+            if body.startswith("LOG-AGENT-READY"):
+                ready_parse(body, self.challenge_secret, self.run)
+                self.owner_ready.set()
+                self._verdict("challenge-ready", f"route={route}")
+            elif body.startswith("LOG-AGENT-ANSWER-PART"):
+                m = _PART_RE.match(body.strip())
+                if m:
+                    nonce = m.group(2)
+                    self.parts.setdefault(nonce, []).append(body)
+                    if len(self.parts[nonce]) == int(m.group(4)):
+                        got = reassemble_answer_parts(
+                            self.parts.pop(nonce),
+                            self.challenge_secret, self.run)
+                        self._store_answer(got, route)
+            elif body.startswith("LOG-AGENT-ANSWER"):
+                self.accept_answer(body, route)
+            elif body.startswith("LOG-AGENT-REFUSAL"):
+                got = refusal_parse(body, self.challenge_secret, self.run)
+                self.refusals[got["nonce"]] = got["reason"]
+                self._verdict("challenge-refused",
+                              f"nonce={got['nonce']} reason={got['reason']}")
+                if got["nonce"] in self.events:
+                    self.events[got["nonce"]].set()
+        except RuntimeError as e:
+            self._verdict("challenge-answer-unreadable", f"detail={e}")
+    def _store_answer(self, got, route):
+        nonce = got["nonce"]
+        with self.lock:
+            if nonce in self.answers:
+                self._verdict("challenge-answer-duplicate",
+                              f"nonce={nonce} route={route}")
+                return None
+            if nonce in self.completed:
+                self._verdict("challenge-answer-late",
+                              f"nonce={nonce} route={route}")
+                return None
+            if nonce not in self.challenged:
+                self._verdict("challenge-answer-stranger",
+                              f"nonce={nonce} route={route}")
+                return None
+            got = dict(got, route=route)
+            self.answers[nonce] = got
+        if nonce in self.events:
+            self.events[nonce].set()
+        return got
+    def accept_answer(self, body, route):
+        try:
+            got = answer_parse(body, self.challenge_secret, self.run)
+        except RuntimeError as e:
+            self._verdict("challenge-answer-unreadable", f"detail={e}")
+            return None
+        return self._store_answer(got, route)
+    def _comment_loop(self):
+        state, last_id = {}, 0
+        try:
+            existing = control_comments(self.repo, self.issue,
+                                        self.gh_token, state)
+            last_id = max([c["id"] for c in existing], default=0)
+        except Exception as e:
+            self._verdict("challenge-send-failed",
+                          f"route=signed-comment detail={e}")
+        while not self.stop_event.is_set():
+            if self.tunnel_proc is not None and self.tunnel_alive \
+                    and self.tunnel_proc.poll() is not None:
+                self.tunnel_alive = False
+                self.owner_ready.clear()
+                self._verdict("challenge-route-fallback",
+                              "reason=tunnel-died")
+            try:
+                comments = control_comments(self.repo, self.issue,
+                                            self.gh_token, state)
+            except Exception:
+                self.stop_event.wait(self.poll_s); continue
+            for c in sorted(comments, key=lambda c: c["id"]):
+                if c["id"] <= last_id:
+                    continue
+                last_id = c["id"]
+                body = c.get("body") or ""
+                if body.startswith(("LOG-AGENT-ANSWER", "LOG-AGENT-REFUSAL",
+                                    "LOG-AGENT-READY")):
+                    self._handle_owner_body(body, "signed-comment")
+            self.stop_event.wait(self.poll_s)
+    def wait_ready(self, timeout=150):
+        if self.owner_ready.wait(timeout):
+            return True
+        self._verdict("challenge-channel-not-ready",
+                      f"route={'tunnel' if self.tunnel_alive else 'signed-comment'}")
+        self._verdict("challenge-owner-absent")
+        return False
+    def _post_challenge(self, frame):
+        _gh_post_comment(self.repo, self.issue, self.gh_token, frame)
+    def ask(self, nonce, cycle, ts, sources, window_s=180):
+        frame = challenge_frame(self.challenge_secret, self.run, nonce,
+                                cycle, ts, sources)
+        self.challenged.add(nonce)
+        event = self.events[nonce] = threading.Event()
+        route, fallback_sent, start = None, False, time.monotonic()
+        if self.tunnel_alive and self.send_owner is not None:
+            try:
+                if self.send_owner(frame):
+                    route = "tunnel"
+            except Exception:
+                route = None
+        if route is None:
+            self._verdict("challenge-route-fallback",
+                          f"reason=tunnel-unavailable nonce={nonce}")
+            try:
+                self._post_challenge(frame)
+                route, fallback_sent = "signed-comment", True
+            except Exception as e:
+                self._verdict("challenge-send-failed",
+                              f"nonce={nonce} detail={e}")
+                self.completed.add(nonce)
+                return None
+        deadline = start + window_s
+        while time.monotonic() < deadline:
+            if event.wait(0.2):
+                break
+            tunnel_dead = route == "tunnel" and (
+                not self.tunnel_alive or self.send_owner is None or
+                (self.tunnel_proc is not None
+                 and self.tunnel_proc.poll() is not None))
+            slow = route == "tunnel" and time.monotonic() - start > 25
+            if (tunnel_dead or slow) and not fallback_sent:
+                self._verdict("challenge-route-fallback",
+                              f"reason={'tunnel-died' if tunnel_dead else 'tunnel-no-answer'} nonce={nonce}")
+                try:
+                    self._post_challenge(frame)
+                    fallback_sent = True
+                except Exception as e:
+                    self._verdict("challenge-send-failed",
+                                  f"nonce={nonce} detail={e}")
+        self.completed.add(nonce)
+        if nonce in self.answers:
+            return self.answers[nonce]
+        if nonce in self.refusals:
+            return {"nonce": nonce, "refusal": self.refusals[nonce],
+                    "route": route, "lines": None}
+        self._verdict("challenge-owner-absent" if not self.owner_ready.is_set()
+                      else "challenge-send-failed", f"nonce={nonce}")
+        return None
+    def kill_tunnel(self):
+        if self.tunnel_proc is not None and self.tunnel_proc.poll() is None:
+            self.tunnel_proc.terminate()
+        self.tunnel_alive = False
+        self.owner_ready.clear()
+        self._verdict("challenge-route-fallback", "reason=tunnel-died")
+    def stop(self):
+        self.stop_event.set()
+        _tunnel_teardown(self.tunnel_state, self.tunnel_proc)
+        self.tunnel_alive = False
+        self._verdict("challenge-teardown",
+                      f"answers={len(self.answers)} challenged={len(self.challenged)}")
 
 
 # --- REQ-064 (#496/#500) controller auto-create/teardown + verdicts -----
@@ -4254,7 +4999,21 @@ def _cli_owner_watch(cmd, argv, env):
         print(e, flush=True); return 1
     if cmd == "owner":
         return owner(ow, orr, argv[2], argv[3], argv[4])
-    owner_watch(ow, orr, argv[2], int(argv[3]))
+    decl = challenge_declaration(CONFIG.get("control") or {})
+    chal_secret = env.get(decl["auth"]["credential_name"], "")
+    endpoint = None
+    if chal_secret and decl["enabled"]:
+        endpoint = OwnerChallengeEndpoint(
+            argv[2], chal_secret, orr,
+            tunnel_url=env.get("TUNNEL_URL", ""),
+            repo=env.get("GITHUB_REPOSITORY", ""),
+            issue=CHALLENGE_ISSUE,
+            gh_token=env.get("GITHUB_TOKEN", ""))
+    elif decl["enabled"]:
+        print("REJECT challenge-secret-missing "
+              f"ref={decl['auth']['credential_name']}", flush=True)
+    owner_watch(ow, orr, argv[2], int(argv[3]),
+                **({"endpoint": endpoint} if endpoint else {}))
     return 0
 
 if __name__ == "__main__":

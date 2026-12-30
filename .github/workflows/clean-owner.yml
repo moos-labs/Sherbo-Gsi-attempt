@@ -15,8 +15,10 @@ on:
         required: false
         default: 600
       config: {type: string, required: false, default: ''}
+      tunnel_url: {type: string, required: false, default: ''}
 permissions:
   contents: read
+  issues: write
 jobs:
   owner:
     runs-on: ubuntu-latest
@@ -27,6 +29,9 @@ jobs:
       LOKI_USER_ID: ${{ secrets.LOKI_USER_ID }}
       LOKI_OWNER_READ_TOKEN: ${{ secrets.LOKI_OWNER_READ_TOKEN }}
       LOKI_OWNER_WRITE_TOKEN: ${{ secrets.LOKI_OWNER_WRITE_TOKEN }}
+      CHALLENGE_CHANNEL_SECRET: ${{ secrets.CHALLENGE_CHANNEL_SECRET }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TUNNEL_URL: ${{ inputs.tunnel_url }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2

@@ -70,7 +70,11 @@ clean-audit run). Legacy p1–p5 deleted
   an unfittable gap/duration combo rejects pre-launch by name.
   Run identity carries `github.run_attempt` and same-attempt runners
   queue on an attempt concurrency lock (#131). The challenge goes into the log source's own stream, asking
-  for the last 5 lines of every source.
+  for the last 5 lines of every source; the owner answers over the
+  REQ-065 control channel (pinggy tunnel primary, signed-comment
+  fallback named by verdict, readiness proven in setup before the
+  countdown clock), never via a per-challenge owner dispatch
+  (deprecated, deleted only after live proof).
 - The log agent belongs to the attempt owner — no other-party agent.
   It reads the logs live, line by line, moment by moment, reports
   anything strange, erroneous or unexpected to its owner (named
@@ -78,8 +82,11 @@ clean-audit run). Legacy p1–p5 deleted
   bounded+deduped, `watch-query-failed` per episode — #133; accounting
   from `AUDIT start` onward, pre-start fixtures output step-gated),
   and puts
-  its answers — only answers, never challenges — on the
-  `log agent audit` stream, using its own dedicated tokens. It
+  its answers — only answers, never challenges — over the
+  authenticated challenge channel (separate CHALLENGE_CHANNEL_SECRET,
+  domain-separated HMAC; owner never holds the command credential),
+  mirrored by the runner to the `log agent audit` stream, using
+  its own dedicated tokens. It
   answers from the actual Grafana source streams, never from memory
   or summary.
 - The runner checks every answer exactly against each source stream
