@@ -19920,6 +19920,24 @@ def test_req064_heartbeat_independent_of_exec():
     assert any(int(l.rsplit("latency_ms=", 1)[1]) >= 40
                for _, l in beats), beats
     assert any("done-498" in l for _, l in pushed), pushed
+    # verdict wiring: a named heartbeat-gap verdict exits red
+    saved_v = log_agent.control_heartbeat_verdict
+    log_agent.control_heartbeat_verdict = \
+        lambda times, bound: "runner-control-heartbeat-gap"
+    log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
+    log_agent.push = lambda src, line, tok: pushed.append(
+        (time.monotonic(), line))
+    try:
+        rc = log_agent.control_agent(
+            "w", 1, repo="o/r", secret=secret, gh_token="gh",
+            poll_s=0.2, heartbeat_s=0.5)
+    finally:
+        log_agent.control_heartbeat_verdict = saved_v
+        (log_agent.gh_get, log_agent.push,
+         log_agent._gh_post_comment) = saved
+    assert rc == 1, rc
+    assert any("runner-control-heartbeat-gap" in l
+               for _, l in pushed), pushed
 
 # [utest->req~req-064~1]
 def test_req064_fallback_pagination_run_id():
