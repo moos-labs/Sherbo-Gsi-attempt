@@ -3562,7 +3562,8 @@ def tunnel_start_cloudflared(port, bin_path=None, timeout_s=30):
     raise RuntimeError("REJECT tunnel-url-timeout")
 
 _LHR_URL_RE = re.compile(r"https://[a-z0-9-]+\.lhr\.life")
-_SERVEO_URL_RE = re.compile(r"https://[a-z0-9-]+\.serveo\.net")
+_SERVEO_URL_RE = re.compile(
+    r"Forwarding HTTP traffic from (https://[a-z0-9-]+\.serveo\.net)")
 
 def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
     cmd = bin_path if isinstance(bin_path, list) else [
@@ -3587,7 +3588,7 @@ def _tunnel_start_ssh(port, bin_path, timeout_s, extra, url_re):
             buf += chunk
             m = url_re.search(buf)
             if m:
-                return proc, m.group(0)
+                return proc, m.group(m.lastindex or 0)
         if proc.poll() is not None:
             tail = " ".join(buf.split())[-160:]
             raise RuntimeError(

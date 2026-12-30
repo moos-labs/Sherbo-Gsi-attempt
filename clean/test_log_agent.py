@@ -20018,6 +20018,8 @@ def test_req064_tunnel_ws_transport_auth():
         calls["n"] += 1
         return comments[:1] if calls["n"] == 1 else comments
     pushed = []
+    saved_ssh_bin = os.environ.get("SSH_BIN")
+    os.environ["SSH_BIN"] = "/nonexistent/ssh-509"
     saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
     log_agent.gh_get = fake_get
     log_agent.push = lambda src, line, tok: pushed.append(line)
@@ -20041,6 +20043,10 @@ def test_req064_tunnel_ws_transport_auth():
                  and " heartbeat " not in l]
         assert kinds == ["tunnel-unavailable", "ready", "exec",
                          "out", "done", "end"], kinds
+        if saved_ssh_bin is None:
+            os.environ.pop("SSH_BIN", None)
+        else:
+            os.environ["SSH_BIN"] = saved_ssh_bin
         pushed.clear(); calls["n"] = 0
         dying = [sys.executable, "-c",
                  "import sys,time; print('https://dying-one.trycloudflare.com', file=sys.stderr, flush=True); time.sleep(0.3)"]
