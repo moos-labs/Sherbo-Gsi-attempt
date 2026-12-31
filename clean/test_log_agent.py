@@ -23164,10 +23164,11 @@ def test_req065_challenge_runner_integration():
     # tunnel-death fixture: kill_tunnel fires mid-challenge, same
     # nonce re-issued over signed-comment and answered exact
     _emitted3, _posted3, _comments3 = [], [], []
-    log_agent._gh_post_comment = lambda repo, issue, tok, body: \
-        (_posted3.append(body),
-         _comments3.append({"id": len(_comments3) + 5000,
-                            "body": body}))[1]["id"]
+    def _post3(repo, issue, tok, body):
+        _posted3.append(body)
+        _comments3.append({"id": len(_comments3) + 5000, "body": body})
+        return _comments3[-1]["id"]
+    log_agent._gh_post_comment = _post3
     log_agent.control_comments = \
         lambda repo, issue, tok, state=None: list(_comments3)
     try:
@@ -23229,15 +23230,52 @@ def test_req065_challenge_runner_integration():
     assert log_agent.fixture_reason(
         _sec_fb, "tunnel-unavailable", "buffered") == \
         "challenge-fixture-control-incompatible"
-    _emitted4 = []
-    _chan4 = log_agent.ChallengeChannel(
-        run, "cmd", secret, _emitted4.append, tunnel=False,
-        fixture="tunnel-unavailable")
-    assert _chan4.start() is _chan4
-    _chan4.stop()
-    assert any("challenge-route-fallback" in l
-               and "tunnel-unavailable" in l for l in _emitted4), \
-        _emitted4
+    _emitted4, _posted4, _comments4 = [], [], []
+    _saved4 = {k: getattr(log_agent, k) for k in
+               ("_gh_post_comment", "control_comments")}
+    def _post4(repo, issue, tok, body):
+        _posted4.append(body)
+        _comments4.append({"id": len(_comments4) + 6000, "body": body})
+        return _comments4[-1]["id"]
+    log_agent._gh_post_comment = _post4
+    log_agent.control_comments = \
+        lambda repo, issue, tok, state=None: list(_comments4)
+    try:
+        # owner READY posted before the channel starts must still
+        # count: the initial comment snapshot is not all historical
+        _comments4.append({"id": 1, "body":
+            log_agent.ready_frame(secret, run)})
+        _chan4 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted4.append, repo="o/r",
+            issue=489, gh_token="tok", tunnel=False, poll_s=0.05,
+            fixture="tunnel-unavailable")
+        assert _chan4.start() is _chan4
+        assert _chan4.wait_ready(timeout=5) is True, _emitted4
+        def _reply4():
+            for _ in range(200):
+                for body in list(_posted4):
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        _nonce4 = log_agent.challenge_parse(
+                            body, secret, run)["nonce"]
+                        _comments4.append({"id": 9500, "body":
+                            log_agent.answer_frame(
+                                secret, run, _nonce4, "signed-comment",
+                                ["1", "2", "3", "4", "5"])})
+                        return
+                threading.Event().wait(0.05)
+        _t4 = threading.Thread(target=_reply4); _t4.start()
+        _got4 = _chan4.ask("feed04", 1, 123456, ["github-runner"],
+                           window_s=15)
+        _t4.join(); _chan4.stop()
+        assert _got4["route"] == "signed-comment", _got4
+        assert _got4["nonce"] == "feed04", _got4
+        assert _got4["lines"] == ["1", "2", "3", "4", "5"], _got4
+        assert any("challenge-route-fallback" in l
+                   and "tunnel-unavailable" in l for l in _emitted4), \
+            _emitted4
+    finally:
+        for _k, _v in _saved4.items():
+            setattr(log_agent, _k, _v)
 
     del log_agent.print
 

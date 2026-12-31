@@ -4633,6 +4633,13 @@ class ChallengeChannel:
         try:
             existing = control_comments(self.repo, self.issue,
                                         self.gh_token, state)
+            # #528: a signed owner READY posted before this channel
+            # started still proves readiness; only answers/refusals
+            # in the initial snapshot stay historical
+            [self._handle_owner_body(c.get("body") or "",
+                                     "signed-comment")
+             for c in existing
+             if (c.get("body") or "").startswith("LOG-AGENT-READY")]
             last_id = max([c["id"] for c in existing], default=0)
         except Exception as e:
             self._verdict("challenge-send-failed",
