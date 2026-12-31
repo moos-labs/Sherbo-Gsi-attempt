@@ -4331,8 +4331,8 @@ def test_network_fakes():
             lambda req, timeout=30: (_ for _ in ()).throw(http_error(404)))
         try:
             log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("404 log ok")
-        except urllib.error.HTTPError as e:
-            assert e.code == 404, e
+        except RuntimeError as e:
+            assert "github-api-404" in str(e), e
         log_agent.urllib.request.build_opener = opener_returning(
             lambda req, timeout=30: (_ for _ in ()).throw(http_error(500)))
         try:
@@ -10660,8 +10660,8 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
             try:
                 log_agent.fetch_job_log("o/r", "tok", 7)
                 raise AssertionError("404 accepted")
-            except urllib.error.HTTPError as e:
-                assert e.code == 404
+            except RuntimeError as e:
+                assert "github-api-404" in str(e), e
         finally:
             urllib.request.build_opener = saved_build
         assert attempts == [30] * 6 and sleeps == [10] * 5, \
