@@ -53,7 +53,7 @@ TARGETS = {
 # is exact everywhere. Coverage pct keeps the pinned co_lines
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
-    "clean/log_agent.py": 3395,  # REQ-065 #528 ready-snapshot + tunnel fixture exact
+    "clean/log_agent.py": 3424,  # REQ-065 #528 ready-snapshot + tunnel fixture exact
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,

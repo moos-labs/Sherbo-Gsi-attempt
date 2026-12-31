@@ -320,6 +320,7 @@ def test_mutmut207_log_agent_suspicious_exact():
         def folder_http(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder",
+                             "uid": "service-account:22",
                              "isGrafanaAdmin": False}
             if path.startswith("/api/datasources/uid/"):
                 return 200, {"uid": path.rsplit("/", 1)[1],
@@ -336,6 +337,8 @@ def test_mutmut207_log_agent_suspicious_exact():
             if method == "POST" and path == "/api/folders":
                 state["folders"].append(folder)
                 return 200, folder
+            if path == "/api/folders/f1/permissions":
+                return 200, {}
             if method == "GET" and path == "/api/folders/f1":
                 return 200, folder
             if method == "POST" and path == "/api/dashboards/db":
@@ -1501,6 +1504,7 @@ def test_mutmut188_grafana_folder_prove_exact():
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder",
+                             "uid": "service-account:22",
                              "isGrafanaAdmin": False}
             if path.startswith("/api/datasources/uid/"):
                 return 200, {"uid": "grafanacloud-logs", "type": "loki"}
@@ -1518,6 +1522,8 @@ def test_mutmut188_grafana_folder_prove_exact():
             if method == "POST" and path == "/api/folders":
                 state["created"] = True
                 return 200, folder
+            if path == "/api/folders/f1/permissions":
+                return 200, {}
             if path == "/api/folders/f1":
                 return 200, {**folder, "title": readback_title}
             if method == "POST" and path == "/api/dashboards/db":
@@ -2096,7 +2102,8 @@ def test_folder_per_attempt():
     def fake(method, path, body=None):
         calls.append((method, path))
         if path == "/api/user":
-            return 200, {"name": "gsi-attempt-folder"}
+            return 200, {"name": "gsi-attempt-folder",
+                         "uid": "service-account:22"}
         if path.startswith("/api/datasources/uid/"):
             return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
         if path.startswith("/api/datasources/proxy/"):
@@ -2106,6 +2113,8 @@ def test_folder_per_attempt():
         if method == "POST" and path == "/api/folders":
             f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}; state["folders"].append(f)
             return 200, f
+        if path == "/api/folders/f1/permissions":
+            return 200, {}
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
@@ -2199,6 +2208,7 @@ def test_folder_create_list_lag_120():
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder",
+                             "uid": "service-account:22",
                              "isGrafanaAdmin": False}
             if path.startswith("/api/datasources/uid/"):
                 return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
@@ -2217,6 +2227,8 @@ def test_folder_create_list_lag_120():
             if method == "POST" and path == "/api/folders":
                 state["folders"].append(folder)
                 return 200, folder
+            if path == "/api/folders/f1/permissions":
+                return 200, {}
             if method == "GET" and path == "/api/folders/f1":
                 return 200, folder
             if method == "POST" and path == "/api/dashboards/db":
@@ -2294,10 +2306,19 @@ def test_folder_creator_admin_120():
     # Editor=Edit, Viewer=View) and read back canAdmin=false; a failed
     # reset or unreadable SA uid rejects by name.
     import log_agent
-    def make_http(perm_code=200, sa_uid="service-account:22"):
-        state = {"folders": [], "dash": None, "perm_items": None}
+    def make_http(perm_code=200, sa_uid="service-account:22",
+                  folder_admin_seq=None, meta_admin_seq=None,
+                  reused=False, folder_title_seq=None):
+        state = {"folders": [], "dash": None, "perm_items": None,
+                 "perm_posts": 0, "meta_reads": 0, "folder_reads": 0}
         folder = {"uid": "f1", "title": "handoff-120-reproof",
                   "hasAcl": False, "canAdmin": True, "canEdit": True}
+        if reused:
+            folder["canAdmin"] = False
+            state["folders"].append(folder)
+        _folder_seq = list(folder_admin_seq or [])
+        _meta_seq = list(meta_admin_seq or [])
+        _title_seq = list(folder_title_seq or [])
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder", "uid": sa_uid,
@@ -2315,11 +2336,17 @@ def test_folder_creator_admin_120():
                 return 200, folder
             if method == "POST" and path == "/api/folders/f1/permissions":
                 state["perm_items"] = body["items"]
-                if perm_code == 200:
+                state["perm_posts"] += 1
+                if perm_code == 200 and not _folder_seq:
                     folder["canAdmin"] = False
                 return perm_code, {}
             if method == "GET" and path == "/api/folders/f1":
-                return 200, folder
+                state["folder_reads"] += 1
+                if _folder_seq:
+                    folder["canAdmin"] = _folder_seq.pop(0)
+                if _title_seq:
+                    folder["title"] = _title_seq.pop(0)
+                return 200, dict(folder)
             if method == "POST" and path == "/api/dashboards/db":
                 body["dashboard"]["version"] += 1
                 state["dash"] = body
@@ -2329,8 +2356,10 @@ def test_folder_creator_admin_120():
                 if state["dash"] is None:
                     return 404, {}
                 d = state["dash"]
+                state["meta_reads"] += 1
+                _admin = _meta_seq.pop(0) if _meta_seq else False
                 return 200, {"dashboard": d["dashboard"], "meta": {
-                    "folderUid": d["folderUid"], "canAdmin": False,
+                    "folderUid": d["folderUid"], "canAdmin": _admin,
                     "canEdit": True}}
             raise AssertionError((method, path))
         return fake, state
@@ -2357,6 +2386,71 @@ def test_folder_creator_admin_120():
             raise AssertionError(want)
         except RuntimeError as e:
             assert str(e) == want, e
+    # anomaly run 52912336498: permission propagation race under
+    # parallel fresh-folder creation. A: first folder GET reads
+    # canAdmin=False before the creator ACL propagates, dashboard
+    # meta then reads canAdmin=True twice before settling. The
+    # reset must run for a created folder regardless of that racy
+    # read, and meta must be bounded-polled exact, not single-shot.
+    fake, state = make_http(folder_admin_seq=[False, False],
+                            meta_admin_seq=[True, True, False])
+    out = log_agent.ensure_attempt_folder(
+        url, "tok", "handoff-120-reproof", srcs, "grafanacloud-logs",
+        http=fake, wait_s=5, poll_s=0.01)
+    assert out["created"] is True, out
+    assert state["perm_posts"] == 1, state
+    # fresh post-reset folder read, never the pre-reset snapshot
+    assert state["folder_reads"] >= 2, state
+    assert state["meta_reads"] == 3, state
+    # B: reset runs, folder readback lags canAdmin=True twice, then
+    # exact; dashboard meta lags once. Bounded polls pass both.
+    fake, state = make_http(
+        folder_admin_seq=[True, True, True, False],
+        meta_admin_seq=[True, False])
+    out = log_agent.ensure_attempt_folder(
+        url, "tok", "handoff-120-reproof", srcs, "grafanacloud-logs",
+        http=fake, wait_s=5, poll_s=0.01)
+    assert out["created"] is True and state["perm_posts"] == 1, state
+    # persistent dashboard meta canAdmin=True rejects by name at the
+    # deadline, bounded, with last values (the live reject line)
+    fake, state = make_http(meta_admin_seq=[True] * 50)
+    try:
+        log_agent.ensure_attempt_folder(
+            url, "tok", "handoff-120-reproof", srcs,
+            "grafanacloud-logs", http=fake, wait_s=0.05, poll_s=0.01)
+        raise AssertionError("persistent meta accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT dashboard-permissions-mismatch "
+                          "canAdmin=True canEdit=True"), e
+    # persistent folder canAdmin=True after reset rejects by name
+    fake, state = make_http(folder_admin_seq=[True] * 50)
+    try:
+        log_agent.ensure_attempt_folder(
+            url, "tok", "handoff-120-reproof", srcs,
+            "grafanacloud-logs", http=fake, wait_s=0.05, poll_s=0.01)
+        raise AssertionError("persistent folder admin accepted")
+    except RuntimeError as e:
+        assert "REJECT folder-permissions-mismatch" in str(e), e
+        assert "canAdmin=True" in str(e), e
+    # poll re-read identity mismatch rejects at once, not at deadline
+    fake, state = make_http(
+        folder_admin_seq=[True, True, True],
+        folder_title_seq=["handoff-120-reproof",
+                          "handoff-120-reproof", "other-attempt"])
+    try:
+        log_agent.ensure_attempt_folder(
+            url, "tok", "handoff-120-reproof", srcs,
+            "grafanacloud-logs", http=fake, wait_s=5, poll_s=0.01)
+        raise AssertionError("poll identity mismatch accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT folder-readback-mismatch "
+                          "uid=f1 http=200"), e
+    # reused folder already exact: never touched, no reset POST
+    fake, state = make_http(reused=True)
+    out = log_agent.ensure_attempt_folder(
+        url, "tok", "handoff-120-reproof", srcs, "grafanacloud-logs",
+        http=fake, wait_s=5, poll_s=0.01)
+    assert out["created"] is False and state["perm_posts"] == 0, state
 
 # [utest->req~req-012~1,req~req-013~1,req~req-014~1,req~req-015~1]
 def test_attempt_scoped_streams_and_datasource():
@@ -2413,7 +2507,8 @@ def test_attempt_scoped_streams_and_datasource():
     # folder flow: datasource + token identity verified, panels attempt-scoped
     state = {"folders": [], "dash": None, "ds": (200, {"uid": "grafanacloud-logs",
                                                        "type": "loki"}),
-             "user": (200, {"name": "gsi-attempt-folder"})}
+             "user": (200, {"name": "gsi-attempt-folder",
+                            "uid": "service-account:22"})}
     def fake(method, path, body=None):
         if path == "/api/user": return state["user"]
         if path.startswith("/api/datasources/uid/"): return state["ds"]
@@ -2424,6 +2519,8 @@ def test_attempt_scoped_streams_and_datasource():
         if method == "POST" and path == "/api/folders":
             f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}
             state["folders"].append(f); return 200, f
+        if path == "/api/folders/f1/permissions":
+            return 200, {}
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
@@ -2468,7 +2565,8 @@ def test_attempt_scoped_streams_and_datasource():
     rejects("folder-token-wrong-identity")
     state["user"] = (401, {"message": "no"})
     rejects("folder-token-wrong-identity")
-    state["user"] = (200, {"name": "gsi-attempt-folder"})
+    state["user"] = (200, {"name": "gsi-attempt-folder",
+                           "uid": "service-account:22"})
     state["folders"] = [{"uid": "f1", "title": "Sherbo-Gsi-attempt"},
                         {"uid": "f2", "title": "Sherbo-Gsi-attempt"}]
     rejects("folder-duplicate")
@@ -4412,6 +4510,7 @@ def test_small_reject_table():
             def http(method, path, body=None):
                 if path == "/api/user":
                     return 200, {"name": "gsi-attempt-folder",
+                                 "uid": "service-account:22",
                                  "isGrafanaAdmin": False}
                 if path.startswith("/api/datasources/proxy/"):
                     return 200, {"data": {"result": [{"metric": {"limit_name": "retention_period", "stack_id": "1971745"}, "value": [0, str(31 * 86400 * 10**9)]}]}}
@@ -5649,7 +5748,8 @@ def test_mutmut99_arithmetic_exact_a():
     def fake(method, path, body=None):
         calls.append((method, path))
         if path == "/api/user":
-            return 200, {"name": "gsi-attempt-folder"}
+            return 200, {"name": "gsi-attempt-folder",
+                         "uid": "service-account:22"}
         if path.startswith("/api/datasources/uid/"):
             return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
         if path.startswith("/api/datasources/proxy/"):
@@ -5659,6 +5759,8 @@ def test_mutmut99_arithmetic_exact_a():
         if method == "POST" and path == "/api/folders":
             f = {"uid": "f1", "title": body["title"], "hasAcl": False, "canAdmin": False, "canEdit": True}
             state["folders"].append(f); return 200, f
+        if path == "/api/folders/f1/permissions":
+            return 200, {}
         if method == "GET" and path == "/api/folders/f1":
             return 200, state["folders"][0]
         if method == "POST" and path == "/api/dashboards/db":
@@ -5690,6 +5792,8 @@ def test_mutmut99_arithmetic_exact_a():
     assert calls[2][0] == "GET" and "/api/datasources/proxy/" in calls[2][1], calls
     assert calls[3:] == [("GET", "/api/folders"), ("POST", "/api/folders"),
                      ("GET", "/api/folders"), ("GET", "/api/folders/f1"),
+                     ("POST", "/api/folders/f1/permissions"),
+                     ("GET", "/api/folders/f1"),
                      ("GET", "/api/dashboards/uid/sherbo-gsi-attempt"),
                      ("POST", "/api/dashboards/db"),
                      ("GET", "/api/dashboards/uid/sherbo-gsi-attempt")], calls
@@ -7855,9 +7959,11 @@ def test_buffered_control_fixtures_bound_exact():
               "tools/test_mutmut_grafana.py",
               "tools/test_governance_gate.py",
               "tools/test_tools.py")
-    cov = ("ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py "
+    cov = ("ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+           "python3 clean/coverage_gate.py "
            "2>&1 | python3 clean/log_agent.py tee")
-    seq = ("ATTEMPT_CONFIG_JSON='' python3 -c \"import sys; "
+    seq = ("ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+           "python3 -c \"import sys; "
            "sys.path.insert(0, 'clean'); import test_log_agent; "
            "test_log_agent.test_seq_lock()\" 2>&1 | "
            "python3 clean/log_agent.py tee")
@@ -8180,7 +8286,7 @@ def test_grafana_audit_134():
         try:
             log_agent.ensure_attempt_folder(
                 "https://pinkimpatiens2422.grafana.net", "tok",
-                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs", http=fake)
+                "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs", http=fake, wait_s=0.05, poll_s=0.01)
             raise AssertionError(want)
         except RuntimeError as e:
             assert want in str(e), (want, e)
@@ -9877,6 +9983,7 @@ def test_mutmut122_numeric_http_folder_push_exact():
             def http(method, path, body=None):
                 if path == "/api/user":
                     return 200, {"name": "gsi-attempt-folder",
+                                 "uid": "service-account:22",
                                  "isGrafanaAdmin": False}
                 if "grafanacloud-usage" in path:
                     return 200, {"data": {"result": [
@@ -11333,6 +11440,7 @@ def test_mutmut123_string_folder_tee_exact():
             "https://other.grafana.net", "tok", "Att", srcs, "ds1"),
             "REJECT folder-wrong-stack url=https://other.grafana.net")
         def http_factory(me=(200, {"name": "gsi-attempt-folder",
+                                   "uid": "service-account:22",
                                    "isGrafanaAdmin": False}),
                          ds=(200, {"uid": "ds1", "type": "loki"}),
                          folders=(200, []), dash_post=(200, None),
@@ -13683,7 +13791,7 @@ def test_mutmut121_string_numeric_grafana_exact():
     exact_reject(lambda: log_agent.ensure_attempt_folder(
         "https://pinkimpatiens2422.grafana.net", "tok",
         "Sherbo-Gsi-attempt", srcs, "grafanacloud-logs",
-        http=folder_fake(meta_can_admin=True, meta_can_edit=False)),
+        http=folder_fake(meta_can_admin=True, meta_can_edit=False), wait_s=0.05, poll_s=0.01),
         "REJECT dashboard-permissions-mismatch canAdmin=True "
         "canEdit=False")
 
@@ -18311,6 +18419,7 @@ def test_tpkg_tpkg_graf_14_complete():
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder",
+                             "uid": "service-account:22",
                              "isGrafanaAdmin": False}
             if path.startswith("/api/datasources/uid/"):
                 return 200, {"uid": path.rsplit("/", 1)[1], "type": "loki"}
@@ -18329,6 +18438,8 @@ def test_tpkg_tpkg_graf_14_complete():
             if method == "POST" and path == "/api/folders":
                 state["folders"].append(folder)
                 return 200, folder
+            if path == "/api/folders/f1/permissions":
+                return 200, {}
             if method == "GET" and path == "/api/folders/f1":
                 return 200, folder
             if method == "POST" and path == "/api/dashboards/db":
@@ -22788,6 +22899,42 @@ def test_req065_challenge_runner_integration():
     # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
     # tunnel-death fallback same nonce, mirror shape, legacy verdict.
     import log_agent
+    # env isolation (run 52912351062): CHALLENGE_FIXTURE is dispatch
+    # state for the audit + prove steps only; job-level env leaked it
+    # into the fixtures step, whose prove() tests then failed with
+    # verdict FAIL reasons=challenge-fixture-route. Fixtures assert
+    # default config, so both fixture commands pin it to none (the
+    # ATTEMPT_CONFIG_JSON='' precedent) and the audit job env must
+    # not carry it at all.
+    for _wf in (".github/workflows/clean-audit.yml",
+                ".github/workflows/runner-handoff-120.yml"):
+        _text = open(_wf).read()
+        for _marker in ("\n  audit:\n", "\n  prove:\n",
+                        "- name: fixtures\n", "- name: audit\n"):
+            assert _marker in _text, (_wf, _marker)
+        _audit_job = _text[_text.index("\n  audit:\n"):]
+        _audit_head = _audit_job[:_audit_job.index("    steps:")]
+        assert "CHALLENGE_FIXTURE" not in _audit_head, _wf
+        # scope-exact: pinned none inside the fixtures step only,
+        # dispatch binding inside the audit step and prove job only
+        _fixtures = _text.split("- name: fixtures\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        assert _fixtures.count(
+            "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+            "python3 clean/coverage_gate.py") == 1, _wf
+        assert _fixtures.count(
+            "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+            "python3 -c") == 1, _wf
+        _audit_step = _text.split("- name: audit\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        assert _audit_step.count(
+            "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}") == 1, _wf
+        _prove_job = _text[_text.index("\n  prove:\n"):]
+        _prove_head = _prove_job[:_prove_job.index("    steps:")]
+        assert _prove_head.count(
+            "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}") == 1, _wf
+        assert _text.count(
+            "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}") == 2, _wf
     # fake AUDIT/RUNTIME lines must not reach the job log: prove counts
     # them in the audit job log and watch gates from AUDIT start
     log_agent.print = lambda *a, **k: None
@@ -22886,7 +23033,14 @@ def test_req065_challenge_runner_integration():
         monotonic=lambda: _clock["t"], time=lambda: _clock["t"],
         sleep=lambda s: _clock.__setitem__("t", _clock["t"] + s),
         time_ns=lambda: 123456789000000000)
-    log_agent.plant = lambda *a, **kw: None
+    _planted, _query_delay = [], {"n": 0}
+    log_agent.plant = lambda body, *a, **kw: _planted.append(body)
+    def _fake_query(src, tok, end_ns=None, run=None, **kw):
+        if _query_delay["n"] > 0:
+            _query_delay["n"] -= 1
+            return []
+        return [["1", f"planted@source {b}"] for b in _planted]
+    log_agent.query = _fake_query
     _expected = ["l1", "l2", "l3", "l4", "l5"]
     log_agent.expected_last5 = lambda tok, ts, r: list(_expected)
     _pushed = []
@@ -22917,6 +23071,34 @@ def test_req065_challenge_runner_integration():
                 {"refusal": "bogus-nonce", "route": "tunnel",
                  "lines": None}))
         assert _r["reason"] == "challenge-refused", _r
+        # heavy900 run 52915430641: tee ~36s behind, owner refused
+        # bogus-nonce because the planted CHALLENGE had not reached
+        # the source stream. do_challenge must bounded-wait until
+        # the planted nonce is queryable before channel.ask, inside
+        # the answer window; never queryable rejects by name and
+        # ask is never called.
+        _clock["t"] = 1000.0
+        _query_delay["n"] = 30
+        _ask_at = []
+        class _SlowChan(_Chan):
+            def ask(self, nonce, cycle, ts, sources, window_s=180):
+                _ask_at.append(_clock["t"])
+                return super().ask(nonce, cycle, ts, sources,
+                                   window_s=window_s)
+        _r = log_agent.do_challenge(
+            "wt", "rt", 5, 1, 0, channel=_SlowChan(
+                {"lines": list(_expected), "route": "tunnel"}))
+        assert _r["ok"] and _ask_at and _ask_at[0] >= 1030, (_r, _ask_at)
+        _clock["t"] = 1000.0
+        _query_delay["n"] = 999
+        _ask_at.clear()
+        _r = log_agent.do_challenge(
+            "wt", "rt", 6, 1, 0, window_s=40, channel=_SlowChan(
+                {"lines": list(_expected), "route": "tunnel"}))
+        assert not _r["ok"], _r
+        assert _r["reason"] == "challenge-plant-not-queryable", _r
+        assert _ask_at == [], _ask_at
+        _query_delay["n"] = 0
         # start_challenge_channel: legacy, buffered, unarmed, secrets,
         # fallback gate, derived credentials, async emit wiring
         import copy as _copy, hashlib as _hl, hmac as _hm
@@ -23242,7 +23424,14 @@ def test_req065_challenge_runner_integration():
         lambda repo, issue, tok, state=None: list(_comments4)
     try:
         # owner READY posted before the channel starts must still
-        # count: the initial comment snapshot is not all historical
+        # count: the initial comment snapshot is not all historical.
+        # Heavy900: 50 foreign historical READYs in that snapshot
+        # must be skipped silently (each verdict line queued on the
+        # tee and delayed the planted nonce ~36s); only the own
+        # signed READY counts, exactly one challenge-ready verdict.
+        for _i in range(50):
+            _comments4.append({"id": 100 + _i, "body":
+                log_agent.ready_frame(secret, f"foreign-{_i}")})
         _comments4.append({"id": 1, "body":
             log_agent.ready_frame(secret, run)})
         _chan4 = log_agent.ChallengeChannel(
@@ -23273,6 +23462,25 @@ def test_req065_challenge_runner_integration():
         assert any("challenge-route-fallback" in l
                    and "tunnel-unavailable" in l for l in _emitted4), \
             _emitted4
+        assert not any("challenge-answer-unreadable" in l
+                       for l in _emitted4), _emitted4
+        assert sum("challenge-ready" in l for l in _emitted4) == 1, \
+            _emitted4
+        # foreign-only snapshot: not ready, zero verdicts
+        _comments4.clear()
+        _comments4.extend({"id": 200 + _i, "body":
+            log_agent.ready_frame("other-secret", run)}
+            for _i in range(10))
+        _comments4.append({"id": 300, "body": "ordinary comment"})
+        _emitted5 = []
+        _chan5 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted5.append, repo="o/r",
+            issue=489, gh_token="ght", tunnel=False, poll_s=0.05)
+        _chan5.start()
+        threading.Event().wait(0.3)
+        assert not _chan5.owner_ready.is_set(), _emitted5
+        assert _emitted5 == [], _emitted5
+        _chan5.stop()
     finally:
         for _k, _v in _saved4.items():
             setattr(log_agent, _k, _v)
