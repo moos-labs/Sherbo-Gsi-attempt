@@ -17851,8 +17851,8 @@ def test_mutmut219_survivors_accounting_retry_exact():
     try:
         try:
             la.fetch_job_log("o/r", "tok", 42)
-        except la.urllib.error.HTTPError as e:
-            assert e.code == 404
+        except RuntimeError as e:
+            assert "github-api-404" in str(e), e
         assert len(calls) == 6 and sleeps == [10] * 5, (calls, sleeps)
     finally:
         la.urllib.request.build_opener = real_build
