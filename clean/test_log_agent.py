@@ -23241,14 +23241,16 @@ def test_req065_challenge_runner_integration():
     log_agent.control_comments = \
         lambda repo, issue, tok, state=None: list(_comments4)
     try:
+        # owner READY posted before the channel starts must still
+        # count: the initial comment snapshot is not all historical
+        _comments4.append({"id": 1, "body":
+            log_agent.ready_frame(secret, run)})
         _chan4 = log_agent.ChallengeChannel(
             run, "cmd", secret, _emitted4.append, repo="o/r",
             issue=489, gh_token="tok", tunnel=False, poll_s=0.05,
             fixture="tunnel-unavailable")
         assert _chan4.start() is _chan4
-        _comments4.append({"id": 1, "body":
-            log_agent.ready_frame(secret, run)})
-        assert _chan4.wait_ready(timeout=5) is True
+        assert _chan4.wait_ready(timeout=5) is True, _emitted4
         def _reply4():
             for _ in range(200):
                 for body in list(_posted4):
