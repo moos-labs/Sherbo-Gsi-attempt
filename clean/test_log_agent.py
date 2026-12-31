@@ -10643,8 +10643,8 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
                 try:
                     log_agent.fetch_job_log("o/r", "tok", 7)
                     raise AssertionError(f"code {code} accepted")
-                except urllib.error.HTTPError as e:
-                    assert e.code == code
+                except RuntimeError as e:
+                    assert f"github-api-{code}" in str(e), e
             finally:
                 urllib.request.build_opener = saved_build
         attempts = []
@@ -23158,11 +23158,32 @@ def test_req065_challenge_runner_integration():
         _t3.join(); _chan3.stop()
         assert _killed == [1], _killed
         assert _got3["route"] == "signed-comment", _got3
+        assert _got3["nonce"] == "feed03", _got3
+        assert _got3["lines"] == ["1", "2", "3", "4", "5"], _got3
         assert any("challenge-route-fallback" in l
                    and "tunnel-died" in l for l in _emitted3), _emitted3
     finally:
         for _k, _v in _saved2.items():
             setattr(log_agent, _k, _v)
+
+    # prove fixture gate exact, never false-green (cubic P1)
+    _sec_fb = ("AUDIT cycle=1 nonce=a expected=5 received=5 "
+               "exact=true response_time_s=3 route=signed-comment\n"
+               "LOG-AGENT-VERDICT challenge-route-fallback "
+               "reason=tunnel-unavailable fixture=true\n")
+    assert log_agent.fixture_reason(_sec_fb, "tunnel-unavailable") \
+        is None
+    assert log_agent.fixture_reason(
+        _sec_fb.replace("signed-comment", "tunnel"),
+        "tunnel-unavailable") == "challenge-fixture-route"
+    assert log_agent.fixture_reason(_sec_fb, "tunnel-death") == \
+        "challenge-fixture-route"
+    assert log_agent.fixture_reason(
+        _sec_fb.replace("tunnel-unavailable", "tunnel-died"),
+        "tunnel-death") is None
+    assert log_agent.fixture_reason("", "none") is None
+    assert log_agent.fixture_reason("", "bogus") == \
+        "challenge-fixture-invalid"
 
     del log_agent.print
 

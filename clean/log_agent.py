@@ -2486,7 +2486,9 @@ def fetch_job_log(repo, token, job_id):
                 time.sleep(10); continue
             wait = _gh_retry_wait(e, attempt)
             if wait is None:
-                raise
+                raise RuntimeError(
+                    f"REJECT reason=github-api-{e.code} path={path} "
+                    f"attempts={attempt}") from None
             if attempt >= GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
@@ -3022,6 +3024,8 @@ def prove(rtoken, control, wtoken=""):
             "route=" in l for l in re.findall(
                 r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", section)):
         reasons.append("challenge-route-unrecorded")
+    if (fr := fixture_reason(section, challenge_fixture())):
+        reasons.append(fr)
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
     elif inter["interleaved"] != "true": reasons.append("not-interleaved")
@@ -4315,6 +4319,29 @@ def challenge_fixture(env=None):
             f"REJECT challenge-fixture-invalid fixture={fixture!r} "
             f"allowed={','.join(CHALLENGE_FIXTURES)}")
     return fixture
+
+def fixture_reason(section, fixture):
+    """#528 prove gate: fixture proof exact or named reason, never
+    false-green. tunnel-unavailable: every exact cycle route=
+    signed-comment + fallback verdict. tunnel-death: fallback
+    tunnel-died verdict + at least one signed-comment exact cycle."""
+    if fixture == "none":
+        return None
+    routes = re.findall(
+        r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*route=(\S+)", section)
+    if fixture == "tunnel-unavailable":
+        if routes and all(r == "signed-comment" for r in routes) \
+                and "challenge-route-fallback" in section \
+                and "tunnel-unavailable" in section:
+            return None
+        return "challenge-fixture-route"
+    if fixture == "tunnel-death":
+        if "signed-comment" in routes \
+                and "challenge-route-fallback" in section \
+                and "tunnel-died" in section:
+            return None
+        return "challenge-fixture-route"
+    return "challenge-fixture-invalid"
 
 def deletion_criteria(checks):
     """#529/#530: audit-transport deletion blocked by name while any

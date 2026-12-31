@@ -58,6 +58,7 @@ jobs:
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}
       CONTROL: ${{ inputs.control }}
+      CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
       DURATION_S: ${{ inputs.duration_s }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -196,6 +197,7 @@ jobs:
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: ${{ needs.audit.outputs.run_id }}
       CONTROL: ${{ inputs.control }}
+      CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
