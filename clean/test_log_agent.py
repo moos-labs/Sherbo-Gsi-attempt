@@ -4331,14 +4331,14 @@ def test_network_fakes():
             lambda req, timeout=30: (_ for _ in ()).throw(http_error(404)))
         try:
             log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("404 log ok")
-        except urllib.error.HTTPError as e:
-            assert e.code == 404, e
+        except RuntimeError as e:
+            assert str(e).startswith("REJECT reason=github-api-404 "), e
         log_agent.urllib.request.build_opener = opener_returning(
             lambda req, timeout=30: (_ for _ in ()).throw(http_error(500)))
         try:
             log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("500 log ok")
-        except urllib.error.HTTPError as e:
-            assert e.code == 500, e
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-500" in str(e), e
         # dispatch_owner posts inputs to the owner workflow, ref from env
         saved_env = dict(os.environ)
         os.environ.update({"GITHUB_TOKEN": "ght", "GITHUB_REPOSITORY": "o/r",
@@ -7654,7 +7654,11 @@ def test_tpkg_tpkg_ctrl_09_complete():
         ".github/workflows/clean-audit.yml": {
             **audit_inputs,
             "attempt_config": {"type": "string", "required": "false",
-                               "default": ""}},
+                               "default": ""},
+            "challenge_fixture": {"type": "choice", "default": "none",
+                                  "options": ["none",
+                                              "tunnel-unavailable",
+                                              "tunnel-death"]}},
         ".github/workflows/clean-owner.yml": {
             "mode": {"type": "choice", "required": "false",
                      "default": "answer",
@@ -7704,7 +7708,12 @@ def test_tpkg_tpkg_ctrl_09_complete():
         ".github/workflows/runner-control.yml": {
             "duration_s": {"type": "number", "required": "false",
                            "default": "600"}},
-        ".github/workflows/runner-handoff-120.yml": audit_inputs,
+        ".github/workflows/runner-handoff-120.yml": {
+            **audit_inputs,
+            "challenge_fixture": {"type": "choice", "default": "none",
+                                  "options": ["none",
+                                              "tunnel-unavailable",
+                                              "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -10639,8 +10648,8 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
                 try:
                     log_agent.fetch_job_log("o/r", "tok", 7)
                     raise AssertionError(f"code {code} accepted")
-                except urllib.error.HTTPError as e:
-                    assert e.code == code
+                except RuntimeError as e:
+                    assert f"github-api-{code}" in str(e), e
             finally:
                 urllib.request.build_opener = saved_build
         attempts = []
@@ -10656,8 +10665,8 @@ def test_mutmut122_numeric_gh_diag_prove_cli_exact():
             try:
                 log_agent.fetch_job_log("o/r", "tok", 7)
                 raise AssertionError("404 accepted")
-            except urllib.error.HTTPError as e:
-                assert e.code == 404
+            except RuntimeError as e:
+                assert str(e).startswith("REJECT reason=github-api-404 "), e
         finally:
             urllib.request.build_opener = saved_build
         assert attempts == [30] * 6 and sleeps == [10] * 5, \
@@ -17847,8 +17856,8 @@ def test_mutmut219_survivors_accounting_retry_exact():
     try:
         try:
             la.fetch_job_log("o/r", "tok", 42)
-        except la.urllib.error.HTTPError as e:
-            assert e.code == 404
+        except RuntimeError as e:
+            assert str(e).startswith("REJECT reason=github-api-404 "), e
         assert len(calls) == 6 and sleeps == [10] * 5, (calls, sleeps)
     finally:
         la.urllib.request.build_opener = real_build
@@ -23050,6 +23059,185 @@ def test_req065_challenge_runner_integration():
         for _k, _v in _saved.items():
             setattr(log_agent, _k, _v)
 
+    # #528/#530 fixture + buffered 403 root: fetch_job_log shares
+    # gh_get bounded 403/429/5xx backoff, terminal named REJECT
+    # (never raw HTTPError traceback); challenge fixture validated
+    # by name, tunnel-unavailable forces signed-comment, tunnel-
+    # death kills the tunnel mid-challenge (kill_tunnel caller).
+    import io as _io, urllib.error as _ue, urllib.request as _ur
+    _saved2 = {k: getattr(log_agent, k) for k in
+               ("time", "_gh_post_comment", "control_comments")}
+    _sleeps = []
+    log_agent.time = _types.SimpleNamespace(
+        monotonic=_real_time.monotonic, time=_real_time.time,
+        sleep=lambda s: _sleeps.append(s),
+        time_ns=_real_time.time_ns)
+    class _Resp:
+        def __init__(self, body): self._b = body
+        def read(self): return self._b
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def _http(code, headers=None):
+        return _ue.HTTPError("u", code, "e", headers or {},
+                             _io.BytesIO(b""))
+    _calls = []
+    def _opener(fn):
+        return lambda *a: _types.SimpleNamespace(open=fn)
+    _saved_build = _ur.build_opener
+    try:
+        def _403_then_ok(req, timeout=30):
+            _calls.append(1)
+            if len(_calls) < 3:
+                raise _http(403, {"Retry-After": "7"})
+            return _Resp(b"log after 403")
+        _ur.build_opener = _opener(_403_then_ok)
+        assert log_agent.fetch_job_log("o/r", "t", 7) == \
+            "log after 403"
+        assert _sleeps == [7, 7], _sleeps
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(403, {"Retry-After": "9999"})))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("persistent 403 accepted")
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-403" in str(e), e
+            assert "attempts=1" in str(e), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(500)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("persistent 500 accepted")
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-500" in str(e), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(400)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("400 accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT reason=github-api-400 "), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _ue.URLError("down")))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("transport accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT reason=github-api-transport "), e
+    finally:
+        _ur.build_opener = _saved_build
+    # prove/control-check fetch reject by name, never traceback
+    _saved3 = {k: getattr(log_agent, k) for k in
+               ("RUN", "_github_env", "_jobs_or_reject",
+                "fetch_job_log")}
+    try:
+        log_agent.RUN = "clean-1-1"
+        log_agent._github_env = lambda control: ("gh", "o/r", "1")
+        log_agent._jobs_or_reject = lambda *a: [
+            {"name": "prove", "id": 1, "conclusion": "failure"},
+            {"name": "audit", "id": 2, "conclusion": "success"}]
+        def _reject_fetch(repo, gh, job_id):
+            raise RuntimeError(
+                "REJECT reason=github-api-403 path=/x attempts=5")
+        log_agent.fetch_job_log = _reject_fetch
+        assert log_agent.control_check("buffered") == 1
+        assert log_agent.prove("rt", "none") == 1
+    finally:
+        for _k, _v in _saved3.items():
+            setattr(log_agent, _k, _v)
+    assert log_agent.challenge_fixture({}) == "none"
+    assert log_agent.challenge_fixture(
+        {"CHALLENGE_FIXTURE": "tunnel-unavailable"}) == \
+        "tunnel-unavailable"
+    assert log_agent.challenge_fixture(
+        {"CHALLENGE_FIXTURE": "tunnel-death"}) == "tunnel-death"
+    try:
+        log_agent.challenge_fixture({"CHALLENGE_FIXTURE": "bogus"})
+        raise AssertionError("bogus fixture accepted")
+    except RuntimeError as e:
+        assert "challenge-fixture-invalid" in str(e), e
+    # tunnel-death fixture: kill_tunnel fires mid-challenge, same
+    # nonce re-issued over signed-comment and answered exact
+    _emitted3, _posted3, _comments3 = [], [], []
+    log_agent._gh_post_comment = lambda repo, issue, tok, body: \
+        (_posted3.append(body),
+         _comments3.append({"id": len(_comments3) + 5000,
+                            "body": body}))[1]["id"]
+    log_agent.control_comments = \
+        lambda repo, issue, tok, state=None: list(_comments3)
+    try:
+        _chan3 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted3.append, repo="o/r",
+            issue=489, gh_token="t", tunnel=False, poll_s=0.05,
+            fixture="tunnel-death")
+        _chan3.start()
+        _chan3.owner_ready.set(); _chan3.tunnel_alive = True
+        _killed = []
+        _orig_kill = _chan3.kill_tunnel
+        _chan3.kill_tunnel = lambda: (_killed.append(1),
+                                      _orig_kill())
+        _chan3.send_owner = lambda body: True
+        def _reply3():
+            for _ in range(200):
+                for body in list(_posted3):
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        _nonce = log_agent.challenge_parse(
+                            body, secret, run)["nonce"]
+                        _comments3.append({"id": 9000, "body":
+                            log_agent.answer_frame(
+                                secret, run, _nonce, "signed-comment",
+                                ["1", "2", "3", "4", "5"])})
+                        return
+                threading.Event().wait(0.05)
+        _t3 = threading.Thread(target=_reply3); _t3.start()
+        _got3 = _chan3.ask("feed03", 1, 123456, ["github-runner"],
+                           window_s=15)
+        _t3.join(); _chan3.stop()
+        assert _killed == [1], _killed
+        assert _got3["route"] == "signed-comment", _got3
+        assert _got3["nonce"] == "feed03", _got3
+        assert _got3["lines"] == ["1", "2", "3", "4", "5"], _got3
+        assert any("challenge-route-fallback" in l
+                   and "tunnel-died" in l for l in _emitted3), _emitted3
+    finally:
+        for _k, _v in _saved2.items():
+            setattr(log_agent, _k, _v)
+
+    # prove fixture gate exact, never false-green (cubic P1)
+    _sec_fb = ("AUDIT cycle=1 nonce=a expected=5 received=5 "
+               "exact=true response_time_s=3 route=signed-comment\n"
+               "LOG-AGENT-VERDICT challenge-route-fallback "
+               "reason=tunnel-unavailable fixture=true\n")
+    assert log_agent.fixture_reason(_sec_fb, "tunnel-unavailable") \
+        is None
+    assert log_agent.fixture_reason(
+        _sec_fb.replace("signed-comment", "tunnel"),
+        "tunnel-unavailable") == "challenge-fixture-route"
+    assert log_agent.fixture_reason(_sec_fb, "tunnel-death") == \
+        "challenge-fixture-route"
+    assert log_agent.fixture_reason(
+        _sec_fb.replace("tunnel-unavailable", "tunnel-died"),
+        "tunnel-death") is None
+    assert log_agent.fixture_reason("", "none") is None
+    assert log_agent.fixture_reason("", "bogus") == \
+        "challenge-fixture-invalid"
+    assert log_agent.fixture_reason(
+        _sec_fb, "tunnel-unavailable", "buffered") == \
+        "challenge-fixture-control-incompatible"
+    _emitted4 = []
+    _chan4 = log_agent.ChallengeChannel(
+        run, "cmd", secret, _emitted4.append, tunnel=False,
+        fixture="tunnel-unavailable")
+    assert _chan4.start() is _chan4
+    _chan4.stop()
+    assert any("challenge-route-fallback" in l
+               and "tunnel-unavailable" in l for l in _emitted4), \
+        _emitted4
 
     del log_agent.print
 

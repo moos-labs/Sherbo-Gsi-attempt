@@ -1776,7 +1776,8 @@ def start_challenge_channel(wtoken, control, env=None):
                  hashlib.sha256).hexdigest(), emit,
         repo=env.get("GITHUB_REPOSITORY", ""), issue=CHALLENGE_ISSUE,
         gh_token=env.get("GITHUB_TOKEN", ""), wtoken=wtoken,
-        tunnel=True, poll_s=1)
+        tunnel=challenge_fixture(env) != "tunnel-unavailable",
+        poll_s=1, fixture=challenge_fixture(env))
     channel.async_push = async_push
     channel.mirror_push = (AsyncEmit(push, wtoken, source=AUDIT_SRC)
                            if wtoken else None)
@@ -2391,6 +2392,33 @@ def interleave(vals):
 GH_GET_MAX_ATTEMPTS = 5
 GH_GET_MAX_WAIT_S = 120
 
+def _gh_retry_wait(e, attempt):
+    """Shared bounded GitHub backoff (#320/#528): wait seconds for
+    403/429/5xx honouring Retry-After/reset, else None."""
+    if e.code not in (403, 429) and not 500 <= e.code < 600:
+        return None
+    headers = {str(k).lower(): str(v)
+               for k, v in (e.headers.items() if e.headers else [])}
+    retry_after = headers.get("retry-after", "")
+    reset = headers.get("x-ratelimit-reset", "")
+    if retry_after.isdigit():
+        return int(retry_after)
+    if retry_after:
+        # Retry-After HTTP-date form (cubic PR #323): honour
+        # the server-directed delay, never retry early
+        import email.utils
+        try:
+            when = email.utils.parsedate_to_datetime(retry_after)
+            return max(0, int(when.timestamp()) - int(time.time()))
+        except (TypeError, ValueError, OverflowError):
+            return 60 if e.code in (403, 429) else \
+                min(5 * 2 ** (attempt - 1), 40)
+    if headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+        return max(0, int(reset) - int(time.time()))
+    if e.code in (403, 429):
+        return 60  # headerless secondary limit: GitHub guidance
+    return min(5 * 2 ** (attempt - 1), 40)
+
 def gh_get(path, token):
     waited = 0
     for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):
@@ -2402,37 +2430,8 @@ def gh_get(path, token):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            headers = {str(k).lower(): str(v)
-                       for k, v in (e.headers.items()
-                                    if e.headers else [])}
-            if e.code not in (403, 429) and not 500 <= e.code < 600:
-                raise RuntimeError(
-                    f"REJECT reason=github-api-{e.code} path={path} "
-                    f"attempts={attempt}") from None
-            retry_after = headers.get("retry-after", "")
-            reset = headers.get("x-ratelimit-reset", "")
-            if retry_after.isdigit():
-                wait = int(retry_after)
-            elif retry_after:
-                # Retry-After HTTP-date form (cubic PR #323): honour
-                # the server-directed delay, never retry early
-                import email.utils
-                try:
-                    when = email.utils.parsedate_to_datetime(
-                        retry_after)
-                    wait = max(0, int(when.timestamp())
-                               - int(time.time()))
-                except (TypeError, ValueError, OverflowError):
-                    wait = 60 if e.code in (403, 429) else \
-                        min(5 * 2 ** (attempt - 1), 40)
-            elif headers.get("x-ratelimit-remaining") == "0" \
-                    and reset.isdigit():
-                wait = max(0, int(reset) - int(time.time()))
-            elif e.code in (403, 429):
-                wait = 60  # headerless secondary limit: GitHub guidance
-            else:
-                wait = min(5 * 2 ** (attempt - 1), 40)
-            if attempt == GH_GET_MAX_ATTEMPTS \
+            wait = _gh_retry_wait(e, attempt)
+            if wait is None or attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-{e.code} path={path} "
@@ -2463,11 +2462,17 @@ def _jobs_or_reject(control, gh, repo, run_id):
         return None
 
 def fetch_job_log(repo, token, job_id):
+    """Job log fetch sharing gh_get bounded 403/429/5xx backoff
+    (#528 buffered root: raw 403 traceback killed control-check).
+    404 keeps its 6-attempt/10s late-log retry exact; terminal
+    rate-limit/transport rejects by name, never a traceback."""
+    path = f"/repos/{repo}/actions/jobs/{job_id}/logs"
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
+        f"https://api.github.com{path}",
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     class NoRedir(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k): return None
+    waited = 0
     for attempt in range(6):
         try:
             with urllib.request.build_opener(NoRedir).open(req, timeout=30) as r:
@@ -2478,7 +2483,28 @@ def fetch_job_log(repo, token, job_id):
                     return r.read().decode("utf-8", "replace")
             if e.code == 404 and attempt < 5:
                 time.sleep(10); continue
-            raise
+            wait = _gh_retry_wait(e, attempt + 1)
+            if wait is None:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-{e.code} path={path} "
+                    f"attempts={attempt + 1}") from None
+            if attempt + 1 >= GH_GET_MAX_ATTEMPTS \
+                    or waited + wait > GH_GET_MAX_WAIT_S:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-{e.code} path={path} "
+                    f"attempts={attempt + 1}") from None
+            waited += wait
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError,
+                ConnectionError, http.client.HTTPException):
+            wait = min(5 * 2 ** attempt, 40)
+            if attempt + 1 >= GH_GET_MAX_ATTEMPTS \
+                    or waited + wait > GH_GET_MAX_WAIT_S:
+                raise RuntimeError(
+                    f"REJECT reason=github-api-transport "
+                    f"path={path} attempts={attempt + 1}") from None
+            waited += wait
+            time.sleep(wait)
 
 class DiagHang(Exception):
     pass
@@ -2894,8 +2920,12 @@ def control_check(control, wtoken="", rtoken=""):
         print(line)
         _emit_results([line], wtoken, rtoken, control)
         return 1
-    prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
-    audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
+    try:
+        prove_log = fetch_job_log(repo, gh, by["prove"]["id"])
+        audit_log = fetch_job_log(repo, gh, by["audit"]["id"])
+    except RuntimeError as e:
+        print(f"{e} control={control}", flush=True)
+        return 1
     named = named_red(prove_log, audit_log, control)
     # #129: exactly the expected reason set (plus the cannot-be-goal
     # marker); any extra reason is a second defect hiding behind the
@@ -2928,7 +2958,11 @@ def prove(rtoken, control, wtoken=""):
     if jobs is None:
         return 1
     audit_job = [j for j in jobs if j["name"] == "audit"][0]
-    log = fetch_job_log(repo, gh, audit_job["id"])
+    try:
+        log = fetch_job_log(repo, gh, audit_job["id"])
+    except RuntimeError as e:
+        print(f"{e} control={control}", flush=True)
+        return 1
     # Loki ingestion lags the last pushes; poll bounded for seq continuity
     # so a lagging query cannot fake a seq-gap (lossy keeps its own red)
     for attempt in range(13):
@@ -2989,6 +3023,8 @@ def prove(rtoken, control, wtoken=""):
             "route=" in l for l in re.findall(
                 r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", section)):
         reasons.append("challenge-route-unrecorded")
+    if (fr := fixture_reason(section, challenge_fixture(), control)):
+        reasons.append(fr)
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
     elif inter["interleaved"] != "true": reasons.append("not-interleaved")
@@ -4269,6 +4305,45 @@ def challenge_route_verdict(route, run):
                 "route=legacy-dispatch replacement=control-channel")
     return None
 
+CHALLENGE_FIXTURES = ("none", "tunnel-unavailable", "tunnel-death")
+
+def challenge_fixture(env=None):
+    """#528/#530 live fixture selector, validated by name: none
+    (default), tunnel-unavailable (signed-comment only proof),
+    tunnel-death (kill_tunnel mid-challenge, same-nonce fallback)."""
+    env = os.environ if env is None else env
+    fixture = env.get("CHALLENGE_FIXTURE") or "none"
+    if fixture not in CHALLENGE_FIXTURES:
+        raise RuntimeError(
+            f"REJECT challenge-fixture-invalid fixture={fixture!r} "
+            f"allowed={','.join(CHALLENGE_FIXTURES)}")
+    return fixture
+
+def fixture_reason(section, fixture, control="none"):
+    """#528 prove gate: fixture proof exact or named reason, never
+    false-green. tunnel-unavailable: every exact cycle route=
+    signed-comment + fallback verdict. tunnel-death: fallback
+    tunnel-died verdict + at least one signed-comment exact cycle."""
+    if fixture == "none":
+        return None
+    if control != "none":
+        return "challenge-fixture-control-incompatible"
+    routes = re.findall(
+        r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*route=(\S+)", section)
+    if fixture == "tunnel-unavailable":
+        if routes and all(r == "signed-comment" for r in routes) \
+                and "challenge-route-fallback" in section \
+                and "tunnel-unavailable" in section:
+            return None
+        return "challenge-fixture-route"
+    if fixture == "tunnel-death":
+        if "signed-comment" in routes \
+                and "challenge-route-fallback" in section \
+                and "tunnel-died" in section:
+            return None
+        return "challenge-fixture-route"
+    return "challenge-fixture-invalid"
+
 def deletion_criteria(checks):
     """#529/#530: audit-transport deletion blocked by name while any
     criterion is unchecked; returns the missing criterion names."""
@@ -4454,11 +4529,12 @@ class ChallengeChannel:
     fallback poll; first valid answer per nonce wins across routes."""
     def __init__(self, run, command_secret, challenge_secret, emit,
                  repo="", issue=CHALLENGE_ISSUE, gh_token="",
-                 wtoken="", tunnel=True, poll_s=2):
+                 wtoken="", tunnel=True, poll_s=2, fixture="none"):
         self.run, self.command_secret = run, command_secret
         self.challenge_secret, self.emit = challenge_secret, emit
         self.repo, self.issue, self.gh_token = repo, issue, gh_token
         self.wtoken, self.want_tunnel, self.poll_s = wtoken, tunnel, poll_s
+        self.fixture = fixture
         self.challenged, self.completed, self.answers = set(), set(), {}
         self.refusals, self.events, self.parts = {}, {}, {}
         self.owner_ready, self.stop_event = threading.Event(), threading.Event()
@@ -4468,6 +4544,9 @@ class ChallengeChannel:
     def _verdict(self, name, detail=""):
         self.emit(f"LOG-AGENT-VERDICT {name} run={self.run} {detail}".strip())
     def start(self):
+        if self.fixture == "tunnel-unavailable":
+            self._verdict("challenge-route-fallback",
+                          "reason=tunnel-unavailable fixture=true")
         if self.want_tunnel:
             try:
                 listener = tunnel_listen()
@@ -4598,6 +4677,11 @@ class ChallengeChannel:
             try:
                 if self.send_owner(frame):
                     route = "tunnel"
+                    if self.fixture == "tunnel-death":
+                        # #528 fixture: genuine mid-challenge death,
+                        # kill_tunnel caller; ask loop re-issues the
+                        # same nonce over signed-comment
+                        threading.Timer(1.0, self.kill_tunnel).start()
             except Exception:
                 route = None
         if route is None:

@@ -22,6 +22,13 @@ on:
       duration_s:
         type: number
         default: 90
+      challenge_fixture:
+        type: choice
+        default: none
+        options:
+          - none
+          - tunnel-unavailable
+          - tunnel-death
 concurrency:
   # #131 same-attempt lock: one runner per attempt at a time (queued,
   # never cancelled); generated runners pin their attempt literally
@@ -51,6 +58,7 @@ jobs:
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}
       CONTROL: ${{ inputs.control }}
+      CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
       DURATION_S: ${{ inputs.duration_s }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -162,6 +170,7 @@ jobs:
           RUNNER_CONTROL_SECRET: ${{ secrets.RUNNER_CONTROL_SECRET }}
           CHALLENGE_CHANNEL_SECRET: ${{ secrets.CHALLENGE_CHANNEL_SECRET }}
           CHALLENGE_CHANNEL: "1"
+          CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
         run: |
           set -o pipefail
           python3 clean/log_agent.py audit 2>&1 | python3 clean/log_agent.py tee
@@ -188,6 +197,7 @@ jobs:
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: ${{ needs.audit.outputs.run_id }}
       CONTROL: ${{ inputs.control }}
+      CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
