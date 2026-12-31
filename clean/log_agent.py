@@ -3024,7 +3024,10 @@ def prove(rtoken, control, wtoken=""):
             "route=" in l for l in re.findall(
                 r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", section)):
         reasons.append("challenge-route-unrecorded")
-    if (fr := fixture_reason(section, challenge_fixture())):
+    _fx = challenge_fixture()
+    if _fx != "none" and control != "none":
+        reasons.append("challenge-fixture-control-incompatible")
+    elif (fr := fixture_reason(section, _fx)):
         reasons.append(fr)
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
