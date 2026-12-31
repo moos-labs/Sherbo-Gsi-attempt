@@ -1103,6 +1103,13 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
         if code != 200:
             raise RuntimeError(
                 f"REJECT folder-permissions-update-failed http={code}")
+        # fresh post-reset read: the pre-reset snapshot may already
+        # read exact while ACL state is still widening
+        code, back = http("GET", f"/api/folders/{uid}")
+        if code != 200 or back.get("uid") != uid \
+                or back.get("title") != attempt:
+            raise RuntimeError(
+                f"REJECT folder-readback-mismatch uid={uid} http={code}")
     while True:
         try:
             _folder_permissions(back, uid)  # #134: state exact

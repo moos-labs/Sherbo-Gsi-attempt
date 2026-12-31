@@ -2310,7 +2310,7 @@ def test_folder_creator_admin_120():
                   folder_admin_seq=None, meta_admin_seq=None,
                   reused=False):
         state = {"folders": [], "dash": None, "perm_items": None,
-                 "perm_posts": 0, "meta_reads": 0}
+                 "perm_posts": 0, "meta_reads": 0, "folder_reads": 0}
         folder = {"uid": "f1", "title": "handoff-120-reproof",
                   "hasAcl": False, "canAdmin": True, "canEdit": True}
         if reused:
@@ -2340,6 +2340,7 @@ def test_folder_creator_admin_120():
                     folder["canAdmin"] = False
                 return perm_code, {}
             if method == "GET" and path == "/api/folders/f1":
+                state["folder_reads"] += 1
                 if _folder_seq:
                     folder["canAdmin"] = _folder_seq.pop(0)
                 return 200, dict(folder)
@@ -2395,6 +2396,8 @@ def test_folder_creator_admin_120():
         http=fake, wait_s=5, poll_s=0.01)
     assert out["created"] is True, out
     assert state["perm_posts"] == 1, state
+    # fresh post-reset folder read, never the pre-reset snapshot
+    assert state["folder_reads"] >= 2, state
     assert state["meta_reads"] == 3, state
     # B: reset runs, folder readback lags canAdmin=True twice, then
     # exact; dashboard meta lags once. Bounded polls pass both.
@@ -5774,6 +5777,7 @@ def test_mutmut99_arithmetic_exact_a():
     assert calls[3:] == [("GET", "/api/folders"), ("POST", "/api/folders"),
                      ("GET", "/api/folders"), ("GET", "/api/folders/f1"),
                      ("POST", "/api/folders/f1/permissions"),
+                     ("GET", "/api/folders/f1"),
                      ("GET", "/api/dashboards/uid/sherbo-gsi-attempt"),
                      ("POST", "/api/dashboards/db"),
                      ("GET", "/api/dashboards/uid/sherbo-gsi-attempt")], calls
