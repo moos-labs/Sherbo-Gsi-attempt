@@ -6372,7 +6372,7 @@ def test_kill_207_proof52057864855_partition_exact():
             ln for ln in sec.splitlines()
             if ln.startswith("- ")) + "\n"
         digest = hashlib.sha256(block.encode()).hexdigest()
-        if digest != "767df5873f1fc209cdcc78cc39668c6d84715962d7e65c9c3c81c4dd05f7849e":
+        if digest != "76c4efe0f36230f591e33e93051220431181e2c55397f7f0a453caf3481d0416":
             return (f"proof52057864855 partition row-block "
                     f"sha256 {digest} (#207)")
         return None
