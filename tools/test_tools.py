@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3396,  # REQ-065 #528 403 backoff + tunnel fixture
+        "clean/log_agent.py": 3395,  # REQ-065 #528 403 backoff + tunnel fixture
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
@@ -8587,9 +8587,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[2237].strip() == \
+    assert agent[2238].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[2237]
+        'continue', agent[2238]
 
 
 # [utest->req~req-051~1]

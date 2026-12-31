@@ -2430,24 +2430,24 @@ def gh_get(path, token):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            wait = _gh_retry_wait(e, attempt)
+            wait = _gh_retry_wait(e, attempt + 1)
             if wait is None or attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-{e.code} path={path} "
-                    f"attempts={attempt}") from None
+                    f"attempts={attempt + 1}") from None
             waited += wait
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError,
                 ConnectionError, http.client.HTTPException) as e:
             # transport failure (cubic PR #323): same bounded
             # backoff, then a named reject, never a traceback
-            wait = min(5 * 2 ** (attempt - 1), 40)
+            wait = min(5 * 2 ** attempt, 40)
             if attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-transport "
-                    f"path={path} attempts={attempt}") from None
+                    f"path={path} attempts={attempt + 1}") from None
             waited += wait
             time.sleep(wait)
 
@@ -2472,9 +2472,8 @@ def fetch_job_log(repo, token, job_id):
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     class NoRedir(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k): return None
-    waited, attempt = 0, 0
-    while True:
-        attempt += 1
+    waited = 0
+    for attempt in range(6):
         try:
             with urllib.request.build_opener(NoRedir).open(req, timeout=30) as r:
                 return r.read().decode("utf-8", "replace")
@@ -2482,28 +2481,28 @@ def fetch_job_log(repo, token, job_id):
             if e.code in (301, 302, 303, 307, 308):
                 with urllib.request.urlopen(e.headers["Location"], timeout=30) as r:
                     return r.read().decode("utf-8", "replace")
-            if e.code == 404 and attempt < 6:
+            if e.code == 404 and attempt < 5:
                 time.sleep(10); continue
-            wait = _gh_retry_wait(e, attempt)
+            wait = _gh_retry_wait(e, attempt + 1)
             if wait is None:
                 raise RuntimeError(
                     f"REJECT reason=github-api-{e.code} path={path} "
-                    f"attempts={attempt}") from None
-            if attempt >= GH_GET_MAX_ATTEMPTS \
+                    f"attempts={attempt + 1}") from None
+            if attempt + 1 >= GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-{e.code} path={path} "
-                    f"attempts={attempt}") from None
+                    f"attempts={attempt + 1}") from None
             waited += wait
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError,
                 ConnectionError, http.client.HTTPException):
-            wait = min(5 * 2 ** (attempt - 1), 40)
-            if attempt >= GH_GET_MAX_ATTEMPTS \
+            wait = min(5 * 2 ** attempt, 40)
+            if attempt + 1 >= GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-transport "
-                    f"path={path} attempts={attempt}") from None
+                    f"path={path} attempts={attempt + 1}") from None
             waited += wait
             time.sleep(wait)
 
