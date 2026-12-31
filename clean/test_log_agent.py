@@ -7708,7 +7708,12 @@ def test_tpkg_tpkg_ctrl_09_complete():
         ".github/workflows/runner-control.yml": {
             "duration_s": {"type": "number", "required": "false",
                            "default": "600"}},
-        ".github/workflows/runner-handoff-120.yml": audit_inputs,
+        ".github/workflows/runner-handoff-120.yml": {
+            **audit_inputs,
+            "challenge_fixture": {"type": "choice", "default": "none",
+                                  "options": ["none",
+                                              "tunnel-unavailable",
+                                              "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
     }
     assert set(wf) == set(expected), sorted(wf)
