@@ -1564,7 +1564,7 @@ Proof run 52176997157 on proof head 33ccec7862728b95c6854448272dc993166dca61: un
 - 9717 tools/mutmut_runner.py:1011 diff=`f"{mutation_id.index} "`->`f"XX{mutation_id.index} XX"` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
 - 9718 tools/mutmut_runner.py:1012 diff=`f"verdict={status}", flush=True)`->`f"XXverdict={status}XX", flush=True)` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
 - 9719 tools/mutmut_runner.py:1012 diff=`f"verdict={status}", flush=True)`->`f"verdict={status}", flush=False)` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
-- 9728 tools/mutmut_runner.py:1026 diff=`for attempt in range(6):`->`for attempt in range(7):` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
+- 9728 tools/mutmut_runner.py:1026 diff=`while True:`->`while False:` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
 - 9753 tools/mutmut_runner.py:1043 diff=`code |= 2`->`code = 2` result=equivalent evidence=proof -- code|=2 -> code=2: code starts 0 and this is the first bit set; later |=4/|=8 give identical exit code
 - 9757 tools/mutmut_runner.py:1045 diff=`code |= 4`->`code = 4` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
 - 9787 tools/mutmut_runner.py:1074 diff=`for a in (i - 1, i, i + 1):`->`for a in (i + 1, i, i + 1):` result=killed evidence=test_kill_207_proof52176997157_runner_exact:red-alone
