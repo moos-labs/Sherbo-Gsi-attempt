@@ -22896,6 +22896,14 @@ def test_req065_owner_challenge_endpoint():
 
 # [utest->req~req-065~1]
 def test_req065_challenge_runner_integration():
+    # wave539 record pin (#528): rerun evidence folded in PLAN +
+    # functionalities, packages unchanged 109/125, no flip pre-deletion
+    _plan = open("PLAN.md").read()
+    _funcs = open("docs/plan-functionalities.md").read()
+    for _rid in ("52967721671", "52967743070", "52969823643",
+                 "52974074907"):
+        assert _rid in _plan and _rid in _funcs, _rid
+    assert "109/125" in _funcs
     # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
     # tunnel-death fallback same nonce, mirror shape, legacy verdict.
     import log_agent
