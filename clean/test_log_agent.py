@@ -23229,6 +23229,15 @@ def test_req065_challenge_runner_integration():
     assert log_agent.fixture_reason(
         _sec_fb, "tunnel-unavailable", "buffered") == \
         "challenge-fixture-control-incompatible"
+    _emitted4 = []
+    _chan4 = log_agent.ChallengeChannel(
+        run, "cmd", secret, _emitted4.append, tunnel=False,
+        fixture="tunnel-unavailable")
+    assert _chan4.start() is _chan4
+    _chan4.stop()
+    assert any("challenge-route-fallback" in l
+               and "tunnel-unavailable" in l for l in _emitted4), \
+        _emitted4
 
     del log_agent.print
 
