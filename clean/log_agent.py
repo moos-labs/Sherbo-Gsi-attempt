@@ -2430,24 +2430,24 @@ def gh_get(path, token):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            wait = _gh_retry_wait(e, attempt + 1)
+            wait = _gh_retry_wait(e, attempt)
             if wait is None or attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-{e.code} path={path} "
-                    f"attempts={attempt + 1}") from None
+                    f"attempts={attempt}") from None
             waited += wait
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError,
                 ConnectionError, http.client.HTTPException) as e:
             # transport failure (cubic PR #323): same bounded
             # backoff, then a named reject, never a traceback
-            wait = min(5 * 2 ** attempt, 40)
+            wait = min(5 * 2 ** (attempt - 1), 40)
             if attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
                 raise RuntimeError(
                     f"REJECT reason=github-api-transport "
-                    f"path={path} attempts={attempt + 1}") from None
+                    f"path={path} attempts={attempt}") from None
             waited += wait
             time.sleep(wait)
 
