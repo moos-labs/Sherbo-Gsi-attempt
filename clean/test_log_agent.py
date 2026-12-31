@@ -23226,6 +23226,9 @@ def test_req065_challenge_runner_integration():
     assert log_agent.fixture_reason("", "none") is None
     assert log_agent.fixture_reason("", "bogus") == \
         "challenge-fixture-invalid"
+    assert log_agent.fixture_reason(
+        _sec_fb, "tunnel-unavailable", "buffered") == \
+        "challenge-fixture-control-incompatible"
 
     del log_agent.print
 

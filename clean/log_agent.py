@@ -3023,10 +3023,7 @@ def prove(rtoken, control, wtoken=""):
             "route=" in l for l in re.findall(
                 r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*", section)):
         reasons.append("challenge-route-unrecorded")
-    _fx = challenge_fixture()
-    if _fx != "none" and control != "none":
-        reasons.append("challenge-fixture-control-incompatible")
-    elif (fr := fixture_reason(section, _fx)):
+    if (fr := fixture_reason(section, challenge_fixture(), control)):
         reasons.append(fr)
     if acc["uncovered"] > 0: reasons.append("uncovered-lines")
     if inter["interleaved"] == "undecidable": reasons.append("interleaved-undecidable")
@@ -4322,13 +4319,15 @@ def challenge_fixture(env=None):
             f"allowed={','.join(CHALLENGE_FIXTURES)}")
     return fixture
 
-def fixture_reason(section, fixture):
+def fixture_reason(section, fixture, control="none"):
     """#528 prove gate: fixture proof exact or named reason, never
     false-green. tunnel-unavailable: every exact cycle route=
     signed-comment + fallback verdict. tunnel-death: fallback
     tunnel-died verdict + at least one signed-comment exact cycle."""
     if fixture == "none":
         return None
+    if control != "none":
+        return "challenge-fixture-control-incompatible"
     routes = re.findall(
         r"AUDIT cycle=\d+ [^\n]*exact=true[^\n]*route=(\S+)", section)
     if fixture == "tunnel-unavailable":
