@@ -7654,7 +7654,11 @@ def test_tpkg_tpkg_ctrl_09_complete():
         ".github/workflows/clean-audit.yml": {
             **audit_inputs,
             "attempt_config": {"type": "string", "required": "false",
-                               "default": ""}},
+                               "default": ""},
+            "challenge_fixture": {"type": "choice", "default": "none",
+                                  "options": ["none",
+                                              "tunnel-unavailable",
+                                              "tunnel-death"]}},
         ".github/workflows/clean-owner.yml": {
             "mode": {"type": "choice", "required": "false",
                      "default": "answer",
