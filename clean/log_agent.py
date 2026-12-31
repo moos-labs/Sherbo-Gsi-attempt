@@ -1077,12 +1077,21 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
     code, back = http("GET", f"/api/folders/{uid}")
     if code != 200 or back.get("uid") != uid or back.get("title") != attempt:
         raise RuntimeError(f"REJECT folder-readback-mismatch uid={uid} http={code}")
-    if back.get("canAdmin") is True:
-        # Creator-admin (#120): a folder this SA created reads back
-        # canAdmin=true; reset its own permission to Edit exact
-        # (Editor=Edit, Viewer=View) so the #134 state holds, then
-        # read back again. A reused folder created by another SA
-        # already reads canAdmin=false and is never touched.
+    # one bounded deadline for permission propagation (#120 anomaly
+    # run 52912336498): Grafana Cloud permission state is eventually
+    # consistent under parallel fresh-folder creation, so every
+    # permission readback below polls exact until this deadline
+    # instead of trusting a single racy read
+    perm_deadline = time.monotonic() + wait_s
+    if created or back.get("canAdmin") is True:
+        # Creator-admin (#120): a folder this SA created gets its
+        # own permission reset to Edit exact (Editor=Edit,
+        # Viewer=View) unconditionally — gating the reset on the
+        # first read raced ACL propagation (canAdmin=false read
+        # before the creator ACL materialised, dashboard then born
+        # canAdmin=true, run 52912336498). A reused folder already
+        # exact (canAdmin=false) is never touched; a reused folder
+        # reading canAdmin=true still self-heals.
         m = re.fullmatch(r"service-account:(\d+)", str(me.get("uid") or ""))
         if not m:
             raise RuntimeError("REJECT folder-sa-uid-unreadable")
@@ -1094,12 +1103,19 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
         if code != 200:
             raise RuntimeError(
                 f"REJECT folder-permissions-update-failed http={code}")
-        code, back = http("GET", f"/api/folders/{uid}")
-        if code != 200 or back.get("uid") != uid \
-                or back.get("title") != attempt:
-            raise RuntimeError(
-                f"REJECT folder-readback-mismatch uid={uid} http={code}")
-    _folder_permissions(back, uid)  # #134: permission state exact
+    while True:
+        try:
+            _folder_permissions(back, uid)  # #134: state exact
+            break
+        except RuntimeError:
+            if time.monotonic() >= perm_deadline:
+                raise
+            time.sleep(poll_s)
+            code, back = http("GET", f"/api/folders/{uid}")
+            if code != 200 or back.get("uid") != uid \
+                    or back.get("title") != attempt:
+                raise RuntimeError(
+                    f"REJECT folder-readback-mismatch uid={uid} http={code}")
     dash_uid = dash_uid_for(attempt)
     panels = [{"id": i + 1, "type": "logs", "title": name,
                "datasource": {"type": "loki", "uid": ds_uid},
@@ -1128,9 +1144,6 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
     if code != 200 or made.get("uid") != dash_uid \
             or not isinstance(made.get("version"), int):
         raise RuntimeError(f"REJECT dashboard-create-failed http={code}")
-    code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
-    dash = back.get("dashboard", {}) if code == 200 else {}
-    got = [p.get("title") for p in dash.get("panels", [])]
     # exprs + datasource read back exact too: titles alone would let a
     # widened (attempt-less) panel pass as attempt-scoped
     def panel_shape(p):
@@ -1139,18 +1152,32 @@ def ensure_attempt_folder(url, token, attempt, sources, ds_uid, http=None,
                 tuple((t.get("expr"),
                        (t.get("datasource") or {}).get("uid"))
                       for t in p.get("targets") or []))
-    got_expr = [panel_shape(p) for p in dash.get("panels", [])]
     want_expr = [panel_shape(p) for p in panels]
-    meta = back.get("meta", {}) if code == 200 else {}
-    if code != 200 or meta.get("folderUid") != uid \
-            or dash.get("uid") != dash_uid or dash.get("title") != attempt \
-            or dash.get("version") != made["version"] \
-            or got != [p["title"] for p in panels] or got_expr != want_expr:
-        raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
-    if meta.get("canAdmin") is not False or meta.get("canEdit") is not True:
-        raise RuntimeError("REJECT dashboard-permissions-mismatch "
-                           f"canAdmin={meta.get('canAdmin')} "
-                           f"canEdit={meta.get('canEdit')}")
+    while True:
+        code, back = http("GET", f"/api/dashboards/uid/{dash_uid}")
+        dash = back.get("dashboard", {}) if code == 200 else {}
+        got = [p.get("title") for p in dash.get("panels", [])]
+        got_expr = [panel_shape(p) for p in dash.get("panels", [])]
+        meta = back.get("meta", {}) if code == 200 else {}
+        if code != 200 or meta.get("folderUid") != uid \
+                or dash.get("uid") != dash_uid \
+                or dash.get("title") != attempt \
+                or dash.get("version") != made["version"] \
+                or got != [p["title"] for p in panels] \
+                or got_expr != want_expr:
+            raise RuntimeError(f"REJECT dashboard-readback-mismatch uid={dash_uid} http={code}")
+        if meta.get("canAdmin") is False and meta.get("canEdit") is True:
+            break
+        # meta permission inheritance lags the folder reset under
+        # parallel creation (run 52912336498: folder exact, meta
+        # canAdmin=true seconds later); poll exact on the same
+        # bounded deadline, identity mismatch above still rejects
+        # at once, deadline rejects with the last values
+        if time.monotonic() >= perm_deadline:
+            raise RuntimeError("REJECT dashboard-permissions-mismatch "
+                               f"canAdmin={meta.get('canAdmin')} "
+                               f"canEdit={meta.get('canEdit')}")
+        time.sleep(poll_s)
     print(f"FOLDER attempt={attempt} folder_uid={uid} created={str(created).lower()} "
           f"dashboard_uid={dash_uid} panels={len(panels)} datasource_uid={ds_uid} "
           f"attempt_label={attempt} token_identity=gsi-attempt-folder "
@@ -1624,7 +1651,26 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
         for src in SOURCES[1:]:
             if not src["plantable"]:  # challenge reaches its stream direct
                 plant(f"CHALLENGE nonce={nonce} cycle={cycle}", wtoken, src)
-        time.sleep(2)
+        if channel is not None:
+            # heavy900 run 52915430641: the tee queue can lag ~36s,
+            # so a fixed sleep asked before the planted nonce reached
+            # the source stream and the owner terminally refused
+            # bogus-nonce. Bounded-wait until the exact planted nonce
+            # is queryable in the primary stream before ask, inside
+            # the answer window; never queryable rejects by name.
+            phase = "challenge-query-failed"
+            wait_deadline = time.monotonic() + min(
+                120, max(0, window_s - 30))
+            while not any(f"CHALLENGE nonce={nonce}" in v[1]
+                          for v in query(SOURCES[0]["name"], rtoken,
+                                         run=RUN)):
+                if time.monotonic() >= wait_deadline:
+                    phase = "challenge-plant-not-queryable"
+                    raise RuntimeError(
+                        f"challenge-plant-not-queryable nonce={nonce}")
+                time.sleep(poll_s)
+        else:
+            time.sleep(2)
         ts = time.time_ns()
         phase = "challenge-query-failed"
         expected = expected_last5(rtoken, ts, RUN)
@@ -4635,11 +4681,19 @@ class ChallengeChannel:
                                         self.gh_token, state)
             # #528: a signed owner READY posted before this channel
             # started still proves readiness; only answers/refusals
-            # in the initial snapshot stay historical
-            [self._handle_owner_body(c.get("body") or "",
-                                     "signed-comment")
-             for c in existing
-             if (c.get("body") or "").startswith("LOG-AGENT-READY")]
+            # in the initial snapshot stay historical. Foreign
+            # historical READYs are skipped silently: one verdict
+            # line each queued on the tee and delayed the planted
+            # nonce ~36s in heavy900 run 52915430641 (36 lines).
+            for c in existing:
+                body = c.get("body") or ""
+                if not body.startswith("LOG-AGENT-READY"):
+                    continue
+                try:
+                    ready_parse(body, self.challenge_secret, self.run)
+                except RuntimeError:
+                    continue
+                self._handle_owner_body(body, "signed-comment")
             last_id = max([c["id"] for c in existing], default=0)
         except Exception as e:
             self._verdict("challenge-send-failed",
