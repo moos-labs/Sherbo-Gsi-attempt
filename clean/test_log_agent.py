@@ -4337,8 +4337,8 @@ def test_network_fakes():
             lambda req, timeout=30: (_ for _ in ()).throw(http_error(500)))
         try:
             log_agent.fetch_job_log("o/r", "t", 7); raise AssertionError("500 log ok")
-        except urllib.error.HTTPError as e:
-            assert e.code == 500, e
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-500" in str(e), e
         # dispatch_owner posts inputs to the owner workflow, ref from env
         saved_env = dict(os.environ)
         os.environ.update({"GITHUB_TOKEN": "ght", "GITHUB_REPOSITORY": "o/r",
@@ -23050,6 +23050,115 @@ def test_req065_challenge_runner_integration():
         for _k, _v in _saved.items():
             setattr(log_agent, _k, _v)
 
+    # #528/#530 fixture + buffered 403 root: fetch_job_log shares
+    # gh_get bounded 403/429/5xx backoff, terminal named REJECT
+    # (never raw HTTPError traceback); challenge fixture validated
+    # by name, tunnel-unavailable forces signed-comment, tunnel-
+    # death kills the tunnel mid-challenge (kill_tunnel caller).
+    import io as _io, urllib.error as _ue, urllib.request as _ur
+    _saved2 = {k: getattr(log_agent, k) for k in
+               ("time", "_gh_post_comment", "control_comments")}
+    _sleeps = []
+    log_agent.time = _types.SimpleNamespace(
+        monotonic=_real_time.monotonic, time=_real_time.time,
+        sleep=lambda s: _sleeps.append(s),
+        time_ns=_real_time.time_ns)
+    class _Resp:
+        def __init__(self, body): self._b = body
+        def read(self): return self._b
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def _http(code, headers=None):
+        return _ue.HTTPError("u", code, "e", headers or {},
+                             _io.BytesIO(b""))
+    _calls = []
+    def _opener(fn):
+        return lambda *a: _types.SimpleNamespace(open=fn)
+    _saved_build = _ur.build_opener
+    try:
+        def _403_then_ok(req, timeout=30):
+            _calls.append(1)
+            if len(_calls) < 3:
+                raise _http(403, {"Retry-After": "7"})
+            return _Resp(b"log after 403")
+        _ur.build_opener = _opener(_403_then_ok)
+        assert log_agent.fetch_job_log("o/r", "t", 7) == \
+            "log after 403"
+        assert _sleeps == [7, 7], _sleeps
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(403, {"Retry-After": "9999"})))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("persistent 403 accepted")
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-403" in str(e), e
+            assert "attempts=1" in str(e), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(500)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("persistent 500 accepted")
+        except RuntimeError as e:
+            assert "REJECT reason=github-api-500" in str(e), e
+    finally:
+        _ur.build_opener = _saved_build
+    assert log_agent.challenge_fixture({}) == "none"
+    assert log_agent.challenge_fixture(
+        {"CHALLENGE_FIXTURE": "tunnel-unavailable"}) == \
+        "tunnel-unavailable"
+    assert log_agent.challenge_fixture(
+        {"CHALLENGE_FIXTURE": "tunnel-death"}) == "tunnel-death"
+    try:
+        log_agent.challenge_fixture({"CHALLENGE_FIXTURE": "bogus"})
+        raise AssertionError("bogus fixture accepted")
+    except RuntimeError as e:
+        assert "challenge-fixture-invalid" in str(e), e
+    # tunnel-death fixture: kill_tunnel fires mid-challenge, same
+    # nonce re-issued over signed-comment and answered exact
+    _emitted3, _posted3, _comments3 = [], [], []
+    log_agent._gh_post_comment = lambda repo, issue, tok, body: \
+        (_posted3.append(body),
+         _comments3.append({"id": len(_comments3) + 5000,
+                            "body": body}))[1]["id"]
+    log_agent.control_comments = \
+        lambda repo, issue, tok, state=None: list(_comments3)
+    try:
+        _chan3 = log_agent.ChallengeChannel(
+            run, "cmd", secret, _emitted3.append, repo="o/r",
+            issue=489, gh_token="t", tunnel=False, poll_s=0.05,
+            fixture="tunnel-death")
+        _chan3.start()
+        _chan3.owner_ready.set(); _chan3.tunnel_alive = True
+        _killed = []
+        _orig_kill = _chan3.kill_tunnel
+        _chan3.kill_tunnel = lambda: (_killed.append(1),
+                                      _orig_kill())
+        _chan3.send_owner = lambda body: True
+        def _reply3():
+            for _ in range(200):
+                for body in list(_posted3):
+                    if body.startswith("LOG-AGENT-CHALLENGE"):
+                        _nonce = log_agent.challenge_parse(
+                            body, secret, run)["nonce"]
+                        _comments3.append({"id": 9000, "body":
+                            log_agent.answer_frame(
+                                secret, run, _nonce, "signed-comment",
+                                ["1", "2", "3", "4", "5"])})
+                        return
+                threading.Event().wait(0.05)
+        _t3 = threading.Thread(target=_reply3); _t3.start()
+        _got3 = _chan3.ask("feed03", 1, 123456, ["github-runner"],
+                           window_s=15)
+        _t3.join(); _chan3.stop()
+        assert _killed == [1], _killed
+        assert _got3["route"] == "signed-comment", _got3
+        assert any("challenge-route-fallback" in l
+                   and "tunnel-died" in l for l in _emitted3), _emitted3
+    finally:
+        for _k, _v in _saved2.items():
+            setattr(log_agent, _k, _v)
 
     del log_agent.print
 
