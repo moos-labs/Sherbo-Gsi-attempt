@@ -23111,8 +23111,45 @@ def test_req065_challenge_runner_integration():
             raise AssertionError("persistent 500 accepted")
         except RuntimeError as e:
             assert "REJECT reason=github-api-500" in str(e), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _http(400)))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("400 accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT reason=github-api-400 "), e
+        _ur.build_opener = _opener(
+            lambda req, timeout=30: (_ for _ in ()).throw(
+                _ue.URLError("down")))
+        try:
+            log_agent.fetch_job_log("o/r", "t", 7)
+            raise AssertionError("transport accepted")
+        except RuntimeError as e:
+            assert str(e).startswith(
+                "REJECT reason=github-api-transport "), e
     finally:
         _ur.build_opener = _saved_build
+    # prove/control-check fetch reject by name, never traceback
+    _saved3 = {k: getattr(log_agent, k) for k in
+               ("RUN", "_github_env", "_jobs_or_reject",
+                "fetch_job_log")}
+    try:
+        log_agent.RUN = "clean-1-1"
+        log_agent._github_env = lambda control: ("gh", "o/r", "1")
+        log_agent._jobs_or_reject = lambda *a: [
+            {"name": "prove", "id": 1, "conclusion": "failure"},
+            {"name": "audit", "id": 2, "conclusion": "success"}]
+        def _reject_fetch(repo, gh, job_id):
+            raise RuntimeError(
+                "REJECT reason=github-api-403 path=/x attempts=5")
+        log_agent.fetch_job_log = _reject_fetch
+        assert log_agent.control_check("buffered") == 1
+        assert log_agent.prove("rt", "none") == 1
+    finally:
+        for _k, _v in _saved3.items():
+            setattr(log_agent, _k, _v)
     assert log_agent.challenge_fixture({}) == "none"
     assert log_agent.challenge_fixture(
         {"CHALLENGE_FIXTURE": "tunnel-unavailable"}) == \
