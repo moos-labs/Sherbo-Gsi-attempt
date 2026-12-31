@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3395,  # REQ-065 #528 ready-snapshot + tunnel fixture exact
+        "clean/log_agent.py": 3424,  # REQ-065 #528 ready-snapshot + tunnel fixture exact
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,

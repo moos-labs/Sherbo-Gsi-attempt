@@ -2308,7 +2308,7 @@ def test_folder_creator_admin_120():
     import log_agent
     def make_http(perm_code=200, sa_uid="service-account:22",
                   folder_admin_seq=None, meta_admin_seq=None,
-                  reused=False):
+                  reused=False, folder_title_seq=None):
         state = {"folders": [], "dash": None, "perm_items": None,
                  "perm_posts": 0, "meta_reads": 0, "folder_reads": 0}
         folder = {"uid": "f1", "title": "handoff-120-reproof",
@@ -2318,6 +2318,7 @@ def test_folder_creator_admin_120():
             state["folders"].append(folder)
         _folder_seq = list(folder_admin_seq or [])
         _meta_seq = list(meta_admin_seq or [])
+        _title_seq = list(folder_title_seq or [])
         def fake(method, path, body=None):
             if path == "/api/user":
                 return 200, {"name": "gsi-attempt-folder", "uid": sa_uid,
@@ -2343,6 +2344,8 @@ def test_folder_creator_admin_120():
                 state["folder_reads"] += 1
                 if _folder_seq:
                     folder["canAdmin"] = _folder_seq.pop(0)
+                if _title_seq:
+                    folder["title"] = _title_seq.pop(0)
                 return 200, dict(folder)
             if method == "POST" and path == "/api/dashboards/db":
                 body["dashboard"]["version"] += 1
@@ -2429,6 +2432,19 @@ def test_folder_creator_admin_120():
     except RuntimeError as e:
         assert "REJECT folder-permissions-mismatch" in str(e), e
         assert "canAdmin=True" in str(e), e
+    # poll re-read identity mismatch rejects at once, not at deadline
+    fake, state = make_http(
+        folder_admin_seq=[True, True, True],
+        folder_title_seq=["handoff-120-reproof",
+                          "handoff-120-reproof", "other-attempt"])
+    try:
+        log_agent.ensure_attempt_folder(
+            url, "tok", "handoff-120-reproof", srcs,
+            "grafanacloud-logs", http=fake, wait_s=5, poll_s=0.01)
+        raise AssertionError("poll identity mismatch accepted")
+    except RuntimeError as e:
+        assert str(e) == ("REJECT folder-readback-mismatch "
+                          "uid=f1 http=200"), e
     # reused folder already exact: never touched, no reset POST
     fake, state = make_http(reused=True)
     out = log_agent.ensure_attempt_folder(
@@ -23455,6 +23471,7 @@ def test_req065_challenge_runner_integration():
         _comments4.extend({"id": 200 + _i, "body":
             log_agent.ready_frame("other-secret", run)}
             for _i in range(10))
+        _comments4.append({"id": 300, "body": "ordinary comment"})
         _emitted5 = []
         _chan5 = log_agent.ChallengeChannel(
             run, "cmd", secret, _emitted5.append, repo="o/r",
