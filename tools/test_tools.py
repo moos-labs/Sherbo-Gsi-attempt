@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3340,  # REQ-066 #533 sish auth identity
+        "clean/log_agent.py": 3396,  # REQ-065 #528 403 backoff + tunnel fixture
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
