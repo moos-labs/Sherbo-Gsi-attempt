@@ -7855,9 +7855,11 @@ def test_buffered_control_fixtures_bound_exact():
               "tools/test_mutmut_grafana.py",
               "tools/test_governance_gate.py",
               "tools/test_tools.py")
-    cov = ("ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py "
+    cov = ("ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+           "python3 clean/coverage_gate.py "
            "2>&1 | python3 clean/log_agent.py tee")
-    seq = ("ATTEMPT_CONFIG_JSON='' python3 -c \"import sys; "
+    seq = ("ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+           "python3 -c \"import sys; "
            "sys.path.insert(0, 'clean'); import test_log_agent; "
            "test_log_agent.test_seq_lock()\" 2>&1 | "
            "python3 clean/log_agent.py tee")
@@ -22798,18 +22800,31 @@ def test_req065_challenge_runner_integration():
     for _wf in (".github/workflows/clean-audit.yml",
                 ".github/workflows/runner-handoff-120.yml"):
         _text = open(_wf).read()
-        _audit_job = _text[_text.index("\n  audit:\n"):]
-        _audit_head = _audit_job[:_audit_job.index("    steps:")]
+        assert "\n  audit:\n" in _text, _wf
+        _audit_job = _text.split("\n  audit:\n", 1)[1]
+        assert "    steps:" in _audit_job, _wf
+        _audit_head = _audit_job.split("    steps:", 1)[0]
         assert "CHALLENGE_FIXTURE" not in _audit_head, _wf
-        assert _text.count(
+        # pinned commands inside the fixtures step only (cubic P2:
+        # whole-file counts stay green if commands move scope)
+        _fixtures = _audit_job.split("- name: fixtures\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        assert _fixtures.count(
             "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
             "python3 clean/coverage_gate.py") == 1, _wf
-        assert _text.count(
+        assert _fixtures.count(
             "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
             "python3 -c") == 1, _wf
-        # fixture still reaches the audit step and the prove job
-        assert _text.count(
-            "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}") == 2, _wf
+        # fixture binding exactly once in the audit step env and
+        # exactly once in the prove job env, nowhere else
+        _bind = "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}"
+        _audit_step = _audit_job.split("- name: audit\n", 1)[1] \
+            .split("\n      - name:", 1)[0]
+        _prove = _text.split("\n  prove:\n", 1)[1]
+        _prove_head = _prove.split("    steps:", 1)[0]
+        assert _audit_step.count(_bind) == 1, _wf
+        assert _prove_head.count(_bind) == 1, _wf
+        assert _text.count(_bind) == 2, _wf
     # fake AUDIT/RUNTIME lines must not reach the job log: prove counts
     # them in the audit job log and watch gates from AUDIT start
     log_agent.print = lambda *a, **k: None
