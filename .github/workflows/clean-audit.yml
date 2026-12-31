@@ -58,7 +58,6 @@ jobs:
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       RUN_ID: clean-${{ github.run_id }}-${{ github.run_attempt }}
       CONTROL: ${{ inputs.control }}
-      CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}
       DURATION_S: ${{ inputs.duration_s }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -144,13 +143,14 @@ jobs:
           # used to surround it duplicated 284s of that work
           # (fixtures ~645s local) and the 15m step timed out
           # pre-control in four buffered runs. Below 90% rejects
-          # by name. Fixtures assert default config; tee keeps
-          # dispatch config so its heartbeats go to the attempt's
+          # by name. Fixtures assert default config (dispatch
+          # CHALLENGE_FIXTURE pinned none; audit/prove only); tee
+          # keeps dispatch config so heartbeats go to the attempt's
           # real sources (#32). 15m bound kept: ~2.5x deduped step.
-          ATTEMPT_CONFIG_JSON='' python3 clean/coverage_gate.py 2>&1 | python3 clean/log_agent.py tee
+          ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none python3 clean/coverage_gate.py 2>&1 | python3 clean/log_agent.py tee
           # test_seq_lock is coverage_gate's one excluded test
           # (multiprocessing): run it alone, never the whole file
-          ATTEMPT_CONFIG_JSON='' python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; test_log_agent.test_seq_lock()" 2>&1 | python3 clean/log_agent.py tee
+          ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none python3 -c "import sys; sys.path.insert(0, 'clean'); import test_log_agent; test_log_agent.test_seq_lock()" 2>&1 | python3 clean/log_agent.py tee
           # #115 requirements traceability gate every build:
           # OpenFastTrace (mature, since 2015) pinned + sha256-verified;
           # uncovered testable REQ (incl. coverage drop) fails by name

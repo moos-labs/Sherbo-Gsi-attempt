@@ -22788,6 +22788,28 @@ def test_req065_challenge_runner_integration():
     # #528 TPKG-CHAL-15: readiness gate, channel do_challenge,
     # tunnel-death fallback same nonce, mirror shape, legacy verdict.
     import log_agent
+    # env isolation (run 52912351062): CHALLENGE_FIXTURE is dispatch
+    # state for the audit + prove steps only; job-level env leaked it
+    # into the fixtures step, whose prove() tests then failed with
+    # verdict FAIL reasons=challenge-fixture-route. Fixtures assert
+    # default config, so both fixture commands pin it to none (the
+    # ATTEMPT_CONFIG_JSON='' precedent) and the audit job env must
+    # not carry it at all.
+    for _wf in (".github/workflows/clean-audit.yml",
+                ".github/workflows/runner-handoff-120.yml"):
+        _text = open(_wf).read()
+        _audit_job = _text[_text.index("\n  audit:\n"):]
+        _audit_head = _audit_job[:_audit_job.index("    steps:")]
+        assert "CHALLENGE_FIXTURE" not in _audit_head, _wf
+        assert _text.count(
+            "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+            "python3 clean/coverage_gate.py") == 1, _wf
+        assert _text.count(
+            "ATTEMPT_CONFIG_JSON='' CHALLENGE_FIXTURE=none "
+            "python3 -c") == 1, _wf
+        # fixture still reaches the audit step and the prove job
+        assert _text.count(
+            "CHALLENGE_FIXTURE: ${{ inputs.challenge_fixture }}") == 2, _wf
     # fake AUDIT/RUNTIME lines must not reach the job log: prove counts
     # them in the audit job log and watch gates from AUDIT start
     log_agent.print = lambda *a, **k: None
