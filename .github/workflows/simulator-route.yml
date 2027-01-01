@@ -50,6 +50,11 @@ jobs:
           cfg["emulation"]["host_arch"] = "x86_64"
           cfg["emulation"]["guest_arch"] = "x86_64"
           cfg["emulation"]["probe_required"] = False
+          cfg["emulation"]["image"] = {"name": "robolectric-android-all", "version": "robolectric-4.18.1-sdk34", "format": "jar"}
+          cfg["emulation"]["snapshot"] = {"mode": "none", "name": "none"}
+          cfg["emulation"]["input"] = {"mode": "semantic"}
+          cfg["emulation"]["screenshot"] = {"mode": "semantic-tree"}
+          cfg["emulation"]["resources"]["ram_mb"] = 1024
           json.dump(cfg, open("/tmp/simulator.config.json", "w"))
           print("INPUTS OK kind=simulator-route route=simulator")
           PY

@@ -358,9 +358,10 @@ if jqok 'has("emulation")'; then
       ((.screenshot | [keys[] | select(startswith("_comment") | not)] - ["mode"])[] | "screenshot.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
-    # #547: simulator launcher landed; enabled=true only there
+    # #547/#550: simulator+qemu launchers; enabled=true only there
     emuok '(.enabled | type == "boolean")
-          and (.enabled == false or .route == "simulator")' \
+          and (.enabled == false
+               or .route == "simulator" or .route == "qemu-tcg")' \
       || reject "config-emulation-enabled pinned=false-until-route-launcher"
   fi
   if emuok 'has("route")'; then

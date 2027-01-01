@@ -361,8 +361,8 @@ def _validate_emulation(cfg, sources=()):
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
     if "enabled" in emu and (not isinstance(emu["enabled"], bool)
-            or (emu["enabled"] and emu.get("route") != "simulator")):
-        # #547 simulator launcher landed; other routes reject by name
+            or (emu["enabled"] and emu.get("route") not in ("simulator", "qemu-tcg"))):
+        # #547/#550 simulator+qemu launchers; others reject by name
         raise RuntimeError(
             "REJECT config-emulation-enabled "
             "pinned=false-until-route-launcher")
@@ -5844,6 +5844,431 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit("EMULATION simulator grafana=skipped reason=no-token")
     return 0
 
+# REQ-067 (#550) TPKG-EMU-05 qemu-tcg route: arm64 virt machine,
+# MTTCG thread=multi, icount off (never set), software GL
+# (virtio-gpu), low res, snapshot-first savevm/loadvm on qcow2,
+# serial console + QMP control (localhost only), vsock recorded as
+# a design option, not enabled. Same-arch TCG still translates:
+# native=false always, GSI image is a future phase, no ROM here.
+# Controller lines -> Grafana emulator source, guest serial ->
+# guest-kernel source; control commands chosen after boot acked by
+# nonce arithmetic; ANR = missed stability ack, counted by name.
+def qemu_preflight(decl):
+    """Reject by name before launch: disabled/other route, adb input
+    (no adbd in minimal guest), savevm on raw, display above the
+    low-res bound. Never false-pass."""
+    if not decl or decl.get("enabled") is not True or \
+            decl.get("route") != "qemu-tcg":
+        raise RuntimeError(
+            "REJECT qemu-route-not-enabled "
+            f"route={(decl or {}).get('route')!r} "
+            f"enabled={(decl or {}).get('enabled')!r}")
+    if decl["input"]["mode"] != "serial":
+        raise RuntimeError(
+            "REJECT qemu-input-unsupported "
+            f"input={decl['input']['mode']!r} want=serial")
+    if decl["snapshot"]["mode"] == "savevm" and \
+            decl["image"]["format"] != "qcow2":
+        raise RuntimeError(
+            "REJECT qemu-snapshot-requires-qcow2 "
+            f"format={decl['image']['format']!r}")
+    disp = decl["resources"]["display"]
+    if disp["width"] > 720 or disp["height"] > 1280:
+        raise RuntimeError(
+            "REJECT qemu-display-too-large "
+            f"display={disp['width']}x{disp['height']} max=720x1280")
+    return decl
+
+def qemu_command(decl, workdir, serial_port=4567, qmp_path=None,
+                 loadvm=None):
+    """Pinned QEMU TCG command: arm64 virt, MTTCG, serial TCP
+    localhost nodelay, QMP unix socket, virtio disk/net/gpu
+    (software GL), kernel+initrd minimal Linux, no KVM, no icount."""
+    qmp_path = qmp_path or os.path.join(workdir, "qmp.sock")
+    cmd = ["qemu-system-aarch64", "-machine", "virt",
+           "-cpu", "cortex-a72", "-accel", "tcg,thread=multi",
+           "-smp", str(decl["resources"]["vcpu"]),
+           "-m", str(decl["resources"]["ram_mb"]),
+           "-kernel", os.path.join(workdir, "kernel"),
+           "-initrd", os.path.join(workdir, "initrd"),
+           "-append", "console=ttyAMA0 panic=-1",
+           "-drive", "file=" + os.path.join(workdir, "disk.qcow2")
+           + ",format=qcow2,if=virtio",
+           "-device", "virtio-net-pci,netdev=net0",
+           "-netdev", "user,id=net0",
+           "-device", "virtio-gpu-pci,xres="
+           + str(decl["resources"]["display"]["width"])
+           + ",yres=" + str(decl["resources"]["display"]["height"]),
+           "-display", "none",
+           "-serial", f"tcp:127.0.0.1:{serial_port},server=on,"
+           "wait=off,nodelay=on",
+           "-qmp", f"unix:{qmp_path},server=on,wait=off"]
+    if loadvm:
+        cmd += ["-loadvm", loadvm]
+    return cmd
+
+def _qmp(qmp_path, execute, arguments=None, timeout_s=10):
+    """One QMP command over the unix socket; error rejects by name."""
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(timeout_s)
+            sock.connect(qmp_path)
+            stream = sock.makefile("rwb", buffering=0)
+            greeting = json.loads(stream.readline())
+            if "QMP" not in greeting:
+                raise RuntimeError(
+                    f"REJECT qemu-qmp-failed greeting={greeting!r}")
+            for payload in ({"execute": "qmp_capabilities"},
+                            {"execute": execute,
+                             **({"arguments": arguments}
+                                if arguments else {})}):
+                stream.write((json.dumps(payload) + "\n").encode())
+                reply = json.loads(stream.readline())
+                if "error" in reply:
+                    raise RuntimeError(
+                        "REJECT qemu-qmp-failed "
+                        f"execute={execute} error={reply['error']!r}")
+            return reply.get("return")
+    except RuntimeError:
+        raise
+    except (OSError, ValueError) as e:
+        raise RuntimeError(
+            f"REJECT qemu-qmp-failed execute={execute} detail={e}")
+
+class _QemuGuest:
+    """One launched guest: serial reader thread, nonce-acked shell
+    commands chosen after boot, teardown quit/kill named."""
+    def __init__(self, command, serial_port, out, guest_out,
+                 timeout_s):
+        self.out, self.guest_out = out, guest_out
+        self.timeout_s = timeout_s
+        self.proc = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1)
+        self.lines = queue.Queue()
+        self.serial = None
+        self._serial_file = None
+        self.ready = False
+        self._nonce = 0
+        threading.Thread(target=self._drain_stdout,
+                         daemon=True).start()
+    def _drain_stdout(self):
+        for raw in self.proc.stdout:
+            self.guest_out(raw.rstrip("\n"))
+    def connect(self, serial_port, deadline):
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(
+                    "REJECT qemu-process-died "
+                    f"rc={self.proc.returncode}")
+            try:
+                self.serial = socket.create_connection(
+                    ("127.0.0.1", serial_port), timeout=2)
+                break
+            except OSError:
+                time.sleep(0.1)
+        if self.serial is None:
+            self.kill()
+            raise RuntimeError(
+                "REJECT qemu-boot-timeout phase=serial-connect")
+        self.serial.settimeout(0.2)
+        self._serial_file = self.serial.makefile("rb", buffering=0)
+        threading.Thread(target=self._drain_serial,
+                         daemon=True).start()
+    def _drain_serial(self):
+        buf = b""
+        while True:
+            try:
+                chunk = self.serial.recv(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                self.lines.put(None)
+                return
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                line = raw.decode(errors="replace").rstrip("\r")
+                if "QEMU-GUEST ready" in line:
+                    self.ready = True
+                self.guest_out(line)
+                self.lines.put(line)
+    def wait_ready(self, deadline):
+        while not self.ready:
+            if self.proc.poll() is not None:
+                raise RuntimeError(
+                    "REJECT qemu-process-died "
+                    f"rc={self.proc.returncode}")
+            if time.monotonic() > deadline:
+                self.kill()
+                raise RuntimeError(
+                    "REJECT qemu-boot-timeout phase=shell-ready")
+            time.sleep(0.05)
+    def command(self, shell_cmd, ack_timeout_s):
+        """Send a shell command chosen after boot; ack is nonce
+        arithmetic echo, exact. Returns True on ack."""
+        self._nonce += 1
+        nonce = f"{RUN.replace('-', '')[-8:]}{self._nonce}"
+        want = f"QEMU-ACK-{nonce}-42"
+        try:
+            self.serial.sendall(
+                f"{shell_cmd}; echo QEMU-ACK-{nonce}-$((6*7))\n"
+                .encode())
+        except OSError:
+            return False
+        deadline = time.monotonic() + ack_timeout_s
+        while time.monotonic() < deadline:
+            try:
+                line = self.lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if line is None:
+                return False
+            if want in line:
+                return True
+        return False
+    def kill(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait()
+    def teardown(self):
+        teardown = "clean"
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill(); self.proc.wait()
+                teardown = "killed"
+        if self.serial is not None:
+            self.serial.close()
+        if self.proc.poll() is None:
+            raise RuntimeError("REJECT qemu-teardown-leak")
+        return teardown
+
+def qemu_run(decl, command, restore_command=None, serial_port=4567,
+             qmp_path=None, workdir=".", control_commands=(),
+             timeout_s=300, stability_s=None, emit=None,
+             push_fn=None):
+    """Launch qemu-tcg as the controlled process: boot phase named
+    (serial shell ready), control acks, stability probes with ANR
+    count, QMP screendump + savevm, snapshot restore relaunch ack,
+    teardown named. Exit/launch alone never passes."""
+    qemu_preflight(decl)
+    if stability_s is None:
+        stability_s = decl["boot"]["stability_window_s"]
+    lines = []
+    def make_out(source):
+        def out(line):
+            lines.append(line)
+            if emit is not None:
+                emit(line)
+            else:
+                print(line, flush=True)
+            if push_fn is not None:
+                try:
+                    push_fn(source, line)
+                except Exception as e:
+                    raise RuntimeError(
+                        "REJECT qemu-log-push-failed "
+                        f"source={source} detail={e}")
+        return out
+    out = make_out(decl["logs"]["host_source"])
+    guest_out = make_out(decl["logs"]["kernel_source"])
+    out(f"EMULATION qemu-tcg launch route=qemu-tcg machine=virt "
+        f"accel=tcg,thread=multi icount=off native=false "
+        f"host_arch={decl['host_arch']} guest_arch={decl['guest_arch']} "
+        f"image={decl['image']['name']}:{decl['image']['version']} "
+        f"snapshot={decl['snapshot']['mode']} "
+        f"input={decl['input']['mode']} "
+        f"screenshot={decl['screenshot']['mode']} "
+        f"vsock=design-option-recorded-not-enabled run={RUN}")
+    ack_timeout = max(3, min(30, timeout_s // 10))
+    def launch(cmd):
+        guest = _QemuGuest(cmd, serial_port, out, guest_out,
+                           timeout_s)
+        started = time.monotonic()
+        guest.connect(serial_port, started + timeout_s)
+        guest.wait_ready(started + timeout_s)
+        return guest, time.monotonic() - started
+    guest, boot_s = launch(command)
+    acks = 0
+    try:
+        out(f"EMULATION qemu-tcg phase=boot boot_ready_s={boot_s:.2f} "
+            f"shell=serial run={RUN}")
+        for shell_cmd in control_commands:
+            if not guest.command(shell_cmd, ack_timeout):
+                raise RuntimeError(
+                    "REJECT qemu-control-ack-missing "
+                    f"cmd={shell_cmd!r}")
+            acks += 1
+        # stability: responsive probes over the declared window;
+        # a missed ack is an ANR, counted, never masked
+        anr = 0
+        probes = 0
+        stab_deadline = time.monotonic() + stability_s
+        while True:
+            probes += 1
+            if guest.command("echo stability-probe", ack_timeout):
+                acks += 1
+            else:
+                anr += 1
+                break
+            if time.monotonic() >= stab_deadline:
+                break
+            time.sleep(min(5, max(0.1, stability_s / 4)))
+        out(f"EMULATION qemu-tcg phase=stability probes={probes} "
+            f"anr_count={anr} window_s={stability_s} run={RUN}")
+        if anr:
+            raise RuntimeError(
+                f"REJECT qemu-stability-anr anr_count={anr}")
+        shot_bytes = 0
+        if decl["screenshot"]["mode"] == "screendump":
+            shot = os.path.join(workdir, "screendump.ppm")
+            started = time.monotonic()
+            _qmp(qmp_path, "human-monitor-command",
+                 {"command-line": f"screendump {shot}"})
+            latency_ms = int((time.monotonic() - started) * 1000)
+            shot_bytes = os.path.getsize(shot) \
+                if os.path.exists(shot) else 0
+            out(f"EMULATION qemu-tcg screenshot mode=screendump "
+                f"bytes={shot_bytes} latency_ms={latency_ms} "
+                f"run={RUN}")
+            if not shot_bytes:
+                raise RuntimeError("REJECT qemu-screenshot-empty")
+            if latency_ms > decl["control"]["screen_latency_bound_ms"]:
+                raise RuntimeError(
+                    "REJECT qemu-screen-latency-exceeded "
+                    f"latency_ms={latency_ms}")
+        snapshot = None
+        restore_s = None
+        if decl["snapshot"]["mode"] == "savevm":
+            snapshot = decl["snapshot"]["name"]
+            _qmp(qmp_path, "human-monitor-command",
+                 {"command-line": f"savevm {snapshot}"})
+            out(f"EMULATION qemu-tcg snapshot-save name={snapshot} "
+                f"run={RUN}")
+            guest.teardown()
+            guest, restore_s = launch(restore_command or command)
+            if not guest.command("echo snapshot-restored",
+                                 ack_timeout):
+                raise RuntimeError(
+                    "REJECT qemu-snapshot-restore-ack-missing "
+                    f"name={snapshot}")
+            acks += 1
+            out(f"EMULATION qemu-tcg snapshot-restore "
+                f"name={snapshot} restore_s={restore_s:.2f} "
+                f"ack=true run={RUN}")
+    except RuntimeError:
+        guest.kill()
+        raise
+    teardown = guest.teardown()
+    out(f"EMULATION qemu-tcg verdict PASS route=qemu-tcg "
+        f"boot_ready_s={boot_s:.2f} acks={acks} anr_count=0 "
+        f"snapshot={snapshot} screenshot_bytes={shot_bytes} "
+        f"teardown={teardown} run={RUN}")
+    return {"verdict": "PASS", "boot_ready_s": boot_s, "acks": acks,
+            "anr_count": 0, "snapshot": snapshot,
+            "screenshot_bytes": shot_bytes, "teardown": teardown,
+            "lines": lines}
+
+def qemu_cli(argv, env, cfg=None, emit=None, push_fn=None,
+             readback_fn=None):
+    """emulation-qemu run: launch the declared qemu-tcg route,
+    stream logs to Grafana (emulator + guest-kernel) and read the
+    verdict back exact when tokens are present."""
+    if emit is None:
+        def emit(line):
+            print(line, flush=True)
+    mode = argv[0] if argv else ""
+    if mode != "run":
+        emit(f"REJECT qemu-cli-mode mode={mode!r} allowed=run")
+        return 1
+    decl = emulation_declaration(CONFIG if cfg is None else cfg)
+    workdir = env.get("QEMU_WORKDIR") or "/tmp/qemu-tcg"
+    serial_port = int(env.get("QEMU_SERIAL_PORT") or 4567)
+    qmp_path = env.get("QEMU_QMP_PATH") or os.path.join(
+        workdir, "qmp.sock")
+    def parse_command(raw):
+        try:
+            cmd = json.loads(raw)
+            if not isinstance(cmd, list) or not cmd or \
+                    not all(isinstance(c, str) for c in cmd):
+                raise ValueError("not a command list")
+            return cmd
+        except ValueError:
+            return None
+    if env.get("QEMU_COMMAND"):
+        command = parse_command(env["QEMU_COMMAND"])
+        restore = parse_command(env["QEMU_RESTORE_COMMAND"]) \
+            if env.get("QEMU_RESTORE_COMMAND") else command
+        if command is None or restore is None:
+            emit("REJECT qemu-command-invalid "
+                 "want=json-list-of-strings")
+            return 1
+    else:
+        for name in ("kernel", "initrd", "disk.qcow2"):
+            if not os.path.exists(os.path.join(workdir, name)):
+                emit(f"REJECT qemu-image-missing file={name} "
+                     f"workdir={workdir}")
+                return 1
+        command = qemu_command(decl, workdir,
+                               serial_port=serial_port,
+                               qmp_path=qmp_path)
+        restore = qemu_command(
+            decl, workdir, serial_port=serial_port,
+            qmp_path=qmp_path,
+            loadvm=decl["snapshot"]["name"]
+            if decl["snapshot"]["mode"] == "savevm" else None)
+    wtoken = env.get("LOKI_WRITE_TOKEN", "")
+    rtoken = env.get("LOKI_READ_TOKEN", "")
+    if env.get("REQUIRE_GRAFANA") == "1" and not (wtoken and rtoken):
+        emit("REJECT qemu-grafana-token-missing "
+             "want=LOKI_WRITE_TOKEN,LOKI_READ_TOKEN")
+        return 1
+    pushed = []
+    def push2(source, line):
+        pushed.append((source, line))
+        if push_fn is not None:
+            push_fn(source, line, wtoken)
+        elif wtoken:
+            push(source, line, wtoken)
+    try:
+        got = qemu_run(
+            decl, command, restore_command=restore,
+            serial_port=serial_port, qmp_path=qmp_path,
+            workdir=workdir,
+            control_commands=["echo chosen-after-boot",
+                              "uname -m"],
+            timeout_s=int(env.get("QEMU_TIMEOUT_S") or 600),
+            stability_s=int(env["QEMU_STABILITY_S"])
+            if env.get("QEMU_STABILITY_S") else None,
+            emit=emit,
+            push_fn=push2 if (wtoken or push_fn is not None) else None)
+    except RuntimeError as e:
+        emit(str(e))
+        return 1
+    if wtoken and rtoken:
+        source = decl["logs"]["host_source"]
+        if readback_fn is not None:
+            landed = readback_fn(source, rtoken)
+        else:
+            landed = [v[1] for v in query(source, rtoken, run=RUN)]
+        verdict = [l for l in got["lines"]
+                   if "EMULATION qemu-tcg verdict PASS" in l]
+        if not verdict or verdict[0] not in landed:
+            emit("REJECT qemu-grafana-readback-missing "
+                 f"source={source} run={RUN}")
+            return 1
+        emit(f"EMULATION qemu-tcg grafana-readback=exact "
+             f"source={source} run={RUN} lines={len(pushed)}")
+    else:
+        emit("EMULATION qemu-tcg grafana=skipped reason=no-token")
+    return 0
+
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -5986,6 +6411,7 @@ if __name__ == "__main__":
     if cmd == "watch":  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
     if cmd == "emulation-simulator": sys.exit(simulator_cli(sys.argv[2:], os.environ, cfg=CONFIG))
+    if cmd == "emulation-qemu": sys.exit(qemu_cli(sys.argv[2:], os.environ, cfg=CONFIG))
     if cmd == "control-controller":
         sys.exit(control_controller_cli(
             sys.argv[2:3], os.environ, cfg=CONFIG))
@@ -6039,5 +6465,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu", flush=True)
     sys.exit(1)
