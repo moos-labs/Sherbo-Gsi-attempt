@@ -24801,6 +24801,7 @@ def test_req067_emulation_simulator_route():
         assert "blood-spike" in raw["emulation"]["_comment"]
         assert "qemu-tcg" in raw["emulation"]["_comment"]
 
+# [utest->req~req-067~1]
 def test_req067_emulation_qemu_tcg_route():
     # #550 TPKG-EMU-05 REQ-067: qemu-tcg arm64 virt, MTTCG
     # thread=multi, icount off, software GL, low res, snapshot-first
