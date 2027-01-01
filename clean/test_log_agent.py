@@ -25393,10 +25393,11 @@ def _emu_route_cases(route):
         assert "launch-failed" in ev["failures"], ev
     # remaining branches: malformed control arity, probe mkdir,
     # install no-output detail, redroid guest death
-    for cmd in ("screenshot now", "quit now", "key", "type"):
+    for gi, cmd in enumerate(
+            ("screenshot now", "quit now", "key", "type")):
         name, argv, _ = log_agent.emulation_control_parse(
             emu, plan["serial"],
-            _emu_sign(secret, "g-" + cmd, cmd), secret, seen)
+            _emu_sign(secret, f"g{gi}", cmd), secret, seen)
         assert name == "control-malformed", (cmd, name)
     if route == "redroid":
         ev, _, _ = _emu_run(route, fail=("mkdir",))
