@@ -5769,7 +5769,8 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         raise RuntimeError("REJECT simulator-test-verdict-fail")
     out(f"EMULATION simulator verdict PASS route=simulator "
         f"engine={engine} first-frame=true ui_nodes={state['ui_nodes']} "
-        f"acks={','.join(state['acks'])} teardown={teardown} run={RUN}")
+        f"acks={','.join(state['acks'])} teardown={teardown} "
+        f"run={RUN} phase=terminal")
     return {"verdict": "PASS", "first_frame": True,
             "ui_nodes": state["ui_nodes"], "test_verdict": "PASS",
             "control_acks": state["acks"], "lines": lines,
@@ -6220,7 +6221,7 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
     out(f"EMULATION qemu-tcg verdict PASS route=qemu-tcg "
         f"boot_ready_s={boot_s:.2f} acks={acks} anr_count=0 "
         f"snapshot={snapshot} screenshot_bytes={shot_bytes} "
-        f"teardown={teardown} run={RUN}")
+        f"teardown={teardown} run={RUN} phase=terminal")
     flush_push()
     return {"verdict": "PASS", "boot_ready_s": boot_s, "acks": acks,
             "anr_count": 0, "snapshot": snapshot,
