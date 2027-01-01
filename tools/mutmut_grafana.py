@@ -117,15 +117,15 @@ def _diag_shard_token(sample, shard):
         elif rate == 0:
             eta_text = "unavailable:zero-rate"
         else:
-            # rate is tested/min, but untested still
-            # includes future skipped (subset smoke
-            # 51991224147: done=60 skip=2407 un=6829 gave
-            # eta 409740s at 1.0/min for ~236 tested left).
-            # Scale untested by the classified tested
-            # fraction so numerator and rate share units.
-            classified = shard["done"] + shard["skipped"]
-            remaining = shard["untested"] * shard["done"] \
-                / classified
+            # #477: non-owned mutants are pre-marked
+            # skipped after enumeration, so untested is
+            # owned-unmeasured only and total is the
+            # enhanced-done owned denominator; ETA is
+            # untested/rate exact, never scaled by the
+            # skipped count (proof 52402077344 inflated
+            # denominator, false shard-stalled verdict).
+            # Dead-shard remainder likewise exact, no phantom.
+            remaining = shard["untested"]
             eta_text = str(int(round(remaining / rate * 60)))
     return (f"{sid}:{shard['done']}/{shard['total']},"
             f"k={shard['killed']},surv={shard['survived']},"

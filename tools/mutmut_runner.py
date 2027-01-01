@@ -933,8 +933,8 @@ def _main_enhanced(argv):
     print(f"enhanced-enumeration mutants={total} hash={enum_hash} "
           f"baseline_s={baseline:.3f}", flush=True)
     counts = {"ok_killed": 0, "bad_survived": 0, "ok_suspicious": 0,
-              "bad_timeout": 0, "skipped": 0}
-    done = 0
+              "bad_timeout": 0, "skipped": 0}; done = 0
+    premark_non_owned(mutations_by_file, opts["paths"], get_cached_mutation_statuses, update_mutant_status, tests_hash)  # #477
     for filename in opts["paths"]:
         source, tree, sites = held[filename]
         remove_newline = bool(source) and not source.endswith("\n")
@@ -1306,6 +1306,47 @@ def _worker_death(status):
     if os.WIFEXITED(status):
         return f"exit={os.WEXITSTATUS(status)}"
     return f"status={status}"
+
+
+def premark_non_owned(mutations_by_file, paths, get_cached,
+                      update, tests_hash, shard_env=None):
+    """#477: mark every non-owned untested mutant skipped
+    right after enumeration, before any testing. Diag then
+    reads un= as owned-unmeasured only and done/total as the
+    enhanced-done owned denominator at every heartbeat;
+    interleaved skip-marking inflated the last-finishing
+    shard (proof 52402077344 diag 331/632 un=301 vs owned
+    338, false shard-stalled, dead-shard remainder masked).
+    Cached rows are never overwritten (resume exact); an
+    empty shard env owns everything and marks nothing."""
+    env = os.environ.get("MUTMUT_SHARD", "") \
+        if shard_env is None else str(shard_env or "")
+    if env == "":
+        return 0
+    parts = env.split("/")
+    try:
+        if len(parts) != 2:
+            raise ValueError(env)
+        shard, total = int(parts[0]), int(parts[1])
+        if str(shard) != parts[0] or str(total) != parts[1] \
+                or not 0 <= shard < total:
+            raise ValueError(env)
+    except ValueError:
+        raise ValueError(
+            f"REJECT mutmut-shard-invalid MUTMUT_SHARD={env!r}"
+        ) from None
+    marked = 0
+    for filename in paths:
+        ids = mutations_by_file[filename]
+        cached = get_cached(filename, ids, tests_hash)
+        for mutation_id in ids:
+            if cached.get(mutation_id, "untested") == "untested" \
+                    and mutation_id.line_number % total != shard:
+                update(file_to_mutate=filename,
+                       mutation_id=mutation_id,
+                       status="skipped", tests_hash=tests_hash)
+                marked += 1
+    return marked
 
 
 if __name__ == "__main__":

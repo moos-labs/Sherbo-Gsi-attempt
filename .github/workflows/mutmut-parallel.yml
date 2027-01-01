@@ -14,6 +14,16 @@ on:
       resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: false, type: boolean}
       checkpoint_interval_s: {description: "Override checkpoint interval seconds (0=template)", required: false, default: 0, type: number}
       mutmut_timeout_s: {description: "Kill mutmut after N seconds (0 = no limit; short values prove checkpoint/resume)", required: false, default: 0, type: number}
+  workflow_call:
+    inputs:
+      issue: {description: "Issue number for live/final comments", required: true, type: number}
+      total_shards: {description: "Override total_shards (0=template)", required: false, default: 0, type: number}
+      runners: {description: "Override runners (0=template)", required: false, default: 0, type: number}
+      parallel_per_runner: {description: "Override parallel processes per runner (0=template)", required: false, default: 0, type: number}
+      shard_subset: {description: "all or comma list e.g. 0,1", required: false, default: "all", type: string}
+      resume: {description: "true restores hash-matched checkpoint; false=fresh", required: false, default: false, type: boolean}
+      checkpoint_interval_s: {description: "Override checkpoint interval seconds (0=template)", required: false, default: 0, type: number}
+      mutmut_timeout_s: {description: "Kill mutmut after N seconds (0 = no limit; short values prove checkpoint/resume)", required: false, default: 0, type: number}
 permissions:
   contents: read
   issues: write

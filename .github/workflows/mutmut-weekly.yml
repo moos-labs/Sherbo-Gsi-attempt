@@ -1,0 +1,36 @@
+name: mutmut-weekly
+# Path 1 (REQ-044, #207): mutation is a non-blocking weekly
+# report, never an acceptance gate or required check. Fresh
+# resume=false 4x8 exact accounting on #207 every Monday;
+# exact-zero (killed + proven equivalents = total,
+# suspicious/timeout/untested/conflicts = 0) is judged from
+# that report, survivors partitioned by name, partial counts
+# INCOMPLETE. A red weekly run is a report, not a merge block.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: mutmut-weekly
+  cancel-in-progress: false
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  weekly:
+    needs: traceability
+    uses: ./.github/workflows/mutmut-parallel.yml
+    with:
+      issue: 207
+      resume: false
+    secrets: inherit
+  exact-zero:
+    needs: weekly
+    uses: ./.github/workflows/coverage-mutmut-merge.yml
+    with:
+      issue: 207
+      shards: 32
+      expected_run_id: ${{ github.run_id }}
+    secrets: inherit

@@ -2765,7 +2765,19 @@ def test_tpkg_tpkg_gov_08_complete():
     assert "clean-owner.yml" in names
     for name in names:
         text = open(os.path.join(wfdir, name)).read()
-        assert "\n  schedule:" not in text, name
+        if name == "mutmut-weekly.yml":
+            # REQ-044 Path 1: the one scheduled workflow,
+            # weekly non-blocking report only, exact cron
+            assert text.count("\n  schedule:") == 1, name
+            assert '- cron: "17 3 * * 1"' in text, name
+            # schedule is a direct child of on: (cubic PR #542:
+            # an env.schedule block must not satisfy this)
+            lines = text.splitlines()
+            on = lines.index("on:")
+            assert lines[on + 1] == "  schedule:", name
+            assert lines[on + 2] == '    - cron: "17 3 * * 1"', name
+        else:
+            assert "\n  schedule:" not in text, name
         assert not any(name.startswith(f"p{i}-") for i in range(1, 6)), \
             name
     wf = open(os.path.join(wfdir, "governance.yml")).read()

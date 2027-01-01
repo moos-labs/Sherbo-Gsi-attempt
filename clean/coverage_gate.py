@@ -60,8 +60,8 @@ DENOMINATORS = {
     "tools/governance_gate.py": 1037,  # #517 reconstructed readback + #480 slug gate
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
-    "tools/mutmut_grafana.py": 841,
-    "tools/mutmut_runner.py": 769,  # #467 ancestor-proof sweep helpers
+    "tools/mutmut_grafana.py": 840,  # #477 ETA exact
+    "tools/mutmut_runner.py": 792,  # #477 premark_non_owned
     "tools/mutmut_silence_watchdog.py": 146,
 }
 TEST_FILES = (
