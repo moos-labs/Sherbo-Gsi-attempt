@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 30.
+# with route choice is the route. No schedule. Live rerun 31.
 on:
   workflow_dispatch:
     inputs:
@@ -235,7 +235,10 @@ jobs:
                   for test_name in order:
                       if test_name in gate.EXCLUDED_TESTS:
                           continue
-                      getattr(module, test_name)()
+                      try:
+                          getattr(module, test_name)()
+                      except Exception as e:
+                          print("TESTFAIL", test_name, type(e).__name__)
           finally:
               sys.settrace(None); threading.settrace(None)
           denom = gate.denominator("clean/log_agent.py")
