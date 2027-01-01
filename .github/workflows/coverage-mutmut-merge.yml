@@ -34,6 +34,27 @@ on:
         required: false
         default: ""
         type: string
+  workflow_call:
+    inputs:
+      issue:
+        description: "Issue number to post merged results to"
+        required: true
+        type: number
+      shards:
+        description: "Number of shards to merge"
+        required: false
+        default: 32
+        type: number
+      expected_run_id:
+        description: "Expected checkpoint run id (0 = any; set it to reject branches overwritten by another sharded run)"
+        required: false
+        default: 0
+        type: number
+      code_hash:
+        description: "Expected checkpoint code hash (empty = compute from this head)"
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
   issues: write

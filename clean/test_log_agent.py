@@ -7401,9 +7401,16 @@ def test_legacy_p1_p5_removed_136():
     wf = sorted(glob.glob(".github/workflows/*.yml")
                 + glob.glob(".github/workflows/*.yaml"))
     assert not [f for f in wf if re.search(r"/p[1-5]-", f)], wf
+    assert ".github/workflows/mutmut-weekly.yml" in wf, wf
     for f in wf:
         text = open(f).read()
-        assert not re.search(r"^\s*schedule:", text, re.M), f
+        if f.endswith("mutmut-weekly.yml"):
+            # REQ-044 Path 1: one scheduled workflow, the
+            # weekly non-blocking mutmut report, exact cron
+            assert text.count("- cron:") == 1, f
+            assert '- cron: "17 3 * * 1"' in text, f
+        else:
+            assert not re.search(r"^\s*schedule:", text, re.M), f
         assert "owner-responder" not in text and "audit-cycle" not in text, f
     for gone in ("p2/target-config", "p3/target-source", "p4/control",
                  "p5/RESPONDER-CONTRACT.md", "tools/audit-cycle.sh",
@@ -7438,7 +7445,16 @@ def test_workflow_hardening_all_135():
         for i, line in enumerate(lines):
             if re.match(r"\s+- (uses:|name:|id:)", line):
                 steps.append(i)
-        assert steps, f
+        if not steps:
+            # reusable-only caller: exactly mutmut-weekly,
+            # exact callee set, timeouts live in callees
+            assert f == ".github/workflows/mutmut-weekly.yml", f
+            assert re.findall(r"uses: (\S+)", text) == [
+                "./.github/workflows/traceability.yml",
+                "./.github/workflows/mutmut-parallel.yml",
+                "./.github/workflows/coverage-mutmut-merge.yml"], f
+            assert "runs-on:" not in text, f
+            continue
         for j, i in enumerate(steps):
             end = steps[j + 1] if j + 1 < len(steps) else len(lines)
             block = lines[i:end]
@@ -7808,6 +7824,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                       "default": "0"},
             "mutmut_timeout_s": {"type": "number",
                                  "required": "false", "default": "0"}},
+        ".github/workflows/mutmut-weekly.yml": {},
         ".github/workflows/pr-agent.yml": {},
         ".github/workflows/runner-control.yml": {
             "duration_s": {"type": "number", "required": "false",
@@ -7885,6 +7902,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/grafana-effective.yml": [10, 2, 2, 5],
         ".github/workflows/mutmut-parallel.yml":
             [10, 2, 2, 5, 5, 350, 2, 10, 15, 320],
+        ".github/workflows/mutmut-weekly.yml": [],
         ".github/workflows/pr-agent.yml": [27, 7, 11, 7, 1],
         ".github/workflows/runner-control.yml": [15, 2, 2, 2, 12],
         ".github/workflows/runner-handoff-120.yml":

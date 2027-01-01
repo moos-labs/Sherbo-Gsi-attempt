@@ -3462,7 +3462,7 @@ def test_heartbeat_diag_409_exact():
         "diag=heartbeat group=0 ts=2023-11-14T22:13:20Z "
         "elapsed_s=3600 verdict=ok "
         "shards=0:100/200,k=90,surv=5,sus=1,to=4,skip=8000,"
-        "un=100,age_s=30,rate_min=60.0,eta_s=1,"
+        "un=100,age_s=30,rate_min=60.0,eta_s=100,"
         "worker=alive:111:600,state=ok;"
         "1:200/200,k=190,surv=10,sus=0,to=0,skip=8000,un=0,"
         "age_s=5,rate_min=0.0,eta_s=0,worker=terminal,"
@@ -3554,20 +3554,18 @@ def test_heartbeat_diag_409_exact():
     line = mg.heartbeat_diag_line(reset)
     assert "rate_min=unavailable:reset" in line, line
     assert "eta_s=unavailable:reset" in line, line
-    # smoke 51991224147 ETA shape: rate is tested/min but
-    # untested still includes future skipped (subset shard:
-    # done=60 skip=2407 un=6829, prev_done=59). ETA must
-    # scale untested by the classified tested fraction
-    # 60/2467 -> ~166 tested left at 1.0/min -> 9965s, not
-    # 6829/1.0*60=409740s of absurd ETA.
+    # #477 ETA shape: non-owned pre-marked skipped, so
+    # untested is owned-only (done=60 total=296 skip=9000
+    # un=236, prev_done=59, rate 1.0/min) and ETA is
+    # 236*60=14160 exact, never scaled by skipped.
     smoke_eta = copy.deepcopy(sample)
     smoke_eta["shards"][0].update(
-        done=60, total=6889, killed=60, survived=0,
-        suspicious=0, timeout=0, skipped=2407, untested=6829,
+        done=60, total=296, killed=60, survived=0,
+        suspicious=0, timeout=0, skipped=9000, untested=236,
         prev_done=59)
     line = mg.heartbeat_diag_line(smoke_eta)
-    assert "0:60/6889,k=60,surv=0,sus=0,to=0,skip=2407," \
-        "un=6829,age_s=30,rate_min=1.0,eta_s=9965," in line, \
+    assert "0:60/296,k=60,surv=0,sus=0,to=0,skip=9000," \
+        "un=236,age_s=30,rate_min=1.0,eta_s=14160," in line, \
         line
     # smoke 51991224147 our_cpu shape: pytest children churn
     # every mutant, so a proc spawned since prev_ts has no
@@ -7095,6 +7093,96 @@ def test_465_default_base_ship_isolation_exact():
         "#465 fold record missing from PLAN"
 
 
+# [utest->req~req-062~1]
+def test_diag_owned_denominator_477_exact():
+    # #477: non-owned mutants are pre-marked skipped right
+    # after enumeration, so diag un= is owned-unmeasured only
+    # and total=done+un is the enhanced-done owned denominator
+    # at every heartbeat. ETA is un/rate exact, never scaled
+    # by the skipped count (proof 52402077344: diag 331/632
+    # un=301 vs enhanced-done owned 338, false shard-stalled).
+    import collections, importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_477", os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    mid = collections.namedtuple("Mid", "line_number index line")
+    ids = [mid(i, 0, "x = 1") for i in range(8)]
+    updates = []
+    n = mr.premark_non_owned(
+        {"f.py": ids}, ["f.py"],
+        lambda f, mids, h: {ids[1]: "ok_killed",
+                            ids[3]: "skipped"},
+        lambda **kw: updates.append(kw), "h", shard_env="0/4")
+    # owned lines 0,4 stay untested; cached 1,3 untouched;
+    # non-owned untested 2,5,6,7 pre-marked skipped
+    assert n == 4, n
+    assert [u["mutation_id"].line_number for u in updates] == \
+        [2, 5, 6, 7], updates
+    assert all(u["status"] == "skipped"
+               and u["tests_hash"] == "h" for u in updates)
+    assert mr.premark_non_owned(
+        {"f.py": ids}, ["f.py"], lambda f, m, h: {},
+        lambda **kw: updates.append(kw), "h",
+        shard_env="") == 0
+    try:
+        mr.premark_non_owned(
+            {"f.py": ids}, ["f.py"], lambda f, m, h: {},
+            lambda **kw: None, "h", shard_env="9/4")
+        raise AssertionError("invalid shard env accepted")
+    except ValueError as e:
+        assert "mutmut-shard-invalid" in str(e), e
+    # diag token: done=60 total=296 (owned) skip=9000 un=236
+    # rate 1.0/min -> eta 236*60=14160 exact
+    ts = 1700000000.0
+    line = mg.heartbeat_diag_line({
+        "group": 0, "ts": ts, "elapsed_s": 600,
+        "sampler_ms": 1, "prev_ts": ts - 60, "clk_tck": 100,
+        "shards": [{"shard": 8, "done": 60, "total": 296,
+                    "killed": 55, "survived": 5,
+                    "suspicious": 0, "timeout": 0,
+                    "skipped": 9000, "untested": 236,
+                    "progress_age_s": 5, "prev_done": 59,
+                    "worker": "alive", "worker_pid": 111,
+                    "worker_age_s": 60, "state": "ok"}],
+        "unavailable": {}, "sampler_failures": [],
+        "checkpoint_state": "done", "push_fails": 0})
+    assert "8:60/296,k=55,surv=5,sus=0,to=0,skip=9000," \
+        "un=236,age_s=5,rate_min=1.0,eta_s=14160," in line, line
+    # weekly non-blocking report (#207 Path 1): schedule
+    # wrapper calls the parallel workflow for issue 207,
+    # resume=false; never a required check / acceptance gate
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    weekly = open(os.path.join(
+        root, ".github/workflows/mutmut-weekly.yml")).read()
+    assert '- cron: "17 3 * * 1"' in weekly, weekly
+    assert "uses: ./.github/workflows/mutmut-parallel.yml" \
+        in weekly, weekly
+    assert "issue: 207" in weekly, weekly
+    assert "resume: false" in weekly, weekly
+    parallel = open(os.path.join(
+        root, ".github/workflows/mutmut-parallel.yml")).read()
+    assert "workflow_call:" in parallel, parallel[:2000]
+    # exact-zero is computed, not asserted (cubic PR #542): the
+    # weekly run chains the cross-shard merge on its own run id
+    assert "uses: ./.github/workflows/coverage-mutmut-merge.yml" \
+        in weekly, weekly
+    assert "expected_run_id: ${{ github.run_id }}" in weekly, weekly
+    merge_wf = open(os.path.join(
+        root, ".github/workflows/coverage-mutmut-merge.yml")).read()
+    assert "workflow_call:" in merge_wf, merge_wf[:2000]
+    # runner integration (sourcery PR #542): _main_enhanced
+    # pre-marks before the mutant loop, never after accounting
+    runner = open(os.path.join(
+        root, "tools/mutmut_runner.py")).read()
+    main_body = runner.split("def _main_enhanced(argv):", 1)[1]
+    assert main_body.index("premark_non_owned(") < \
+        main_body.index("done += 1")
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -7162,3 +7250,4 @@ if __name__ == "__main__":
     test_mutmut_zero_progress_444_exact()
     test_kill_207_proof52176997157_grafana_exact()
     test_465_default_base_ship_isolation_exact()
+    test_diag_owned_denominator_477_exact()

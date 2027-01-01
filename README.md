@@ -18,7 +18,7 @@ Two workflows, one Python module (`clean/log_agent.py`, tests in
 
 The legacy step-by-step workflows/tools that led here are deleted
 (#136, archive pointer in `docs/legacy-p1-p5.md`); `clean-owner` is
-the only owner path and no workflow carries a schedule trigger.
+the only owner path and no workflow carries a schedule trigger except the non-blocking mutmut-weekly report (REQ-044).
 Build-time fixtures run on every PR (`.github/workflows/ci.yml`, the
 required `fixtures` check on protected main).
 

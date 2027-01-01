@@ -28,7 +28,7 @@ pre-use read-back audit: `docs/grafana-tokens.md` /
 `clean/log_agent.py grafana-audit` (#134), effective permission
 probed live per token (#214, `grafana-effective` step in every
 clean-audit run). Legacy p1–p5 deleted
-(#136); clean-owner is the only owner, no schedule triggers.
+(#136); clean-owner is the only owner, no schedule triggers except the non-blocking mutmut-weekly report (REQ-044, #207).
 
 ## How it works (summary — PLAN.md governs)
 
