@@ -36,6 +36,12 @@
       <artifactId>monitor</artifactId>
       <version>1.7.2</version>
       <type>aar</type>
+      <exclusions>
+        <exclusion>
+          <groupId>androidx.tracing</groupId>
+          <artifactId>tracing</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.robolectric</groupId>
