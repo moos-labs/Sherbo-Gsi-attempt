@@ -24746,6 +24746,23 @@ def test_req067_emulation_simulator_route():
             assert rc == 1 and any(name in l for l in out), out
             assert {s for s, _, _ in store} == {"emulator"}
             assert {t for _, _, t in store} == {"w"}
+        # parallel lanes share source=emulator: foreign lines
+        # interleaved between ours still read back exact when the
+        # complete pushed sequence lands in order (launch/verdict
+        # lines carry the unique run id and anchor the match)
+        store = []
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env_fast,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: store.append(
+                (src, line, tok)),
+            readback_fn=lambda src, tok: [
+                x for _, l, _ in store
+                for x in ("foreign lane line", l)])
+        assert rc == 0 and any(
+            "grafana-readback=exact" in l for l in out), out
         def bad_query(src, tok):
             raise RuntimeError("loki query down")
         out = []
