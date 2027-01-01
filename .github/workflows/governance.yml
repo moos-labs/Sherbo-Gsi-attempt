@@ -387,8 +387,24 @@ jobs:
           sys.path.insert(0, "tools")
           import governance_gate as gov
           gov.install_named_api_reject()
-          get = gov.make_api_get("${{ github.repository }}",
-                                 os.environ["GH_TOKEN"])
+          # #517: budget covers the complete post-epoch
+          # reconstructed set (one jobs fetch per such record)
+          # plus the base runs enumeration, never an unbounded
+          # fan-out against the shared 150-call budget
+          import re as _re
+          post_epoch = 0
+          for fn in os.listdir("docs/live-log-records"):
+              if fn.endswith(".md"):
+                  text = open(os.path.join(
+                      "docs/live-log-records", fn)).read()
+                  term = _re.search(r"(?m)^Terminal: (\S+)", text)
+                  if "Reconstructed:" in text and term and \
+                          term.group(1) >= "2027-01-01T00:00:00Z":
+                      post_epoch += 1
+          get = gov.make_api_get(
+              "${{ github.repository }}",
+              os.environ["GH_TOKEN"],
+              budget=gov.LIVE_API_CALL_BUDGET + post_epoch)
           # per launched workflow, fully paginated: the all-runs
           # list would bury launched runs under gate-workflow runs
           # #282: generated runner-<slug> workflows are launched

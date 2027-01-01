@@ -1831,7 +1831,7 @@ def _reconstructed_source_errors(recon, fields, terminal):
     errors = []
     found = {}
     for field, pattern in _SOURCE_PATTERNS:
-        if len(re.findall(rf"(?<![\w-]){field}=", marker)) > 1:
+        if len(re.findall(rf"{field}=", marker)) > 1:
             errors.append(
                 "live-log-record-reconstructed-source-duplicate:"
                 + field)

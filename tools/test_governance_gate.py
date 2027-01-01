@@ -6106,6 +6106,11 @@ def test_reconstructed_readback_517_exact():
                               "loki-sha256=" + digest + "g")
     assert ("live-log-record-reconstructed-source-missing:"
             "loki-sha256") in gov.check_live_log_record(trailing)
+    shadow = record.replace(
+        "github-run=52721040105",
+        "github-run=52721040105 notgithub-run=99999999999")
+    assert ("live-log-record-reconstructed-source-duplicate:"
+            "github-run") in gov.check_live_log_record(shadow)
     # CLI level: live-records rejects a reconstructed record
     # whose run is absent from the payload, passes a verified one
     import contextlib, io, json as _json
