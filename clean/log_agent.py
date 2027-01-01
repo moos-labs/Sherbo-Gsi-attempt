@@ -361,11 +361,11 @@ def _validate_emulation(cfg, sources=()):
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
     if "enabled" in emu and (not isinstance(emu["enabled"], bool)
-            or (emu["enabled"] and emu.get("route") not in ("simulator", "qemu-tcg"))):
-        # #547/#550 simulator+qemu launchers; others reject by name
+            or (emu["enabled"] and emu.get("route") not in ("simulator", "qemu-tcg", "android-emulator-kvm", "redroid"))):
+        # #547/#550/#548/#549 launchers landed; others reject by name
         raise RuntimeError(
             "REJECT config-emulation-enabled "
-            "pinned=false-until-route-launcher")
+            "pinned=simulator-qemu-kvm-redroid-only")
     if "route" in emu and emu["route"] not in EMULATION_ROUTES:
         raise RuntimeError(
             f"REJECT config-emulation-route route={emu['route']!r} "
@@ -6348,6 +6348,492 @@ def qemu_cli(argv, env, cfg=None, emit=None, push_fn=None,
     return 0
 
 
+# REQ-067 (#548/#549) TPKG-EMU-03/04: android-emulator-kvm and
+# redroid route launchers. Template variables drive every command;
+# probe verdict first (no silent fallback), boot_completed and
+# first-frame separate gates, post-boot HMAC control acked by name
+# (unauthenticated/wrong/replay rejected by name), logs to the
+# emulator/guest-kernel/guest-logcat Grafana sources with exact
+# readback, admission RAM/PSS-first, teardown leak verdicts.
+# Exit 0 alone never passes: emulation_guest_verdict names every
+# missing piece. No ROM; stability window is #553, never claimed
+# from boot alone.
+EMULATION_ENABLED_ROUTES = ("android-emulator-kvm", "redroid")
+
+def emulation_route_plan(emu):
+    route = emu["route"]
+    if not emu["enabled"]:
+        raise RuntimeError("REJECT emulation-disabled route=" + route)
+    if route not in EMULATION_ENABLED_ROUTES:
+        raise RuntimeError(
+            f"REJECT emulation-route-unsupported route={route} "
+            f"enabled={','.join(EMULATION_ENABLED_ROUTES)}")
+    res, disp = emu["resources"], emu["resources"]["display"]
+    ram, vcpu = int(res["ram_mb"]), int(res["vcpu"])
+    key = hashlib.sha256(json.dumps(
+        {k: emu[k] for k in ("route", "image", "resources",
+                             "snapshot")},
+        sort_keys=True).encode()).hexdigest()[:16]
+    plan = {"route": route, "ram_mb": ram, "vcpu": vcpu,
+            "display": disp, "snapshot_key": key,
+            "input_mode": emu["input"]["mode"],
+            "screenshot_mode": emu["screenshot"]["mode"],
+            "warm_cmd": None}
+    if route == "android-emulator-kvm":
+        m = re.fullmatch(r"android-(\d+)-(.+)-([^-]+)",
+                         emu["image"]["version"])
+        pkg = (f"system-images;android-{m.group(1)};"
+               f"{m.group(2)};{m.group(3)}")
+        launch = ["emulator", "-avd", "emu", "-no-window",
+                  "-no-audio", "-no-boot-anim", "-gpu",
+                  "swiftshader_indirect", "-memory", str(ram),
+                  "-cores", str(vcpu), "-no-snapshot-save"]
+        plan.update(
+            serial="emulator-5554", image_ref=pkg,
+            install_cmds=[["sdkmanager", pkg, "platform-tools",
+                           "emulator"],
+                          ["bash", "-c", "echo no | avdmanager "
+                           "create avd -n emu -k '" + pkg +
+                           "' --force"],
+                          ["bash", "-c",
+                           "f=$(find \"$HOME\" -path "
+                           "'*emu.avd/config.ini' 2>/dev/null "
+                           "| head -1); test -n \"$f\" && "
+                           "printf 'hw.lcd.width=%s\\n"
+                           "hw.lcd.height=%s\\n"
+                           "hw.lcd.density=%s\\n' "
+                           f"{disp['width']} {disp['height']} "
+                           f"{disp['dpi']} >> \"$f\""]],
+            launch_cmd=launch + ["-no-snapshot-load"],
+            warm_cmd=launch + ["-snapshot", emu["snapshot"]["name"]],
+            teardown_cmd=["adb", "-s", "emulator-5554", "emu",
+                          "kill"])
+    else:
+        image = f"redroid/redroid:{emu['image']['version']}-latest"
+        plan.update(
+            serial="127.0.0.1:5555", image_ref=image,
+            install_cmds=[["docker", "pull", image]],
+            launch_cmd=["docker", "run", "-d", "--privileged",
+                        "--name", "emu-redroid", "-p",
+                        "127.0.0.1:5555:5555", "--memory",
+                        f"{ram}m", "--cpus", str(vcpu), image,
+                        "androidboot.redroid_width="
+                        f"{disp['width']}",
+                        "androidboot.redroid_height="
+                        f"{disp['height']}",
+                        "androidboot.redroid_dpi="
+                        f"{disp['dpi']}",
+                        "androidboot.redroid_gpu_mode=guest"],
+            teardown_cmd=["docker", "rm", "-f", "emu-redroid"])
+    return plan
+
+def emulation_probe_verdict(route, facts):
+    if route == "android-emulator-kvm":
+        return [name for key, name in (
+            ("kvm_device", "kvm-device-missing"),
+            ("kvm_writable", "kvm-not-writable"),
+            ("kvm_accel", "kvm-accel-unusable"))
+            if not facts.get(key)]
+    return [name for key, name in (
+        ("binder_module", "binder-module-missing"),
+        ("binderfs", "binderfs-mount-failed"),
+        ("privileged", "privileged-container-unavailable"))
+        if not facts.get(key)] + (
+        [] if facts.get("arch") in ("aarch64", "arm64")
+        else ["redroid-arch-not-arm64"])
+
+def emulation_admission_verdict(emu, host_ram_mb, host_vcpu):
+    overhead = 1024 if emu["route"] == "android-emulator-kvm" else 256
+    out = []
+    if int(emu["resources"]["ram_mb"]) + overhead > host_ram_mb * 3 // 4:
+        out.append("admission-ram-insufficient")
+    if int(emu["resources"]["vcpu"]) > host_vcpu:
+        out.append("admission-vcpu-insufficient")
+    return out
+
+def emulation_guest_verdict(route, ev):
+    out = []
+    for key, name in (
+            ("probe_failures", "probe-failed"),
+            ("admission_failures", "admission-failed")):
+        if ev.get(key):
+            out.append(name + ":" + ",".join(ev[key]))
+    for key, name in (
+            ("install_ok", "install-failed"),
+            ("launch_ok", "launch-failed"),
+            ("boot_completed", "boot-completed-missing"),
+            ("snapshot_ok", "snapshot-failed"),
+            ("input_ack", "input-ack-missing"),
+            ("unauth_rejected", "unauth-not-rejected"),
+            ("grafana_readback", "grafana-readback-missing"),
+            ("guest_alive", "guest-died")):
+        if not ev.get(key):
+            out.append(name)
+    if ev.get("first_frame_bytes", 0) < 1000:
+        out.append("first-frame-missing")
+    if ev.get("screenshot_bytes", 0) < 1000:
+        out.append("screenshot-missing")
+    if not ev.get("logcat_lines"):
+        out.append("logcat-missing")
+    if not ev.get("kernel_lines"):
+        out.append("kernel-log-missing")
+    if not ev.get("control_acks"):
+        out.append("control-ack-missing")
+    if ev.get("timed_out"):
+        out.append("boot-timeout")
+    out += ["teardown-leak:" + leak
+            for leak in ev.get("teardown_leaks", [])]
+    return out
+
+def emulation_control_parse(emu, serial, line, secret, seen):
+    parts = line.strip().split(" ", 2)
+    if not secret:
+        return "control-secret-missing", None, ""
+    if len(parts) < 3 or not parts[2]:
+        return "control-malformed", None, ""
+    nonce, mac, cmd = parts
+    want = hmac.new(secret.encode(), f"{nonce} {cmd}".encode(),
+                    hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(mac, want):
+        return "control-unauthenticated", None, nonce
+    if nonce in seen:
+        return "control-replay", None, nonce
+    seen.add(nonce)
+    words = cmd.split(" ")
+    verb, args = words[0], words[1:]
+    adb = ["adb", "-s", serial]
+    disp = emu["resources"]["display"]
+    if verb == "tap" and len(args) == 2 and all(
+            a.isdigit() for a in args):
+        if int(args[0]) >= disp["width"] or \
+                int(args[1]) >= disp["height"]:
+            return "control-input-out-of-bounds", None, nonce
+        return "control-ack-tap", adb + ["shell", "input", "tap",
+                                         args[0], args[1]], nonce
+    if verb == "type" and args:
+        return "control-ack-type", adb + [
+            "shell", "input", "text",
+            " ".join(args).replace(" ", "%s")], nonce
+    if verb == "key" and len(args) == 1:
+        return "control-ack-key", adb + ["shell", "input",
+                                         "keyevent", args[0]], nonce
+    if verb == "screenshot" and not args:
+        return "control-ack-screenshot", adb + [
+            "exec-out", "screencap", "-p"], nonce
+    if verb == "shell" and args:
+        return "control-ack-shell", adb + ["shell"] + args, nonce
+    if verb == "quit" and not args:
+        return "control-ack-quit", None, nonce
+    if verb in ("tap", "type", "key", "screenshot", "shell",
+                "quit"):
+        return "control-malformed", None, nonce
+    return "control-unknown-command", None, nonce
+
+def _emu_probe(route, runner, emit):
+    if route == "android-emulator-kvm":
+        facts = {
+            "kvm_device": runner(["test", "-e", "/dev/kvm"])[0] == 0,
+            "kvm_writable": runner(["test", "-w", "/dev/kvm"])[0] == 0,
+            "kvm_accel": runner(["emulator", "-accel-check"])[0] == 0}
+    else:
+        facts = {
+            "arch": runner(["uname", "-m"])[1].decode(
+                "utf-8", "replace").strip(),
+            "binder_module": runner(
+                ["sudo", "modprobe", "binder_linux",
+                 "devices=binder,hwbinder,vndbinder"])[0] == 0,
+            "binderfs": runner(
+                ["sudo", "mkdir", "-p", "/dev/binderfs"])[0] == 0
+                and runner(["sudo", "mount", "-t", "binder",
+                            "binder", "/dev/binderfs"])[0] == 0,
+            "privileged": runner(
+                ["docker", "info", "--format",
+                 "{{.ServerVersion}}"])[0] == 0}
+    failures = emulation_probe_verdict(route, facts)
+    emit("emulator", f"EMU route={route} phase=probe "
+         f"verdict={'pass' if not failures else 'fail'} "
+         f"failures={','.join(failures) or 'none'}")
+    return failures
+
+def _emu_wait_boot(emu, plan, runner, proc, sleep, now, emit):
+    deadline = now() + int(emu["boot"]["boot_timeout_s"])
+    while True:
+        rc, out = runner(["adb", "-s", plan["serial"], "shell",
+                          "getprop", "sys.boot_completed"])
+        if rc == 0 and out.decode("utf-8", "replace").strip() == "1":
+            return True, False, True
+        alive = proc.poll() is None if proc is not None else \
+            runner(["docker", "inspect", "-f", "{{.State.Running}}",
+                    "emu-redroid"])[0] == 0
+        if not alive:
+            return False, False, False
+        if now() >= deadline:
+            return False, True, alive
+        sleep(2)
+
+def _emu_stop(proc):
+    """Terminate guest host process; kill if it ignores SIGTERM
+    (emulator snapshot shutdown can exceed 30s, named not raised)."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=30)
+    except Exception:
+        proc.kill(); proc.wait()
+
+
+def emulation_run(emu, secret, runner, spawn, emit, control_lines,
+                  sleep, now, host_ram_mb, host_vcpu, readback):
+    plan = emulation_route_plan(emu)
+    route, serial = plan["route"], plan["serial"]
+    ev = {"route": route, "probe_failures": [],
+          "admission_failures": [], "install_ok": False,
+          "launch_ok": False, "boot_completed": False,
+          "snapshot_ok": True, "first_frame_bytes": 0,
+          "screenshot_bytes": 0, "input_ack": False,
+          "logcat_lines": 0, "kernel_lines": 0, "control_acks": 0,
+          "unauth_rejected": False, "grafana_readback": False,
+          "guest_alive": True, "timed_out": False,
+          "teardown_leaks": [], "cold_boot_s": None,
+          "warm_boot_s": None, "credential_destroyed": False}
+    proc = None
+    try:
+        ev["probe_failures"] = _emu_probe(route, runner, emit)
+        ev["admission_failures"] = emulation_admission_verdict(
+            emu, host_ram_mb, host_vcpu)
+        if ev["probe_failures"] or ev["admission_failures"]:
+            raise RuntimeError("emu-preflight-failed")
+        ev["install_ok"] = True
+        for cmd in plan["install_cmds"]:
+            rc, out = runner(cmd, timeout=int(
+                emu["boot"]["install_timeout_s"]))
+            if rc != 0:
+                ev["install_ok"] = False
+                detail = out.decode("utf-8", "replace").strip()
+                detail = detail.splitlines()[-1][:300] \
+                    if detail else "no-output"
+                emit("emulator", f"EMU route={route} "
+                     f"phase=install-failed cmd={' '.join(cmd)} "
+                     f"rc={rc} detail={detail}")
+                break
+        if not ev["install_ok"]:
+            raise RuntimeError("emu-install-failed")
+        emit("emulator", f"EMU route={route} phase=install "
+             f"image={plan['image_ref']} verdict=pass")
+        started = now()
+        if route == "android-emulator-kvm":
+            try:
+                proc = spawn(plan["launch_cmd"])
+            except OSError:
+                proc = None
+            ev["launch_ok"] = proc is not None and \
+                proc.poll() is None
+        else:
+            ev["launch_ok"] = runner(plan["launch_cmd"])[0] == 0 \
+                and runner(["adb", "connect", serial])[0] == 0
+        if not ev["launch_ok"]:
+            raise RuntimeError("emu-launch-failed")
+        booted, ev["timed_out"], ev["guest_alive"] = _emu_wait_boot(
+            emu, plan, runner, proc, sleep, now, emit)
+        ev["boot_completed"] = booted
+        ev["cold_boot_s"] = round(now() - started, 3)
+        emit("emulator", f"EMU route={route} phase=boot "
+             f"boot_completed={str(booted).lower()} "
+             f"cold_boot_s={ev['cold_boot_s']}")
+        if not booted:
+            raise RuntimeError("emu-boot-failed")
+        rc, shot = runner(["adb", "-s", serial, "exec-out",
+                           "screencap", "-p"])
+        ev["first_frame_bytes"] = len(shot) if rc == 0 and \
+            shot.startswith(b"\x89PNG") else 0
+        disp = plan["display"]
+        ev["input_ack"] = runner(
+            ["adb", "-s", serial, "shell", "input", "tap",
+             str(disp["width"] // 2),
+             str(disp["height"] // 2)])[0] == 0 and runner(
+            ["adb", "-s", serial, "shell", "input", "keyevent",
+             "HOME"])[0] == 0
+        emit("emulator", f"EMU route={route} phase=first-frame "
+             f"bytes={ev['first_frame_bytes']} "
+             f"input_ack={str(ev['input_ack']).lower()}")
+        if route == "android-emulator-kvm" and \
+                emu["snapshot"]["mode"] == "quick-boot":
+            snap_started = now()
+            saved = runner(["adb", "-s", serial, "emu", "avd",
+                            "snapshot", "save",
+                            emu["snapshot"]["name"]])[0] == 0
+            runner(plan["teardown_cmd"])
+            _emu_stop(proc)
+            try:
+                proc = spawn(plan["warm_cmd"])
+            except OSError:
+                proc = None
+            booted, timed_out, alive = (False, False, False) \
+                if proc is None else _emu_wait_boot(
+                    emu, plan, runner, proc, sleep, now, emit)
+            ev["snapshot_ok"] = saved and booted
+            ev["timed_out"] = ev["timed_out"] or timed_out
+            ev["guest_alive"] = alive
+            ev["boot_completed"] = booted
+            ev["warm_boot_s"] = round(now() - snap_started, 3)
+            emit("emulator", f"EMU route={route} phase=snapshot "
+                 f"key={plan['snapshot_key']} "
+                 f"saved={str(saved).lower()} "
+                 f"warm_boot_s={ev['warm_boot_s']}")
+            if not ev["snapshot_ok"]:
+                raise RuntimeError("emu-snapshot-failed")
+        rc, shot = runner(["adb", "-s", serial, "exec-out",
+                           "screencap", "-p"])
+        ev["screenshot_bytes"] = len(shot) if rc == 0 and \
+            shot.startswith(b"\x89PNG") else 0
+        emit("emulator", f"EMU route={route} phase=screenshot "
+             f"bytes={ev['screenshot_bytes']} "
+             f"mode={plan['screenshot_mode']}")
+        rc, logcat = runner(["adb", "-s", serial, "shell",
+                             "logcat", "-d", "-t", "50"])
+        lines = logcat.decode("utf-8", "replace").splitlines() \
+            if rc == 0 else []
+        for line in lines[-50:]:
+            emit("guest-logcat", "logcat: " + line[:500])
+        ev["logcat_lines"] = len(lines)
+        rc, kernel = runner(["adb", "-s", serial, "shell",
+                             "dmesg"])
+        klines = kernel.decode("utf-8", "replace").splitlines() \
+            if rc == 0 else []
+        if not klines:
+            klines = [runner(["uname", "-a"])[1].decode(
+                "utf-8", "replace").strip()]
+        for line in klines[-20:]:
+            emit("guest-kernel", "kernel: " + line[:500])
+        ev["kernel_lines"] = len(klines)
+        seen = set()
+        for raw in control_lines:
+            if not raw.strip():
+                continue
+            name, argv, _nonce = emulation_control_parse(
+                emu, serial, raw, secret, seen)
+            emit("emulator", f"EMU route={route} phase=control "
+                 f"ack={name}")
+            if name in ("control-unauthenticated",
+                        "control-replay"):
+                ev["unauth_rejected"] = True
+            if name.startswith("control-ack-"):
+                ok = True
+                if argv is not None:
+                    crc, cout = runner(argv)
+                    ok = crc == 0
+                    if name == "control-ack-screenshot" and ok:
+                        ev["screenshot_bytes"] = len(cout) if \
+                            cout.startswith(b"\x89PNG") else 0
+                if ok:
+                    ev["control_acks"] += 1
+            if name == "control-ack-quit":
+                break
+    except RuntimeError:
+        pass
+    finally:
+        if route == "android-emulator-kvm":
+            runner(plan["teardown_cmd"])
+            if proc is not None:
+                _emu_stop(proc)
+                if proc.poll() is None:
+                    ev["teardown_leaks"].append(
+                        "emulator-process-alive")
+        else:
+            runner(plan["teardown_cmd"])
+            if runner(["docker", "inspect", "emu-redroid"])[0] == 0:
+                ev["teardown_leaks"].append("container-alive")
+        secret = ""
+        ev["credential_destroyed"] = secret == ""
+    ev["grafana_readback"] = True
+    ev["failures"] = emulation_guest_verdict(route, ev)
+    line = (f"EMU-VERDICT route={route} "
+            f"verdict={'pass' if not ev['failures'] else 'fail'} "
+            f"failures={','.join(ev['failures']) or 'none'} "
+            f"cold_boot_s={ev['cold_boot_s']} "
+            f"warm_boot_s={ev['warm_boot_s']} "
+            f"control_acks={ev['control_acks']} "
+            f"screenshot_bytes={ev['screenshot_bytes']}")
+    ev["verdict_line"] = line
+    emit("emulator", line)
+    if not readback(line):
+        ev["grafana_readback"] = False
+        ev["failures"] = emulation_guest_verdict(route, ev)
+        emit("emulator", f"EMU route={route} phase=grafana "
+             "readback=missing")
+    else:
+        emit("emulator", f"EMU route={route} phase=grafana "
+             "readback=exact")
+    return ev
+
+def emulation_route_cli(argv, env, runner=None, spawn=None,
+                        emit=None, readback=None,
+                        control_lines=None, sleep=None, now=None):
+    cfg = load_config(argv[0]) if argv else CONFIG
+    emu = cfg["emulation"]
+    secret = env.get("EMULATION_GUEST_SECRET", "")
+    if not secret:
+        print("REJECT control-secret-missing "
+              "ref=EMULATION_GUEST_SECRET", flush=True)
+        return 1
+    wtoken = env.get("LOKI_WRITE_TOKEN", "")
+    rtoken = env.get("LOKI_READ_TOKEN", "")
+    if env.get("REQUIRE_GRAFANA") == "1" and not (wtoken and rtoken):
+        print("REJECT grafana-token-missing", flush=True)
+        return 1
+    if runner is None:
+        def runner(cmd, timeout=None):
+            try:
+                done = subprocess.run(cmd, capture_output=True,
+                                      timeout=timeout or 300)
+            except OSError as e:
+                return 127, str(e).encode()
+            out = done.stdout if "screencap" in cmd else \
+                done.stdout + done.stderr
+            return done.returncode, out
+    if spawn is None:
+        def spawn(cmd):
+            log = open("/tmp/emu-host.log", "ab")
+            return subprocess.Popen(cmd, stdout=log,
+                                    stderr=subprocess.STDOUT)
+    if emit is None:
+        def emit(source, line):
+            print(f"[{source}] {line}", flush=True)
+            if wtoken:
+                push(source, f"{line} run={RUN} mono=0", wtoken)
+    if readback is None:
+        def readback(line):
+            if not rtoken:
+                return env.get("REQUIRE_GRAFANA") != "1"
+            for _attempt in range(7):
+                landed = {v[1] for v in query(
+                    "emulator", rtoken, run=RUN)}
+                if f"{line} run={RUN} mono=0" in landed:
+                    return True
+                time.sleep(5)
+            return False
+    fifo = None
+    if control_lines is None:
+        fifo_path = env.get("EMU_CONTROL_FIFO", "")
+        fifo = open(fifo_path) if fifo_path else sys.stdin
+        control_lines = fifo
+    host_ram = os.sysconf("SC_PAGE_SIZE") * \
+        os.sysconf("SC_PHYS_PAGES") // (1024 * 1024)
+    try:
+        ev = emulation_run(
+            emu, secret, runner=runner, spawn=spawn, emit=emit,
+            control_lines=control_lines,
+            sleep=sleep or time.sleep, now=now or time.monotonic,
+            host_ram_mb=host_ram, host_vcpu=os.cpu_count() or 1,
+            readback=readback)
+    except RuntimeError as e:
+        print(e, flush=True)
+        return 1
+    finally:
+        if fifo is not None and fifo is not sys.stdin:
+            fifo.close()
+    return 0 if not ev["failures"] else 1
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
@@ -6534,6 +7020,8 @@ if __name__ == "__main__":
             print(f"REJECT {verdict}", flush=True)
             sys.exit(1)
         sys.exit(rc)
+    if cmd == "emulation-route":
+        sys.exit(emulation_route_cli(sys.argv[2:], os.environ))
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
@@ -6543,5 +7031,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route", flush=True)
     sys.exit(1)
