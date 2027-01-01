@@ -17,18 +17,37 @@ GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
 # sish primary under *.t.moos.sherbeeny.com, pinggy next,
 # signed-comment last. Any other pattern rejects by name.
 CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
-# REQ-067 (#546): multi-route emulation layer, NO ROM this phase.
-# Route enum exact; template default android-emulator-kvm on x86_64
-# (full-system speed), redroid arm64 probe-gated, qemu-tcg arm64
-# GSI-future fallback, simulator app/UI. Blood/bloodsim watch-only,
-# rejected as a route. Declaration only here: enabled=false creates
-# nothing until a route package (TPKG-EMU-02..08) launches it.
+# REQ-067 (#546, all-routes #555/#556): multi-route emulation layer,
+# NO ROM this phase. Route enum exact; template default
+# android-emulator-kvm on x86_64 (full-system speed), redroid arm64
+# probe-gated, qemu-tcg arm64 GSI-future fallback, simulator app/UI,
+# blood-spike x86_64 spike-only (bloodsim alpha, never default/arm64).
+# Per-route variables image/arch/RAM/CPU/snapshot/display/input/
+# screenshot/logs/control; invalid combos reject by name in both
+# validators. Declaration only: enabled=false creates nothing until
+# a route package (TPKG-EMU-02..10) launches it.
 EMULATION_ROUTES = ("simulator", "redroid",
-                    "android-emulator-kvm", "qemu-tcg")
+                    "android-emulator-kvm", "qemu-tcg", "blood-spike")
 _EMU_ARCH = {"simulator": {("x86_64", "x86_64"), ("arm64", "arm64")},
              "redroid": {("arm64", "arm64")},
              "android-emulator-kvm": {("x86_64", "x86_64")},
-             "qemu-tcg": {("arm64", "arm64")}}
+             "qemu-tcg": {("arm64", "arm64")},
+             "blood-spike": {("x86_64", "x86_64")}}
+# route -> (image name, image formats, snapshot modes, input modes,
+# screenshot modes, ram_mb cap); measured BENCH.md n=3, 2027-01-01
+_EMU_VARS = {
+    "simulator": ("robolectric-android-all", {"jar"}, {"none"},
+                  {"semantic"}, {"semantic-tree"}, 2048),
+    "redroid": ("redroid-android13", {"container-image"}, {"none"},
+                {"adb", "scrcpy"}, {"adb-screencap", "scrcpy"}, 2048),
+    "android-emulator-kvm": ("google-atd-api35", {"system-image"},
+                             {"quick-boot", "none"}, {"grpc", "adb"},
+                             {"grpc", "adb-screencap"}, 4096),
+    "qemu-tcg": ("minimal-linux", {"raw", "qcow2"},
+                 {"savevm", "none"}, {"serial", "adb"},
+                 {"none", "screendump"}, 4096),
+    "blood-spike": ("bloodsim-apk", {"apk"}, {"cow", "none"},
+                    {"mcp", "adb-wire"}, {"semantic"}, 512)}
 _EMU_LOGS = {"host_source": "emulator",
              "kernel_source": "guest-kernel",
              "logcat_source": "guest-logcat"}
@@ -44,7 +63,12 @@ EMULATION_DEFAULT = {
     "control": {"route": "control-channel-primary",
                 "auth": {"credential_name": "EMULATION_GUEST_SECRET"},
                 "screen_latency_bound_ms": 5000},
-    "logs": dict(_EMU_LOGS)}
+    "logs": dict(_EMU_LOGS),
+    "image": {"name": "google-atd-api35",
+              "version": "android-35-google_atd-x86_64",
+              "format": "system-image"},
+    "snapshot": {"mode": "quick-boot", "name": "default"},
+    "input": {"mode": "grpc"}, "screenshot": {"mode": "grpc"}}
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = os.environ.get("SEQF", "/tmp/clean-seq")
 AUDIT_SRC = "log agent audit"
@@ -315,7 +339,10 @@ def _validate_emulation(cfg, sources=()):
               "boot": {"install_timeout_s", "boot_timeout_s",
                        "stability_window_s", "guest_silence_bound_s"},
               "control": {"route", "auth", "screen_latency_bound_ms"},
-              "logs": set(_EMU_LOGS)}
+              "logs": set(_EMU_LOGS),
+              "image": {"name", "version", "format"},
+              "snapshot": {"mode", "name"},
+              "input": {"mode"}, "screenshot": {"mode"}}
     for key, allowed in nested.items():
         if key in emu and not isinstance(emu[key], dict):
             raise RuntimeError("REJECT config-emulation-shape")
@@ -360,7 +387,9 @@ def _validate_emulation(cfg, sources=()):
             "REJECT config-emulation-probe-required "
             "pinned=redroid-only")
     if (("vcpu" in res and not _emu_int(res["vcpu"], 1, 4))
-            or ("ram_mb" in res and not _emu_int(res["ram_mb"], 512, 8192))
+            or ("ram_mb" in res and not _emu_int(
+                res["ram_mb"], 512,
+                _EMU_VARS.get(emu.get("route"), (0, 0, 0, 0, 0, 8192))[5]))
             or ("width" in disp and not _emu_int(disp["width"], 320, 1440))
             or ("height" in disp
                 and not _emu_int(disp["height"], 480, 2560))
@@ -415,6 +444,40 @@ def _validate_emulation(cfg, sources=()):
     if any(logs.get(k, v) != v for k, v in _EMU_LOGS.items()):
         raise RuntimeError(
             f"REJECT config-emulation-logs-source logs={logs!r}")
+    route_vars = _EMU_VARS.get(emu.get("route"))
+    img = emu.get("image", {})
+    if (("name" in img and (not isinstance(img["name"], str)
+                            or (route_vars
+                                and img["name"] != route_vars[0])))
+            or ("format" in img and (not isinstance(img["format"], str)
+                                     or (route_vars and img["format"]
+                                         not in route_vars[1])))
+            or ("version" in img and (
+                not isinstance(img["version"], str)
+                or img["version"] == "latest"
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
+                                    img["version"])))):
+        raise RuntimeError(
+            f"REJECT config-emulation-image image={img!r}")
+    snap = emu.get("snapshot", {})
+    if (("mode" in snap and (not isinstance(snap["mode"], str)
+                             or (route_vars and snap["mode"]
+                                 not in route_vars[2])))
+            or ("name" in snap and (
+                not isinstance(snap["name"], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
+                                    snap["name"])))
+            or ({"mode", "name"} <= set(snap)
+                and (snap["mode"] == "none") != (snap["name"] == "none"))):
+        raise RuntimeError(
+            f"REJECT config-emulation-snapshot snapshot={snap!r}")
+    for key, idx in (("input", 3), ("screenshot", 4)):
+        node = emu.get(key, {})
+        if "mode" in node and (not isinstance(node["mode"], str)
+                               or (route_vars and node["mode"]
+                                   not in route_vars[idx])):
+            raise RuntimeError(
+                f"REJECT config-emulation-{key} {key}={node!r}")
     return emu
 
 def emulation_declaration(cfg, sources=()):
@@ -428,7 +491,8 @@ def emulation_declaration(cfg, sources=()):
     emu = raw
     missing = [f for f in ("enabled", "route", "host_arch",
                            "guest_arch", "probe_required",
-                           "resources", "boot", "control", "logs")
+                           "resources", "boot", "control", "logs",
+                           "image", "snapshot", "input", "screenshot")
                if f not in emu]
     for key, fields in (
             ("resources", ("vcpu", "ram_mb", "display")),
@@ -437,7 +501,10 @@ def emulation_declaration(cfg, sources=()):
                       "stability_window_s", "guest_silence_bound_s")),
             ("control", ("route", "auth", "screen_latency_bound_ms")),
             ("control.auth", ("credential_name",)),
-            ("logs", tuple(_EMU_LOGS))):
+            ("logs", tuple(_EMU_LOGS)),
+            ("image", ("name", "version", "format")),
+            ("snapshot", ("mode", "name")),
+            ("input", ("mode",)), ("screenshot", ("mode",))):
         node = emu
         for part in key.split("."):
             node = node.get(part) if isinstance(node, dict) else None
@@ -465,7 +532,13 @@ def emulation_declaration(cfg, sources=()):
                                  ctl["auth"]["credential_name"]},
                         "screen_latency_bound_ms":
                             int(ctl["screen_latency_bound_ms"])},
-            "logs": dict(_EMU_LOGS)}
+            "logs": dict(_EMU_LOGS),
+            "image": {k: emu["image"][k]
+                      for k in ("name", "version", "format")},
+            "snapshot": {k: emu["snapshot"][k]
+                         for k in ("mode", "name")},
+            "input": {"mode": emu["input"]["mode"]},
+            "screenshot": {"mode": emu["screenshot"]["mode"]}}
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -565,7 +638,8 @@ def _validate_config(cfg):
         absent += [f"emulation.{f}" for f in
                    ("enabled", "route", "host_arch", "guest_arch",
                     "probe_required", "resources", "boot", "control",
-                    "logs") if f not in emu]
+                    "logs", "image", "snapshot", "input",
+                    "screenshot") if f not in emu]
         for key, fields in (
                 ("resources", ("vcpu", "ram_mb", "display")),
                 ("resources.display", ("width", "height", "dpi")),
@@ -575,7 +649,10 @@ def _validate_config(cfg):
                 ("control", ("route", "auth",
                              "screen_latency_bound_ms")),
                 ("control.auth", ("credential_name",)),
-                ("logs", tuple(_EMU_LOGS))):
+                ("logs", tuple(_EMU_LOGS)),
+                ("image", ("name", "version", "format")),
+                ("snapshot", ("mode", "name")),
+                ("input", ("mode",)), ("screenshot", ("mode",))):
             node = emu
             for part in key.split("."):
                 node = (node.get(part)
