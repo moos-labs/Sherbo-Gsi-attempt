@@ -44,7 +44,7 @@ DOC_FILES = (
 # floor; removing a gap line and folding the fix in cannot shrink
 # the plan body), free reviewers configured to act, AGENTS.md
 # explains the log agent in English, README describes the clean path.
-PLAN_MIN_NON_GAP_CHARS = 172529  # REQ-067 plan growth
+PLAN_MIN_NON_GAP_CHARS = 172563  # REQ-067 plan growth
 REVIEWER_BOTS = ("coderabbitai[bot]", "cubic-dev-ai[bot]",
                  "sourcery-ai[bot]", "deepsource-io[bot]",
                  "github-actions[bot]")

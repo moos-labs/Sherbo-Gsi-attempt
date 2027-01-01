@@ -9246,7 +9246,8 @@ def test_validate_config_shell_137():
              lambda c: c["emulation"]["control"].update(
                  auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
             ("config-emulation-logs-source",
-             lambda c: c["emulation"].update(enabled=True))]:
+             lambda c: c["emulation"]["logs"].update(
+                 host_source="github-runner"))]:
         cases.append((1, name, mutated(fn)))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
@@ -24044,14 +24045,20 @@ def test_req067_emulation_config_validation():
                             "probe_required": probe}
         got = log_agent._validate_config(cfg)["emulation"]
         assert got["route"] == route and got["host_arch"] == host
-    # enabled requires the three log sources, plantable=false
+    # enabled=true rejects by name until a route launcher lands
+    # (TPKG-EMU-03): never silently ignored, sources or not
     cfg = _full_cfg(sources=[
         {"name": "github-runner", "plantable": True},
         {"name": "emulator", "plantable": False},
         {"name": "guest-kernel", "plantable": False},
         {"name": "guest-logcat", "plantable": False}])
     cfg["emulation"] = {**copy.deepcopy(want), "enabled": True}
-    assert log_agent._validate_config(cfg)["emulation"]["enabled"]
+    try:
+        log_agent._validate_config(cfg)
+    except RuntimeError as e:
+        assert "config-emulation-enabled" in str(e), e
+    else:
+        raise AssertionError("enabled=true accepted without launcher")
     def mutated(fn):
         cfg = _full_cfg(); fn(cfg); return cfg
     cases = [
@@ -24112,8 +24119,14 @@ def test_req067_emulation_config_validation():
         ("config-emulation-logs-source",
          lambda c: c["emulation"]["logs"].update(
              host_source="github-runner")),
-        ("config-emulation-logs-source",
+        ("config-emulation-enabled",
          lambda c: c["emulation"].update(enabled=True)),
+        ("config-emulation-route-arch",
+         lambda c: c["emulation"].update(host_arch=["x86_64"])),
+        ("config-emulation-shape",
+         lambda c: c["emulation"].update(resources=None)),
+        ("config-emulation-logs-source",
+         lambda c: c["emulation"]["logs"].update(host_source=None)),
         ("config-missing-field",
          lambda c: c.pop("emulation")),
         ("config-missing-field",

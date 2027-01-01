@@ -57,7 +57,7 @@
     }
   },
   "emulation": {
-    "_comment": "REQ-067 multi-route emulation layer, NO ROM this phase: route enum simulator|redroid|android-emulator-kvm|qemu-tcg; default android-emulator-kvm on x86_64 for full-system speed, redroid arm64 probe-gated (probe_required=true only there), qemu-tcg arm64 GSI-future fallback, simulator app/UI; blood/bloodsim watch-only rejected. enabled=false creates nothing until a route package launches it; enabled=true requires emulator/guest-kernel/guest-logcat sources plantable=false. auth is a per-attempt credential NAME only, separate from command/challenge credentials; invalid shapes reject config-emulation-* in both validators.",
+    "_comment": "REQ-067 multi-route emulation layer, NO ROM this phase: route enum simulator|redroid|android-emulator-kvm|qemu-tcg; default android-emulator-kvm on x86_64 for full-system speed, redroid arm64 probe-gated (probe_required=true only there), qemu-tcg arm64 GSI-future fallback, simulator app/UI; blood/bloodsim watch-only rejected. enabled=false creates nothing; enabled=true rejects config-emulation-enabled until a route launcher lands (TPKG-EMU-03), never silently ignored. auth is a per-attempt credential NAME only, separate from command/challenge credentials; invalid shapes reject config-emulation-* in both validators.",
     "enabled": false,
     "route": "android-emulator-kvm",
     "host_arch": "x86_64",

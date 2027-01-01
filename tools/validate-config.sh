@@ -302,11 +302,17 @@ fi
 # watch-only rejected. Same reject names as clean validator.
 if jqok 'has("emulation")'; then
   if ! jqok '.emulation | type == "object"
-      and ((.resources // {}) | type == "object")
-      and ((.boot // {}) | type == "object")
-      and ((.control // {}) | type == "object")
-      and ((.logs // {}) | type == "object")
-      and (((.resources // {}).display // {}) | type == "object")'; then
+      and ((if has("resources") then .resources else {} end)
+           | type == "object")
+      and ((if has("boot") then .boot else {} end)
+           | type == "object")
+      and ((if has("control") then .control else {} end)
+           | type == "object")
+      and ((if has("logs") then .logs else {} end)
+           | type == "object")
+      and (((.resources | if type == "object" then . else {} end)
+            | if has("display") then .display else {} end)
+           | type == "object")'; then
     reject "config-emulation-shape"
   fi
   emu_json=$(jq -c '(.emulation | if type == "object" then . else {} end)
@@ -333,8 +339,8 @@ if jqok 'has("emulation")'; then
         "logcat_source"])[] | "logs.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
-    emuok '.enabled | type == "boolean"' \
-      || reject "config-emulation-enabled"
+    emuok '.enabled == false' \
+      || reject "config-emulation-enabled pinned=false-until-route-launcher"
   fi
   if emuok 'has("route")'; then
     emuok '.route | IN("simulator","redroid",
@@ -417,15 +423,14 @@ if jqok 'has("emulation")'; then
                         else {} end) | cred)))'; } \
       || reject "config-emulation-control-auth want=EMULATION_GUEST_SECRET-reference-only-separate"
   fi
-  emu_srcs=$(jq -c '[.sources[]? | select(type == "object")
-    | select(.plantable == false) | .name]' "$cfg")
-  if ! jq -e --argjson srcs "$emu_srcs" '
-      ((.logs.host_source // "emulator") == "emulator")
-      and ((.logs.kernel_source // "guest-kernel") == "guest-kernel")
-      and ((.logs.logcat_source // "guest-logcat") == "guest-logcat")
-      and ((.enabled != true)
-           or (["emulator","guest-kernel","guest-logcat"]
-               - $srcs | length == 0))' <<<"$emu_json" >/dev/null 2>&1; then
+  if ! jq -e '
+      (((.logs | has("host_source")) | not)
+        or .logs.host_source == "emulator")
+      and (((.logs | has("kernel_source")) | not)
+        or .logs.kernel_source == "guest-kernel")
+      and (((.logs | has("logcat_source")) | not)
+        or .logs.logcat_source == "guest-logcat")' \
+      <<<"$emu_json" >/dev/null 2>&1; then
     reject "config-emulation-logs-source"
   fi
 fi

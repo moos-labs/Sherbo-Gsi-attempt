@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3407,  # #530 clean-owner answer dispatch deleted after flip-gate proof
+        "clean/log_agent.py": 3489,  # REQ-067 emulation declaration
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
@@ -2715,10 +2715,21 @@ def test_tpkg_tpkg_test_03_complete():
         "config-control-challenge-route": 1,
         "config-control-challenge-auth": 2,
         "config-control-challenge-window": 1,
-        "config-control-challenge-mirror": 1})
+        "config-control-challenge-mirror": 1,
+        "config-emulation-shape": 1,
+        "config-emulation-unknown-key": 1,
+        "config-emulation-enabled": 1,
+        "config-emulation-route": 1,
+        "config-emulation-route-arch": 1,
+        "config-emulation-probe-required": 1,
+        "config-emulation-resources": 1,
+        "config-emulation-boot-bounds": 1,
+        "config-emulation-control-route": 1,
+        "config-emulation-control-auth": 1,
+        "config-emulation-logs-source": 1})
     assert collections.Counter(names) == want, (
         collections.Counter(names) - want, want - collections.Counter(names))
-    assert sum(want.values()) == 51
+    assert sum(want.values()) == 62
     # every uppercase REJECT token in code is one of the 3 early
     # echo sites, the reject() definition, or a CONFIG REJECTED
     # summary: no other reject form hides outside the multiset

@@ -333,15 +333,21 @@ def _validate_emulation(cfg, sources=()):
     if unknown:
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
-    if "enabled" in emu and not isinstance(emu["enabled"], bool):
-        raise RuntimeError("REJECT config-emulation-enabled")
+    if "enabled" in emu and emu["enabled"] is not False:
+        # declaration landing: no route launcher yet (TPKG-EMU-03),
+        # enabled=true rejects by name, never silently ignored
+        raise RuntimeError(
+            "REJECT config-emulation-enabled "
+            "pinned=false-until-route-launcher")
     if "route" in emu and emu["route"] not in EMULATION_ROUTES:
         raise RuntimeError(
             f"REJECT config-emulation-route route={emu['route']!r} "
             f"allowed={','.join(EMULATION_ROUTES)}")
     if {"route", "host_arch", "guest_arch"} <= set(emu) and (
-            (emu["host_arch"], emu["guest_arch"])
-            not in _EMU_ARCH[emu["route"]]):
+            not isinstance(emu["host_arch"], str)
+            or not isinstance(emu["guest_arch"], str)
+            or (emu["host_arch"], emu["guest_arch"])
+            not in _EMU_ARCH.get(emu["route"], set())):
         raise RuntimeError(
             f"REJECT config-emulation-route-arch route={emu['route']} "
             f"host_arch={emu['host_arch']!r} "
@@ -387,10 +393,12 @@ def _validate_emulation(cfg, sources=()):
         control = control if isinstance(control, dict) else {}
         chal = control.get("challenge")
         chal = chal if isinstance(chal, dict) else {}
-        others = {(control.get("auth") or {}).get("credential_name")
-                  if isinstance(control.get("auth"), dict) else None,
-                  (chal.get("auth") or {}).get("credential_name")
-                  if isinstance(chal.get("auth"), dict) else None}
+        others = {name for name in (
+            (control.get("auth") or {}).get("credential_name")
+            if isinstance(control.get("auth"), dict) else None,
+            (chal.get("auth") or {}).get("credential_name")
+            if isinstance(chal.get("auth"), dict) else None)
+            if name is not None}
         if (not isinstance(auth, dict)
                 or set(auth) not in (set(), {"credential_name"})
                 or ("credential_name" in auth
@@ -407,13 +415,6 @@ def _validate_emulation(cfg, sources=()):
     if any(logs.get(k, v) != v for k, v in _EMU_LOGS.items()):
         raise RuntimeError(
             f"REJECT config-emulation-logs-source logs={logs!r}")
-    if emu.get("enabled") is True:
-        have = {s["name"]: s["plantable"] for s in sources}
-        if any(have.get(name) is not False
-               for name in _EMU_LOGS.values()):
-            raise RuntimeError(
-                "REJECT config-emulation-logs-source "
-                "enabled-requires-sources-plantable-false")
     return emu
 
 def emulation_declaration(cfg, sources=()):
