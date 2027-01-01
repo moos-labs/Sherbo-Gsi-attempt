@@ -5615,26 +5615,14 @@ def simulator_command(root):
                                "sun.nio.ch", "sun.security.ssl",
                                "sun.security.util",
                                "sun.util.calendar"))
-    # Robolectric's androidx.test deps are AARs; java cannot read
-    # them, so extract each AAR's classes.jar onto the classpath
-    # (bench-proven AGP route consumed AARs natively, Maven cannot)
     script = (
         f"cd {sim} && mvn -q -B test-compile "
         "dependency:build-classpath "
         "-Dmdep.outputFile=target/cp.txt && "
-        "mkdir -p target/aar && "
-        "for spec in androidx/test/monitor/1.8.0/monitor-1.8.0 "
-        "androidx/test/espresso/espresso-idling-resource/3.7.0/"
-        "espresso-idling-resource-3.7.0; do "
-        "curl -fsSL -o target/aar/$(basename $spec).aar "
-        "https://dl.google.com/dl/android/maven2/$spec.aar && "
-        "d=target/aar-$(basename $spec) && mkdir -p $d && "
-        "(cd $d && jar xf ../aar/$(basename $spec).aar "
-        "classes.jar); done && "
-        f"java {opens} -cp \"target/test-classes:target/classes:"
-        "$(cat target/cp.txt):"
-        "$(ls target/aar-*/classes.jar | tr '\\n' ':')\" "
-        "org.junit.runner.JUnitCore simulator.SimulatorHarnessTest")
+        f"java {opens} -cp target/test-classes:target/classes:"
+        "target/monitor/classes.jar:\"$(cat target/cp.txt)\" "
+        "org.junit.runner.JUnitCore "
+        "simulator.SimulatorHarnessTest")
     return ["bash", "-lc", script]
 
 def simulator_run(decl, command, capabilities=(), engine="robolectric",

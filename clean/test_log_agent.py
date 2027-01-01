@@ -24782,11 +24782,14 @@ def test_req067_emulation_simulator_route():
     joined = " ".join(cmd)
     assert "mvn" in joined and "SimulatorHarnessTest" in joined
     assert "add-opens" in joined and "simulator" in joined
-    assert "classes.jar" in joined and ".aar" in joined
+    assert "target/monitor/classes.jar:" in joined
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
     assert "junit" in pom and "4.13.2" in pom
     assert "android-all" in pom and "15-robolectric-14663667-2" in pom
+    assert "androidx.test" in pom and "monitor" in pom
+    assert "<artifactId>tracing</artifactId>" in pom
+    assert "maven-antrun-plugin" in pom and "monitor-1.7.2.aar" in pom
     assert "com.google.android" not in pom
     assert "conscrypt-openjdk-uber" in pom
     java = open(os.path.join(
