@@ -32,6 +32,12 @@
       <version>4.13.2</version>
     </dependency>
     <dependency>
+      <groupId>androidx.test</groupId>
+      <artifactId>monitor</artifactId>
+      <version>1.7.2</version>
+      <type>aar</type>
+    </dependency>
+    <dependency>
       <groupId>org.robolectric</groupId>
       <artifactId>android-all</artifactId>
       <version>14-robolectric-10818077</version>
@@ -49,6 +55,18 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-dependency-plugin</artifactId>
         <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>unpack-monitor</id>
+            <phase>process-classes</phase>
+            <goals><goal>unpack-dependencies</goal></goals>
+            <configuration>
+              <includeGroupIds>androidx.test</includeGroupIds>
+              <includeArtifactIds>monitor</includeArtifactIds>
+              <outputDirectory>${project.build.directory}/monitor</outputDirectory>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
