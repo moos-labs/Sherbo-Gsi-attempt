@@ -24738,8 +24738,8 @@ def _emu_route_cases(route):
             emu, "emu-test-secret", runner=runner, spawn=bad_spawn,
             emit=lambda s, line: None,
             control_lines=iter([]), sleep=sleep,
-            now=lambda: state["t"], host_ram_mb=host_ram_mb,
-        host_vcpu=host_vcpu,
+            now=lambda: state["t"], host_ram_mb=16384,
+        host_vcpu=4,
             readback=lambda line: True)
         assert "launch-failed" in ev["failures"], ev
     # CLI defaults: subprocess runner/spawn, Grafana emit/readback,
