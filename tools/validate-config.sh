@@ -339,7 +339,9 @@ if jqok 'has("emulation")'; then
         "logcat_source"])[] | "logs.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
-    emuok '.enabled == false' \
+    # #547: simulator launcher landed; enabled=true only there
+    emuok '(.enabled | type == "boolean")
+          and (.enabled == false or .route == "simulator")' \
       || reject "config-emulation-enabled pinned=false-until-route-launcher"
   fi
   if emuok 'has("route")'; then

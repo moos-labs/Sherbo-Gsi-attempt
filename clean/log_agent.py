@@ -22,7 +22,7 @@ CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
 # (full-system speed), redroid arm64 probe-gated, qemu-tcg arm64
 # GSI-future fallback, simulator app/UI. Blood/bloodsim watch-only,
 # rejected as a route. Declaration only here: enabled=false creates
-# nothing until a route package (TPKG-EMU-02..08) launches it.
+# nothing; simulator route launches (#547), others reject.
 EMULATION_ROUTES = ("simulator", "redroid",
                     "android-emulator-kvm", "qemu-tcg")
 _EMU_ARCH = {"simulator": {("x86_64", "x86_64"), ("arm64", "arm64")},
@@ -333,9 +333,13 @@ def _validate_emulation(cfg, sources=()):
     if unknown:
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
-    if "enabled" in emu and emu["enabled"] is not False:
-        # declaration landing: no route launcher yet (TPKG-EMU-03),
-        # enabled=true rejects by name, never silently ignored
+    if "enabled" in emu and not isinstance(emu["enabled"], bool):
+        raise RuntimeError(
+            "REJECT config-emulation-enabled "
+            "pinned=false-until-route-launcher")
+    if emu.get("enabled") is True and emu.get("route") != "simulator":
+        # #547: simulator launcher landed (TPKG-EMU-02); every other
+        # route enabled=true still rejects by name, never ignored
         raise RuntimeError(
             "REJECT config-emulation-enabled "
             "pinned=false-until-route-launcher")
@@ -466,6 +470,290 @@ def emulation_declaration(cfg, sources=()):
                         "screen_latency_bound_ms":
                             int(ctl["screen_latency_bound_ms"])},
             "logs": dict(_EMU_LOGS)}
+
+# REQ-067 (#547) TPKG-EMU-02 simulator route: Robolectric JVM app/UI
+# without a phone VM or ROM. Blood is a language, bloodsim is
+# watch-only alpha (no arm64 CI, false-pass report), apksim/droidsim
+# spike-only behind their own verdict: none is an admitted engine.
+SIMULATOR_ENGINES = {"robolectric": "simulator-engine-admitted",
+                     "blood": "simulator-engine-watch-only",
+                     "bloodsim": "simulator-engine-watch-only",
+                     "apksim": "simulator-engine-watch-only",
+                     "droidsim": "simulator-engine-watch-only"}
+SIMULATOR_CAPABILITIES = ("views", "compose", "logic")
+SIMULATOR_UNSUPPORTED = ("gms", "camera", "gps", "bluetooth", "nfc",
+                         "arm64-native")
+
+def simulator_spike_verdict(engine):
+    """REQ-067 spike verdict by engine name; only Robolectric is
+    admitted today, Blood/bloodsim/apksim/droidsim stay watch-only."""
+    verdict = SIMULATOR_ENGINES.get(engine,
+                                    "simulator-engine-unknown")
+    return {"engine": engine, "admitted": engine == "robolectric",
+            "verdict": verdict}
+
+def simulator_preflight(decl, capabilities, engine="robolectric"):
+    """Reject by name before launch: disabled/other route, watch-only
+    or unknown engine, unsupported surface (GMS/camera/GPS/BT/NFC,
+    arm64-only native), unknown capability. Never false-pass."""
+    if not decl or decl.get("enabled") is not True or \
+            decl.get("route") != "simulator":
+        raise RuntimeError(
+            "REJECT simulator-route-not-enabled "
+            f"route={(decl or {}).get('route')!r} "
+            f"enabled={(decl or {}).get('enabled')!r}")
+    spike = simulator_spike_verdict(engine)
+    if not spike["admitted"]:
+        raise RuntimeError(f"REJECT {spike['verdict']} engine={engine}")
+    for cap in capabilities or ():
+        if cap in SIMULATOR_UNSUPPORTED:
+            raise RuntimeError(f"REJECT simulator-unsupported-{cap} "
+                               "route=simulator")
+        if cap not in SIMULATOR_CAPABILITIES:
+            raise RuntimeError(
+                f"REJECT simulator-capability-unknown capability={cap}")
+    return decl
+
+def simulator_command(root):
+    """Pinned Robolectric Maven harness command: build logs stream
+    realtime through the controller (no blind install), then the JVM
+    harness serves stdin full control. No VM, no ROM."""
+    sim = os.path.join(root, "simulator")
+    opens = " ".join("--add-opens=java.base/" + p + "=ALL-UNNAMED"
+                     for p in ("java.lang", "java.io", "java.util",
+                               "java.util.concurrent",
+                               "java.util.concurrent.atomic",
+                               "sun.nio.ch", "sun.security.ssl",
+                               "sun.security.util",
+                               "sun.util.calendar"))
+    script = (
+        f"cd {sim} && mvn -q -B test-compile "
+        "dependency:build-classpath "
+        "-Dmdep.outputFile=target/cp.txt && "
+        f"java {opens} -cp target/test-classes:target/classes:"
+        "\"$(cat target/cp.txt)\" org.junit.runner.JUnitCore "
+        "simulator.SimulatorHarnessTest")
+    return ["bash", "-lc", script]
+
+def simulator_run(decl, command, capabilities=(), engine="robolectric",
+                  emit=None, push_fn=None, control_commands=(),
+                  timeout_s=120):
+    """Launch the simulator harness as the controlled process: every
+    line streams realtime to emit + Grafana host source (push_fn),
+    stdin control commands chosen after launch are acked by name,
+    first-frame + semantic UI tree + test verdict are required
+    (exit 0 alone never passes), timeout/death reject by name,
+    teardown quit then kill, named in the verdict line."""
+    simulator_preflight(decl, capabilities, engine=engine)
+    lines = []
+    def out(line):
+        lines.append(line)
+        if emit is not None:
+            emit(line)
+        else:
+            print(line, flush=True)
+        if push_fn is not None:
+            try:
+                push_fn(decl["logs"]["host_source"], line)
+            except Exception as e:
+                raise RuntimeError(
+                    f"REJECT simulator-log-push-failed detail={e}")
+    out(f"EMULATION simulator launch route=simulator engine={engine} "
+        f"vm=none rom=none run={RUN} "
+        f"host_arch={decl['host_arch']} guest_arch={decl['guest_arch']}")
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            bufsize=1)
+    queue_lines = queue.Queue()
+    def reader():
+        for raw in proc.stdout:
+            queue_lines.put(raw.rstrip("\n"))
+        queue_lines.put(None)
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    reader_thread.start()
+    deadline = time.monotonic() + timeout_s
+    state = {"first_frame": False, "ui_nodes": None,
+             "test_verdict": None, "acks": []}
+    pending = list(control_commands)
+    sent = []
+    ack_deadline = None
+    def note(line):
+        out(line)
+        if line.startswith("SIMULATOR first-frame "):
+            state["first_frame"] = True
+        m = re.match(r"SIMULATOR ui-tree nodes=(\d+)\b", line)
+        if m:
+            state["ui_nodes"] = int(m.group(1))
+        m = re.match(r"SIMULATOR test-verdict name=\S+ (PASS|FAIL)\b",
+                     line)
+        if m:
+            state["test_verdict"] = m.group(1)
+        m = re.match(r"SIMULATOR ack cmd=(\S+) ok=true\b", line)
+        if m and m.group(1) != "quit":
+            state["acks"].append(m.group(1))
+    try:
+        while True:
+            if ack_deadline is not None and sent and \
+                    len(state["acks"]) < len(sent) and \
+                    time.monotonic() > ack_deadline and \
+                    timeout_s >= 6:
+                proc.kill(); proc.wait()
+                raise RuntimeError(
+                    "REJECT simulator-control-ack-missing "
+                    f"sent={','.join(sent)} "
+                    f"acks={','.join(state['acks'])}")
+            if time.monotonic() > deadline:
+                proc.kill(); proc.wait()
+                raise RuntimeError(
+                    f"REJECT simulator-timeout timeout_s={timeout_s} "
+                    f"acks={','.join(state['acks'])}")
+            try:
+                line = queue_lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            note(line)
+            # full control: commands go out only after first frame
+            # (or ui-tree, so a missing frame still reds by name),
+            # one at a time, each acked before the next is sent
+            if (state["first_frame"] or state["ui_nodes"] is not None) \
+                    and pending and len(sent) == len(state["acks"]):
+                cmd = pending.pop(0)
+                sent.append(cmd.split()[0])
+                ack_deadline = time.monotonic() + min(
+                    30, max(3, timeout_s // 2))
+                proc.stdin.write(cmd + "\n"); proc.stdin.flush()
+            if not pending and sent and \
+                    len(state["acks"]) == len(sent):
+                break
+    except RuntimeError:
+        if proc.poll() is None:
+            proc.kill(); proc.wait()
+        raise
+    # teardown: quit, bounded wait, kill if ignored (named)
+    teardown = "clean"
+    if proc.poll() is None:
+        try:
+            proc.stdin.write("quit\n"); proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        try:
+            proc.wait(timeout=min(5, max(1, timeout_s // 3)))
+        except subprocess.TimeoutExpired:
+            proc.kill(); proc.wait(); teardown = "killed"
+        # drain remaining lines so logs are complete exact
+        reader_thread.join(timeout=2)
+        while not queue_lines.empty():
+            line = queue_lines.get_nowait()
+            if line is not None:
+                note(line)
+    if sent and state["acks"] != sent:
+        raise RuntimeError(
+            "REJECT simulator-control-ack-missing "
+            f"sent={','.join(sent)} acks={','.join(state['acks'])}")
+    if not state["first_frame"]:
+        if proc.returncode not in (0, None):
+            raise RuntimeError(
+                f"REJECT simulator-process-died rc={proc.returncode}")
+        raise RuntimeError("REJECT simulator-first-frame-missing")
+    if not state["ui_nodes"]:
+        raise RuntimeError(
+            f"REJECT simulator-ui-tree-empty nodes={state['ui_nodes']}")
+    if state["test_verdict"] is None:
+        raise RuntimeError("REJECT simulator-test-verdict-missing")
+    if state["test_verdict"] != "PASS":
+        raise RuntimeError("REJECT simulator-test-verdict-fail")
+    out(f"EMULATION simulator verdict PASS route=simulator "
+        f"engine={engine} first-frame=true ui_nodes={state['ui_nodes']} "
+        f"acks={','.join(state['acks'])} teardown={teardown} run={RUN}")
+    return {"verdict": "PASS", "first_frame": True,
+            "ui_nodes": state["ui_nodes"], "test_verdict": "PASS",
+            "control_acks": state["acks"], "lines": lines,
+            "teardown": teardown}
+
+def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
+                  readback_fn=None):
+    """emulation-simulator spike <engine> | run: spike prints the
+    watch-only/admitted verdict; run launches the declared simulator
+    route, streams logs to Grafana and reads the verdict back exact
+    when tokens are present (REQUIRE_GRAFANA=1 makes them mandatory)."""
+    if emit is None:
+        emit = lambda line: print(line, flush=True)
+    mode = argv[0] if argv else ""
+    if mode == "spike":
+        engine = argv[1] if len(argv) > 1 else ""
+        spike = simulator_spike_verdict(engine)
+        emit(f"EMULATION simulator spike engine={engine} "
+             f"verdict={spike['verdict']} "
+             f"admitted={str(spike['admitted']).lower()}")
+        return 0 if spike["admitted"] else 1
+    if mode != "run":
+        emit(f"REJECT simulator-cli-mode mode={mode!r} "
+             "allowed=spike,run")
+        return 1
+    decl = emulation_declaration(CONFIG if cfg is None else cfg)
+    engine = env.get("ENGINE") or "robolectric"
+    caps = [c for c in (env.get("CAPABILITIES") or "").split(",") if c]
+    raw_cmd = env.get("SIMULATOR_COMMAND") or ""
+    if raw_cmd:
+        try:
+            command = json.loads(raw_cmd)
+            if not isinstance(command, list) or not command or \
+                    not all(isinstance(c, str) for c in command):
+                raise ValueError("not a command list")
+        except ValueError:
+            emit("REJECT simulator-command-invalid "
+                 "want=json-list-of-strings")
+            return 1
+    else:
+        root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        command = simulator_command(root)
+    wtoken = env.get("LOKI_WRITE_TOKEN", "")
+    rtoken = env.get("LOKI_READ_TOKEN", "")
+    if env.get("REQUIRE_GRAFANA") == "1" and not (wtoken and rtoken):
+        emit("REJECT simulator-grafana-token-missing "
+             "want=LOKI_WRITE_TOKEN,LOKI_READ_TOKEN")
+        return 1
+    pushed = []
+    def push2(source, line):
+        pushed.append(line)
+        if push_fn is not None:
+            push_fn(source, line, wtoken)
+        elif wtoken:
+            push(source, line, wtoken)
+    try:
+        got = simulator_run(
+            decl, command, capabilities=caps, engine=engine,
+            emit=emit,
+            push_fn=push2 if (wtoken or push_fn is not None) else None,
+            control_commands=["tree", "click inc",
+                              "type name Sherbo", "tree", "verdict"],
+            timeout_s=int(env.get("SIMULATOR_TIMEOUT_S") or 600))
+    except RuntimeError as e:
+        emit(str(e))
+        return 1
+    if wtoken and rtoken:
+        if readback_fn is not None:
+            landed = readback_fn(decl["logs"]["host_source"], rtoken)
+        else:
+            landed = [v[1] for v in query(
+                decl["logs"]["host_source"], rtoken, run=RUN)]
+        verdict_line = [l for l in got["lines"]
+                        if "EMULATION simulator verdict PASS" in l]
+        if not verdict_line or verdict_line[0] not in landed:
+            emit("REJECT simulator-grafana-readback-missing "
+                 f"source={decl['logs']['host_source']} run={RUN}")
+            return 1
+        emit(f"EMULATION simulator grafana-readback=exact "
+             f"source={decl['logs']['host_source']} run={RUN} "
+             f"lines={len(pushed)}")
+    else:
+        emit("EMULATION simulator grafana=skipped reason=no-token")
+    return 0
+
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -1661,7 +1949,8 @@ def tee(token, control, heartbeat_s=10, reset=False):
         except Exception as e:
             lines.put(e)
         lines.put(None)
-    threading.Thread(target=reader, daemon=True).start()
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    reader_thread.start()
     try:
         while True:
             if hb_error:  # prompt even while stdin stays silent
@@ -5622,6 +5911,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if cmd == "watch":  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
+    if cmd == "emulation-simulator":
+        sys.exit(simulator_cli(sys.argv[2:], os.environ, cfg=CONFIG))
     if cmd == "control-controller":
         sys.exit(control_controller_cli(
             sys.argv[2:3], os.environ, cfg=CONFIG))
@@ -5675,5 +5966,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator", flush=True)
     sys.exit(1)

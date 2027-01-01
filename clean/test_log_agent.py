@@ -6167,7 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7807,6 +7807,13 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-unavailable",
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
+        ".github/workflows/simulator-route.yml": {
+            "engine": {"type": "choice", "required": "false",
+                       "default": "robolectric",
+                       "options": ["robolectric", "blood", "bloodsim",
+                                   "apksim", "droidsim"]},
+            "capabilities": {"type": "string", "required": "false",
+                             "default": ""}},
     }
     assert set(wf) == set(expected), sorted(wf)
     for f, want in expected.items():
@@ -7875,6 +7882,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
+        ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -18049,7 +18057,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -24230,8 +24238,385 @@ def test_req067_emulation_config_validation():
     assert len(listed) == 19
 
 
+# [utest->req~req-067~1]
+def test_req067_emulation_simulator_route():
+    # #547 TPKG-EMU-02 REQ-067: simulator route app/UI without a
+    # phone VM (Robolectric JVM), semantic UI tree first, first-frame
+    # and test verdicts named, unsupported surface rejects by name
+    # never false-pass. Blood/bloodsim/apksim/droidsim spike:
+    # watch-only, rejected as an engine/route, never built on.
+    # Logs stream realtime to Grafana emulator source; full control
+    # via stdin commands chosen after launch (tree/click/type/
+    # verdict/quit), kill on timeout/death named by verdict.
+    import copy, json, os, subprocess, sys, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # spike verdicts exact
+    assert log_agent.simulator_spike_verdict("robolectric") == {
+        "engine": "robolectric", "admitted": True,
+        "verdict": "simulator-engine-admitted"}
+    for engine in ("blood", "bloodsim", "apksim", "droidsim"):
+        got = log_agent.simulator_spike_verdict(engine)
+        assert got["admitted"] is False, got
+        assert got["verdict"] == "simulator-engine-watch-only", got
+    assert log_agent.simulator_spike_verdict("nope")["verdict"] == \
+        "simulator-engine-unknown"
+    # enabled=true: simulator launches, every other route still
+    # rejects config-emulation-enabled in BOTH validators (parity)
+    def emu_cfg(route, host, guest, probe, enabled=True):
+        cfg = _full_cfg()
+        cfg["emulation"] = {
+            **copy.deepcopy(log_agent.DEFAULT_CONFIG["emulation"]),
+            "enabled": enabled, "route": route, "host_arch": host,
+            "guest_arch": guest, "probe_required": probe}
+        return cfg
+    cfg = emu_cfg("simulator", "x86_64", "x86_64", False)
+    decl = log_agent._validate_config(cfg)["emulation"]
+    assert decl["enabled"] is True and decl["route"] == "simulator"
+    cfg = emu_cfg("simulator", "arm64", "arm64", False)
+    assert log_agent._validate_config(cfg)["emulation"]["enabled"]
+    for route, host, guest, probe in (
+            ("android-emulator-kvm", "x86_64", "x86_64", False),
+            ("redroid", "arm64", "arm64", True),
+            ("qemu-tcg", "arm64", "arm64", False)):
+        cfg = emu_cfg(route, host, guest, probe)
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+        except RuntimeError as e:
+            assert "config-emulation-enabled" in str(e), e
+        else:
+            raise AssertionError(f"enabled {route} accepted")
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert r.returncode == 1 and \
+            "config-emulation-enabled" in r.stdout, (route, r.stdout)
+    cfg = emu_cfg("simulator", "x86_64", "x86_64", False)
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as f:
+        json.dump(cfg, f); path = f.name
+    r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                       cwd=root, capture_output=True, text=True,
+                       check=False)
+    assert r.returncode == 0, r.stdout
+    cfg["emulation"]["enabled"] = "yes"
+    try:
+        log_agent._validate_config(cfg)
+    except RuntimeError as e:
+        assert "config-emulation-enabled" in str(e), e
+    else:
+        raise AssertionError("enabled=yes accepted")
+    # preflight: unsupported surface + watch-only engine reject by
+    # name BEFORE launch, never false-pass
+    decl = log_agent.emulation_declaration(
+        emu_cfg("simulator", "x86_64", "x86_64", False))
+    assert log_agent.simulator_preflight(
+        decl, ["views", "compose"]) == decl
+    for caps, name in (
+            (["gms"], "simulator-unsupported-gms"),
+            (["camera"], "simulator-unsupported-camera"),
+            (["gps"], "simulator-unsupported-gps"),
+            (["bluetooth"], "simulator-unsupported-bluetooth"),
+            (["nfc"], "simulator-unsupported-nfc"),
+            (["arm64-native"], "simulator-unsupported-arm64-native"),
+            (["telepathy"], "simulator-capability-unknown")):
+        try:
+            log_agent.simulator_preflight(decl, caps)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} accepted")
+    for engine, name in (
+            ("bloodsim", "simulator-engine-watch-only"),
+            ("blood", "simulator-engine-watch-only"),
+            ("apksim", "simulator-engine-watch-only"),
+            ("droidsim", "simulator-engine-watch-only"),
+            ("nope", "simulator-engine-unknown")):
+        try:
+            log_agent.simulator_preflight(decl, [], engine=engine)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{engine} accepted")
+    off = log_agent.emulation_declaration(_full_cfg())
+    try:
+        log_agent.simulator_preflight(off, [])
+    except RuntimeError as e:
+        assert "simulator-route-not-enabled" in str(e), e
+    else:
+        raise AssertionError("disabled simulator accepted")
+    # fake harness: stdin full control, semantic tree, verdicts
+    fake = (
+        "import os,sys\n"
+        "mode=os.environ.get('FAKE_MODE','ok')\n"
+        "def out(s): print(s,flush=True)\n"
+        "if mode=='die': out('SIMULATOR log dying'); sys.exit(3)\n"
+        "if mode=='hang':\n"
+        " out('SIMULATOR first-frame resumed=true width=720 height=1280')\n"
+        " import time; time.sleep(30)\n"
+        "if mode!='noframe':\n"
+        " out('SIMULATOR first-frame resumed=true width=720 height=1280')\n"
+        "nodes=0 if mode=='emptytree' else 5\n"
+        "out(f'SIMULATOR ui-tree nodes={nodes} tree=title,counter,inc')\n"
+        "for line in sys.stdin:\n"
+        " cmd=line.strip()\n"
+        " if mode=='eofnoack': sys.exit(0)\n"
+        " if mode=='noack' and cmd.startswith('click'): continue\n"
+        " out(f'SIMULATOR ack cmd={cmd.split()[0]} ok=true')\n"
+        " if cmd=='verdict':\n"
+        "  v='FAIL' if mode=='failverdict' else 'PASS'\n"
+        "  if mode!='noverdict':\n"
+        "   out(f'SIMULATOR test-verdict name=app-ui {v}')\n"
+        " if mode=='closestdin' and cmd=='verdict':\n"
+        "  out('SIMULATOR test-verdict name=app-ui PASS')\n"
+        "  os.close(0)\n"
+        "  import time; time.sleep(1); break\n"
+        " if cmd=='quit':\n"
+        "  if mode=='ignorequit':\n"
+        "   import time; time.sleep(30)\n"
+        "  break\n")
+    with tempfile.TemporaryDirectory() as td:
+        script = os.path.join(td, "fake_harness.py")
+        open(script, "w").write(fake)
+        def run_fake(mode="ok", caps=(), cmds=("tree", "click inc",
+                "type name Sherbo", "verdict"), timeout=10,
+                push_fn=None, emit=None):
+            os.environ["FAKE_MODE"] = mode
+            lines, pushed = [], []
+            got = log_agent.simulator_run(
+                decl, [sys.executable, script], capabilities=caps,
+                emit=emit if emit is not None else lines.append,
+                push_fn=push_fn if push_fn is not None else
+                (lambda src, line: pushed.append((src, line))),
+                control_commands=list(cmds), timeout_s=timeout)
+            return got, lines, pushed
+        got, lines, pushed = run_fake()
+        assert got["verdict"] == "PASS" and got["ui_nodes"] == 5, got
+        assert got["first_frame"] is True
+        assert got["control_acks"] == ["tree", "click", "type",
+                                       "verdict"], got
+        assert any("EMULATION simulator launch" in l and
+                   "vm=none" in l and "rom=none" in l for l in lines)
+        assert any("test-verdict name=app-ui PASS" in l
+                   for l in lines)
+        assert any("teardown=clean" in l for l in lines)
+        # every harness/controller line pushed to Grafana emulator
+        # source exact, in order
+        assert [l for _, l in pushed] == lines, (pushed, lines)
+        assert {s for s, _ in pushed} == {"emulator"}
+        # default emit is print (captured), no push_fn = no Grafana
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            got = log_agent.simulator_run(
+                decl, [sys.executable, script],
+                control_commands=["verdict"], timeout_s=10)
+        assert got["verdict"] == "PASS"
+        assert "test-verdict" in buf.getvalue()
+        # made-to-fail: each defect reds by its own name
+        for mode, name, kw in (
+                ("noframe", "simulator-first-frame-missing", {}),
+                ("emptytree", "simulator-ui-tree-empty", {}),
+                ("failverdict", "simulator-test-verdict-fail", {}),
+                ("noverdict", "simulator-test-verdict-missing", {}),
+                ("die", "simulator-process-died", {}),
+                ("noack", "simulator-control-ack-missing", {}),
+                ("hang", "simulator-timeout", {"timeout": 2})):
+            try:
+                run_fake(mode=mode, **kw)
+            except RuntimeError as e:
+                assert name in str(e), (mode, name, e)
+            else:
+                raise AssertionError(f"{mode} false-passed")
+        # unsupported capability rejects before any launch line
+        lines = []
+        try:
+            run_fake(caps=["camera"], emit=lines.append)
+        except RuntimeError as e:
+            assert "simulator-unsupported-camera" in str(e), e
+        else:
+            raise AssertionError("camera accepted")
+        assert lines == [], lines
+        # Grafana push failure is named, never silent
+        def bad_push(src, line):
+            raise RuntimeError("loki down")
+        try:
+            run_fake(push_fn=bad_push)
+        except RuntimeError as e:
+            assert "simulator-log-push-failed" in str(e), e
+        else:
+            raise AssertionError("push failure masked")
+        # quit ignored -> killed teardown, verdict still exact
+        got, lines, _ = run_fake(mode="ignorequit", timeout=3)
+        assert got["verdict"] == "PASS", got
+        assert any("teardown=killed" in l for l in lines), lines
+        # EOF without ack, stdin closed at teardown, push failure
+        # mid-run: each named, process killed, never masked
+        try:
+            run_fake(mode="eofnoack")
+        except RuntimeError as e:
+            assert "simulator-control-ack-missing" in str(e), e
+        else:
+            raise AssertionError("eof-noack false-passed")
+        got, lines, _ = run_fake(mode="closestdin",
+                                 cmds=("verdict",))
+        assert got["verdict"] == "PASS", got
+        calls = []
+        def flaky_push(src, line):
+            calls.append(line)
+            if len(calls) == 2:
+                raise RuntimeError("loki down mid-run")
+        try:
+            run_fake(push_fn=flaky_push)
+        except RuntimeError as e:
+            assert "simulator-log-push-failed" in str(e), e
+        else:
+            raise AssertionError("mid-run push failure masked")
+        # CLI: spike verdicts + run with Grafana readback exact
+        out = []
+        assert log_agent.simulator_cli(
+            ["spike", "bloodsim"], {}, cfg=_full_cfg(),
+            emit=out.append) == 1
+        assert any("simulator-engine-watch-only" in l for l in out)
+        out = []
+        assert log_agent.simulator_cli(
+            ["spike", "robolectric"], {}, cfg=_full_cfg(),
+            emit=out.append) == 0
+        assert any("simulator-engine-admitted" in l for l in out)
+        out = []
+        assert log_agent.simulator_cli(
+            ["bogus"], {}, cfg=_full_cfg(), emit=out.append) == 1
+        assert any("simulator-cli-mode" in l for l in out)
+        env = {"SIMULATOR_COMMAND": json.dumps(
+                   [sys.executable, script]),
+               "CAPABILITIES": "", "ENGINE": "robolectric",
+               "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "REQUIRE_GRAFANA": "1"}
+        os.environ["FAKE_MODE"] = "ok"
+        pushed = []
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: pushed.append(
+                (src, line, tok)),
+            readback_fn=lambda src, tok: [l for _, l, _ in pushed])
+        assert rc == 0, out
+        assert any("grafana-readback=exact" in l for l in out), out
+        assert {t for _, _, t in pushed} == {"w"}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: None,
+            readback_fn=lambda src, tok: [])
+        assert rc == 1 and any(
+            "simulator-grafana-readback-missing" in l for l in out)
+        env2 = {**env, "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": ""}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env2,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "simulator-grafana-token-missing" in l for l in out)
+        env3 = {**env2, "REQUIRE_GRAFANA": "0"}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env3,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append)
+        assert rc == 0 and any("grafana=skipped" in l for l in out)
+        env4 = {**env, "SIMULATOR_COMMAND": "{\"a\": 1}"}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env4,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "simulator-command-invalid" in l for l in out)
+        env4 = {**env, "SIMULATOR_COMMAND": "not-json"}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env4,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "simulator-command-invalid" in l for l in out)
+        # real push/query wiring (monkeypatched Loki): tokens in
+        # env, no injected fns, readback exact from query()
+        saved_push, saved_query = log_agent.push, log_agent.query
+        landed = []
+        log_agent.push = lambda src, line, tok: landed.append(line)
+        log_agent.query = lambda src, tok, run=None: [
+            (0, l) for l in landed]
+        try:
+            out = []
+            rc = log_agent.simulator_cli(
+                ["run"], env,
+                cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+                emit=out.append)
+        finally:
+            log_agent.push, log_agent.query = saved_push, saved_query
+        assert rc == 0 and any(
+            "grafana-readback=exact" in l for l in out), out
+        # CLI dispatch through __main__: spike verdict by name
+        r = subprocess.run(
+            [sys.executable, "clean/log_agent.py",
+             "emulation-simulator", "spike", "bloodsim"],
+            cwd=root, capture_output=True, text=True, check=False)
+        assert r.returncode == 1 and \
+            "simulator-engine-watch-only" in r.stdout, r.stdout
+        # CLI default emit + default Maven command construction:
+        # watch-only engine reds at preflight before any launch
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert log_agent.simulator_cli(
+                ["spike", "robolectric"], {}, cfg=_full_cfg()) == 0
+        assert "simulator-engine-admitted" in buf.getvalue()
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], {"ENGINE": "bloodsim", "CAPABILITIES": "camera"},
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "simulator-engine-watch-only" in l for l in out), out
+    # default command: pinned Robolectric Maven harness, no VM/ROM
+    cmd = log_agent.simulator_command(root)
+    joined = " ".join(cmd)
+    assert "mvn" in joined and "SimulatorHarnessTest" in joined
+    assert "add-opens" in joined and "simulator" in joined
+    pom = open(os.path.join(root, "simulator", "pom.xml")).read()
+    assert "org.robolectric" in pom and "4.18.1" in pom
+    assert "junit" in pom and "4.13.2" in pom
+    java = open(os.path.join(
+        root, "simulator", "src", "test", "java", "simulator",
+        "SimulatorHarnessTest.java")).read()
+    for needle in ("RobolectricTestRunner", "first-frame", "ui-tree",
+                   "test-verdict", "System.in", "semantic"):
+        assert needle in java, needle
+    wf = open(os.path.join(
+        root, ".github", "workflows", "simulator-route.yml")).read()
+    for needle in ("workflow_dispatch", "emulation-simulator",
+                   "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
+                   "timeout-minutes", "contents: read",
+                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"):
+        assert needle in wf, needle
+    for cfg_path in ("attempt.config.json",
+                     "attempt.handoff-120.config.json"):
+        raw = json.load(open(os.path.join(root, cfg_path)))
+        assert "simulator" in raw["emulation"]["_comment"]
+        assert "bloodsim watch-only" in raw["emulation"]["_comment"]
+
+
 if __name__ == "__main__":
-    test_req067_emulation_config_validation(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
