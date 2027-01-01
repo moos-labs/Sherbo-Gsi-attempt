@@ -5906,7 +5906,7 @@ def test_runner_control_req_063_489_exact():
     for needle in ("116/125 packages COMPLETE = 92.8%",
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
-                   "| Live log watch | 10/11 |",
+                   "| Live log watch | 11/11 |",
                    "| **Total** | **116/125 = 92.8%** |"):
         assert needle in funcs, f"req-063 funcs missing: {needle}"
 
@@ -5920,7 +5920,7 @@ def test_runner_control_489_record_exact():
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
                    "runner-control-unauthenticated",
-                   "| Live log watch | 10/11 |"):
+                   "| Live log watch | 11/11 |"):
         assert needle in funcs, f"req-063 record missing: {needle}"
 
 
@@ -5951,7 +5951,7 @@ def test_runner_control_req_064_template_exact():
     for needle in ("116/125 packages COMPLETE = 92.8%",
                    "[TPKG-LIVE-10 \u00b7 COMPLETE",
                    "live proof run 52759862842",
-                   "| Live log watch | 10/11 |",
+                   "| Live log watch | 11/11 |",
                    "| **Total** | **116/125 = 92.8%** |"):
         assert needle in funcs, f"req-064 funcs missing: {needle}"
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
