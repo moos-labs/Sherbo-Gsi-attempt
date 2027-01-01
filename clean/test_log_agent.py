@@ -24843,6 +24843,8 @@ def test_req067_emulation_simulator_route():
     assert "add-opens" in joined and "simulator" in joined
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
+    assert "android-all" in pom and "14-robolectric-10818077" in pom
+    assert "com.google.android" not in pom
     assert "junit" in pom and "4.13.2" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
