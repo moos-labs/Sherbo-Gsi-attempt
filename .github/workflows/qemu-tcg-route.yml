@@ -4,6 +4,8 @@ name: qemu-tcg-route
 # Serial + QMP control, snapshot savevm/loadvm, screendump, logs
 # stream realtime to Grafana emulator + guest-kernel, readback exact.
 on:
+  push:
+    branches: [feat/550-qemu-tcg-simulator]
   workflow_dispatch:
 permissions:
   contents: read

@@ -5,6 +5,8 @@ name: simulator-route
 # apksim/droidsim dispatch reds by name at the validate gate
 # (watch-only spike verdict, never a false pass).
 on:
+  push:
+    branches: [feat/550-qemu-tcg-simulator]
   workflow_dispatch:
     inputs:
       engine:

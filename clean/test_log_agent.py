@@ -7807,6 +7807,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-unavailable",
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
+        ".github/workflows/qemu-tcg-route.yml": {},
         ".github/workflows/simulator-route.yml": {
             "engine": {"type": "choice", "required": "false",
                        "default": "robolectric",
@@ -7882,6 +7883,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
+        ".github/workflows/qemu-tcg-route.yml": [20, 2, 2, 10, 15],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
