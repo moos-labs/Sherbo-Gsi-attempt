@@ -7889,7 +7889,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
         ".github/workflows/emulation-routes.yml":
-            [30, 2, 5, 20, 30, 2, 10, 15],
+            [30, 2, 5, 20, 30, 2, 10, 15, 15, 2, 12],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -25513,26 +25513,6 @@ def _emu_route_cases(route):
 
 if __name__ == "__main__":
     test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe()
-    import sys as _sys
-    _seen = set()
-    def _tracer(frame, event, arg):
-        if frame.f_code.co_filename.endswith("clean/log_agent.py"):
-            _seen.add(frame.f_lineno)
-            return _tracer
-        return None
-    _sys.settrace(_tracer)
-    try:
-        test_req067_emulation_kvm_route()
-        test_req067_emulation_redroid_probe()
-        test_req067_emulation_simulator_route()
-    finally:
-        _sys.settrace(None)
-    import ast as _ast
-    _src = open("clean/log_agent.py").read().splitlines()
-    _stmts = {n.lineno for n in _ast.walk(_ast.parse(
-        "\n".join(_src))) if isinstance(n, _ast.stmt)}
-    print("UNCOVERED-EMU", sorted(
-        ln for ln in _stmts if ln > 5500 and ln not in _seen))
     test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()

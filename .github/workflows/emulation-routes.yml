@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 21.
+# with route choice is the route. No schedule. Live rerun 22.
 on:
   workflow_dispatch:
     inputs:
@@ -197,3 +197,17 @@ jobs:
           grep -q "EMU-VERDICT route=redroid verdict=pass" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
           test "$rc" -eq 0
+
+  diag:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: uncovered lines diagnostic
+        timeout-minutes: 12
+        run: |
+          python3 -m trace --count --summary --coverdir=/tmp/cov clean/test_log_agent.py > /tmp/trace.out 2>&1 || true
+          tail -5 /tmp/trace.out
+          grep -n ">>>>>>" /tmp/cov/clean.log_agent.cover || true
