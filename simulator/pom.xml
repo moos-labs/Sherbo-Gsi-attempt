@@ -16,6 +16,10 @@
   </properties>
   <repositories>
     <repository>
+      <id>central</id>
+      <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+    </repository>
+    <repository>
       <id>google</id>
       <url>https://dl.google.com/dl/android/maven2</url>
     </repository>
