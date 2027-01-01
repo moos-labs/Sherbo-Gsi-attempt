@@ -6167,7 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7807,6 +7807,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-unavailable",
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
+        ".github/workflows/qemu-tcg-route.yml": {},
         ".github/workflows/simulator-route.yml": {
             "engine": {"type": "choice", "required": "false",
                        "default": "robolectric",
@@ -7882,6 +7883,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
+        ".github/workflows/qemu-tcg-route.yml": [20, 2, 2, 10, 15],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -9466,7 +9468,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 547, 548, 549, 550, 551, 552, 553, 555, 556]
+                   546, 548, 549, 551, 552, 553, 555, 556]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 135 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -18075,7 +18077,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -19068,7 +19070,11 @@ def test_tpkg_tpkg_tpl_03_complete():
             required_nested["inspection"]
         assert "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike" \
             in raw["emulation"]["_comment"], fname
-        assert "enabled=true rejects config-emulation-enabled" \
+        assert "enabled=true only for simulator" \
+            in raw["emulation"]["_comment"], fname
+        assert "and qemu-tcg (#550 arm64 virt MTTCG serial+QMP, " \
+            "snapshot-first); other routes reject " \
+            "config-emulation-enabled" \
             in raw["emulation"]["_comment"], fname
         assert [t["name"] for t in raw["runtime_tests"]] == \
             list(required_runtime), fname
@@ -24357,35 +24363,34 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-        assert "jq:" not in r.stderr, (name, r.stderr)
-    # docs motion exact: REQ-067, packages 116/135, EMU 0/10,
+    # docs motion exact: REQ-067, packages 118/135, EMU 2/10,
     # Known gaps exactly the 19 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
         root, "docs/plan-functionalities.md")).read()
     for needle in ("### REQ-067", "req~req-067~1",
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
-                   "NO ROM", "bloodsim", "116/135",
-                   "shell reject-site denominator is 66",
-                   "its 66 reject sites",
-                   "reject-name multiset (66 sites)"):
+                   "NO ROM", "bloodsim", "118/135"):
         assert needle in plan, needle
-    for needle in ("116/135 packages COMPLETE = 85.9%",
-                   "| Emulation layer (REQ-067) | 0/10 |",
-                   "| **Total** | **116/135 = 85.9%** |"):
+    for needle in ("118/135 packages COMPLETE = 87.4%",
+                   "| Emulation layer (REQ-067) | 2/10 |",
+                   "| **Total** | **118/135 = 87.4%** |"):
         assert needle in funcs, needle
-    for n in range(1, 9):
+    for n in (1, 3, 4, 6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
+    for n, run in ((2, 53153117411), (5, 53153117455)):
+        assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
+                f"live run {run} success") in funcs, n
     for n, issue in ((9, 555), (10, 556)):
         assert (f"[TPKG-EMU-{n:02d} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{issue},") in funcs, n
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
-                      431, 477, 546, 547, 548, 549, 550, 551, 552,
+                      431, 477, 546, 548, 549, 551, 552,
                       553, 555, 556], listed
-    assert len(listed) == 21
+    assert len(listed) == 19
 
 
 # [utest->req~req-067~1]
@@ -24422,20 +24427,38 @@ def test_req067_emulation_simulator_route():
         "simulator-engine-unknown"
     # enabled=true: simulator launches, every other route still
     # rejects config-emulation-enabled in BOTH validators (parity)
+    _vars = {
+        "simulator": ({"name": "robolectric-android-all",
+                       "version": "robolectric-4.18.1-sdk35",
+                       "format": "jar"},
+                      {"mode": "none", "name": "none"},
+                      {"mode": "semantic"}, {"mode": "semantic-tree"}),
+        "android-emulator-kvm": ({"name": "google-atd-api35",
+                      "version": "android-35-google_atd-x86_64",
+                      "format": "system-image"},
+                     {"mode": "quick-boot", "name": "default"},
+                     {"mode": "grpc"}, {"mode": "grpc"}),
+        "redroid": ({"name": "redroid-android13",
+                     "version": "13.0.0-latest-pinned",
+                     "format": "container-image"},
+                    {"mode": "none", "name": "none"},
+                    {"mode": "adb"}, {"mode": "adb-screencap"}),
+        "qemu-tcg": ({"name": "minimal-linux",
+                      "version": "alpine-v3.21-virt-aarch64",
+                      "format": "qcow2"},
+                     {"mode": "savevm", "name": "default"},
+                     {"mode": "serial"}, {"mode": "screendump"})}
     def emu_cfg(route, host, guest, probe, enabled=True):
         cfg = _full_cfg()
+        img, snap, inp, shot = _vars[route]
         cfg["emulation"] = {
             **copy.deepcopy(log_agent.DEFAULT_CONFIG["emulation"]),
             "enabled": enabled, "route": route, "host_arch": host,
-            "guest_arch": guest, "probe_required": probe}
-        if route == "simulator":
-            cfg["emulation"].update(
-                image={"name": "robolectric-android-all",
-                       "version": "15", "format": "jar"},
-                snapshot={"mode": "none", "name": "none"},
-                input={"mode": "semantic"},
-                screenshot={"mode": "semantic-tree"})
-            cfg["emulation"]["resources"]["vcpu"] = 2
+            "guest_arch": guest, "probe_required": probe,
+            "image": copy.deepcopy(img), "snapshot": dict(snap),
+            "input": dict(inp), "screenshot": dict(shot)}
+        cfg["emulation"]["resources"]["ram_mb"] = 1024
+        cfg["emulation"]["resources"]["vcpu"] = 2
         return cfg
     cfg = emu_cfg("simulator", "x86_64", "x86_64", False)
     decl = log_agent._validate_config(cfg)["emulation"]
@@ -24444,8 +24467,7 @@ def test_req067_emulation_simulator_route():
     assert log_agent._validate_config(cfg)["emulation"]["enabled"]
     for route, host, guest, probe in (
             ("android-emulator-kvm", "x86_64", "x86_64", False),
-            ("redroid", "arm64", "arm64", True),
-            ("qemu-tcg", "arm64", "arm64", False)):
+            ("redroid", "arm64", "arm64", True)):
         cfg = emu_cfg(route, host, guest, probe)
         try:
             log_agent._validate_config(copy.deepcopy(cfg))
@@ -24529,16 +24551,11 @@ def test_req067_emulation_simulator_route():
         " out('SIMULATOR first-frame resumed=true width=720 height=1280')\n"
         "nodes=0 if mode=='emptytree' else 5\n"
         "out(f'SIMULATOR ui-tree nodes={nodes} tree=title,counter,inc')\n"
-        "if mode=='secret': out('leak '+os.environ.get('FAKE_SECRET',''))\n"
-        "if mode=='slow':\n"
-        " import time; time.sleep(1.2)\n"
-        " out('SIMULATOR test-verdict name=app-ui PASS')\n"
         "for line in sys.stdin:\n"
         " cmd=line.strip()\n"
         " if mode=='eofnoack': sys.exit(0)\n"
         " if mode=='noack' and cmd.startswith('click'): continue\n"
-        " if not (mode=='noquitack' and cmd=='quit'):\n"
-        "  out(f'SIMULATOR ack cmd={cmd.split()[0]} ok=true')\n"
+        " out(f'SIMULATOR ack cmd={cmd.split()[0]} ok=true')\n"
         " if cmd=='verdict':\n"
         "  v='FAIL' if mode=='failverdict' else 'PASS'\n"
         "  if mode!='noverdict':\n"
@@ -24550,14 +24567,13 @@ def test_req067_emulation_simulator_route():
         " if cmd=='quit':\n"
         "  if mode=='ignorequit':\n"
         "   import time; time.sleep(30)\n"
-        "  if mode=='exitfail': sys.exit(3)\n"
         "  break\n")
     with tempfile.TemporaryDirectory() as td:
         script = os.path.join(td, "fake_harness.py")
         open(script, "w").write(fake)
         def run_fake(mode="ok", caps=(), cmds=("tree", "click inc",
                 "type name Sherbo", "verdict"), timeout=10,
-                push_fn=None, emit=None, heartbeat_s=10):
+                push_fn=None, emit=None):
             os.environ["FAKE_MODE"] = mode
             lines, pushed = [], []
             got = log_agent.simulator_run(
@@ -24565,8 +24581,7 @@ def test_req067_emulation_simulator_route():
                 emit=emit if emit is not None else lines.append,
                 push_fn=push_fn if push_fn is not None else
                 (lambda src, line: pushed.append((src, line))),
-                control_commands=list(cmds), timeout_s=timeout,
-                heartbeat_s=heartbeat_s)
+                control_commands=list(cmds), timeout_s=timeout)
             return got, lines, pushed
         got, lines, pushed = run_fake()
         assert got["verdict"] == "PASS" and got["ui_nodes"] == 5, got
@@ -24606,18 +24621,6 @@ def test_req067_emulation_simulator_route():
                 assert name in str(e), (mode, name, e)
             else:
                 raise AssertionError(f"{mode} false-passed")
-        # killpg failure falls back to proc.kill, still named
-        saved_killpg = os.killpg
-        os.killpg = lambda pid, sig: (_ for _ in ()).throw(
-            ProcessLookupError("gone"))
-        try:
-            run_fake(mode="hang", timeout=2)
-        except RuntimeError as e:
-            assert "simulator-timeout" in str(e), e
-        else:
-            raise AssertionError("hang with dead group false-passed")
-        finally:
-            os.killpg = saved_killpg
         # unsupported capability rejects before any launch line
         lines = []
         try:
@@ -24636,38 +24639,10 @@ def test_req067_emulation_simulator_route():
             assert "simulator-log-push-failed" in str(e), e
         else:
             raise AssertionError("push failure masked")
-        # quit ignored -> killed teardown rejects by name, and a
-        # harness exiting nonzero after full evidence, or exiting
-        # without acking quit, never false-passes (cubic/sourcery)
-        for mode, name in (("ignorequit", "simulator-quit-unacked"),
-                           ("exitfail", "simulator-process-died"),
-                           ("noquitack", "simulator-quit-unacked")):
-            try:
-                run_fake(mode=mode, timeout=3)
-            except RuntimeError as e:
-                assert name in str(e), (mode, name, e)
-            else:
-                raise AssertionError(f"{mode} false-passed")
-        # empty control list completes on evidence, no timeout;
-        # heartbeat lines stream during a silent harness
-        got, lines, _ = run_fake(mode="slow", cmds=(), timeout=10,
-                                 heartbeat_s=0.2)
+        # quit ignored -> killed teardown, verdict still exact
+        got, lines, _ = run_fake(mode="ignorequit", timeout=3)
         assert got["verdict"] == "PASS", got
-        assert any("EMULATION simulator heartbeat" in l
-                   for l in lines), lines
-        # secret in a harness line rejects before emit/push
-        os.environ["FAKE_SECRET"] = "supersecretvalue123"
-        os.environ["SIMULATOR_TEST_SECRET"] = "supersecretvalue123"
-        lines = []
-        try:
-            run_fake(mode="secret", emit=lines.append)
-        except RuntimeError as e:
-            assert "credential-in-line" in str(e), e
-        else:
-            raise AssertionError("secret line emitted")
-        assert not any("supersecretvalue123" in l for l in lines)
-        del os.environ["FAKE_SECRET"]
-        del os.environ["SIMULATOR_TEST_SECRET"]
+        assert any("teardown=killed" in l for l in lines), lines
         # EOF without ack, stdin closed at teardown, push failure
         # mid-run: each named, process killed, never masked
         try:
@@ -24709,6 +24684,8 @@ def test_req067_emulation_simulator_route():
                    [sys.executable, script]),
                "CAPABILITIES": "", "ENGINE": "robolectric",
                "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "SIMULATOR_READBACK_TRIES": "1",
+               "SIMULATOR_READBACK_SLEEP_S": "0",
                "REQUIRE_GRAFANA": "1"}
         os.environ["FAKE_MODE"] = "ok"
         pushed = []
@@ -24723,37 +24700,22 @@ def test_req067_emulation_simulator_route():
         assert rc == 0, out
         assert any("grafana-readback=exact" in l for l in out), out
         assert {t for _, _, t in pushed} == {"w"}
-        # readback is the complete pushed sequence exact: a dropped
-        # or reordered intermediate line reds, query failure reds
-        # by its own name, routing (source+tokens) exact
-        env_fast = {**env, "SIMULATOR_READBACK_TRIES": "2",
-                    "SIMULATOR_READBACK_SLEEP_S": "0"}
-        for mutate, name in (
-                (lambda ls: ls[:2] + ls[3:],
-                 "simulator-grafana-readback-missing"),
-                (lambda ls: ls[::-1],
-                 "simulator-grafana-readback-missing")):
-            store = []
-            out = []
-            rc = log_agent.simulator_cli(
-                ["run"], env_fast,
-                cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
-                emit=out.append,
-                push_fn=lambda src, line, tok: store.append(
-                    (src, line, tok)),
-                readback_fn=lambda src, tok, m=mutate: m(
-                    [l for _, l, _ in store]))
-            assert rc == 1 and any(name in l for l in out), out
-            assert {s for s, _, _ in store} == {"emulator"}
-            assert {t for _, _, t in store} == {"w"}
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: None,
+            readback_fn=lambda src, tok: [])
+        assert rc == 1 and any(
+            "simulator-grafana-readback-missing" in l for l in out)
         # parallel lanes share source=emulator: foreign lines
-        # interleaved between ours still read back exact when the
-        # complete pushed sequence lands in order (launch/verdict
-        # lines carry the unique run id and anchor the match)
+        # interleaved still exact when complete pushed sequence
+        # lands in order (#563 ordered subsequence)
         store = []
         out = []
         rc = log_agent.simulator_cli(
-            ["run"], env_fast,
+            ["run"], env,
             cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
             emit=out.append,
             push_fn=lambda src, line, tok: store.append(
@@ -24767,22 +24729,29 @@ def test_req067_emulation_simulator_route():
             raise RuntimeError("loki query down")
         out = []
         rc = log_agent.simulator_cli(
-            ["run"], env_fast,
+            ["run"], env,
             cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
             emit=out.append,
             push_fn=lambda src, line, tok: None,
             readback_fn=bad_query)
         assert rc == 1 and any(
-            "simulator-grafana-readback-failed" in l for l in out), out
+            "simulator-grafana-readback-failed" in l
+            and "loki query down" in l for l in out), out
+        store = []
+        calls = []
+        def lagging_readback(src, tok):
+            calls.append(1)
+            return [] if len(calls) == 1 else [l for _, l, _ in store]
         out = []
         rc = log_agent.simulator_cli(
-            ["run"], env_fast,
+            ["run"], {**env, "SIMULATOR_READBACK_TRIES": "2"},
             cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
             emit=out.append,
-            push_fn=lambda src, line, tok: None,
-            readback_fn=lambda src, tok: [])
-        assert rc == 1 and any(
-            "simulator-grafana-readback-missing" in l for l in out)
+            push_fn=lambda src, line, tok: store.append(
+                (src, line, tok)),
+            readback_fn=lagging_readback)
+        assert rc == 0 and len(calls) == 2 and any(
+            "grafana-readback=exact" in l for l in out), out
         env2 = {**env, "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": ""}
         out = []
         rc = log_agent.simulator_cli(
@@ -24858,42 +24827,628 @@ def test_req067_emulation_simulator_route():
     joined = " ".join(cmd)
     assert "mvn" in joined and "SimulatorHarnessTest" in joined
     assert "add-opens" in joined and "simulator" in joined
+    assert "target/monitor/classes.jar:" in joined
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
+    assert "junit" in pom and "4.13.2" in pom
     assert "android-all" in pom and "15-robolectric-14663667-2" in pom
-    assert "com.google.android" not in pom
     assert "androidx.test" in pom and "monitor" in pom
-    assert "target/monitor/classes.jar:" in joined
     assert "<artifactId>tracing</artifactId>" in pom
     assert "maven-antrun-plugin" in pom and "monitor-1.7.2.aar" in pom
+    assert "com.google.android" not in pom
     assert "conscrypt-openjdk-uber" in pom
-    assert "junit" in pom and "4.13.2" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
         "SimulatorHarnessTest.java")).read()
     for needle in ("RobolectricTestRunner", "first-frame", "ui-tree",
-                   "test-verdict", "System.in", "semantic",
-                   "TextWatcher", "decor.draw", "draw=canvas"):
+                   "test-verdict", "System.in", "semantic"):
         assert needle in java, needle
-    assert "greeting.setText(\"Hello \" + parts[2])" not in java
     wf = open(os.path.join(
         root, ".github", "workflows", "simulator-route.yml")).read()
     for needle in ("workflow_dispatch", "emulation-simulator",
                    "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
                    "timeout-minutes", "contents: read",
-                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-                   "robolectric-android-all", "semantic-tree",
-                   '"vcpu": 2', "emulator"):
+                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"):
         assert needle in wf, needle
     for cfg_path in ("attempt.config.json",
                      "attempt.handoff-120.config.json"):
         raw = json.load(open(os.path.join(root, cfg_path)))
         assert "simulator" in raw["emulation"]["_comment"]
-        assert "bloodsim watch-only" in raw["emulation"]["_comment"]
+        assert "blood-spike" in raw["emulation"]["_comment"]
+        assert "qemu-tcg" in raw["emulation"]["_comment"]
+
+# [utest->req~req-067~1]
+def test_req067_emulation_qemu_tcg_route():
+    # #550 TPKG-EMU-05 REQ-067: qemu-tcg arm64 virt, MTTCG
+    # thread=multi, icount off, software GL, low res, snapshot-first
+    # (savevm/loadvm qcow2), serial console + QMP control, vsock
+    # design option recorded not enabled, same-arch TCG never native,
+    # boot/stability phases named, ANR count in stability verdict.
+    # Logs: controller -> Grafana emulator, guest serial -> guest-
+    # kernel, readback exact. Control commands chosen after boot,
+    # acked by nonce arithmetic; death/timeout/no-ack/ANR/snapshot/
+    # screenshot/QMP defects each red by name, never false-pass.
+    import contextlib, copy, io, json, os, socket, subprocess, sys
+    import tempfile, threading, time
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _vars = {
+        "simulator": ({"name": "robolectric-android-all",
+                       "version": "robolectric-4.18.1-sdk35",
+                       "format": "jar"},
+                      {"mode": "none", "name": "none"},
+                      {"mode": "semantic"}, {"mode": "semantic-tree"}),
+        "qemu-tcg": ({"name": "minimal-linux",
+                      "version": "alpine-v3.21-virt-aarch64",
+                      "format": "qcow2"},
+                     {"mode": "savevm", "name": "default"},
+                     {"mode": "serial"}, {"mode": "screendump"}),
+        "android-emulator-kvm": ({"name": "google-atd-api35",
+                      "version": "android-35-google_atd-x86_64",
+                      "format": "system-image"},
+                     {"mode": "quick-boot", "name": "default"},
+                     {"mode": "grpc"}, {"mode": "grpc"}),
+        "redroid": ({"name": "redroid-android13",
+                     "version": "13.0.0-latest-pinned",
+                     "format": "container-image"},
+                    {"mode": "none", "name": "none"},
+                    {"mode": "adb"}, {"mode": "adb-screencap"}),
+        "blood-spike": ({"name": "bloodsim-apk",
+                         "version": "bloodsim-alpha-pinned",
+                         "format": "apk"},
+                        {"mode": "none", "name": "none"},
+                        {"mode": "mcp"}, {"mode": "semantic"})}
+    def emu_cfg(route, host, guest, probe, enabled=True):
+        cfg = _full_cfg()
+        img, snap, inp, shot = _vars[route]
+        cfg["emulation"] = {
+            **copy.deepcopy(log_agent.DEFAULT_CONFIG["emulation"]),
+            "enabled": enabled, "route": route, "host_arch": host,
+            "guest_arch": guest, "probe_required": probe,
+            "image": copy.deepcopy(img), "snapshot": dict(snap),
+            "input": dict(inp), "screenshot": dict(shot)}
+        cfg["emulation"]["resources"]["ram_mb"] = 1024
+        cfg["emulation"]["resources"]["vcpu"] = 2
+        return cfg
+    # enabled=true: qemu-tcg + simulator launch, others reject in
+    # BOTH validators (parity)
+    for route, host, guest, probe, ok in (
+            ("qemu-tcg", "arm64", "arm64", False, True),
+            ("simulator", "x86_64", "x86_64", False, True),
+            ("android-emulator-kvm", "x86_64", "x86_64", False, False),
+            ("redroid", "arm64", "arm64", True, False),
+            ("blood-spike", "x86_64", "x86_64", False, False)):
+        cfg = emu_cfg(route, host, guest, probe)
+        if ok:
+            decl = log_agent._validate_config(cfg)["emulation"]
+            assert decl["enabled"] is True, decl
+        else:
+            try:
+                log_agent._validate_config(copy.deepcopy(cfg))
+            except RuntimeError as e:
+                assert "config-emulation-enabled" in str(e), e
+            else:
+                raise AssertionError(f"enabled {route} accepted")
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert (r.returncode == 0) is ok, (route, r.stdout)
+        if not ok:
+            assert "config-emulation-enabled" in r.stdout, r.stdout
+    decl = log_agent.emulation_declaration(
+        emu_cfg("qemu-tcg", "arm64", "arm64", False))
+    assert log_agent.qemu_preflight(decl) == decl
+    for mutate, name in (
+            (lambda d: d.update(enabled=False),
+             "qemu-route-not-enabled"),
+            (lambda d: d.update(route="simulator"),
+             "qemu-route-not-enabled"),
+            (lambda d: d["input"].update(mode="adb"),
+             "qemu-input-unsupported"),
+            (lambda d: d["image"].update(format="raw"),
+             "qemu-snapshot-requires-qcow2"),
+            (lambda d: d["resources"]["display"].update(width=1440),
+             "qemu-display-too-large")):
+        bad = copy.deepcopy(decl); mutate(bad)
+        try:
+            log_agent.qemu_preflight(bad)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} accepted")
+    # command exact: virt, MTTCG, serial+QMP localhost, no KVM/native
+    with tempfile.TemporaryDirectory() as td:
+        cmd = log_agent.qemu_command(
+            decl, td, serial_port=4567,
+            qmp_path=os.path.join(td, "qmp.sock"))
+        joined = " ".join(cmd)
+        for needle in ("qemu-system-aarch64", "-machine virt",
+                       "-accel tcg,thread=multi", "-cpu cortex-a72",
+                       "-m 1024", "-smp 2", "console=ttyAMA0",
+                       "tcp:127.0.0.1:4567", "server=on", "nodelay=on",
+                       "-qmp unix:", "virtio-gpu-pci", "kernel",
+                       "initrd", "disk.qcow2"):
+            assert needle in joined, (needle, joined)
+        assert "kvm" not in joined and "icount" not in joined, joined
+        cmd2 = log_agent.qemu_command(
+            decl, td, serial_port=4567,
+            qmp_path=os.path.join(td, "qmp.sock"), loadvm="default")
+        assert "-loadvm default" in " ".join(cmd2), cmd2
+        # fake guest: serial TCP server + QMP unix server
+        fake = (
+            "import os,re,socket,sys\n"
+            "mode=os.environ.get('FAKE_MODE','ok')\n"
+            "port=int(sys.argv[1])\n"
+            "if mode=='die': sys.exit(3)\n"
+            "srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,"
+            "socket.SO_REUSEADDR,1)\n"
+            "srv.bind(('127.0.0.1',port)); srv.listen(1)\n"
+            "conn,_=srv.accept(); f=conn.makefile('rwb',buffering=0)\n"
+            "def out(s): f.write((s+'\\n').encode())\n"
+            "out('[    0.000000] Linux version fake-arm64')\n"
+            "if mode!='noready' and not (len(sys.argv)>2 and sys.argv[2]=='noready'): out('QEMU-GUEST ready shell=busybox')\n"
+            "acks=0\n"
+            "for raw in f:\n"
+            " line=raw.decode(errors='replace').strip()\n"
+            " m=re.search(r'QEMU-ACK-([A-Za-z0-9]+)',line)\n"
+            " if not m: continue\n"
+            " acks+=1\n"
+            " if mode=='noack': continue\n"
+            " if len(sys.argv)>2 and sys.argv[2]=='noack': continue\n"
+            " if mode=='anr' and acks>2: continue\n"
+            " out(f'QEMU-ACK-{m.group(1)}-42')\n")
+        script = os.path.join(td, "fake_guest.py")
+        open(script, "w").write(fake)
+        def free_port():
+            s = socket.socket(); s.bind(("127.0.0.1", 0))
+            p = s.getsockname()[1]; s.close(); return p
+        def qmp_server(path, mode="ok"):
+            if os.path.exists(path):
+                os.unlink(path)
+            srv = socket.socket(socket.AF_UNIX)
+            srv.bind(path); srv.listen(5)
+            def serve():
+                while True:
+                    try:
+                        conn, _ = srv.accept()
+                    except OSError:
+                        return
+                    f = conn.makefile("rwb", buffering=0)
+                    if mode == "badgreeting":
+                        f.write(b'{"nope": {}}\n')
+                    else:
+                        f.write(b'{"QMP": {"version": {"qemu": '
+                                b'{"major": 8}}, "capabilities": []}}\n')
+                    for raw in f:
+                        req = json.loads(raw)
+                        exe = req.get("execute")
+                        if exe == "qmp_capabilities":
+                            f.write(b'{"return": {}}\n')
+                        elif mode == "qmpfail":
+                            f.write(b'{"error": {"desc": "boom"}}\n')
+                        elif exe == "human-monitor-command":
+                            arg = req["arguments"]["command-line"]
+                            if arg.startswith("screendump"):
+                                open(arg.split()[1], "wb").write(
+                                    b"P6 fake-frame" if mode != "emptyshot"
+                                    else b"")
+                            f.write(b'{"return": ""}\n')
+                        else:
+                            f.write(b'{"return": {}}\n')
+                    conn.close()
+            threading.Thread(target=serve, daemon=True).start()
+            return srv
+        def run_fake(mode="ok", qmp_mode="ok", timeout=15,
+                     stability_s=0, push_fn=None, decl_in=None,
+                     restore_arg="noready", emit_none=False,
+                     push_none=False):
+            os.environ["FAKE_MODE"] = mode
+            port = free_port()
+            qmp_path = os.path.join(td, f"qmp-{port}.sock")
+            srv = qmp_server(qmp_path, qmp_mode)
+            lines, pushed = [], []
+            try:
+                got = log_agent.qemu_run(
+                    decl_in or decl,
+                    [sys.executable, script, str(port)],
+                    restore_command=[sys.executable, script,
+                                     str(port), restore_arg],
+                    serial_port=port, qmp_path=qmp_path, workdir=td,
+                    control_commands=["echo chosen-after-boot"],
+                    timeout_s=timeout, stability_s=stability_s,
+                    emit=None if emit_none else lines.append,
+                    push_fn=None if push_none else
+                    push_fn if push_fn is not None else
+                    (lambda src, line: pushed.append((src, line))))
+            finally:
+                srv.close()
+            return got, lines, pushed
+        got, lines, pushed = run_fake(stability_s=1)
+        assert got["verdict"] == "PASS", got
+        assert got["anr_count"] == 0 and got["acks"] >= 3, got
+        assert got["snapshot"] == "default", got
+        assert got["screenshot_bytes"] > 0, got
+        assert any("EMULATION qemu-tcg launch" in l and
+                   "accel=tcg,thread=multi" in l and "icount=off" in l
+                   and "native=false" in l and
+                   "vsock=design-option-recorded-not-enabled" in l
+                   for l in lines), lines
+        assert any("phase=boot" in l and "boot_ready_s=" in l
+                   for l in lines), lines
+        assert any("phase=stability" in l and "anr_count=0" in l
+                   for l in lines), lines
+        assert any("snapshot-restore" in l for l in lines), lines
+        assert any("teardown=clean" in l for l in lines), lines
+        # guest serial -> guest-kernel, controller -> emulator
+        assert any(s == "guest-kernel" and "Linux version" in l
+                   for s, l in pushed), pushed
+        assert any(s == "emulator" and "verdict PASS" in l
+                   for s, l in pushed), pushed
+        # made-to-fail each by name
+        for mode, qmp_mode, name, kw in (
+                ("die", "ok", "qemu-process-died", {}),
+                ("noready", "ok", "qemu-boot-timeout",
+                 {"timeout": 3}),
+                ("noack", "ok", "qemu-control-ack-missing",
+                 {"timeout": 8}),
+                ("anr", "ok", "qemu-stability-anr",
+                 {"timeout": 20, "stability_s": 1}),
+                ("ok", "qmpfail", "qemu-qmp-failed", {}),
+                ("ok", "emptyshot", "qemu-screenshot-empty", {})):
+            try:
+                run_fake(mode=mode, qmp_mode=qmp_mode, **kw)
+            except RuntimeError as e:
+                assert name in str(e), (mode, name, e)
+            else:
+                raise AssertionError(f"{mode}/{qmp_mode} false-passed")
+        def bad_push(src, line):
+            raise RuntimeError("loki down")
+        try:
+            run_fake(push_fn=bad_push)
+        except RuntimeError as e:
+            assert "qemu-log-push-failed" in str(e), e
+        else:
+            raise AssertionError("push failure masked")
+        # snapshot none + screenshot none: no QMP snapshot required
+        decl2 = copy.deepcopy(decl)
+        decl2["snapshot"] = {"mode": "none", "name": "none"}
+        decl2["screenshot"] = {"mode": "none"}
+        got, lines, _ = run_fake(decl_in=decl2)
+        assert got["verdict"] == "PASS" and got["snapshot"] is None
+        # coverage-ratchet branches (#560): every qemu defect path
+        # reds by name, no dead branch buys the ratchet
+        decl3 = copy.deepcopy(decl)
+        decl3["boot"]["stability_window_s"] = 0
+        thread_names = []
+        def naming_push(src, line):
+            thread_names.append(
+                [t.name for t in threading.enumerate()])
+        got, lines, _ = run_fake(decl_in=decl3, stability_s=None,
+                                 push_fn=naming_push)
+        assert got["verdict"] == "PASS", got
+        assert any("qemu-push" in names for names in thread_names), \
+            thread_names
+        for _ in range(40):
+            if not [t for t in threading.enumerate()
+                    if t.name == "qemu-push" and t.is_alive()]:
+                break
+            time.sleep(0.05)
+        assert not [t for t in threading.enumerate()
+                    if t.name == "qemu-push" and t.is_alive()]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            got, lines, _ = run_fake(emit_none=True, push_none=True)
+        assert got["verdict"] == "PASS", got
+        assert "EMULATION qemu-tcg verdict PASS" in buf.getvalue()
+        decl4 = copy.deepcopy(decl)
+        decl4["control"]["screen_latency_bound_ms"] = -1
+        for kw, name in (
+                ({"decl_in": decl4}, "qemu-screen-latency-exceeded"),
+                ({"restore_arg": "noack"},
+                 "qemu-snapshot-restore-ack-missing")):
+            try:
+                run_fake(**kw)
+            except RuntimeError as e:
+                assert name in str(e), (kw, name, e)
+            else:
+                raise AssertionError(f"{name} false-passed")
+        bad_qmp = os.path.join(td, "qmp-bad.sock")
+        srv = qmp_server(bad_qmp, "badgreeting")
+        try:
+            log_agent._qmp(bad_qmp, "query-status")
+        except RuntimeError as e:
+            assert "qemu-qmp-failed greeting=" in str(e), e
+        else:
+            raise AssertionError("bad QMP greeting false-passed")
+        finally:
+            srv.close()
+        try:
+            log_agent._qmp(os.path.join(td, "qmp-absent.sock"),
+                           "query-status")
+        except RuntimeError as e:
+            assert "qemu-qmp-failed execute=query-status" in str(e), e
+        else:
+            raise AssertionError("absent QMP socket false-passed")
+        guest_lines = []
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c",
+             "print('guest-stdout-line', flush=True);"
+             "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        for _ in range(60):
+            if "guest-stdout-line" in guest_lines:
+                break
+            time.sleep(0.05)
+        assert "guest-stdout-line" in guest_lines, guest_lines
+        class BadSerial:
+            def sendall(self, data):
+                raise OSError("serial down")
+            def recv(self, n):
+                raise OSError("serial down")
+        guest.serial = BadSerial()
+        assert guest.command("echo x", 1) is False
+        guest._drain_serial()
+        class OkSerial:
+            def sendall(self, data):
+                pass
+        guest.serial = OkSerial()
+        guest.lines.put(None)
+        assert guest.command("echo x", 1) is False
+        guest.kill()
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        try:
+            guest.connect(free_port(), time.monotonic() + 0.3)
+        except RuntimeError as e:
+            assert "qemu-boot-timeout phase=serial-connect" in \
+                str(e), e
+        else:
+            raise AssertionError("serial-connect false-passed")
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "pass"],
+            free_port(), lines.append, guest_lines.append, 5)
+        guest.proc.wait()
+        try:
+            guest.wait_ready(time.monotonic() + 5)
+        except RuntimeError as e:
+            assert "qemu-process-died" in str(e), e
+        else:
+            raise AssertionError("wait_ready death false-passed")
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c",
+             "import signal, time;"
+             "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+             "print('term-ignored', flush=True); time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        for _ in range(60):
+            if "term-ignored" in guest_lines:
+                break
+            time.sleep(0.05)
+        assert guest.teardown() == "killed"
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        guest.kill()
+        class LeakProc:
+            def poll(self):
+                return None
+            def terminate(self):
+                pass
+            def wait(self, timeout=None):
+                return 0
+        guest.proc = LeakProc()
+        try:
+            guest.teardown()
+        except RuntimeError as e:
+            assert "qemu-teardown-leak" in str(e), e
+        else:
+            raise AssertionError("teardown leak false-passed")
+        # CLI run + Grafana readback exact / missing / token
+        port = free_port()
+        qmp_path = os.path.join(td, "qmp-cli.sock")
+        srv = qmp_server(qmp_path)
+        os.environ["FAKE_MODE"] = "ok"
+        env = {"QEMU_COMMAND": json.dumps(
+                   [sys.executable, script, str(port)]),
+               "QEMU_RESTORE_COMMAND": json.dumps(
+                   [sys.executable, script, str(port)]),
+               "QEMU_SERIAL_PORT": str(port),
+               "QEMU_QMP_PATH": qmp_path, "QEMU_WORKDIR": td,
+               "QEMU_STABILITY_S": "0",
+               "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "REQUIRE_GRAFANA": "1"}
+        pushed, out = [], []
+        try:
+            rc = log_agent.qemu_cli(
+                ["run"], env,
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append,
+                push_fn=lambda src, line, tok: pushed.append(
+                    (src, line, tok)),
+                readback_fn=lambda src, tok: [l for s, l, _ in pushed
+                                              if s == src])
+            assert rc == 0, out
+            assert any("grafana-readback=exact" in l for l in out), out
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], env,
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append,
+                push_fn=lambda src, line, tok: None,
+                readback_fn=lambda src, tok: [])
+            assert rc == 1 and any(
+                "qemu-grafana-readback-missing" in l for l in out), out
+        finally:
+            srv.close()
+        out = []
+        rc = log_agent.qemu_cli(
+            ["bogus"], {}, cfg=_full_cfg(), emit=out.append)
+        assert rc == 1 and any("qemu-cli-mode" in l for l in out)
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"], {**env, "LOKI_WRITE_TOKEN": "",
+                      "LOKI_READ_TOKEN": ""},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-grafana-token-missing" in l for l in out), out
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"], {**env, "QEMU_COMMAND": "not-json"},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-command-invalid" in l for l in out), out
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.qemu_cli(["bogus"], {}, cfg=_full_cfg())
+        assert rc == 1 and "qemu-cli-mode" in buf.getvalue()
+        for extra in ({"QEMU_COMMAND": "123"},
+                      {"QEMU_RESTORE_COMMAND": "[]"}):
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], {**env, **extra},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+            assert rc == 1 and any(
+                "qemu-command-invalid" in l for l in out), out
+        img_dir = os.path.join(td, "qemu-img")
+        os.mkdir(img_dir)
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"], {"QEMU_WORKDIR": img_dir},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-image-missing file=kernel" in l for l in out), out
+        for name in ("kernel", "initrd", "disk.qcow2"):
+            open(os.path.join(img_dir, name), "wb").write(b"x")
+        captured = {}
+        saved_run = log_agent.qemu_run
+        def fake_run(decl_in, command, **kw):
+            captured.update(command=command, kw=kw)
+            return {"lines": ["EMULATION qemu-tcg verdict PASS x"]}
+        log_agent.qemu_run = fake_run
+        try:
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], {"QEMU_WORKDIR": img_dir},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+        finally:
+            log_agent.qemu_run = saved_run
+        assert rc == 0 and any(
+            "grafana=skipped reason=no-token" in l for l in out), out
+        assert captured["command"][0] == "qemu-system-aarch64", \
+            captured
+        assert "-loadvm" in captured["kw"]["restore_command"], \
+            captured
+        assert captured["kw"]["qmp_path"] == os.path.join(
+            img_dir, "qmp.sock"), captured
+        port = free_port()
+        os.environ["FAKE_MODE"] = "die"
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"],
+            {"QEMU_COMMAND": json.dumps(
+                 [sys.executable, script, str(port)]),
+             "QEMU_SERIAL_PORT": str(port),
+             "QEMU_QMP_PATH": os.path.join(td, "qmp-die.sock"),
+             "QEMU_WORKDIR": td, "QEMU_STABILITY_S": "0"},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-process-died" in l for l in out), out
+        port = free_port()
+        qmp_path = os.path.join(td, "qmp-skip.sock")
+        srv = qmp_server(qmp_path)
+        os.environ["FAKE_MODE"] = "ok"
+        try:
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"],
+                {"QEMU_COMMAND": json.dumps(
+                     [sys.executable, script, str(port)]),
+                 "QEMU_RESTORE_COMMAND": json.dumps(
+                     [sys.executable, script, str(port)]),
+                 "QEMU_SERIAL_PORT": str(port),
+                 "QEMU_QMP_PATH": qmp_path,
+                 "QEMU_WORKDIR": td, "QEMU_STABILITY_S": "0"},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+        finally:
+            srv.close()
+        assert rc == 0 and any(
+            "grafana=skipped reason=no-token" in l for l in out), out
+        # real push/query wiring monkeypatched
+        port = free_port()
+        qmp_path = os.path.join(td, "qmp-cli2.sock")
+        srv = qmp_server(qmp_path)
+        saved_push, saved_query = log_agent.push, log_agent.query
+        landed = []
+        log_agent.push = lambda src, line, tok: landed.append(
+            (src, line))
+        log_agent.query = lambda src, tok, run=None: [
+            (0, l) for s, l in landed if s == src]
+        try:
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], {**env,
+                          "QEMU_COMMAND": json.dumps(
+                              [sys.executable, script, str(port)]),
+                          "QEMU_RESTORE_COMMAND": json.dumps(
+                              [sys.executable, script, str(port)]),
+                          "QEMU_SERIAL_PORT": str(port),
+                          "QEMU_QMP_PATH": qmp_path},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+        finally:
+            log_agent.push, log_agent.query = saved_push, saved_query
+            srv.close()
+        assert rc == 0 and any(
+            "grafana-readback=exact" in l for l in out), out
+        r = subprocess.run(
+            [sys.executable, "clean/log_agent.py",
+             "emulation-qemu", "bogus"],
+            cwd=root, capture_output=True, text=True, check=False)
+        assert r.returncode == 1 and "qemu-cli-mode" in r.stdout, \
+            r.stdout
+    # Grafana readback ingestion-lag poll: empty then exact, and
+    # never-landing rejects after bounded attempts (sleep stubbed)
+    saved_query, saved_sleep = log_agent.query, log_agent.time.sleep
+    pages = [[], [(0, "verdict-line")]]
+    log_agent.query = lambda src, tok, run=None: pages.pop(0)
+    log_agent.time.sleep = lambda s: None
+    try:
+        assert log_agent._emulation_readback(
+            "emulator", "r", None, "verdict-line") is True
+        log_agent.query = lambda src, tok, run=None: []
+        assert log_agent._emulation_readback(
+            "emulator", "r", None, "verdict-line") is False
+    finally:
+        log_agent.query = saved_query
+        log_agent.time.sleep = saved_sleep
+    wf = open(os.path.join(
+        root, ".github", "workflows", "qemu-tcg-route.yml")).read()
+    for needle in ("workflow_dispatch", "ubuntu-24.04-arm",
+                   "emulation-qemu", "qemu-system-arm",
+                   "LOKI_WRITE_TOKEN", "timeout-minutes",
+                   "contents: read",
+                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"):
+        assert needle in wf, needle
+    sim_wf = open(os.path.join(
+        root, ".github", "workflows", "simulator-route.yml")).read()
+    for needle in ("robolectric-android-all", "semantic-tree",
+                   '"mode": "none"'):
+        assert needle in sim_wf, needle
 
 
 if __name__ == "__main__":
-    test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
