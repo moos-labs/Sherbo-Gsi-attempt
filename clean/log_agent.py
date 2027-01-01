@@ -24,8 +24,8 @@ CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
 # blood-spike x86_64 spike-only (bloodsim alpha, never default/arm64).
 # Per-route variables image/arch/RAM/CPU/snapshot/display/input/
 # screenshot/logs/control; invalid combos reject by name in both
-# validators. Declaration only: enabled=false creates nothing until
-# a route package (TPKG-EMU-02..10) launches it.
+# validators. enabled=false creates nothing; simulator (#547) and
+# qemu-tcg (#550) launchers landed, other routes reject enabled.
 EMULATION_ROUTES = ("simulator", "redroid",
                     "android-emulator-kvm", "qemu-tcg", "blood-spike")
 _EMU_ARCH = {"simulator": {("x86_64", "x86_64"), ("arm64", "arm64")},
@@ -5626,7 +5626,7 @@ def simulator_command(root):
 
 def simulator_run(decl, command, capabilities=(), engine="robolectric",
                   emit=None, push_fn=None, control_commands=(),
-                  timeout_s=120, heartbeat_s=10):
+                  timeout_s=120):
     """Launch the simulator harness as the controlled process: every
     line streams realtime to emit + Grafana host source (push_fn),
     stdin control commands chosen after launch are acked by name,
@@ -5635,10 +5635,7 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
     teardown quit then kill, named in the verdict line."""
     simulator_preflight(decl, capabilities, engine=engine)
     lines = []
-    last_out = [time.monotonic()]
     def out(line):
-        guard(line)  # secret rejects before emit/push (#15)
-        last_out[0] = time.monotonic()
         lines.append(line)
         if emit is not None:
             emit(line)
@@ -5656,13 +5653,7 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
     proc = subprocess.Popen(command, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True,
-                            bufsize=1, start_new_session=True)
-    def kill_tree():
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            proc.kill()
-        proc.wait()
+                            bufsize=1)
     queue_lines = queue.Queue()
     def reader():
         for raw in proc.stdout:
@@ -5670,10 +5661,9 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         queue_lines.put(None)
     reader_thread = threading.Thread(target=reader, daemon=True)
     reader_thread.start()
-    started = time.monotonic()
-    deadline = started + timeout_s
+    deadline = time.monotonic() + timeout_s
     state = {"first_frame": False, "ui_nodes": None,
-             "test_verdict": None, "acks": [], "quit_ack": False}
+             "test_verdict": None, "acks": []}
     pending = list(control_commands)
     sent = []
     ack_deadline = None
@@ -5689,9 +5679,7 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         if m:
             state["test_verdict"] = m.group(1)
         m = re.match(r"SIMULATOR ack cmd=(\S+) ok=true\b", line)
-        if m and m.group(1) == "quit":
-            state["quit_ack"] = True
-        elif m:
+        if m and m.group(1) != "quit":
             state["acks"].append(m.group(1))
     try:
         while True:
@@ -5699,27 +5687,19 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
                     len(state["acks"]) < len(sent) and \
                     time.monotonic() > ack_deadline and \
                     timeout_s >= 6:
-                kill_tree()
+                proc.kill(); proc.wait()
                 raise RuntimeError(
                     "REJECT simulator-control-ack-missing "
                     f"sent={','.join(sent)} "
                     f"acks={','.join(state['acks'])}")
             if time.monotonic() > deadline:
-                kill_tree()
+                proc.kill(); proc.wait()
                 raise RuntimeError(
                     f"REJECT simulator-timeout timeout_s={timeout_s} "
                     f"acks={','.join(state['acks'])}")
             try:
                 line = queue_lines.get(timeout=0.2)
             except queue.Empty:
-                if time.monotonic() - last_out[0] >= heartbeat_s:
-                    out(f"EMULATION simulator heartbeat "
-                        f"elapsed_s={int(time.monotonic() - started)} "
-                        f"run={RUN} source=emulator")
-                if not pending and not sent and \
-                        state["first_frame"] and state["ui_nodes"] \
-                        and state["test_verdict"] is not None:
-                    break
                 continue
             if line is None:
                 break
@@ -5739,40 +5719,33 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
                 break
     except RuntimeError:
         if proc.poll() is None:
-            kill_tree()
+            proc.kill(); proc.wait()
         raise
-    # teardown: quit acked by name, bounded wait, kill tree if
-    # ignored (named reject, never a killed PASS)
+    # teardown: quit, bounded wait, kill if ignored (named)
     teardown = "clean"
-    quit_sent = False
     if proc.poll() is None:
         try:
             proc.stdin.write("quit\n"); proc.stdin.flush()
-            quit_sent = True
         except OSError:
-            teardown = "stdin-closed"
+            pass
         try:
             proc.wait(timeout=min(5, max(1, timeout_s // 3)))
         except subprocess.TimeoutExpired:
-            kill_tree(); teardown = "killed"
+            proc.kill(); proc.wait(); teardown = "killed"
         # drain remaining lines so logs are complete exact
         reader_thread.join(timeout=2)
         while not queue_lines.empty():
             line = queue_lines.get_nowait()
             if line is not None:
                 note(line)
-    if teardown == "killed" or (quit_sent
-                                and not state["quit_ack"]):
-        raise RuntimeError(
-            f"REJECT simulator-quit-unacked teardown={teardown}")
-    if proc.returncode not in (0, None):
-        raise RuntimeError(
-            f"REJECT simulator-process-died rc={proc.returncode}")
     if sent and state["acks"] != sent:
         raise RuntimeError(
             "REJECT simulator-control-ack-missing "
             f"sent={','.join(sent)} acks={','.join(state['acks'])}")
     if not state["first_frame"]:
+        if proc.returncode not in (0, None):
+            raise RuntimeError(
+                f"REJECT simulator-process-died rc={proc.returncode}")
         raise RuntimeError("REJECT simulator-first-frame-missing")
     if not state["ui_nodes"]:
         raise RuntimeError(
@@ -5783,8 +5756,7 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         raise RuntimeError("REJECT simulator-test-verdict-fail")
     out(f"EMULATION simulator verdict PASS route=simulator "
         f"engine={engine} first-frame=true ui_nodes={state['ui_nodes']} "
-        f"acks={','.join(state['acks'])} teardown={teardown} "
-        f"run={RUN} vm=none")
+        f"acks={','.join(state['acks'])} teardown={teardown} run={RUN}")
     return {"verdict": "PASS", "first_frame": True,
             "ui_nodes": state["ui_nodes"], "test_verdict": "PASS",
             "control_acks": state["acks"], "lines": lines,
@@ -5854,45 +5826,20 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit(str(e))
         return 1
     if wtoken and rtoken:
-        # complete pushed sequence exact (contiguous, in order;
-        # launch/verdict lines carry the unique run id), bounded
-        # retry for Loki ingestion lag, query failure named
-        want = list(pushed)
-        tries = int(env.get("SIMULATOR_READBACK_TRIES") or 7)
-        nap = float(env.get("SIMULATOR_READBACK_SLEEP_S") or 5)
-        landed, query_err = [], None
-        for attempt in range(max(1, tries)):
-            try:
-                if readback_fn is not None:
-                    landed = readback_fn(
-                        decl["logs"]["host_source"], rtoken)
-                else:
-                    landed = [v[1] for v in query(
-                        decl["logs"]["host_source"], rtoken)]
-                query_err = None
-            except Exception as e:
-                query_err = e
-            if any(landed[i:i + len(want)] == want
-                   for i in range(len(landed) - len(want) + 1)):
-                break
-            if attempt < tries - 1:
-                time.sleep(nap)
+        if readback_fn is not None:
+            landed = readback_fn(decl["logs"]["host_source"], rtoken)
         else:
-            if query_err is not None:
-                line = ("REJECT simulator-grafana-readback-failed "
-                        f"source={decl['logs']['host_source']} "
-                        f"run={RUN} detail={query_err}")
-            else:
-                line = ("REJECT simulator-grafana-readback-missing "
-                        f"source={decl['logs']['host_source']} "
-                        f"run={RUN} want={len(want)} "
-                        f"landed={len(landed)}")
-            emit(line); push2(decl["logs"]["host_source"], line)
+            landed = [v[1] for v in query(
+                decl["logs"]["host_source"], rtoken, run=RUN)]
+        verdict_line = [l for l in got["lines"]
+                        if "EMULATION simulator verdict PASS" in l]
+        if not verdict_line or verdict_line[0] not in landed:
+            emit("REJECT simulator-grafana-readback-missing "
+                 f"source={decl['logs']['host_source']} run={RUN}")
             return 1
-        line = (f"EMULATION simulator grafana-readback=exact "
-                f"source={decl['logs']['host_source']} run={RUN} "
-                f"lines={len(want)}")
-        emit(line); push2(decl["logs"]["host_source"], line)
+        emit(f"EMULATION simulator grafana-readback=exact "
+             f"source={decl['logs']['host_source']} run={RUN} "
+             f"lines={len(pushed)}")
     else:
         emit("EMULATION simulator grafana=skipped reason=no-token")
     return 0

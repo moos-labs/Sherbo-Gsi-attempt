@@ -45,20 +45,11 @@ jobs:
           python3 - <<'PY'
           import json
           cfg = json.load(open("attempt.config.json"))
-          cfg["emulation"].update(
-              enabled=True, route="simulator", host_arch="x86_64",
-              guest_arch="x86_64", probe_required=False,
-              image={"name": "robolectric-android-all",
-                     "version": "15", "format": "jar"},
-              snapshot={"mode": "none", "name": "none"},
-              input={"mode": "semantic"},
-              screenshot={"mode": "semantic-tree"})
-          cfg["emulation"]["resources"].update(
-              **{"vcpu": 2, "ram_mb": 2048})
-          if not any(s["name"] == "emulator"
-                     for s in cfg["sources"]):
-              cfg["sources"].append(
-                  {"name": "emulator", "plantable": False})
+          cfg["emulation"]["enabled"] = True
+          cfg["emulation"]["route"] = "simulator"
+          cfg["emulation"]["host_arch"] = "x86_64"
+          cfg["emulation"]["guest_arch"] = "x86_64"
+          cfg["emulation"]["probe_required"] = False
           json.dump(cfg, open("/tmp/simulator.config.json", "w"))
           print("INPUTS OK kind=simulator-route route=simulator")
           PY
