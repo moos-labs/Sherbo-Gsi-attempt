@@ -24850,6 +24850,33 @@ def _emu_route_cases(route):
         assert "launch-failed" in ev["failures"], ev
         ev, _, _ = _emu_run(route, fail=("adb connect",))
         assert "launch-failed" in ev["failures"], ev
+    # remaining branches: malformed control arity, probe mkdir,
+    # install no-output detail, redroid guest death
+    for cmd in ("screenshot now", "quit now", "key", "type"):
+        name, argv, _ = log_agent.emulation_control_parse(
+            emu, plan["serial"],
+            _emu_sign(secret, "g-" + cmd, cmd), secret, seen)
+        assert name == "control-malformed", (cmd, name)
+    if route == "redroid":
+        ev, _, _ = _emu_run(route, fail=("mkdir",))
+        assert any(f.startswith("probe-failed")
+                   for f in ev["failures"]), ev
+        ev, _, _ = _emu_run(route, boot="0",
+                            fail=("docker inspect",))
+        assert "guest-died" in ev["failures"], ev
+    state, runner, spawn, sleep = _emu_fakes(route)
+    def empty_fail_runner(cmd, timeout=None):
+        if cmd[0] in ("sdkmanager", "docker") and \
+                ("pull" in cmd or cmd[0] == "sdkmanager"):
+            return 1, b""
+        return runner(cmd, timeout=timeout)
+    ev = log_agent.emulation_run(
+        emu, secret, runner=empty_fail_runner, spawn=spawn,
+        emit=lambda s, line: None, control_lines=iter([]),
+        sleep=sleep, now=lambda: state["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "install-failed" in ev["failures"], ev
     # CLI: no argv (disabled default), no-token emit/readback,
     # readback poll exhausts, default runner OSError named
     assert log_agent.emulation_route_cli(
