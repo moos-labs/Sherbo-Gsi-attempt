@@ -361,9 +361,8 @@ def _validate_emulation(cfg, sources=()):
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
     if "enabled" in emu and (not isinstance(emu["enabled"], bool)
-            or (emu["enabled"] and emu.get("route") not in
-                ("simulator", "android-emulator-kvm", "redroid"))):
-        # #547/#548/#549 launchers landed; other routes reject
+            or (emu["enabled"] and emu.get("route") not in ("simulator", "android-emulator-kvm", "redroid"))):
+        # #547/#548/#549 launchers landed; other routes reject by name
         raise RuntimeError(
             "REJECT config-emulation-enabled "
             "pinned=simulator-kvm-redroid-only")
