@@ -6527,7 +6527,7 @@ if __name__ == "__main__":
             sys.exit(1)
         sys.exit(control_agent(
             w, dur, tunnel=os.environ.get("CONTROL_TUNNEL") == "1"))
-    if cmd == "tunnel-client,emulation-route":
+    if cmd == "tunnel-client":
         if len(sys.argv) < 6:
             print("REJECT tunnel-client-args-required usage=tunnel-client "
                   "<url> <run> <nonce> <command...>", flush=True)
