@@ -1281,7 +1281,6 @@ def check_live_log_record(text):
         # required, and an empty marker rejects by name instead of
         # silently meaning "watched"
         errors.append("live-log-record-reconstructed-invalid")
-    errors += _reconstructed_source_errors(recon, fields, terminal)
     exact = started is not None and \
         started >= _parse_ts(LIVE_EXACT_EPOCH)
     for name in LIVE_EXACT_FIELDS:
@@ -1436,7 +1435,7 @@ def check_live_log_record(text):
         if any((b - a).total_seconds() > 300
                for a, b in zip(points, points[1:])):
             errors.append("live-log-record-check-gap")
-    return errors
+    return errors + _reconstructed_source_errors(recon, fields, terminal)  # #517
 
 
 # #243 root fix: launched = workflow_dispatch experiment workflows
