@@ -24787,6 +24787,7 @@ def test_req067_emulation_simulator_route():
     assert "org.robolectric" in pom and "4.18.1" in pom
     assert "junit" in pom and "4.13.2" in pom
     assert "android-all" in pom and "15-robolectric-14663667-2" in pom
+    assert "com.google.android" not in pom
     assert "conscrypt-openjdk-uber" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
