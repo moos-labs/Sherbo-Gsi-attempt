@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 20
     env:
       RUN_ID: simulator-${{ github.run_id }}-${{ github.run_attempt }}
-      ENGINE: ${{ inputs.engine }}
+      ENGINE: ${{ inputs.engine || 'robolectric' }}
       CAPABILITIES: ${{ inputs.capabilities }}
       ATTEMPT_CONFIG: /tmp/simulator.config.json
       REQUIRE_GRAFANA: "1"
