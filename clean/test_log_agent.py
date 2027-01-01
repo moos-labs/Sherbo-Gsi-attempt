@@ -7807,6 +7807,10 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-unavailable",
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
+        ".github/workflows/emulation-routes.yml": {
+            "route": {"type": "choice", "default": "both",
+                      "options": ["both", "android-emulator-kvm",
+                                  "redroid"]}},
     }
     assert set(wf) == set(expected), sorted(wf)
     for f, want in expected.items():
@@ -7875,6 +7879,8 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/runner-handoff-120.yml":
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
+        ".github/workflows/emulation-routes.yml":
+            [30, 2, 5, 20, 30, 2, 10, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}

@@ -5608,8 +5608,9 @@ def emulation_route_plan(emu):
             serial="emulator-5554", image_ref=pkg,
             install_cmds=[["sdkmanager", pkg, "platform-tools",
                            "emulator"],
-                          ["avdmanager", "create", "avd", "-n",
-                           "emu", "-k", pkg, "--force"]],
+                          ["bash", "-c", "echo no | avdmanager "
+                           "create avd -n emu -k '" + pkg +
+                           "' --force"]],
             launch_cmd=launch + ["-no-snapshot-load"],
             warm_cmd=launch + ["-snapshot", emu["snapshot"]["name"]],
             teardown_cmd=["adb", "-s", "emulator-5554", "emu",
