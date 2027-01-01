@@ -5855,9 +5855,11 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit(str(e))
         return 1
     if wtoken and rtoken:
-        # complete pushed sequence exact (contiguous, in order;
-        # launch/verdict lines carry the unique run id), bounded
-        # retry for Loki ingestion lag, query failure named
+        # complete pushed sequence exact as an ordered
+        # subsequence: parallel lanes share the host source, so
+        # foreign lines may interleave; launch/verdict lines carry
+        # the unique run id and anchor the match. Bounded retry
+        # for Loki ingestion lag, query failure named
         want = list(pushed)
         tries = int(env.get("SIMULATOR_READBACK_TRIES") or 7)
         nap = float(env.get("SIMULATOR_READBACK_SLEEP_S") or 5)
@@ -5873,8 +5875,11 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
                 query_err = None
             except Exception as e:
                 query_err = e
-            if any(landed[i:i + len(want)] == want
-                   for i in range(len(landed) - len(want) + 1)):
+            pos = 0
+            for landed_line in landed:
+                if pos < len(want) and landed_line == want[pos]:
+                    pos += 1
+            if pos == len(want):
                 break
             if attempt < tries - 1:
                 time.sleep(nap)
