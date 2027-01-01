@@ -2267,7 +2267,7 @@ def test_tpkg_tpkg_gov_01_complete():
     assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
     # #266 audit follow-up: AGENTS Known-gaps pointer, no duplication
     test_agents_known_gaps_pointer_266()
-    assert gov.PLAN_MIN_NON_GAP_CHARS == 91092
+    assert gov.PLAN_MIN_NON_GAP_CHARS == 172529
     assert gov.REVIEWER_BOTS == (
         "coderabbitai[bot]", "cubic-dev-ai[bot]", "sourcery-ai[bot]",
         "deepsource-io[bot]", "github-actions[bot]")
