@@ -24778,6 +24778,7 @@ def test_req067_emulation_simulator_route():
     joined = " ".join(cmd)
     assert "mvn" in joined and "SimulatorHarnessTest" in joined
     assert "add-opens" in joined and "simulator" in joined
+    assert "classes.jar" in joined and ".aar" in joined
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
     assert "junit" in pom and "4.13.2" in pom
