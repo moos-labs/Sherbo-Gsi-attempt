@@ -1,0 +1,84 @@
+name: qemu-tcg-route
+# REQ-067 (#550) TPKG-EMU-05: qemu-tcg arm64 virt live proof on a
+# GitHub arm64 runner, MTTCG, minimal Linux guest, NO ROM/GSI.
+# Serial + QMP control, snapshot savevm/loadvm, screendump, logs
+# stream realtime to Grafana emulator + guest-kernel, readback exact.
+on:
+  push:
+    branches: [feat/550-qemu-tcg-simulator]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  qemu-tcg:
+    needs: traceability
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      RUN_ID: qemu-${{ github.run_id }}-${{ github.run_attempt }}
+      ATTEMPT_CONFIG: /tmp/qemu.config.json
+      REQUIRE_GRAFANA: "1"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      QEMU_WORKDIR: /tmp/qemu-tcg
+      QEMU_TIMEOUT_S: "240"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: validate qemu-tcg declaration
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          uname -m
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.config.json"))
+          emu = cfg["emulation"]
+          emu["enabled"] = True
+          emu["route"] = "qemu-tcg"
+          emu["host_arch"] = "arm64"
+          emu["guest_arch"] = "arm64"
+          emu["probe_required"] = False
+          emu["image"] = {"name": "minimal-linux", "version": "alpine-v3.21-virt-aarch64", "format": "qcow2"}
+          emu["snapshot"] = {"mode": "savevm", "name": "default"}
+          emu["input"] = {"mode": "serial"}
+          emu["screenshot"] = {"mode": "screendump"}
+          emu["resources"]["vcpu"] = 2
+          emu["resources"]["ram_mb"] = 1024
+          emu["boot"]["stability_window_s"] = 60
+          json.dump(cfg, open("/tmp/qemu.config.json", "w"))
+          print("INPUTS OK kind=qemu-tcg-route route=qemu-tcg")
+          PY
+          bash tools/validate-config.sh /tmp/qemu.config.json
+      - name: install qemu + provision minimal guest (no ROM)
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm qemu-utils busybox-static cpio > /tmp/apt.log 2>&1 || { tail -n 50 /tmp/apt.log; exit 1; }
+          qemu-system-aarch64 --version
+          mkdir -p /tmp/qemu-tcg/rootfs/bin /tmp/qemu-tcg/rootfs/proc /tmp/qemu-tcg/rootfs/sys /tmp/qemu-tcg/rootfs/dev
+          curl -fsSL -o /tmp/qemu-tcg/kernel https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/netboot/vmlinuz-virt
+          sha256sum /tmp/qemu-tcg/kernel
+          cp /bin/busybox /tmp/qemu-tcg/rootfs/bin/busybox
+          ln -sf busybox /tmp/qemu-tcg/rootfs/bin/sh
+          cat > /tmp/qemu-tcg/rootfs/init <<'INIT'
+          #!/bin/sh
+          /bin/busybox --install -s /bin
+          mount -t proc proc /proc
+          mount -t sysfs sys /sys
+          mount -t devtmpfs dev /dev
+          echo "QEMU-GUEST ready shell=busybox arch=$(uname -m)"
+          exec setsid cttyhack sh
+          INIT
+          chmod +x /tmp/qemu-tcg/rootfs/init
+          (cd /tmp/qemu-tcg/rootfs && find . | cpio -o -H newc 2>/dev/null | gzip > /tmp/qemu-tcg/initrd)
+          qemu-img create -f qcow2 /tmp/qemu-tcg/disk.qcow2 256M
+          ls -la /tmp/qemu-tcg
+      - name: qemu-tcg route, Grafana logs + serial/QMP control
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          python3 -u clean/log_agent.py emulation-qemu run 2>&1 | tee /tmp/qemu-tcg-route.out

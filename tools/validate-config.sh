@@ -358,11 +358,11 @@ if jqok 'has("emulation")'; then
       ((.screenshot | [keys[] | select(startswith("_comment") | not)] - ["mode"])[] | "screenshot.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
-    # #547/#548/#549 launchers landed; enabled=true only there
+    # #547/#550/#548/#549 launchers; enabled=true only there
     emuok '(.enabled | type == "boolean")
           and (.enabled == false or (.route | IN("simulator",
-                "android-emulator-kvm","redroid")))' \
-      || reject "config-emulation-enabled pinned=simulator-kvm-redroid-only"
+                "qemu-tcg","android-emulator-kvm","redroid")))' \
+      || reject "config-emulation-enabled pinned=simulator-qemu-kvm-redroid-only"
   fi
   if emuok 'has("route")'; then
     emuok '.route | IN("simulator","redroid",
