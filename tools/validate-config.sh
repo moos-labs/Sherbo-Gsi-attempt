@@ -259,8 +259,7 @@ if jqok 'has("control")'; then
             || reject "config-control-challenge-disabled"
         fi
         jqok '((.control.challenge | has("route") | not)
-                or (.control.challenge.route == "control-channel-primary"
-                    or .control.challenge.route == "legacy-dispatch"))
+                or (.control.challenge.route == "control-channel-primary"))
               and ((.control.challenge | has("fallback_route") | not)
                 or .control.challenge.fallback_route == "signed-comment-fallback")' \
           || reject "config-control-challenge-route"
