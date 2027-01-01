@@ -24089,6 +24089,14 @@ def test_req067_emulation_config_validation():
         assert "config-missing-field" in str(e), e
     else:
         raise AssertionError("missing route not rejected")
+    cfg = _full_cfg()
+    cfg["emulation"]["resources"]["display"] = "x"
+    try:
+        log_agent.emulation_declaration(cfg)
+    except RuntimeError as e:
+        assert "config-emulation-shape" in str(e), e
+    else:
+        raise AssertionError("display shape not rejected")
     # enabled=true rejects by name until a route launcher lands
     # (TPKG-EMU-03): never silently ignored, sources or not
     cfg = _full_cfg(sources=[
