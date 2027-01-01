@@ -6167,7 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-route",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -18067,7 +18067,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-route\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -19060,7 +19060,7 @@ def test_tpkg_tpkg_tpl_03_complete():
             required_nested["inspection"]
         assert "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike" \
             in raw["emulation"]["_comment"], fname
-        assert "enabled=true rejects config-emulation-enabled" \
+        assert "enabled=true only for android-emulator-kvm/redroid" \
             in raw["emulation"]["_comment"], fname
         assert [t["name"] for t in raw["runtime_tests"]] == \
             list(required_runtime), fname
@@ -24143,20 +24143,23 @@ def test_req067_emulation_config_validation():
         assert "config-emulation-shape" in str(e), e
     else:
         raise AssertionError("display shape not rejected")
-    # enabled=true rejects by name until a route launcher lands
-    # (TPKG-EMU-03): never silently ignored, sources or not
+    # enabled=true only for kvm/redroid (TPKG-EMU-03/04 launchers
+    # landed): kvm accepts, simulator rejects by name (full
+    # per-route enabled corpus in the kvm/redroid route tests)
     cfg = _full_cfg(sources=[
         {"name": "github-runner", "plantable": True},
         {"name": "emulator", "plantable": False},
         {"name": "guest-kernel", "plantable": False},
         {"name": "guest-logcat", "plantable": False}])
     cfg["emulation"] = {**copy.deepcopy(want), "enabled": True}
+    assert log_agent._validate_config(cfg)["emulation"]["enabled"]
+    cfg["emulation"]["route"] = "simulator"
     try:
         log_agent._validate_config(cfg)
     except RuntimeError as e:
         assert "config-emulation-enabled" in str(e), e
     else:
-        raise AssertionError("enabled=true accepted without launcher")
+        raise AssertionError("enabled simulator accepted")
     def mutated(fn):
         cfg = _full_cfg(); fn(cfg); return cfg
     cases = [
@@ -24218,7 +24221,8 @@ def test_req067_emulation_config_validation():
          lambda c: c["emulation"]["logs"].update(
              host_source="github-runner")),
         ("config-emulation-enabled",
-         lambda c: c["emulation"].update(enabled=True)),
+         lambda c: c["emulation"].update(
+             enabled=True, route="simulator")),
         ("config-emulation-route-arch",
          lambda c: c["emulation"].update(host_arch=["x86_64"])),
         ("config-emulation-shape",
@@ -24338,9 +24342,442 @@ def test_req067_emulation_allroutes_variables():
     # both validators), kept one corpus so parity cannot drift.
     test_req067_emulation_config_validation()
 
+# [utest->req~req-067~1]
+def test_req067_emulation_kvm_route():
+    # #548 TPKG-EMU-03: android-emulator-kvm launcher/control/logs.
+    # Made-to-fail: every defect reds by its own name, exit 0 alone
+    # never passes (boot+frame+input+screenshot+logcat+kernel+
+    # control+unauth+Grafana readback+teardown all required).
+    _emu_route_cases("android-emulator-kvm")
+
+
+# [utest->req~req-067~1]
+def test_req067_emulation_redroid_probe():
+    # #549 TPKG-EMU-04: redroid arm64 probe-gated container route;
+    # probe failure rejects by name, no silent fallback, adb
+    # localhost-only, docker+logcat logs, same verdict discipline.
+    _emu_route_cases("redroid")
+
+
+def _emu_decl(route):
+    import copy, log_agent
+    emu = copy.deepcopy(log_agent.EMULATION_DEFAULT)
+    emu["enabled"] = True
+    emu["route"] = route
+    emu["input"] = {"mode": "adb"}
+    emu["screenshot"] = {"mode": "adb-screencap"}
+    if route == "redroid":
+        emu.update(host_arch="arm64", guest_arch="arm64",
+                   probe_required=True,
+                   image={"name": "redroid-android13",
+                          "version": "13.0.0_64only",
+                          "format": "container-image"},
+                   snapshot={"mode": "none", "name": "none"})
+    return emu
+
+
+def _emu_sign(secret, nonce, cmd):
+    import hashlib, hmac
+    mac = hmac.new(secret.encode(), f"{nonce} {cmd}".encode(),
+                   hashlib.sha256).hexdigest()
+    return f"{nonce} {mac} {cmd}"
+
+
+class _EmuProc:
+    def __init__(self, stubborn=False):
+        self.dead = False
+        self.stubborn = stubborn
+
+    def poll(self):
+        return 0 if self.dead else None
+
+    def terminate(self):
+        if not self.stubborn:
+            self.dead = True
+
+    def wait(self, timeout=None):
+        return 0 if self.dead else None
+
+
+def _emu_fakes(route, fail=(), boot="1", stubborn=False):
+    state = {"cmds": [], "alive": False, "t": 0.0, "procs": []}
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 2000
+
+    def runner(cmd, timeout=None):
+        state["cmds"].append(list(cmd))
+        c = list(cmd)
+        joined = " ".join(c)
+        for token in fail:
+            if token in joined:
+                return 1, b"forced failure"
+        if c[:2] == ["uname", "-m"]:
+            return 0, b"aarch64\n"
+        if c[:2] == ["uname", "-a"]:
+            return 0, b"Linux runner 7.0 aarch64\n"
+        if "getprop" in c:
+            return 0, (boot + "\n").encode()
+        if "screencap" in c:
+            return 0, png
+        if "logcat" in c:
+            return 0, b"I logcat one\nI logcat two\n"
+        if "dmesg" in c:
+            return 0, b"[0.0] kernel one\n[0.1] kernel two\n"
+        if c[:2] == ["docker", "run"]:
+            state["alive"] = True
+            return 0, b"container-id"
+        if c[:2] == ["docker", "inspect"]:
+            return (0, b"true") if state["alive"] else (1, b"gone")
+        if c[:3] == ["docker", "rm", "-f"]:
+            if "docker-rm" not in fail:
+                state["alive"] = False
+            return 0, b"emu-redroid"
+        if c[-2:] == ["emu", "kill"]:
+            for p in state["procs"]:
+                if not p.stubborn:
+                    p.dead = True
+            return 0, b"OK"
+        return 0, b"OK\n"
+
+    def spawn(cmd):
+        state["cmds"].append(list(cmd))
+        proc = _EmuProc(stubborn=stubborn)
+        state["procs"].append(proc)
+        return proc
+
+    def sleep(seconds):
+        state["t"] += seconds
+
+    return state, runner, spawn, sleep
+
+
+def _emu_run(route, fail=(), boot="1", stubborn=False,
+             readback=True, control=None, emu=None):
+    import log_agent
+    state, runner, spawn, sleep = _emu_fakes(
+        route, fail=fail, boot=boot, stubborn=stubborn)
+    emitted = []
+    secret = "emu-test-secret"
+    if control is None:
+        control = [
+            _emu_sign("wrong-secret", "n0", "tap 10 10"),
+            _emu_sign(secret, "n1", "tap 360 640"),
+            _emu_sign(secret, "n1", "tap 360 640"),
+            _emu_sign(secret, "n2", "type hello world"),
+            _emu_sign(secret, "n3", "key HOME"),
+            _emu_sign(secret, "n4", "screenshot"),
+            _emu_sign(secret, "n5", "shell echo emu-ok"),
+            _emu_sign(secret, "n6", "quit"),
+        ]
+    ev = log_agent.emulation_run(
+        emu or _emu_decl(route), secret, runner=runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        control_lines=iter(control), sleep=sleep,
+        now=lambda: state["t"], host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: readback)
+    return ev, state, emitted
+
+
+def _emu_route_cases(route):
+    import copy, json, os, subprocess, tempfile
+    import log_agent
+    emu = _emu_decl(route)
+    plan = log_agent.emulation_route_plan(emu)
+    assert plan["route"] == route and plan["ram_mb"] == 2048
+    assert len(plan["snapshot_key"]) == 16
+    if route == "android-emulator-kvm":
+        assert plan["serial"] == "emulator-5554"
+        assert plan["image_ref"] == \
+            "system-images;android-35;google_atd;x86_64"
+        assert plan["install_cmds"][0][0] == "sdkmanager"
+        assert "-no-window" in plan["launch_cmd"]
+        assert "-no-snapshot-load" in plan["launch_cmd"]
+        assert plan["warm_cmd"][-2:] == ["-snapshot", "default"]
+    else:
+        assert plan["serial"] == "127.0.0.1:5555"
+        assert plan["image_ref"] == \
+            "redroid/redroid:13.0.0_64only-latest"
+        assert "--privileged" in plan["launch_cmd"]
+        assert "127.0.0.1:5555:5555" in plan["launch_cmd"]
+        assert plan["warm_cmd"] is None
+    # plan rejects disabled / unsupported routes by name
+    for mutate, name in (
+            (lambda e: e.update(enabled=False), "emulation-disabled"),
+            (lambda e: e.update(route="simulator"),
+             "emulation-route-unsupported"),
+            (lambda e: e.update(route="qemu-tcg"),
+             "emulation-route-unsupported")):
+        bad = copy.deepcopy(emu); mutate(bad)
+        try:
+            log_agent.emulation_route_plan(bad)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} accepted")
+    # probe verdicts: each missing fact reds by its own name
+    if route == "android-emulator-kvm":
+        good = {"kvm_device": True, "kvm_writable": True,
+                "kvm_accel": True}
+        names = {"kvm_device": "kvm-device-missing",
+                 "kvm_writable": "kvm-not-writable",
+                 "kvm_accel": "kvm-accel-unusable"}
+    else:
+        good = {"arch": "aarch64", "binder_module": True,
+                "binderfs": True, "privileged": True}
+        names = {"arch": "redroid-arch-not-arm64",
+                 "binder_module": "binder-module-missing",
+                 "binderfs": "binderfs-mount-failed",
+                 "privileged": "privileged-container-unavailable"}
+    assert log_agent.emulation_probe_verdict(route, good) == []
+    for key, name in names.items():
+        facts = dict(good); facts[key] = False if key != "arch" \
+            else "x86_64"
+        assert log_agent.emulation_probe_verdict(
+            route, facts) == [name], (key, name)
+    # admission: guest RAM/PSS-first, named, never silent queue
+    assert log_agent.emulation_admission_verdict(
+        emu, 16384, 4) == []
+    assert "admission-ram-insufficient" in \
+        log_agent.emulation_admission_verdict(emu, 2048, 4)
+    assert "admission-vcpu-insufficient" in \
+        log_agent.emulation_admission_verdict(emu, 16384, 1)
+    # guest verdict: every defect by name, exit-0-alone never passes
+    ev = {"probe_failures": [], "admission_failures": [],
+          "install_ok": True, "launch_ok": True,
+          "boot_completed": True,
+          "snapshot_ok": True, "first_frame_bytes": 2008,
+          "input_ack": True, "screenshot_bytes": 2008,
+          "logcat_lines": 2, "kernel_lines": 2, "control_acks": 3,
+          "unauth_rejected": True, "grafana_readback": True,
+          "guest_alive": True, "timed_out": False,
+          "teardown_leaks": []}
+    assert log_agent.emulation_guest_verdict(route, ev) == []
+    for key, value, name in (
+            ("probe_failures", ["x"], "probe-failed"),
+            ("admission_failures", ["x"], "admission-failed"),
+            ("install_ok", False, "install-failed"),
+            ("boot_completed", False, "boot-completed-missing"),
+            ("snapshot_ok", False, "snapshot-failed"),
+            ("first_frame_bytes", 10, "first-frame-missing"),
+            ("input_ack", False, "input-ack-missing"),
+            ("screenshot_bytes", 0, "screenshot-missing"),
+            ("logcat_lines", 0, "logcat-missing"),
+            ("kernel_lines", 0, "kernel-log-missing"),
+            ("control_acks", 0, "control-ack-missing"),
+            ("unauth_rejected", False, "unauth-not-rejected"),
+            ("grafana_readback", False, "grafana-readback-missing"),
+            ("guest_alive", False, "guest-died"),
+            ("timed_out", True, "boot-timeout"),
+            ("teardown_leaks", ["container-alive"], "teardown-leak")):
+        bad = dict(ev); bad[key] = value
+        got = log_agent.emulation_guest_verdict(route, bad)
+        assert any(name in g for g in got), (name, got)
+    # control parse: auth/replay/malformed/unknown/bounds by name
+    secret, seen = "emu-test-secret", set()
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, plan["serial"],
+        _emu_sign(secret, "a1", "tap 360 640"), secret, seen)
+    assert name == "control-ack-tap" and argv[-3:] == \
+        ["tap", "360", "640"], (name, argv)
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, plan["serial"],
+        _emu_sign(secret, "a1", "tap 360 640"), secret, seen)
+    assert name == "control-replay" and argv is None
+    for line, want in (
+            (_emu_sign("wrong", "a2", "tap 1 1"),
+             "control-unauthenticated"),
+            ("garbage", "control-malformed"),
+            (_emu_sign(secret, "a3", "bogus x"),
+             "control-unknown-command"),
+            (_emu_sign(secret, "a4", "tap 9999 1"),
+             "control-input-out-of-bounds"),
+            (_emu_sign(secret, "a5", "tap x y"),
+             "control-malformed")):
+        name, argv, _ = log_agent.emulation_control_parse(
+            emu, plan["serial"], line, secret, seen)
+        assert name == want and argv is None, (want, name)
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, plan["serial"], _emu_sign(secret, "a6", "quit"),
+        "", seen)
+    assert name == "control-secret-missing" and argv is None
+    for cmd, want in (("type hi there", "control-ack-type"),
+                      ("key HOME", "control-ack-key"),
+                      ("screenshot", "control-ack-screenshot"),
+                      ("shell echo ok", "control-ack-shell"),
+                      ("quit", "control-ack-quit")):
+        name, argv, _ = log_agent.emulation_control_parse(
+            emu, plan["serial"],
+            _emu_sign(secret, "b-" + want, cmd), secret, seen)
+        assert name == want, (cmd, name)
+    # happy live-shaped run through fakes: full evidence, no leaks
+    ev, state, emitted = _emu_run(route)
+    assert ev["failures"] == [], ev
+    assert ev["boot_completed"] and ev["control_acks"] >= 5
+    assert ev["unauth_rejected"] and ev["teardown_leaks"] == []
+    assert ev["credential_destroyed"] and ev["grafana_readback"]
+    sources = {s for s, _ in emitted}
+    assert {"emulator", "guest-logcat", "guest-kernel"} <= sources
+    assert any("EMU-VERDICT" in line and "verdict=pass" in line
+               for _, line in emitted)
+    if route == "android-emulator-kvm":
+        assert ev["snapshot_ok"] and ev["warm_boot_s"] is not None
+        assert any("snapshot" in " ".join(c) for c in state["cmds"])
+    # made-to-fail runs red by name, never masked
+    probe_fail = ("test -e /dev/kvm" if route.endswith("kvm")
+                  else "modprobe binder_linux")
+    ev, state, _ = _emu_run(route, fail=(probe_fail,))
+    assert "probe-failed" in ev["failures"], ev
+    assert not any("emulator" == c[0] and "-avd" in c
+                   for c in state["cmds"])
+    assert not any(c[:2] == ["docker", "run"] for c in state["cmds"])
+    install_fail = "sdkmanager" if route.endswith("kvm") \
+        else "docker pull"
+    ev, _, _ = _emu_run(route, fail=(install_fail,))
+    assert "install-failed" in ev["failures"], ev
+    ev, _, _ = _emu_run(route, boot="0")
+    assert "boot-timeout" in ev["failures"], ev
+    assert "boot-completed-missing" in ev["failures"], ev
+    ev, _, _ = _emu_run(route, readback=False)
+    assert "grafana-readback-missing" in ev["failures"], ev
+    if route == "android-emulator-kvm":
+        ev, _, _ = _emu_run(route, fail=("snapshot save",))
+        assert "snapshot-failed" in ev["failures"], ev
+        ev, _, _ = _emu_run(route, stubborn=True)
+        assert any("teardown-leak" in f for f in ev["failures"]), ev
+    else:
+        ev, _, _ = _emu_run(route, fail=("docker-rm",))
+        assert any("container-alive" in f for f in ev["failures"]), ev
+    # enabled=true only for the two landed routes, both validators
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for other, want_ok in (("android-emulator-kvm", True),
+                           ("redroid", True), ("simulator", False),
+                           ("qemu-tcg", False),
+                           ("blood-spike", False)):
+        cfg = _full_cfg()
+        cfg["emulation"] = _emu_decl(other) \
+            if other in ("android-emulator-kvm", "redroid") else \
+            {**copy.deepcopy(log_agent.EMULATION_DEFAULT),
+             "enabled": True, "route": other}
+        if other == "simulator":
+            cfg["emulation"].update(
+                image={"name": "robolectric-android-all",
+                       "version": "15", "format": "jar"},
+                snapshot={"mode": "none", "name": "none"},
+                input={"mode": "semantic"},
+                screenshot={"mode": "semantic-tree"})
+        if other == "qemu-tcg":
+            cfg["emulation"].update(
+                host_arch="arm64", guest_arch="arm64",
+                image={"name": "minimal-linux",
+                       "version": "busybox-initramfs",
+                       "format": "raw"},
+                snapshot={"mode": "savevm", "name": "default"},
+                input={"mode": "serial"},
+                screenshot={"mode": "none"})
+        if other == "blood-spike":
+            cfg["emulation"].update(
+                image={"name": "bloodsim-apk",
+                       "version": "v0.5.0-alpha.1", "format": "apk"},
+                snapshot={"mode": "cow", "name": "default"},
+                input={"mode": "mcp"},
+                screenshot={"mode": "semantic"})
+            cfg["emulation"]["resources"]["ram_mb"] = 512
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+            ok = True
+        except RuntimeError as e:
+            ok = False
+            assert "config-emulation-enabled" in str(e), (other, e)
+        assert ok == want_ok, (other, ok)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True)
+        assert (r.returncode == 0) == want_ok, (other, r.stdout)
+        if not want_ok:
+            assert "config-emulation-enabled" in r.stdout, r.stdout
+    # CLI through fakes: rc 0 pass, named rejects otherwise
+    cfg = _full_cfg(); cfg["emulation"] = emu
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as f:
+        json.dump(cfg, f); cfg_path = f.name
+    state, runner, spawn, sleep = _emu_fakes(route)
+    emitted = []
+    rc = log_agent.emulation_route_cli(
+        [cfg_path], {"EMULATION_GUEST_SECRET": "emu-test-secret"},
+        runner=runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        readback=lambda line: True,
+        control_lines=iter([
+            _emu_sign("wrong", "c0", "tap 1 1"),
+            _emu_sign("emu-test-secret", "c1", "tap 360 640"),
+            _emu_sign("emu-test-secret", "c2", "quit")]),
+        sleep=sleep, now=lambda: state["t"])
+    assert rc == 0, emitted
+    rc = log_agent.emulation_route_cli([cfg_path], {})
+    assert rc == 1
+    rc = log_agent.emulation_route_cli(
+        [cfg_path], {"EMULATION_GUEST_SECRET": "x",
+                     "REQUIRE_GRAFANA": "1"})
+    assert rc == 1
+    if route == "android-emulator-kvm":
+        # spawn OSError reds launch-failed by name, no traceback
+        state, runner, spawn, sleep = _emu_fakes(route)
+        def bad_spawn(cmd):
+            raise OSError("emulator missing")
+        ev = log_agent.emulation_run(
+            emu, "emu-test-secret", runner=runner, spawn=bad_spawn,
+            emit=lambda s, line: None,
+            control_lines=iter([]), sleep=sleep,
+            now=lambda: state["t"], host_ram_mb=16384, host_vcpu=4,
+            readback=lambda line: True)
+        assert "launch-failed" in ev["failures"], ev
+    # CLI defaults: subprocess runner/spawn, Grafana emit/readback,
+    # FIFO control file, all through fakes at the seams
+    import types as _types
+    state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
+    pushed, printed = [], []
+    orig_run = log_agent.subprocess.run
+    orig_popen = log_agent.subprocess.Popen
+    orig_push, orig_query = log_agent.push, log_agent.query
+    def fake_run(cmd, capture_output=True, timeout=None):
+        if cmd[0] == "missing-binary-emu":
+            raise OSError("missing")
+        rc, out = fake_runner(cmd, timeout=timeout)
+        return _types.SimpleNamespace(
+            returncode=rc, stdout=out, stderr=b"")
+    log_agent.subprocess.run = fake_run
+    log_agent.subprocess.Popen = lambda cmd, stdout=None, \
+        stderr=None: fake_spawn(cmd)
+    log_agent.push = lambda s, line, tok: pushed.append((s, line))
+    log_agent.query = lambda s, tok, run=None: [
+        (0, line) for src, line in pushed if src == s]
+    try:
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".fifo", delete=False) as f:
+            f.write(_emu_sign("wrong", "d0", "tap 1 1") + "\n")
+            f.write(_emu_sign("emu-test-secret", "d1",
+                              "tap 360 640") + "\n")
+            f.write(_emu_sign("emu-test-secret", "d2",
+                              "quit") + "\n")
+            fifo_path = f.name
+        rc = log_agent.emulation_route_cli(
+            [cfg_path],
+            {"EMULATION_GUEST_SECRET": "emu-test-secret",
+             "REQUIRE_GRAFANA": "1", "LOKI_WRITE_TOKEN": "w",
+             "LOKI_READ_TOKEN": "r",
+             "EMU_CONTROL_FIFO": fifo_path},
+            sleep=sleep, now=lambda: state["t"])
+        assert rc == 0, pushed[-3:]
+        assert any("EMU-VERDICT" in line for _, line in pushed)
+    finally:
+        log_agent.subprocess.run = orig_run
+        log_agent.subprocess.Popen = orig_popen
+        log_agent.push, log_agent.query = orig_push, orig_query
+
 
 if __name__ == "__main__":
-    test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()
