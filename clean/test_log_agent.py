@@ -19776,9 +19776,9 @@ def test_runner_control_489_agent_fake_github():
         calls["n"] += 1
         return comments[:1] if calls["n"] == 1 else comments
     pushed, replied = [], []
-    saved = (log_agent.gh_get, log_agent.push,
+    saved = (log_agent.gh_get_conditional, log_agent.push,
              log_agent._gh_post_comment, log_agent.CONTROL_HEARTBEAT_S)
-    log_agent.gh_get = fake_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (fake_get(path, tok), None)
     log_agent.push = lambda src, line, tok: pushed.append((src, line))
     log_agent._gh_post_comment = lambda repo, issue, tok, body: \
         replied.append(body) or 99
@@ -19788,7 +19788,7 @@ def test_runner_control_489_agent_fake_github():
             "w", 3, repo="o/r", issue=489, secret=secret,
             gh_token="gh", poll_s=0.2)
     finally:
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent._gh_post_comment,
          log_agent.CONTROL_HEARTBEAT_S) = saved
     assert rc == 0, rc
@@ -19833,14 +19833,14 @@ def test_runner_control_489_failure_paths():
     assert log_agent.control_exec("true", out3.append,
                                   cwd_file=cwd_f) == 0
     _os.unlink(cwd_f)
-    saved2 = (log_agent.gh_get, log_agent._gh_post_comment)
-    log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
+    saved2 = (log_agent.gh_get_conditional, log_agent._gh_post_comment)
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: ([{"id": 1, "body": "old"}], None)
     try:
         assert log_agent.control_agent(
             "", 1, repo="o/r", secret="s", gh_token="g",
             poll_s=0.2) == 0
     finally:
-        log_agent.gh_get, log_agent._gh_post_comment = saved2
+        log_agent.gh_get_conditional, log_agent._gh_post_comment = saved2
     # cubic P1: partial line cannot stall past timeout; secret env
     # scrubbed from child; poll-silence verdict wired in agent
     out4 = []
@@ -19854,14 +19854,14 @@ def test_runner_control_489_failure_paths():
                            out5.append)
     assert out5 == ["scrubbed"], out5
     del _o.environ["RUNNER_CONTROL_SECRET"]
-    saved3 = log_agent.gh_get
+    saved3 = log_agent.gh_get_conditional
     calls3 = {"n": 0}
     def dead_get(path, tok):
         calls3["n"] += 1
         if calls3["n"] == 1:
             return [{"id": 1, "body": "old"}]
         raise RuntimeError("REJECT github-api-500")
-    log_agent.gh_get = dead_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (dead_get(path, tok), None)
     saved_bound = log_agent.CONTROL_SILENCE_BOUND_S
     log_agent.CONTROL_SILENCE_BOUND_S = 0
     try:
@@ -19869,7 +19869,7 @@ def test_runner_control_489_failure_paths():
             "", 5, repo="o/r", secret="s", gh_token="g",
             poll_s=0.1) == 1
     finally:
-        log_agent.gh_get = saved3
+        log_agent.gh_get_conditional = saved3
         log_agent.CONTROL_SILENCE_BOUND_S = saved_bound
     out6 = []
     assert log_agent.control_exec("printf tail-no-newline",
@@ -19907,16 +19907,16 @@ def test_runner_control_489_failure_paths():
     assert cid == 7 and seen["method"] == "POST", seen
     assert seen["url"].endswith("/repos/o/r/issues/489/comments"), seen
     # agent: baseline poll failure rejects; push/reply failures named
-    saved = (log_agent.gh_get, log_agent.push,
+    saved = (log_agent.gh_get_conditional, log_agent.push,
              log_agent._gh_post_comment)
     def boom_get(path, token):
         raise RuntimeError("REJECT github-api-500")
-    log_agent.gh_get = boom_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (boom_get(path, tok), None)
     try:
         assert log_agent.control_agent(
             "w", 1, repo="o/r", secret="s", gh_token="g") == 1
     finally:
-        log_agent.gh_get = saved[0]
+        log_agent.gh_get_conditional = saved[0]
     secret = "s3cret-test"
     sig = log_agent.control_sign(secret, log_agent.RUN, "b1", "echo x")
     comments = [{"id": 1, "body": "old"},
@@ -19934,14 +19934,14 @@ def test_runner_control_489_failure_paths():
         raise RuntimeError("push down")
     def boom_reply(repo, issue, tok, body):
         raise RuntimeError("reply down")
-    log_agent.gh_get, log_agent.push = flaky_get, boom_push
+    log_agent.gh_get_conditional, log_agent.push = (lambda path, tok, etag=None: (flaky_get(path, tok), None)), boom_push
     log_agent._gh_post_comment = boom_reply
     try:
         rc = log_agent.control_agent(
             "w", 2, repo="o/r", secret=secret, gh_token="g",
             poll_s=0.2)
     finally:
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent._gh_post_comment) = saved
     # push failures are never masked as ok: agent exits red
     assert rc == 1, rc
@@ -20205,8 +20205,8 @@ def test_req064_tunnel_ws_transport_auth():
     os.environ["SSH_BIN"] = "/nonexistent/ssh-509"
     saved_lt_bin = os.environ.get("LOCALTUNNEL_BIN")
     os.environ["LOCALTUNNEL_BIN"] = "/nonexistent/lt-509"
-    saved = (log_agent.gh_get, log_agent.push, log_agent._gh_post_comment)
-    log_agent.gh_get = fake_get
+    saved = (log_agent.gh_get_conditional, log_agent.push, log_agent._gh_post_comment)
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (fake_get(path, tok), None)
     log_agent.push = lambda src, line, tok: pushed.append(line)
     log_agent._gh_post_comment = lambda *a: 99
     try:
@@ -20252,7 +20252,7 @@ def test_req064_tunnel_ws_transport_auth():
         assert "tunnel-died" in text, text
         assert "fallback=signed-comment" in text, text
     finally:
-        log_agent.gh_get, log_agent.push, log_agent._gh_post_comment = saved
+        log_agent.gh_get_conditional, log_agent.push, log_agent._gh_post_comment = saved
         if saved_ssh_bin is None:
             os.environ.pop("SSH_BIN", None)
         else:
@@ -20545,9 +20545,9 @@ def test_req064_tunnel_ws_client_cli_branches():
         if calls["n"] == 1:
             return [{"id": 1, "body": "old"}]
         raise RuntimeError("REJECT github-api-500")
-    saved = (log_agent.gh_get, log_agent.push,
+    saved = (log_agent.gh_get_conditional, log_agent.push,
              log_agent.CONTROL_SILENCE_BOUND_S)
-    log_agent.gh_get = dead_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (dead_get(path, tok), None)
     log_agent.push = lambda src, line, tok: lines.append(line)
     log_agent.CONTROL_SILENCE_BOUND_S = 0
     try:
@@ -20559,7 +20559,7 @@ def test_req064_tunnel_ws_client_cli_branches():
             poll_s=0.1, tunnel=True, cloudflared_bin=fake) == 1
         assert any("runner-control-silence" in l for l in lines), lines
     finally:
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent.CONTROL_SILENCE_BOUND_S) = saved
     # branch directions: junk header line, stop-set loop exits,
     # unknown frame ignored by the client command loop
@@ -20855,9 +20855,9 @@ def test_req064_heartbeat_independent_of_exec():
         time.sleep(0.05)  # known poll delay: latency_ms must show it
         return comments[:1] if calls["n"] == 1 else comments
     pushed = []
-    saved = (log_agent.gh_get, log_agent.push,
+    saved = (log_agent.gh_get_conditional, log_agent.push,
              log_agent._gh_post_comment)
-    log_agent.gh_get = fake_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (fake_get(path, tok), None)
     log_agent.push = lambda src, line, tok: pushed.append(
         (time.monotonic(), line))
     log_agent._gh_post_comment = lambda *a: 99
@@ -20866,7 +20866,7 @@ def test_req064_heartbeat_independent_of_exec():
             "w", 5, repo="o/r", secret=secret, gh_token="gh",
             poll_s=0.2, heartbeat_s=0.5)
     finally:
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent._gh_post_comment) = saved
     assert rc == 0, rc
     beats = [(t, l) for t, l in pushed if " heartbeat " in l]
@@ -20883,7 +20883,7 @@ def test_req064_heartbeat_independent_of_exec():
     saved_v = log_agent.control_heartbeat_verdict
     log_agent.control_heartbeat_verdict = \
         lambda times, bound, end_s=None: "runner-control-heartbeat-gap"
-    log_agent.gh_get = lambda path, tok: [{"id": 1, "body": "old"}]
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: ([{"id": 1, "body": "old"}], None)
     log_agent.push = lambda src, line, tok: pushed.append(
         (time.monotonic(), line))
     try:
@@ -20892,7 +20892,7 @@ def test_req064_heartbeat_independent_of_exec():
             poll_s=0.2, heartbeat_s=0.5)
     finally:
         log_agent.control_heartbeat_verdict = saved_v
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent._gh_post_comment) = saved
     assert rc == 1, rc
     assert any("runner-control-heartbeat-gap" in l
@@ -20925,9 +20925,9 @@ def test_req064_fallback_pagination_run_id():
         src = all_comments if state["live"] else all_comments[:149]
         return src[(page - 1) * per:page * per]
     pushed = []
-    saved = (log_agent.gh_get, log_agent.push,
+    saved = (log_agent.gh_get_conditional, log_agent.push,
              log_agent._gh_post_comment)
-    log_agent.gh_get = fake_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (fake_get(path, tok), None)
     log_agent.push = lambda src, line, tok: pushed.append(line)
     log_agent._gh_post_comment = lambda *a: 99
     # baseline sees 149 comments (2 pages), then 150+151 arrive
@@ -20937,13 +20937,13 @@ def test_req064_fallback_pagination_run_id():
         if len(state["pages"]) >= 2:
             state["live"] = True
         return out
-    log_agent.gh_get = staged_get
+    log_agent.gh_get_conditional = lambda path, tok, etag=None: (staged_get(path, tok), None)
     try:
         rc = log_agent.control_agent(
             "w", 3, repo="o/r", secret=secret, gh_token="gh",
             poll_s=0.2, heartbeat_s=0.5)
     finally:
-        (log_agent.gh_get, log_agent.push,
+        (log_agent.gh_get_conditional, log_agent.push,
          log_agent._gh_post_comment) = saved
     assert rc == 0, rc
     assert 2 in state["pages"], state
@@ -22627,6 +22627,108 @@ def test_req065_challenge_comment_fallback():
     assert _got["route"] == "signed-comment", _got
     _c9.tunnel_proc = None; _c9.kill_tunnel()
     assert not _c9.tunnel_alive
+
+    # ETag conditional comment polling (#526 flip-gate root: parallel
+    # pinned pollers exhausted the shared per-repo GITHUB_TOKEN quota,
+    # fallback cycle2 owner starved github-api-403): a 304 poll costs
+    # no primary quota and returns the cached resume page exact; a
+    # changed page refetches and advances pagination exact.
+    _pages = {1: ([{"id": i, "body": f"b{i}"} for i in range(1, 101)], "e1"),
+              2: ([{"id": 101, "body": "b101"}, {"id": 102, "body": "b102"}], "e2")}
+    _seen = []
+    def _fake_cond(path, tok, etag=None):
+        _page = int(path.rsplit("page=", 1)[1])
+        _seen.append((_page, etag))
+        _batch, _etag = _pages[_page]
+        if etag == _etag:
+            return None, _etag
+        return list(_batch), _etag
+    _saved_cond = log_agent.gh_get_conditional
+    log_agent.gh_get_conditional = _fake_cond
+    try:
+        _state = {}
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert [c["id"] for c in _got] == list(range(1, 103)), _got[-3:]
+        assert _state["page"] == 2 and _state["etag"] == "e2", _state
+        _seen.clear()
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _seen == [(2, "e2")], _seen  # 304: resume page only
+        assert _got == [{"id": 101, "body": "b101"}, {"id": 102, "body": "b102"}], _got
+        assert _state["batch"] == _got, _state
+        _pages[2] = ([{"id": 101, "body": "b101"}, {"id": 102, "body": "b102"}, {"id": 103, "body": "b103"}], "e3")
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _got == _pages[2][0] and _state["batch"] == _got, _got
+        assert _state["etag"] == "e3", _state
+        _pages[2] = ([{"id": i, "body": f"b{i}"} for i in range(101, 201)], "e4")
+        _pages[3] = ([{"id": 201, "body": "b201"}], "e5")
+        _seen.clear()
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _seen == [(2, "e3"), (3, None)], _seen
+        assert _got[-1]["id"] == 201 and _state["page"] == 3, _state
+        assert _state["etag"] == "e5", _state
+        # exact-boundary deletion (sourcery PR #543): resume page
+        # empty, a deletion shifts a new comment onto the previous
+        # page; it must be seen, never stuck behind the empty page,
+        # and both pages revalidate conditionally (cubic PR #543:
+        # an unconditional previous-page fetch every other poll
+        # recreates the quota exhaustion ETag polling removes)
+        _pages[3] = ([], "e6")
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _state["page"] == 3 and _state["batch"] == [], _state
+        assert _state["prev_etag"] == "e4", _state
+        _seen.clear()
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _seen == [(2, "e4"), (3, "e6")], _seen
+        assert _got == _pages[2][0], _got[-3:]
+        _pages[2] = ([{"id": i, "body": f"b{i}"}
+                      for i in range(101, 200)]
+                     + [{"id": 202, "body": "new"}], "e7")
+        _seen.clear()
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _seen == [(2, "e4"), (3, "e6")], _seen
+        assert _got[-1] == {"id": 202, "body": "new"}, _got[-3:]
+        assert _state["page"] == 2 and _state["etag"] == "e7", _state
+        # boundary, previous unchanged, new comment past boundary
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _state["page"] == 3 and _state["prev_etag"] == "e7", _state
+        _pages[3] = ([{"id": 203, "body": "past"}], "e8")
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _got[-1] == {"id": 203, "body": "past"}, _got[-3:]
+        assert _state["page"] == 3 and _state["etag"] == "e8", _state
+        # boundary, previous unchanged, boundary page fills exact
+        _pages[3] = ([{"id": i, "body": f"b{i}"}
+                      for i in range(201, 301)], "e9")
+        _pages[4] = ([{"id": 301, "body": "b301"}], "e10")
+        _state = {"page": 3, "etag": "e6", "batch": [],
+                  "prev_etag": "e7", "prev_batch": _pages[2][0]}
+        _got = log_agent.control_comments("o/r", 489, "tok", _state)
+        assert _got[-1] == {"id": 301, "body": "b301"}, _got[-3:]
+        assert _state["page"] == 4 and _state["etag"] == "e10", _state
+    finally:
+        log_agent.gh_get_conditional = _saved_cond
+    # gh_get_conditional wire shape: If-None-Match sent, ETag read
+    # back, 304 named not-modified (None), never a reject
+    import io as _io, json as _json, urllib.error as _ue
+    class _Resp:
+        headers = {"ETag": "e9"}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps([{"id": 1}]).encode()
+    _reqs = []
+    def _fake_open(req, timeout=30):
+        _reqs.append(req)
+        if len(_reqs) == 1:
+            return _Resp()
+        raise _ue.HTTPError(req.full_url, 304, "not modified",
+                            {"ETag": "e9"}, _io.BytesIO(b""))
+    _saved_open = log_agent.urllib.request.urlopen
+    log_agent.urllib.request.urlopen = _fake_open
+    try:
+        assert log_agent.gh_get_conditional("/x", "tok") == ([{"id": 1}], "e9")
+        assert log_agent.gh_get_conditional("/x", "tok", "e9") == (None, "e9")
+        assert _reqs[1].headers.get("If-none-match") == "e9", _reqs[1].headers
+    finally:
+        log_agent.urllib.request.urlopen = _saved_open
 
 
 # [utest->req~req-065~1]

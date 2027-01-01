@@ -2472,17 +2472,27 @@ def _gh_retry_wait(e, attempt):
         return 60  # headerless secondary limit: GitHub guidance
     return min(5 * 2 ** (attempt - 1), 40)
 
-def gh_get(path, token):
+def gh_get_conditional(path, token, etag=None):
+    """GitHub GET with optional ETag conditional request (#526:
+    comment polling at 1 s across parallel attempts exhausted the
+    shared per-repo GITHUB_TOKEN primary quota and starved the
+    fallback owner; a 304 costs no primary quota). Returns
+    (data, etag), or (None, etag) on 304 not-modified."""
     waited = 0
     for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):
+        headers = {"Authorization": f"Bearer {token}",
+                   "Accept": "application/vnd.github+json"}
+        if etag:
+            headers["If-None-Match"] = etag
         req = urllib.request.Request(
-            f"https://api.github.com{path}", headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json"})
+            f"https://api.github.com{path}", headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+                return json.load(r), (getattr(r, "headers", None)
+                                      or {}).get("ETag")
         except urllib.error.HTTPError as e:
+            if e.code == 304 and etag:
+                return None, etag
             wait = _gh_retry_wait(e, attempt)
             if wait is None or attempt == GH_GET_MAX_ATTEMPTS \
                     or waited + wait > GH_GET_MAX_WAIT_S:
@@ -2503,6 +2513,9 @@ def gh_get(path, token):
                     f"path={path} attempts={attempt}") from None
             waited += wait
             time.sleep(wait)
+
+def gh_get(path, token):
+    return gh_get_conditional(path, token)[0]
 
 def _jobs_or_reject(control, gh, repo, run_id):
     """prove/control-check job list; a bounded gh_get reject prints
@@ -3316,18 +3329,59 @@ def control_comments(repo, issue, token, state=None):
     (per_page=100&page=N until a short page); a command past
     comment 100 is seen, never silently dead. With state, polling
     resumes at the last non-full page instead of refetching the
-    whole history every poll (token budget)."""
+    whole history every poll (token budget), and that resume page
+    is fetched conditionally (#526): an unchanged page answers 304
+    at no primary-quota cost and the cached batch returns exact; a
+    changed page refetches and pagination advances exact. At an
+    exact page boundary the empty resume page and the previous
+    page both revalidate conditionally, so a deletion shifting a
+    new comment onto the previous page is seen without an
+    unconditional fetch recreating the quota exhaustion."""
+    base = f"/repos/{repo}/issues/{issue}/comments?per_page=100&page="
     out, page = [], (state or {}).get("page", 1)
+    etag = (state or {}).get("etag")
+    cached = list((state or {}).get("batch") or [])
+    prev_etag = (state or {}).get("prev_etag")
+    prev_batch = list((state or {}).get("prev_batch") or [])
+    if state is not None and page > 1 and not cached:
+        prev, new_prev_etag = gh_get_conditional(
+            base + str(page - 1), token, prev_etag)
+        prev_changed = prev is not None
+        if not prev_changed:
+            prev = prev_batch
+        batch, new_etag = gh_get_conditional(
+            base + str(page), token, etag)
+        if batch is None and not prev_changed:
+            return prev
+        if not batch and prev_changed:
+            state.update(page=page - 1, etag=new_prev_etag,
+                         batch=list(prev))
+            return prev
+        out = list(prev)
+        if batch is not None and len(batch) < 100:
+            state.update(page=page, etag=new_etag, batch=list(batch),
+                         prev_etag=new_prev_etag, prev_batch=list(prev))
+            return out + batch
+        if batch is not None:
+            out.extend(batch)
+            prev_etag, prev_batch = new_etag, list(batch)
+            page += 1
+            etag, cached = None, []
     while True:
-        batch = gh_get(
-            f"/repos/{repo}/issues/{issue}/comments"
-            f"?per_page=100&page={page}", token)
+        batch, new_etag = gh_get_conditional(
+            base + str(page), token, etag)
+        if batch is None:  # 304: resume page unchanged
+            batch = cached
         out.extend(batch)
         if len(batch) < 100:
             if state is not None:
-                state["page"] = page
+                state.update(page=page, etag=new_etag,
+                             batch=list(batch), prev_etag=prev_etag,
+                             prev_batch=list(prev_batch))
             return out
+        prev_etag, prev_batch = new_etag, list(batch)
         page += 1
+        etag, cached = None, []
 
 def control_agent(wtoken, duration_s, repo=None, issue=489,
                   secret=None, gh_token=None, poll_s=CONTROL_POLL_S,
