@@ -3668,6 +3668,7 @@ def test_new_runner_and_owner_selector_30():
               '"heartbeat_max_gap_s":15,'
               '"host_pattern":"*.t.moos.sherbeeny.com","latency_bound_s":0.9,'
               '"route":"tunnel-primary"},'
+              '"emulation":{"boot":{"boot_timeout_s":600,"guest_silence_bound_s":60,"install_timeout_s":600,"stability_window_s":900},"control":{"auth":{"credential_name":"EMULATION_GUEST_SECRET"},"route":"control-channel-primary","screen_latency_bound_ms":5000},"enabled":false,"guest_arch":"x86_64","host_arch":"x86_64","logs":{"host_source":"emulator","kernel_source":"guest-kernel","logcat_source":"guest-logcat"},"probe_required":false,"resources":{"display":{"dpi":320,"height":1280,"width":720},"ram_mb":2048,"vcpu":4},"route":"android-emulator-kvm"},'
               '"grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
               '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
@@ -4965,6 +4966,7 @@ def test_mutmut101_import_and_config_exact():
                               "owner-watch"],
             "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
                           "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
+            "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"]),
             "inspection": {"challenge_gap_min_s": 70,
                            "challenge_gap_max_s": 500}}
     try:
@@ -5619,6 +5621,7 @@ def test_mutmut99_arithmetic_exact_a():
                           "owner-watch"],
         "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
                           "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
+        "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"]),
         "inspection": {"challenge_gap_min_s": 60,
                        "challenge_gap_max_s": 600}}
     for key, val in [("grafana", dict(log_agent.GRAFANA_HOME)),
@@ -8848,7 +8851,8 @@ def test_template_fidelity_125_126_127():
              "inspection": {"challenge_gap_min_s": 60,
                             "challenge_gap_max_s": 600},
              "runtime_tests": [{"name": n} for n in full],
-             "control": dict(log_agent.DEFAULT_CONFIG["control"])}
+             "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+             "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"])}
         c.update(over); return c
     corpus = [
         (base(), True, ""),
@@ -9085,7 +9089,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (50) plus the CONFIG OK path is
+    # tools/validate-config.sh (61) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -9094,7 +9098,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 51, sites
+    assert sites == 62, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9217,6 +9221,32 @@ def test_validate_config_shell_137():
                  answer_window_s=181)),
             ("config-control-challenge-mirror",
              lambda c: c["control"]["challenge"].update(mirror="none"))]:
+        cases.append((1, name, mutated(fn)))
+    for name, fn in [
+            ("config-emulation-shape",
+             lambda c: c.update(emulation="x")),
+            ("config-emulation-unknown-key",
+             lambda c: c["emulation"].update(bogus=1)),
+            ("config-emulation-enabled",
+             lambda c: c["emulation"].update(enabled="yes")),
+            ("config-emulation-route",
+             lambda c: c["emulation"].update(route="bloodsim")),
+            ("config-emulation-route-arch",
+             lambda c: c["emulation"].update(host_arch="arm64")),
+            ("config-emulation-probe-required",
+             lambda c: c["emulation"].update(probe_required=True)),
+            ("config-emulation-resources",
+             lambda c: c["emulation"]["resources"].update(vcpu=9)),
+            ("config-emulation-boot-bounds",
+             lambda c: c["emulation"]["boot"].update(
+                 stability_window_s=30)),
+            ("config-emulation-control-route",
+             lambda c: c["emulation"]["control"].update(route="ssh")),
+            ("config-emulation-control-auth",
+             lambda c: c["emulation"]["control"].update(
+                 auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
+            ("config-emulation-logs-source",
+             lambda c: c["emulation"].update(enabled=True))]:
         cases.append((1, name, mutated(fn)))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
@@ -9416,16 +9446,17 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                   546, 547, 548, 549, 550, 551, 552, 553]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 125 unique TPKG codes, status each,
+    # test-package inventory: 133 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 125, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 125
+    assert len(pkgs) == 133, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 133
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/125 packages COMPLETE" in funcs, done
+    assert f"{done}/133 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
@@ -11076,7 +11107,28 @@ def test_mutmut123_string_config_dispatch_exact():
                             "auth": {"credential_name":
                                      "CHALLENGE_CHANNEL_SECRET"},
                             "answer_window_s": 180,
-                            "mirror": "grafana-audit-stream"}}}
+                            "mirror": "grafana-audit-stream"}},
+            "emulation": {"enabled": False,
+                          "route": "android-emulator-kvm",
+                          "host_arch": "x86_64",
+                          "guest_arch": "x86_64",
+                          "probe_required": False,
+                          "resources": {"vcpu": 4, "ram_mb": 2048,
+                              "display": {"width": 720,
+                                          "height": 1280,
+                                          "dpi": 320}},
+                          "boot": {"install_timeout_s": 600,
+                                   "boot_timeout_s": 600,
+                                   "stability_window_s": 900,
+                                   "guest_silence_bound_s": 60},
+                          "control": {
+                              "route": "control-channel-primary",
+                              "auth": {"credential_name":
+                                       "EMULATION_GUEST_SECRET"},
+                              "screen_latency_bound_ms": 5000},
+                          "logs": {"host_source": "emulator",
+                                   "kernel_source": "guest-kernel",
+                                   "logcat_source": "guest-logcat"}}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
@@ -12675,6 +12727,7 @@ def test_mutmut121_numeric_arithmetic_config_http_exact():
                    "runtime_tests": list(log_agent.RUNTIME_TESTS),
                    "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
                           "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
+                   "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"]),
                    "inspection": {"challenge_gap_min_s": 60,
                                   "challenge_gap_max_s": 600}}, got
     assert log_agent.SRC == log_agent.SOURCES[0]["name"] == "github-runner"
@@ -13352,7 +13405,8 @@ def test_mutmut121_numeric_string_config_dispatch_exact():
                            "challenge_gap_max_s": 599},
             "runtime_tests": [{"name": n}
                               for n in log_agent.RUNTIME_TESTS],
-            "control": dict(log_agent.DEFAULT_CONFIG["control"])}
+            "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+            "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"])}
     want = {"attempt": "Abc 1_.-x",
             "grafana": dict(log_agent.GRAFANA_HOME,
                             datasource_uid="ds-1_2.x"),
@@ -13360,6 +13414,7 @@ def test_mutmut121_numeric_string_config_dispatch_exact():
                         {"name": "src-b", "plantable": False}],
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
             "control": dict(log_agent.DEFAULT_CONFIG["control"]),
+            "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"]),
             "inspection": {"challenge_gap_min_s": 61,
                            "challenge_gap_max_s": 599}}
     assert log_agent._validate_config(copy.deepcopy(full)) == want
@@ -15251,6 +15306,7 @@ def test_mutmut121_config_exact():
             "runtime_tests": list(log_agent.RUNTIME_TESTS),
             "control": {**log_agent.DEFAULT_CONFIG["control"], "enabled": False,
                           "challenge": {**log_agent.DEFAULT_CONFIG["control"]["challenge"], "enabled": False}},
+            "emulation": dict(log_agent.DEFAULT_CONFIG["emulation"]),
             "inspection": {"challenge_gap_min_s": 60,
                            "challenge_gap_max_s": 600}}
     try:
@@ -23934,8 +23990,183 @@ def test_req066_live_proof_record():
     assert "#533" not in gaps and "TPKG-CTRL-10" not in gaps
 
 
+
+# [utest->req~req-067~1]
+def test_req067_emulation_config_validation():
+    # #546 TPKG-EMU-01 REQ-067: multi-route emulation layer, NO ROM.
+    # Route enum simulator|redroid|android-emulator-kvm|qemu-tcg;
+    # template default android-emulator-kvm on x86_64, redroid arm64
+    # probe-gated, qemu-tcg arm64 GSI-future fallback, simulator
+    # app/UI; blood/bloodsim watch-only rejected as a route. Both
+    # validators reject every bad shape by the same name (parity).
+    import copy, json, os, re, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    want = {"enabled": False, "route": "android-emulator-kvm",
+            "host_arch": "x86_64", "guest_arch": "x86_64",
+            "probe_required": False,
+            "resources": {"vcpu": 4, "ram_mb": 2048,
+                          "display": {"width": 720, "height": 1280,
+                                      "dpi": 320}},
+            "boot": {"install_timeout_s": 600, "boot_timeout_s": 600,
+                     "stability_window_s": 900,
+                     "guest_silence_bound_s": 60},
+            "control": {"route": "control-channel-primary",
+                        "auth": {"credential_name":
+                                 "EMULATION_GUEST_SECRET"},
+                        "screen_latency_bound_ms": 5000},
+            "logs": {"host_source": "emulator",
+                     "kernel_source": "guest-kernel",
+                     "logcat_source": "guest-logcat"}}
+    assert log_agent.DEFAULT_CONFIG["emulation"] == want
+    assert log_agent.EMULATION_ROUTES == (
+        "simulator", "redroid", "android-emulator-kvm", "qemu-tcg")
+    for cfg_path in ("attempt.config.json",
+                     "attempt.handoff-120.config.json"):
+        raw = json.load(open(os.path.join(root, cfg_path)))
+        stripped = log_agent._strip_comments(raw["emulation"])
+        assert stripped == want, (cfg_path, stripped)
+        assert log_agent.load_config(
+            os.path.join(root, cfg_path))["emulation"] == want
+    assert log_agent.emulation_declaration({}) == want
+    assert log_agent.emulation_declaration(
+        {"emulation": want}) == want
+    # every route validates with its pinned arch pairing
+    for route, host, guest, probe in (
+            ("simulator", "arm64", "arm64", False),
+            ("simulator", "x86_64", "x86_64", False),
+            ("redroid", "arm64", "arm64", True),
+            ("android-emulator-kvm", "x86_64", "x86_64", False),
+            ("qemu-tcg", "arm64", "arm64", False)):
+        cfg = _full_cfg()
+        cfg["emulation"] = {**copy.deepcopy(want), "route": route,
+                            "host_arch": host, "guest_arch": guest,
+                            "probe_required": probe}
+        got = log_agent._validate_config(cfg)["emulation"]
+        assert got["route"] == route and got["host_arch"] == host
+    # enabled requires the three log sources, plantable=false
+    cfg = _full_cfg(sources=[
+        {"name": "github-runner", "plantable": True},
+        {"name": "emulator", "plantable": False},
+        {"name": "guest-kernel", "plantable": False},
+        {"name": "guest-logcat", "plantable": False}])
+    cfg["emulation"] = {**copy.deepcopy(want), "enabled": True}
+    assert log_agent._validate_config(cfg)["emulation"]["enabled"]
+    def mutated(fn):
+        cfg = _full_cfg(); fn(cfg); return cfg
+    cases = [
+        ("config-emulation-shape",
+         lambda c: c.update(emulation="x")),
+        ("config-emulation-shape",
+         lambda c: c["emulation"].update(resources="x")),
+        ("config-emulation-unknown-key",
+         lambda c: c["emulation"].update(bogus=1)),
+        ("config-emulation-unknown-key",
+         lambda c: c["emulation"]["boot"].update(bogus=1)),
+        ("config-emulation-enabled",
+         lambda c: c["emulation"].update(enabled="yes")),
+        ("config-emulation-route",
+         lambda c: c["emulation"].update(route="bloodsim")),
+        ("config-emulation-route",
+         lambda c: c["emulation"].update(route="blood")),
+        ("config-emulation-route-arch",
+         lambda c: c["emulation"].update(host_arch="arm64")),
+        ("config-emulation-route-arch",
+         lambda c: c["emulation"].update(
+             route="redroid", probe_required=True)),
+        ("config-emulation-route-arch",
+         lambda c: c["emulation"].update(guest_arch="riscv64")),
+        ("config-emulation-probe-required",
+         lambda c: c["emulation"].update(
+             route="redroid", host_arch="arm64", guest_arch="arm64",
+             probe_required=False)),
+        ("config-emulation-probe-required",
+         lambda c: c["emulation"].update(probe_required=True)),
+        ("config-emulation-resources",
+         lambda c: c["emulation"]["resources"].update(vcpu=True)),
+        ("config-emulation-resources",
+         lambda c: c["emulation"]["resources"].update(ram_mb=256)),
+        ("config-emulation-resources",
+         lambda c: c["emulation"]["resources"]["display"].update(
+             width=100)),
+        ("config-emulation-boot-bounds",
+         lambda c: c["emulation"]["boot"].update(
+             install_timeout_s=900)),
+        ("config-emulation-boot-bounds",
+         lambda c: c["emulation"]["boot"].update(
+             stability_window_s=30)),
+        ("config-emulation-boot-bounds",
+         lambda c: c["emulation"]["boot"].update(
+             guest_silence_bound_s=0)),
+        ("config-emulation-control-route",
+         lambda c: c["emulation"]["control"].update(route="ssh")),
+        ("config-emulation-control-auth",
+         lambda c: c["emulation"]["control"].update(
+             auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
+        ("config-emulation-control-auth",
+         lambda c: c["emulation"]["control"].update(
+             auth={"credential_name": "CHALLENGE_CHANNEL_SECRET"})),
+        ("config-emulation-control-auth",
+         lambda c: c["emulation"]["control"].update(
+             screen_latency_bound_ms=0)),
+        ("config-emulation-logs-source",
+         lambda c: c["emulation"]["logs"].update(
+             host_source="github-runner")),
+        ("config-emulation-logs-source",
+         lambda c: c["emulation"].update(enabled=True)),
+        ("config-missing-field",
+         lambda c: c.pop("emulation")),
+        ("config-missing-field",
+         lambda c: c["emulation"].pop("route")),
+        ("config-missing-field",
+         lambda c: c["emulation"]["resources"].pop("ram_mb")),
+        ("config-missing-field",
+         lambda c: c["emulation"]["control"]["auth"].pop(
+             "credential_name")),
+    ]
+    for name, fn in cases:
+        cfg = mutated(fn)
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} accepted")
+        # shell parity: identical reject name
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert r.returncode == 1 and name in r.stdout, (
+            name, r.returncode, r.stdout)
+    # docs motion exact: REQ-067, packages 116/133, EMU 0/8,
+    # Known gaps exactly the 19 open issues
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    for needle in ("### REQ-067", "req~req-067~1",
+                   "simulator|redroid|android-emulator-kvm|qemu-tcg",
+                   "NO ROM", "bloodsim", "116/133"):
+        assert needle in plan, needle
+    for needle in ("116/133 packages COMPLETE = 87.2%",
+                   "| Emulation layer (REQ-067) | 0/8 |",
+                   "| **Total** | **116/133 = 87.2%** |"):
+        assert needle in funcs, needle
+    for n in range(1, 9):
+        assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
+                f"issue #{545 + n},") in funcs, n
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
+    assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
+                      431, 477, 546, 547, 548, 549, 550, 551, 552,
+                      553], listed
+    assert len(listed) == 19
+
+
 if __name__ == "__main__":
-    test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req067_emulation_config_validation(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()

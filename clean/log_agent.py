@@ -17,6 +17,34 @@ GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
 # sish primary under *.t.moos.sherbeeny.com, pinggy next,
 # signed-comment last. Any other pattern rejects by name.
 CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
+# REQ-067 (#546): multi-route emulation layer, NO ROM this phase.
+# Route enum exact; template default android-emulator-kvm on x86_64
+# (full-system speed), redroid arm64 probe-gated, qemu-tcg arm64
+# GSI-future fallback, simulator app/UI. Blood/bloodsim watch-only,
+# rejected as a route. Declaration only here: enabled=false creates
+# nothing until a route package (TPKG-EMU-02..08) launches it.
+EMULATION_ROUTES = ("simulator", "redroid",
+                    "android-emulator-kvm", "qemu-tcg")
+_EMU_ARCH = {"simulator": {("x86_64", "x86_64"), ("arm64", "arm64")},
+             "redroid": {("arm64", "arm64")},
+             "android-emulator-kvm": {("x86_64", "x86_64")},
+             "qemu-tcg": {("arm64", "arm64")}}
+_EMU_LOGS = {"host_source": "emulator",
+             "kernel_source": "guest-kernel",
+             "logcat_source": "guest-logcat"}
+EMULATION_DEFAULT = {
+    "enabled": False, "route": "android-emulator-kvm",
+    "host_arch": "x86_64", "guest_arch": "x86_64",
+    "probe_required": False,
+    "resources": {"vcpu": 4, "ram_mb": 2048,
+                  "display": {"width": 720, "height": 1280,
+                              "dpi": 320}},
+    "boot": {"install_timeout_s": 600, "boot_timeout_s": 600,
+             "stability_window_s": 900, "guest_silence_bound_s": 60},
+    "control": {"route": "control-channel-primary",
+                "auth": {"credential_name": "EMULATION_GUEST_SECRET"},
+                "screen_latency_bound_ms": 5000},
+    "logs": dict(_EMU_LOGS)}
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = os.environ.get("SEQF", "/tmp/clean-seq")
 AUDIT_SRC = "log agent audit"
@@ -37,7 +65,9 @@ DEFAULT_CONFIG = {"attempt": "Sherbo-Gsi-attempt",
                           "auth": {"credential_name":
                                    "CHALLENGE_CHANNEL_SECRET"},
                           "answer_window_s": 180,
-                          "mirror": "grafana-audit-stream"}}}
+                          "mirror": "grafana-audit-stream"}},
+                  "emulation": json.loads(json.dumps(
+                      EMULATION_DEFAULT))}
 
 def load_config(path=None):
     """Attempt template file: sources (name + plantable) and inspection gaps.
@@ -97,9 +127,11 @@ def _reject_credential_keys(node, prefix=""):
         for k, v in node.items():
             here = f"{prefix}.{k}" if prefix else k
             if _CRED_KEY.search(k) and here not in (
-                    "control.auth", "control.challenge.auth"):
+                    "control.auth", "control.challenge.auth",
+                    "emulation.control.auth"):
                 raise RuntimeError(f"REJECT config-credential-key key={here}")
-            if here not in ("control.auth", "control.challenge.auth"):
+            if here not in ("control.auth", "control.challenge.auth",
+                            "emulation.control.auth"):
                 _reject_credential_keys(v, here)  # #495/#524 name-ref subtrees
     elif isinstance(node, list):
         for i, v in enumerate(node):
@@ -268,6 +300,172 @@ def control_declaration(cfg):
             "latency_bound_s": raw["latency_bound_s"],
             "challenge": challenge_declaration(raw)}
 
+def _emu_int(v, lo, hi):
+    return type(v) in (int, float) and v % 1 == 0 and lo <= v <= hi
+
+def _validate_emulation(cfg, sources=()):
+    """REQ-067 (#546): template emulation declaration; present-but-bad
+    rejects by its own config-emulation-* name (identical in
+    tools/validate-config.sh), absent sub-fields join
+    config-missing-field in _validate_config."""
+    emu = cfg.get("emulation", {})
+    if not isinstance(emu, dict):
+        raise RuntimeError("REJECT config-emulation-shape")
+    nested = {"resources": {"vcpu", "ram_mb", "display"},
+              "boot": {"install_timeout_s", "boot_timeout_s",
+                       "stability_window_s", "guest_silence_bound_s"},
+              "control": {"route", "auth", "screen_latency_bound_ms"},
+              "logs": set(_EMU_LOGS)}
+    for key, allowed in nested.items():
+        if key in emu and not isinstance(emu[key], dict):
+            raise RuntimeError("REJECT config-emulation-shape")
+    res = emu.get("resources", {})
+    if "display" in res and not isinstance(res["display"], dict):
+        raise RuntimeError("REJECT config-emulation-shape")
+    unknown = set(emu) - {"enabled", "route", "host_arch", "guest_arch",
+                          "probe_required"} - set(nested)
+    for key, allowed in nested.items():
+        unknown |= {f"{key}.{k}" for k in emu.get(key, {})
+                    if k not in allowed}
+    disp = res.get("display", {})
+    unknown |= {f"resources.display.{k}" for k in disp
+                if k not in ("width", "height", "dpi")}
+    if unknown:
+        raise RuntimeError(
+            f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
+    if "enabled" in emu and not isinstance(emu["enabled"], bool):
+        raise RuntimeError("REJECT config-emulation-enabled")
+    if "route" in emu and emu["route"] not in EMULATION_ROUTES:
+        raise RuntimeError(
+            f"REJECT config-emulation-route route={emu['route']!r} "
+            f"allowed={','.join(EMULATION_ROUTES)}")
+    if {"route", "host_arch", "guest_arch"} <= set(emu) and (
+            (emu["host_arch"], emu["guest_arch"])
+            not in _EMU_ARCH[emu["route"]]):
+        raise RuntimeError(
+            f"REJECT config-emulation-route-arch route={emu['route']} "
+            f"host_arch={emu['host_arch']!r} "
+            f"guest_arch={emu['guest_arch']!r}")
+    if "probe_required" in emu and (
+            not isinstance(emu["probe_required"], bool)
+            or ("route" in emu and emu["probe_required"]
+                != (emu["route"] == "redroid"))):
+        raise RuntimeError(
+            "REJECT config-emulation-probe-required "
+            "pinned=redroid-only")
+    if (("vcpu" in res and not _emu_int(res["vcpu"], 1, 4))
+            or ("ram_mb" in res and not _emu_int(res["ram_mb"], 512, 8192))
+            or ("width" in disp and not _emu_int(disp["width"], 320, 1440))
+            or ("height" in disp
+                and not _emu_int(disp["height"], 480, 2560))
+            or ("dpi" in disp and not _emu_int(disp["dpi"], 120, 480))):
+        raise RuntimeError(
+            f"REJECT config-emulation-resources resources={res!r}")
+    boot = emu.get("boot", {})
+    if (("install_timeout_s" in boot
+            and not _emu_int(boot["install_timeout_s"], 30, 1800))
+            or ("boot_timeout_s" in boot
+                and not _emu_int(boot["boot_timeout_s"], 30, 3600))
+            or ("stability_window_s" in boot
+                and not _emu_int(boot["stability_window_s"], 60, 3600))
+            or ("guest_silence_bound_s" in boot
+                and not _emu_int(boot["guest_silence_bound_s"], 10, 300))
+            or ({"install_timeout_s", "boot_timeout_s"} <= set(boot)
+                and _emu_int(boot["install_timeout_s"], 30, 1800)
+                and _emu_int(boot["boot_timeout_s"], 30, 3600)
+                and boot["install_timeout_s"] > boot["boot_timeout_s"])):
+        raise RuntimeError(
+            f"REJECT config-emulation-boot-bounds boot={boot!r}")
+    ctl = emu.get("control", {})
+    if "route" in ctl and ctl["route"] != "control-channel-primary":
+        raise RuntimeError(
+            f"REJECT config-emulation-control-route "
+            f"route={ctl['route']!r}")
+    if "auth" in ctl or "screen_latency_bound_ms" in ctl:
+        auth = ctl.get("auth", {})
+        control = cfg.get("control")
+        control = control if isinstance(control, dict) else {}
+        chal = control.get("challenge")
+        chal = chal if isinstance(chal, dict) else {}
+        others = {(control.get("auth") or {}).get("credential_name")
+                  if isinstance(control.get("auth"), dict) else None,
+                  (chal.get("auth") or {}).get("credential_name")
+                  if isinstance(chal.get("auth"), dict) else None}
+        if (not isinstance(auth, dict)
+                or set(auth) not in (set(), {"credential_name"})
+                or ("credential_name" in auth
+                    and auth["credential_name"]
+                    != "EMULATION_GUEST_SECRET")
+                or auth.get("credential_name") in others
+                or ("screen_latency_bound_ms" in ctl
+                    and not _emu_int(ctl["screen_latency_bound_ms"],
+                                     100, 30000))):
+            raise RuntimeError(
+                "REJECT config-emulation-control-auth "
+                "want=EMULATION_GUEST_SECRET-reference-only-separate")
+    logs = emu.get("logs", {})
+    if any(logs.get(k, v) != v for k, v in _EMU_LOGS.items()):
+        raise RuntimeError(
+            f"REJECT config-emulation-logs-source logs={logs!r}")
+    if emu.get("enabled") is True:
+        have = {s["name"]: s["plantable"] for s in sources}
+        if any(have.get(name) is not False
+               for name in _EMU_LOGS.values()):
+            raise RuntimeError(
+                "REJECT config-emulation-logs-source "
+                "enabled-requires-sources-plantable-false")
+    return emu
+
+def emulation_declaration(cfg, sources=()):
+    """REQ-067 normalized emulation declaration; absent/disabled
+    creates nothing. Missing sub-fields reject config-missing-field
+    (template validation requires every field, no default-fill)."""
+    raw = (cfg or {}).get("emulation")
+    if raw is None:
+        return json.loads(json.dumps(EMULATION_DEFAULT))
+    _validate_emulation(cfg, sources)
+    emu = raw
+    missing = [f for f in ("enabled", "route", "host_arch",
+                           "guest_arch", "probe_required",
+                           "resources", "boot", "control", "logs")
+               if f not in emu]
+    for key, fields in (
+            ("resources", ("vcpu", "ram_mb", "display")),
+            ("resources.display", ("width", "height", "dpi")),
+            ("boot", ("install_timeout_s", "boot_timeout_s",
+                      "stability_window_s", "guest_silence_bound_s")),
+            ("control", ("route", "auth", "screen_latency_bound_ms")),
+            ("control.auth", ("credential_name",)),
+            ("logs", tuple(_EMU_LOGS))):
+        node = emu
+        for part in key.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            missing += [f"{key}.{f}" for f in fields if f not in node]
+    if missing:
+        raise RuntimeError(
+            "REJECT config-missing-field fields="
+            + ",".join("emulation." + f for f in missing))
+    res, boot, ctl = emu["resources"], emu["boot"], emu["control"]
+    return {"enabled": emu["enabled"], "route": emu["route"],
+            "host_arch": emu["host_arch"],
+            "guest_arch": emu["guest_arch"],
+            "probe_required": emu["probe_required"],
+            "resources": {"vcpu": int(res["vcpu"]),
+                          "ram_mb": int(res["ram_mb"]),
+                          "display": {
+                              k: int(res["display"][k])
+                              for k in ("width", "height", "dpi")}},
+            "boot": {k: int(boot[k]) for k in (
+                "install_timeout_s", "boot_timeout_s",
+                "stability_window_s", "guest_silence_bound_s")},
+            "control": {"route": ctl["route"],
+                        "auth": {"credential_name":
+                                 ctl["auth"]["credential_name"]},
+                        "screen_latency_bound_ms":
+                            int(ctl["screen_latency_bound_ms"])},
+            "logs": dict(_EMU_LOGS)}
+
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
         raise RuntimeError("REJECT config-not-object")
@@ -277,7 +475,7 @@ def _validate_config(cfg):
     # is the workflow RUN_ID, datasource lives under grafana — either
     # at top level rejects unknown instead of being silently dropped
     unknown = set(cfg) - {"grafana", "sources", "inspection", "attempt",
-                          "runtime_tests", "control"}
+                          "runtime_tests", "control", "emulation"}
     if unknown:
         raise RuntimeError(f"REJECT config-unknown-key keys={sorted(unknown)}")
     attempt = cfg.get("attempt", "Sherbo-Gsi-attempt")
@@ -357,8 +555,33 @@ def _validate_config(cfg):
     # already rejected above by their own name; an absent field (top,
     # grafana, inspection, or a source's plantable) rejects here.
     control = _validate_control(cfg)
+    _validate_emulation(cfg, sources)
     absent = [f for f in ("attempt", "grafana", "sources", "inspection",
-                          "runtime_tests", "control") if f not in cfg]
+                          "runtime_tests", "control", "emulation")
+              if f not in cfg]
+    emu = cfg.get("emulation")
+    if isinstance(emu, dict):
+        absent += [f"emulation.{f}" for f in
+                   ("enabled", "route", "host_arch", "guest_arch",
+                    "probe_required", "resources", "boot", "control",
+                    "logs") if f not in emu]
+        for key, fields in (
+                ("resources", ("vcpu", "ram_mb", "display")),
+                ("resources.display", ("width", "height", "dpi")),
+                ("boot", ("install_timeout_s", "boot_timeout_s",
+                          "stability_window_s",
+                          "guest_silence_bound_s")),
+                ("control", ("route", "auth",
+                             "screen_latency_bound_ms")),
+                ("control.auth", ("credential_name",)),
+                ("logs", tuple(_EMU_LOGS))):
+            node = emu
+            for part in key.split("."):
+                node = (node.get(part)
+                        if isinstance(node, dict) else None)
+            if isinstance(node, dict):
+                absent += [f"emulation.{key}.{f}" for f in fields
+                           if f not in node]
     absent += [f"control.{f}" for f in
                ("enabled", "route", "fallback_route", "host_pattern",
                 "auth", "heartbeat_max_gap_s", "latency_bound_s",
@@ -386,6 +609,7 @@ def _validate_config(cfg):
     return {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
             "control": control_declaration(cfg),
+            "emulation": emulation_declaration(cfg, sources),
             "inspection": {"challenge_gap_min_s": lo, "challenge_gap_max_s": hi}}
 
 # #42: the exact dispatchable controls; clean-audit choice options must
