@@ -5610,14 +5610,14 @@ def emulation_route_plan(emu):
                            "create avd -n emu -k '" + pkg +
                            "' --force"],
                           ["bash", "-c",
-                           "printf 'hw.lcd.width=%s\n"
-                           "hw.lcd.height=%s\n"
-                           "hw.lcd.density=%s\n' "
+                           "f=$(find \"$HOME\" -path "
+                           "'*emu.avd/config.ini' 2>/dev/null "
+                           "| head -1); test -n \"$f\" && "
+                           "printf 'hw.lcd.width=%s\\n"
+                           "hw.lcd.height=%s\\n"
+                           "hw.lcd.density=%s\\n' "
                            f"{disp['width']} {disp['height']} "
-                           f"{disp['dpi']} >> "
-                           "\"${ANDROID_AVD_HOME:-"
-                           "$HOME/.android/avd}/emu.avd/"
-                           "config.ini\""]],
+                           f"{disp['dpi']} >> \"$f\""]],
             launch_cmd=launch + ["-no-snapshot-load"],
             warm_cmd=launch + ["-snapshot", emu["snapshot"]["name"]],
             teardown_cmd=["adb", "-s", "emulator-5554", "emu",

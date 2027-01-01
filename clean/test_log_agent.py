@@ -7808,7 +7808,8 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
         ".github/workflows/emulation-routes.yml": {
-            "route": {"type": "choice", "default": "both",
+            "route": {"type": "choice", "required": "false",
+                      "default": "both",
                       "options": ["both", "android-emulator-kvm",
                                   "redroid"]}},
     }
