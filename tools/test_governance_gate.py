@@ -5303,7 +5303,7 @@ def test_kill_207_proof52023241288_other_partition_exact():
                      if l.startswith("- ")]
         if hashlib.sha256(
                 "\n".join(row_lines).encode()).hexdigest() != \
-                "13040f07b7a8bf196d8e54e125c22368c69fac66f84f170723d0981771d0f85f":
+                "5e606bf7acf872cae270ffa89a65348a2e861dab7a16e57ab5785bfa9ea8c053":
             return "other partition row pin (#207)"
         return None
     assert validate(section) is None, validate(section)

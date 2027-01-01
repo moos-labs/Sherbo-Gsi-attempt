@@ -8594,7 +8594,7 @@ def test_kill_207_smoke52230224604_partition_exact():
     assert rows == expected, rows
     digest = hashlib.sha256(
         ("\n".join(rows) + "\n").encode()).hexdigest()
-    assert digest == "7574c739c1062c4f5285760fad75ac0d3245daca8f9a27576d0bab8cbca3bad9", digest
+    assert digest == "7ca60b355d65828b40abe5d0b11cd54d2cf146e43a72ca4efc019f49a695a474", digest
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
@@ -8602,9 +8602,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[2457].strip() == \
+    assert agent[2534].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[2457]
+        'continue', agent[2534]
 
 
 # [utest->req~req-051~1]
