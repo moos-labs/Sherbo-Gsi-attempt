@@ -328,7 +328,7 @@ def test_coverage_scope_137():
         sorted(set(coverage_gate.TEST_FILES) - test_files))
     # exact ratchet map pinned by PLAN.md: lowering one reds here
     assert coverage_gate.TARGETS == {
-        "clean/log_agent.py": 3989.90,
+        "clean/log_agent.py": 99.90,
         "clean/coverage_gate.py": 98.23,
         "mutmut_config.py": 100.0,
         "mutmut_merge.py": 98.19,
@@ -2363,7 +2363,7 @@ def test_tpkg_tpkg_test_05_complete():
     assert ratchets == {
         "files": {
             "clean/coverage_gate.py": 97.35,
-            "clean/log_agent.py": 3989.43,
+            "clean/log_agent.py": 99.43,
             "mutmut_config.py": 97.25,
             "mutmut_merge.py": 97.15,
             "tools/governance_gate.py": 96.02,
@@ -2610,7 +2610,7 @@ def test_tpkg_tpkg_test_03_complete():
     sys.path.insert(0, os.path.join(ROOT, "clean"))
     import coverage_gate as gate
     assert gate.TARGETS == {
-        "clean/log_agent.py": 3989.90,
+        "clean/log_agent.py": 99.90,
         "clean/coverage_gate.py": 98.23,
         "mutmut_config.py": 100.0,
         "mutmut_merge.py": 98.19,
