@@ -6210,6 +6210,7 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
         f"boot_ready_s={boot_s:.2f} acks={acks} anr_count=0 "
         f"snapshot={snapshot} screenshot_bytes={shot_bytes} "
         f"teardown={teardown} run={RUN}")
+    flush_push()
     return {"verdict": "PASS", "boot_ready_s": boot_s, "acks": acks,
             "anr_count": 0, "snapshot": snapshot,
             "screenshot_bytes": shot_bytes, "teardown": teardown,
