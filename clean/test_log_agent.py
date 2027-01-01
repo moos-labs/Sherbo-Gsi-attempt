@@ -9434,7 +9434,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 125 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue

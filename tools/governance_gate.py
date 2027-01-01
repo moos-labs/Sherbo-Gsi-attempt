@@ -1281,6 +1281,7 @@ def check_live_log_record(text):
         # required, and an empty marker rejects by name instead of
         # silently meaning "watched"
         errors.append("live-log-record-reconstructed-invalid")
+    errors += _reconstructed_source_errors(recon, fields, terminal)
     exact = started is not None and \
         started >= _parse_ts(LIVE_EXACT_EPOCH)
     for name in LIVE_EXACT_FIELDS:
@@ -1661,6 +1662,7 @@ def main(argv):
                     errors.append(
                         f"live-log-record-run-mismatch:{fn}")
                 errors += check_live_log_record(text)
+                errors += check_reconstructed_readback(text, runs)
             errors += check_terminal_records(runs, record_ids, now)
         except (IndexError, OSError, ValueError) as exc:
             print(f"REJECT live-log-records-unreadable: {exc}")
@@ -1776,6 +1778,102 @@ def _checkpoint_slug_ok(value, workflow):
     # by name, never crash integer conversion
     return limits is not None and \
         m.group(2) in {str(limit) for limit in limits}
+
+
+# #517: a Reconstructed marker alone false-greens a cancelled run
+# (PR #516 cubic P2): the exemption must rest on actual readback,
+# not marker prose. Two binds, both by name:
+# (1) source IDs: a reconstructed record terminal at/after
+# RECONSTRUCTED_SOURCE_EPOCH carries immutable source IDs in the
+# marker -- github-run=<run id> (must equal the Run field),
+# github-jobs=<job id>[,<job id>...], loki-source=<stream slug>
+# and loki-sha256=<64 hex digest of the Loki readback> -- or
+# rejects live-log-record-reconstructed-source-missing:<field> /
+# -source-mismatch:github-run. Earlier records are grandfathered
+# from source IDs (their markers predate the shape; rewriting
+# history would fabricate digests nobody computed), reason named
+# in docs/live-log-watch.md.
+# (2) GitHub readback: the live-records gate already fetches the
+# launched-runs payload from the GitHub API every run; every
+# reconstructed record at/after RECORD_EPOCH is cross-checked
+# against it -- a run absent from the payload rejects
+# live-log-record-reconstructed-run-unknown:<id>, a workflow /
+# head / conclusion / run-attempt / status / event disagreement
+# rejects live-log-record-reconstructed-mismatch:<id>:<field>.
+# Started/Terminal are not cross-checked exact: a re-run attempt
+# keeps the original created_at and updated_at lags the terminal
+# job end, so exact equality would false-red true records
+# (measured on all 392 records vs the live payload, #517).
+# Defined at module end so pinned source-line partitions above
+# keep their line numbers.
+RECONSTRUCTED_SOURCE_EPOCH = "2027-01-01T00:00:00Z"
+_SOURCE_PATTERNS = (
+    ("github-run", r"github-run=(\d+)(?![\w-])"),
+    ("github-jobs", r"github-jobs=(\d+(?:,\d+)*)(?![\w,-])"),
+    ("loki-source", r"loki-source=([a-z0-9][a-z0-9-]*)(?![\w-])"),
+    ("loki-sha256", r"loki-sha256=([0-9a-f]{64})(?![0-9a-f])"),
+)
+
+
+def _reconstructed_source_errors(recon, fields, terminal):
+    if not recon or terminal is None or terminal < _parse_ts(
+            RECONSTRUCTED_SOURCE_EPOCH):
+        return []
+    marker = recon.group(1)
+    errors = []
+    found = {}
+    for field, pattern in _SOURCE_PATTERNS:
+        m = re.search(pattern, marker)
+        if m is None:
+            errors.append(
+                "live-log-record-reconstructed-source-missing:"
+                + field)
+        else:
+            found[field] = m.group(1)
+    if "github-run" in found and \
+            found["github-run"] != fields.get("Run"):
+        errors.append(
+            "live-log-record-reconstructed-source-mismatch:"
+            "github-run")
+    return errors
+
+
+def check_reconstructed_readback(text, runs):
+    """#517: verify a reconstructed record against the actual
+    GitHub runs payload; no payload entry, no exemption."""
+    if not re.search(r"(?m)^Reconstructed:", text or ""):
+        return []
+    fields = {}
+    for name in ("Run", "Workflow", "Head", "Conclusion",
+                 "Run-Attempt", "Started"):
+        m = re.search(rf"(?m)^{re.escape(name)}:[ \t]*(.*)$",
+                      text or "")
+        fields[name] = m.group(1).strip() if m else ""
+    started = _parse_ts(fields["Started"])
+    if started is not None and started < _parse_ts(RECORD_EPOCH):
+        # outside the fetched payload window (grandfathered)
+        return []
+    if not fields["Run"].isdigit():
+        return []
+    rid = int(fields["Run"])
+    run = next((r for r in runs or []
+                if isinstance(r, dict) and r.get("id") == rid),
+               None)
+    if run is None:
+        return [f"live-log-record-reconstructed-run-unknown:{rid}"]
+    checks = (
+        ("workflow", fields["Workflow"] == run.get("name")),
+        ("head", bool(fields["Head"]) and
+         (run.get("head_sha") or "").startswith(fields["Head"])),
+        ("conclusion",
+         fields["Conclusion"] == run.get("conclusion")),
+        ("run-attempt",
+         fields["Run-Attempt"] == str(run.get("run_attempt"))),
+        ("status", run.get("status") == "completed"),
+        ("event", run.get("event") == "workflow_dispatch"),
+    )
+    return [f"live-log-record-reconstructed-mismatch:{rid}:{field}"
+            for field, ok in checks if not ok]
 
 
 if __name__ == "__main__":

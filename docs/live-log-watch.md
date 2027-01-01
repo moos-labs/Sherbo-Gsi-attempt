@@ -86,7 +86,37 @@ runner-<slug> workflows, since the record rule
 landed 2026-12-25T08:08:11Z) against this directory on every run
 and rejects live-log-record-missing:<run-id> by name after a
 30-minute terminal grace (#243); a Reconstructed: record must
-carry its gap shape or reject by name (#234).
+carry its gap shape or reject by name (#234). A marker alone
+never proves the run (#517, PR #516 cubic P2): the exemption
+rests on actual readback. The governance live-records gate
+cross-checks every reconstructed record at/after the record
+epoch against the launched-runs payload it fetches from the
+GitHub API that same run — a run absent from the payload
+rejects `live-log-record-reconstructed-run-unknown:<id>`, and a
+workflow/head/conclusion/run-attempt/status/event disagreement
+rejects `live-log-record-reconstructed-mismatch:<id>:<field>`,
+so a fabricated or mis-copied cancelled run cannot false-green.
+A reconstructed record terminal at/after 2027-01-01 additionally
+carries immutable source IDs in the marker, recorded from the
+readbacks at reconstruction time: `github-run=<run-id>` (must
+equal the `Run:` field), `github-jobs=<job-id>[,<job-id>...]`,
+`loki-source=<stream-slug>` and
+`loki-sha256=<64-hex digest of the Loki readback response>`;
+a missing or malformed one rejects
+`live-log-record-reconstructed-source-missing:<field>` and a
+`github-run=` naming another run rejects
+`live-log-record-reconstructed-source-mismatch:github-run`.
+Records terminal before 2027-01-01 are grandfathered from
+source IDs — their markers predate the shape and rewriting them
+would fabricate digests nobody computed — but the GitHub
+readback cross-check binds them all the same; records started
+before the record epoch are grandfathered from readback too,
+outside the fetched payload window. Merge path (#517): green
+`fixtures` + `governance` alone is never a clean merge signal
+while a current-head review P2 or a `pr-agent` failure stands
+unaddressed; the finding is fixed, rebutted with evidence, or
+the exception and its reason are written in the PR before
+merge.
 
 ## Silence watchdog (#362)
 

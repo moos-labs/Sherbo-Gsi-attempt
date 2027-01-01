@@ -735,7 +735,7 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530)]
+                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -800,7 +800,7 @@ def test_known_gaps_377_fold_exact():
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -826,7 +826,7 @@ def test_known_gaps_357_359_fold_exact():
     for n in (357, 359):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -852,7 +852,7 @@ def test_known_gaps_435_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -943,7 +943,7 @@ def test_known_gaps_412_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1119,7 +1119,7 @@ def test_known_gaps_417_fold_exact():
             f"test_known_gaps_417_fold_exact #{n} still listed"
     assert not re.search(r"(?m)^\s*-\s+#420(?:\s|$)", gaps), \
         "test_known_gaps_417_fold_exact #420 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1214,7 +1214,7 @@ def test_known_gaps_420_fold_exact():
     for n in (412, 417):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1237,7 +1237,7 @@ def test_known_gaps_445_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1271,7 +1271,7 @@ def test_known_gaps_461_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -1824,6 +1824,10 @@ def test_terminal_records_243():
             _json.dump({"workflow_runs": [
                 {"id": 42, "name": "clean-audit",
                  "event": "workflow_dispatch", "status": "completed",
+                 # #517 readback fields: head/conclusion/attempt
+                 # must agree with the reconstructed record
+                 "head_sha": "abc1234" + "0" * 33,
+                 "conclusion": "success", "run_attempt": 1,
                  "created_at": "2026-12-25T12:00:00Z",
                  "updated_at": "2026-12-25T12:10:00Z"}]}, f)
         assert run_lr(["governance_gate.py", "live-records", runs,
@@ -5762,7 +5766,7 @@ def test_known_gaps_464_465_467_fold_exact():
             f"test_known_gaps_464_465_467_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
         "test_known_gaps_464_465_467_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_464_465_467_fold_exact listed {listed}"
@@ -5794,7 +5798,7 @@ def test_known_gaps_480_482_fold_exact():
             f"test_known_gaps_480_482_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#480(?:\s|$)", "-  #480 x"), \
         "test_known_gaps_480_482_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_480_482_fold_exact listed {listed}"
@@ -5830,7 +5834,7 @@ def test_known_gaps_406_fold_exact():
             f"test_known_gaps_406_fold_exact #{n} still listed"
     assert re.search(r"(?m)^\s*-\s+#406(?:\s|$)", "  -  #406 x"), \
         "test_known_gaps_406_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 517, 524, 525, 526, 527, 528, 529, 530]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_406_fold_exact listed {listed}"
@@ -5947,6 +5951,148 @@ def test_req064_live_heavy_proof():
         assert needle in rec, f"live-heavy-proof record missing: {needle}"
 
 
+# [utest->req~req-051~1]
+def test_reconstructed_readback_517_exact():
+    # #517: a Reconstructed marker alone false-greens a cancelled
+    # run (PR #516 cubic P2). The exemption now requires actual
+    # GitHub readback: live-records cross-checks the record
+    # against the fetched runs payload (unknown run, wrong
+    # workflow/head/conclusion/attempt reject by name), and a
+    # record terminal at/after 2027-01-01 must carry immutable
+    # source IDs (github-run/github-jobs/loki-source/loki-sha256)
+    # in the marker. Made-to-fail cancelled-run case first.
+    digest = "a" * 64
+    record = (
+        "# Live-log record run 52721040105\n"
+        "Run: 52721040105\nWorkflow: runner-handoff-120\n"
+        "Issue: #509\n"
+        "Head: 37e7351090965225322395f806969617330e987a\n"
+        "Started: 2027-01-02T09:26:43Z\n"
+        "Job-Started: 2027-01-02T09:27:13Z\n"
+        "Terminal: 2027-01-02T09:29:12Z\n"
+        "Conclusion: cancelled\nRun-Attempt: 1\n"
+        "Concurrency: ran\nLive-Route: none-reconstructed\n"
+        "Watch: none-reconstructed\n"
+        "Full-Log: not-read-reconstructed\n"
+        "Checkpoint: not-needed expected-under-limit\n"
+        "Reconstructed: reconstructed 2027-01-02T09:48:38Z from "
+        "GitHub run/jobs API plus Grafana Loki readback "
+        "github-run=52721040105 github-jobs=111,222 "
+        "loki-source=runner-control loki-sha256=" + digest + "; "
+        "run cancelled, no browser live-log claim\n"
+        "Checks:\n"
+        "- 2027-01-02T09:27:13Z phase=audit "
+        "lines_read=\"audit job started\" rate=unknown eta=unknown "
+        "cpu_ram=\"no sampler reporting\" "
+        "browser=none-reconstructed\n"
+        "- 2027-01-02T09:29:12Z phase=terminal "
+        "lines_read=\"run cancelled\" rate=done eta=0m "
+        "cpu_ram=\"no sampler reporting\" "
+        "browser=none-reconstructed\n")
+    run = {"id": 52721040105, "name": "runner-handoff-120",
+           "head_sha": "37e7351090965225322395f806969617330e987a",
+           "conclusion": "cancelled", "status": "completed",
+           "event": "workflow_dispatch", "run_attempt": 1,
+           "created_at": "2027-01-02T09:26:43Z",
+           "updated_at": "2027-01-02T09:29:12Z"}
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    assert gov.check_reconstructed_readback(record, [run]) == []
+    # made-to-fail: non-existent run rejects by name
+    assert gov.check_reconstructed_readback(record, []) == [
+        "live-log-record-reconstructed-run-unknown:52721040105"]
+    # made-to-fail: fabricated conclusion/head/workflow/attempt
+    for field, bad in (("conclusion", "success"),
+                       ("head_sha", "0" * 40),
+                       ("name", "clean-audit"),
+                       ("run_attempt", 2),
+                       ("status", "in_progress"),
+                       ("event", "push")):
+        mutated = dict(run, **{field: bad})
+        errors = gov.check_reconstructed_readback(record, [mutated])
+        assert errors, (field, errors)
+        assert all(e.startswith(
+            "live-log-record-reconstructed-mismatch:52721040105:")
+            for e in errors), (field, errors)
+    # short head that is a true prefix still verifies
+    short = record.replace(
+        "Head: 37e7351090965225322395f806969617330e987a",
+        "Head: 37e7351")
+    assert gov.check_reconstructed_readback(short, [run]) == []
+    # missing source IDs reject by name, one per field
+    for token, field in (("github-run=52721040105 ", "github-run"),
+                         ("github-jobs=111,222 ", "github-jobs"),
+                         ("loki-source=runner-control ", "loki-source"),
+                         ("loki-sha256=" + digest, "loki-sha256")):
+        stripped = record.replace(token, "")
+        errors = gov.check_live_log_record(stripped)
+        assert ("live-log-record-reconstructed-source-missing:"
+                + field) in errors, (field, errors)
+    # github-run naming a different run rejects by name
+    wrong = record.replace("github-run=52721040105",
+                           "github-run=99999999999")
+    assert ("live-log-record-reconstructed-source-mismatch:"
+            "github-run") in gov.check_live_log_record(wrong)
+    # malformed digest / job list reject, never shape-pass
+    for bad_token in ("loki-sha256=xyz", "github-jobs=abc"):
+        key = bad_token.split("=")[0]
+        import re as _re
+        mutated = _re.sub(key + r"=\S+", bad_token, record)
+        assert any("reconstructed-source" in e for e in
+                   gov.check_live_log_record(mutated)), bad_token
+    # grandfathered: the actual PR #516 record (terminal 2026)
+    # needs no source IDs, but live readback still binds it
+    actual = open(os.path.join(
+        ROOT, "docs/live-log-records/52721040105.md")).read()
+    assert gov.check_live_log_record(actual) == [], \
+        gov.check_live_log_record(actual)
+    actual_run = dict(run, created_at="2026-12-30T09:26:43Z",
+                      updated_at="2026-12-30T09:29:12Z")
+    assert gov.check_reconstructed_readback(
+        actual, [actual_run]) == []
+    assert gov.check_reconstructed_readback(actual, []) == [
+        "live-log-record-reconstructed-run-unknown:52721040105"]
+    # pre-RECORD_EPOCH records are outside the fetched payload
+    # window and grandfathered from readback by name in docs
+    early = actual.replace("Started: 2026-12-30T09:26:43Z",
+                           "Started: 2026-12-25T06:50:44Z")
+    assert gov.check_reconstructed_readback(early, []) == []
+    # a non-reconstructed record claims no exemption to verify
+    bare = record.replace("Reconstructed:", "Note:")
+    assert gov.check_reconstructed_readback(bare, []) == []
+    # docs pin the source-ID shape, grandfathering and the
+    # merge-path rule (fixtures+governance green alone is never
+    # clean while a current-head P2/pr-agent failure stands)
+    watch = open(os.path.join(
+        ROOT, "docs/live-log-watch.md")).read()
+    for needle in ("github-run=", "github-jobs=", "loki-source=",
+                   "loki-sha256=", "grandfathered",
+                   "live-log-record-reconstructed-run-unknown",
+                   "pr-agent"):
+        assert needle in watch, f"live-log-watch missing {needle}"
+
+
+# [utest->req~req-051~1]
+def test_known_gaps_517_fold_exact():
+    # #517 fold: fix lands in this motion, Known gaps line leaves,
+    # pinned lists carry the exact remaining open set, manual
+    # completed transition follows merge. Red on base+test: base
+    # PLAN still lists #517.
+    import re
+    plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
+    gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert not re.search(r"(?m)^-\s+#517(?:\s|$)", gaps), \
+        "test_known_gaps_517_fold_exact #517 still listed"
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
+    assert gov.check_known_gaps(plan_text, open_set) == [], \
+        gov.check_known_gaps(plan_text, open_set)
+    prose = "\n".join(line for line in gaps.splitlines()
+                      if not re.match(r"-\s+#\d+", line))
+    for phrase in ("#517", "reconstructed", "github-run=",
+                   "manual completed transition"):
+        assert phrase in prose, \
+            f"test_known_gaps_517_fold_exact fold prose missing {phrase}"
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -6004,6 +6150,7 @@ if __name__ == "__main__":
     test_runner_control_req_063_489_exact()
     test_runner_control_489_record_exact()
     test_runner_control_req_064_template_exact(); test_req064_live_heavy_proof()
+    test_reconstructed_readback_517_exact(); test_known_gaps_517_fold_exact()
     print("governance fixtures ok")
 
 
