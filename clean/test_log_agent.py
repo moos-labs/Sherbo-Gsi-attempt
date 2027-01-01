@@ -19070,7 +19070,9 @@ def test_tpkg_tpkg_tpl_03_complete():
             required_nested["inspection"]
         assert "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike" \
             in raw["emulation"]["_comment"], fname
-        assert "enabled=true rejects config-emulation-enabled" \
+        assert "enabled=true only for simulator" \
+            in raw["emulation"]["_comment"], fname
+        assert "other routes reject config-emulation-enabled" \
             in raw["emulation"]["_comment"], fname
         assert [t["name"] for t in raw["runtime_tests"]] == \
             list(required_runtime), fname
