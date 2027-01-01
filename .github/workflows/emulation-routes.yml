@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 3.
+# with route choice is the route. No schedule. Live rerun 4.
 on:
   workflow_dispatch:
     inputs:
@@ -107,6 +107,8 @@ jobs:
           rc=0
           wait "$launcher" || rc=$?
           cat /tmp/emu-route.out
+          echo "--- emu host log tail ---"
+          tail -n 100 /tmp/emu-host.log || true
           echo "launcher rc=$rc"
           grep -q "EMU-VERDICT route=android-emulator-kvm verdict=pass" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out

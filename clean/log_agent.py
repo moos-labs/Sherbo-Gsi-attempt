@@ -5601,16 +5601,23 @@ def emulation_route_plan(emu):
         launch = ["emulator", "-avd", "emu", "-no-window",
                   "-no-audio", "-no-boot-anim", "-gpu",
                   "swiftshader_indirect", "-memory", str(ram),
-                  "-cores", str(vcpu), "-skin",
-                  f"{disp['width']}x{disp['height']}",
-                  "-no-snapshot-save"]
+                  "-cores", str(vcpu), "-no-snapshot-save"]
         plan.update(
             serial="emulator-5554", image_ref=pkg,
             install_cmds=[["sdkmanager", pkg, "platform-tools",
                            "emulator"],
                           ["bash", "-c", "echo no | avdmanager "
                            "create avd -n emu -k '" + pkg +
-                           "' --force"]],
+                           "' --force"],
+                          ["bash", "-c",
+                           "printf 'hw.lcd.width=%s\n"
+                           "hw.lcd.height=%s\n"
+                           "hw.lcd.density=%s\n' "
+                           f"{disp['width']} {disp['height']} "
+                           f"{disp['dpi']} >> "
+                           "\"${ANDROID_AVD_HOME:-"
+                           "$HOME/.android/avd}/emu.avd/"
+                           "config.ini\""],
             launch_cmd=launch + ["-no-snapshot-load"],
             warm_cmd=launch + ["-snapshot", emu["snapshot"]["name"]],
             teardown_cmd=["adb", "-s", "emulator-5554", "emu",
