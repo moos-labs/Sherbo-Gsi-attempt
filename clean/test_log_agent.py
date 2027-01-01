@@ -19040,6 +19040,10 @@ def test_tpkg_tpkg_tpl_03_complete():
         assert raw["sources"][0]["_comment"] == required_nested["sources"]
         assert raw["inspection"]["_comment"] == \
             required_nested["inspection"]
+        assert "simulator|redroid|android-emulator-kvm|qemu-tcg" \
+            in raw["emulation"]["_comment"], fname
+        assert "enabled=true rejects config-emulation-enabled" \
+            in raw["emulation"]["_comment"], fname
         assert [t["name"] for t in raw["runtime_tests"]] == \
             list(required_runtime), fname
         for t in raw["runtime_tests"]:
@@ -19069,6 +19073,7 @@ def test_tpkg_tpkg_tpl_03_complete():
                          "grafana._comment", "sources.0._comment",
                          "inspection._comment", "control._comment",
                          "control.challenge._comment",
+                         "emulation._comment",
                          "runtime_tests.0._comment",
                          "runtime_tests.1._comment",
                          "runtime_tests.2._comment",
