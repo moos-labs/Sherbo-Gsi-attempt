@@ -672,6 +672,7 @@ def test_mutmut219_governance_exact():
              "[event.json] | commits [commits.json] | live-record "
              "[record.md] | known-gaps [issues.json] [exempt...] "
              "| live-records [runs.json] [records-dir] [now-iso] "
+             "[jobs.json] "
              "| prelaunch [prelaunch.md] "
              "| repo-settings [settings.json] [now-iso] "
              "| live-governance [live.json] [now-iso] "
@@ -5997,7 +5998,21 @@ def test_reconstructed_readback_517_exact():
            "updated_at": "2027-01-02T09:29:12Z"}
     assert gov.check_live_log_record(record) == [], \
         gov.check_live_log_record(record)
-    assert gov.check_reconstructed_readback(record, [run]) == []
+    jobs = {52721040105: [111, 222]}
+    assert gov.check_reconstructed_readback(
+        record, [run], jobs) == []
+    # github-jobs are validated against the actual jobs payload,
+    # never syntax alone: wrong set or no payload rejects by name
+    assert gov.check_reconstructed_readback(
+        record, [run], {52721040105: [111]}) == [
+        "live-log-record-reconstructed-mismatch:"
+        "52721040105:github-jobs"]
+    assert gov.check_reconstructed_readback(record, [run]) == [
+        "live-log-record-reconstructed-jobs-unverified:"
+        "52721040105"]
+    assert gov.check_reconstructed_readback(record, [run], {}) == [
+        "live-log-record-reconstructed-jobs-unverified:"
+        "52721040105"]
     # made-to-fail: non-existent run rejects by name
     assert gov.check_reconstructed_readback(record, []) == [
         "live-log-record-reconstructed-run-unknown:52721040105"]
@@ -6009,7 +6024,8 @@ def test_reconstructed_readback_517_exact():
                        ("status", "in_progress"),
                        ("event", "push")):
         mutated = dict(run, **{field: bad})
-        errors = gov.check_reconstructed_readback(record, [mutated])
+        errors = gov.check_reconstructed_readback(
+            record, [mutated], jobs)
         assert errors, (field, errors)
         assert all(e.startswith(
             "live-log-record-reconstructed-mismatch:52721040105:")
@@ -6018,7 +6034,8 @@ def test_reconstructed_readback_517_exact():
     short = record.replace(
         "Head: 37e7351090965225322395f806969617330e987a",
         "Head: 37e7351")
-    assert gov.check_reconstructed_readback(short, [run]) == []
+    assert gov.check_reconstructed_readback(
+        short, [run], jobs) == []
     # missing source IDs reject by name, one per field
     for token, field in (("github-run=52721040105 ", "github-run"),
                          ("github-jobs=111,222 ", "github-jobs"),

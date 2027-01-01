@@ -423,5 +423,32 @@ jobs:
                   page += 1
           json.dump(runs, open("/tmp/runs.json", "w"))
           print(f"runs fetched: {len(runs)}")
+          # #517: github-jobs IDs on post-epoch reconstructed
+          # records are validated against the actual jobs
+          # payload, fetched per such record (none before the
+          # epoch, so no extra calls until one exists)
+          import os, re
+          jobs_by_run = {}
+          for fn in sorted(os.listdir("docs/live-log-records")):
+              if not fn.endswith(".md"):
+                  continue
+              text = open(os.path.join(
+                  "docs/live-log-records", fn)).read()
+              term = re.search(r"(?m)^Terminal: (\S+)", text)
+              if "Reconstructed:" not in text or not term or \
+                      term.group(1) < "2027-01-01T00:00:00Z":
+                  continue
+              rid = fn[:-3]
+              ids, page = [], 1
+              while True:
+                  batch = get(f"/actions/runs/{rid}/jobs"
+                              f"?per_page=100&page={page}")["jobs"]
+                  ids.extend(j["id"] for j in batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              jobs_by_run[rid] = ids
+          json.dump(jobs_by_run, open("/tmp/jobs.json", "w"))
+          print(f"jobs fetched for {len(jobs_by_run)} records")
           PY
-          python3 -u tools/governance_gate.py live-records /tmp/runs.json docs/live-log-records 2>&1 | tee /tmp/governance-live-records.log
+          python3 -u tools/governance_gate.py live-records /tmp/runs.json docs/live-log-records "$(date -u +%Y-%m-%dT%H:%M:%SZ)" /tmp/jobs.json 2>&1 | tee /tmp/governance-live-records.log

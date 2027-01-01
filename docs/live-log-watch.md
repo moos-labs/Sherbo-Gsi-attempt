@@ -102,6 +102,15 @@ readbacks at reconstruction time: `github-run=<run-id>` (must
 equal the `Run:` field), `github-jobs=<job-id>[,<job-id>...]`,
 `loki-source=<stream-slug>` and
 `loki-sha256=<64-hex digest of the Loki readback response>`;
+the `github-jobs=` IDs are validated against the actual jobs
+payload the governance workflow fetches for that run (a wrong
+set rejects `live-log-record-reconstructed-mismatch:<id>:github-jobs`,
+no payload rejects `live-log-record-reconstructed-jobs-unverified:<id>`),
+never syntax alone; the Loki digest is recorded at reconstruction
+time with its source named, as governance holds no Grafana token
+to re-query Loki — the digest binds the readback the recorder
+actually made to the record, auditable against Grafana by anyone
+with read access.
 a missing or malformed one rejects
 `live-log-record-reconstructed-source-missing:<field>` and a
 `github-run=` naming another run rejects

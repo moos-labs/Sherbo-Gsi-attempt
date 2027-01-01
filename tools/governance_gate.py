@@ -1596,6 +1596,7 @@ def main(argv):
               " | commits [commits.json] | live-record [record.md]"
               " | known-gaps [issues.json] [exempt...]"
               " | live-records [runs.json] [records-dir] [now-iso]"
+              " [jobs.json]"
               " | prelaunch [prelaunch.md]"
               " | repo-settings [settings.json] [now-iso]"
               " | live-governance [live.json] [now-iso]"
@@ -1644,6 +1645,10 @@ def main(argv):
                 datetime.datetime.now(
                     datetime.timezone.utc).strftime(
                         "%Y-%m-%dT%H:%M:%SZ")
+            jobs_by_run = None
+            if len(argv) > 5:
+                with open(argv[5]) as fh:
+                    jobs_by_run = json.load(fh)
             record_ids, errors = set(), []
             for fn in sorted(os.listdir(records_dir)):
                 m = re.fullmatch(r"(\d+)\.md", fn)
@@ -1662,7 +1667,8 @@ def main(argv):
                     errors.append(
                         f"live-log-record-run-mismatch:{fn}")
                 errors += check_live_log_record(text)
-                errors += check_reconstructed_readback(text, runs)
+                errors += check_reconstructed_readback(
+                    text, runs, jobs_by_run)
             errors += check_terminal_records(runs, record_ids, now)
         except (IndexError, OSError, ValueError) as exc:
             print(f"REJECT live-log-records-unreadable: {exc}")
@@ -1838,14 +1844,18 @@ def _reconstructed_source_errors(recon, fields, terminal):
     return errors
 
 
-def check_reconstructed_readback(text, runs):
+def check_reconstructed_readback(text, runs, jobs_by_run=None):
     """#517: verify a reconstructed record against the actual
-    GitHub runs payload; no payload entry, no exemption."""
+    GitHub runs payload; no payload entry, no exemption. A
+    post-epoch record's github-jobs IDs are validated against
+    the actual jobs payload for that run (jobs_by_run maps run
+    id to job ids, fetched by the governance workflow); syntax
+    alone never substantiates them."""
     if not re.search(r"(?m)^Reconstructed:", text or ""):
         return []
     fields = {}
     for name in ("Run", "Workflow", "Head", "Conclusion",
-                 "Run-Attempt", "Started"):
+                 "Run-Attempt", "Started", "Terminal"):
         m = re.search(rf"(?m)^{re.escape(name)}:[ \t]*(.*)$",
                       text or "")
         fields[name] = m.group(1).strip() if m else ""
@@ -1872,8 +1882,32 @@ def check_reconstructed_readback(text, runs):
         ("status", run.get("status") == "completed"),
         ("event", run.get("event") == "workflow_dispatch"),
     )
-    return [f"live-log-record-reconstructed-mismatch:{rid}:{field}"
-            for field, ok in checks if not ok]
+    errors = [f"live-log-record-reconstructed-mismatch:"
+              f"{rid}:{field}" for field, ok in checks if not ok]
+    terminal = _parse_ts(fields["Terminal"])
+    if terminal is not None and terminal >= _parse_ts(
+            RECONSTRUCTED_SOURCE_EPOCH):
+        marker = re.search(r"(?m)^Reconstructed:[ \t]*(.*)$",
+                           text or "")
+        claimed = re.search(
+            r"github-jobs=(\d+(?:,\d+)*)(?![\w,-])",
+            marker.group(1) if marker else "")
+        actual = None
+        for key in (rid, str(rid)):
+            if isinstance(jobs_by_run, dict) and \
+                    key in jobs_by_run:
+                actual = jobs_by_run[key]
+        if actual is None:
+            errors.append(
+                "live-log-record-reconstructed-jobs-unverified:"
+                f"{rid}")
+        elif claimed is None or {int(j) for j in
+                                 claimed.group(1).split(",")} != \
+                {int(j) for j in actual}:
+            errors.append(
+                "live-log-record-reconstructed-mismatch:"
+                f"{rid}:github-jobs")
+    return errors
 
 
 if __name__ == "__main__":
