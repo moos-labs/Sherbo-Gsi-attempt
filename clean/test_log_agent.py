@@ -7889,7 +7889,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
         ".github/workflows/emulation-routes.yml":
-            [30, 2, 5, 20, 30, 2, 10, 15],
+            [30, 2, 5, 20, 30, 2, 10, 15, 15, 2, 12],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}

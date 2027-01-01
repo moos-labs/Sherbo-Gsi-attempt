@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 29.
+# with route choice is the route. No schedule. Live rerun 30.
 on:
   workflow_dispatch:
     inputs:
@@ -198,3 +198,48 @@ jobs:
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
           test "$rc" -eq 0
 
+
+  diag:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: uncovered lines diagnostic
+        timeout-minutes: 12
+        run: |
+          python3 - <<'PY'
+          import sys, os
+          sys.path.insert(0, "clean")
+          import coverage_gate as gate
+          # replicate gate.run but keep hits
+          import re, importlib.util, threading
+          targets = {os.path.join(gate.ROOT, rel): rel
+                     for rel in gate.TARGETS}
+          hits = {rel: set() for rel in gate.TARGETS}
+          tracer = gate.make_tracer(targets, hits)
+          for rel in ("clean", "tools", ""):
+              sys.path.insert(0, os.path.join(gate.ROOT, rel))
+          sys.settrace(tracer); threading.settrace(tracer)
+          try:
+              for rel in gate.TEST_FILES:
+                  path = os.path.join(gate.ROOT, rel)
+                  order = re.findall(r"^def (test_\w+)",
+                                     open(path).read(), re.M)
+                  name = "gate_" + re.sub(r"\W", "_", rel)
+                  spec = importlib.util.spec_from_file_location(
+                      name, path)
+                  module = importlib.util.module_from_spec(spec)
+                  spec.loader.exec_module(module)
+                  for test_name in order:
+                      if test_name in gate.EXCLUDED_TESTS:
+                          continue
+                      getattr(module, test_name)()
+          finally:
+              sys.settrace(None); threading.settrace(None)
+          denom = gate.denominator("clean/log_agent.py")
+          src = open("clean/log_agent.py").read().splitlines()
+          for ln in sorted(denom - hits["clean/log_agent.py"]):
+              print("UNCOVERED", ln, src[ln - 1].strip())
+          PY
