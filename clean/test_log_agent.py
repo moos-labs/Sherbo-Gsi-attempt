@@ -23632,6 +23632,27 @@ def test_req065_live_proof_record():
     _src = open(os.path.join(root, "clean/log_agent.py")).read()
     assert "legacy-dispatch" not in _src
     assert '"mode": "answer"' not in _src
+    # watch-only CLI rejects by name; no channel rejects by name,
+    # never a dispatch fallback (#530 deletion coverage exact)
+    assert log_agent._cli_owner_watch("watch", ["x", "watch"], {}) == 1
+    assert log_agent._cli_owner_watch(
+        "watch", ["x", "watch", "r1", "nope"], {}) == 1
+    _saved = {k: getattr(log_agent, k) for k in
+              ("plant", "expected_last5", "SOURCES")}
+    _sleep = log_agent.time.sleep
+    try:
+        log_agent.SOURCES = [{"name": "github-runner",
+                              "plantable": True}]
+        log_agent.plant = lambda *a, **kw: None
+        log_agent.expected_last5 = lambda tok, ts, run: ["l"] * 5
+        log_agent.time.sleep = lambda s: None
+        _r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
+        assert _r["ok"] is False, _r
+        assert _r["reason"] == "challenge-channel-not-ready", _r
+    finally:
+        for _k, _v in _saved.items():
+            setattr(log_agent, _k, _v)
+        log_agent.time.sleep = _sleep
 
 
 # [utest->req~req-066~1]
