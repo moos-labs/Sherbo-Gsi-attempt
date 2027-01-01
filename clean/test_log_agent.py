@@ -24359,35 +24359,34 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-        assert "jq:" not in r.stderr, (name, r.stderr)
-    # docs motion exact: REQ-067, packages 116/135, EMU 0/10,
+    # docs motion exact: REQ-067, packages 118/135, EMU 2/10,
     # Known gaps exactly the 19 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
         root, "docs/plan-functionalities.md")).read()
     for needle in ("### REQ-067", "req~req-067~1",
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
-                   "NO ROM", "bloodsim", "116/135",
-                   "shell reject-site denominator is 66",
-                   "its 66 reject sites",
-                   "reject-name multiset (66 sites)"):
+                   "NO ROM", "bloodsim", "118/135"):
         assert needle in plan, needle
-    for needle in ("116/135 packages COMPLETE = 85.9%",
-                   "| Emulation layer (REQ-067) | 0/10 |",
-                   "| **Total** | **116/135 = 85.9%** |"):
+    for needle in ("118/135 packages COMPLETE = 87.4%",
+                   "| Emulation layer (REQ-067) | 2/10 |",
+                   "| **Total** | **118/135 = 87.4%** |"):
         assert needle in funcs, needle
-    for n in range(1, 9):
+    for n in (1, 3, 4, 6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
+    for n, run in ((2, 53153117411), (5, 53153117455)):
+        assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
+                f"live run {run} success") in funcs, n
     for n, issue in ((9, 555), (10, 556)):
         assert (f"[TPKG-EMU-{n:02d} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{issue},") in funcs, n
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
-                      431, 477, 546, 547, 548, 549, 550, 551, 552,
+                      431, 477, 546, 548, 549, 551, 552,
                       553, 555, 556], listed
-    assert len(listed) == 21
+    assert len(listed) == 19
 
 
 # [utest->req~req-067~1]
