@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 3407,  # #530 clean-owner answer dispatch deleted after flip-gate proof
+        "clean/log_agent.py": 3489,  # REQ-067 emulation declaration
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
@@ -2715,10 +2715,21 @@ def test_tpkg_tpkg_test_03_complete():
         "config-control-challenge-route": 1,
         "config-control-challenge-auth": 2,
         "config-control-challenge-window": 1,
-        "config-control-challenge-mirror": 1})
+        "config-control-challenge-mirror": 1,
+        "config-emulation-shape": 1,
+        "config-emulation-unknown-key": 1,
+        "config-emulation-enabled": 1,
+        "config-emulation-route": 1,
+        "config-emulation-route-arch": 1,
+        "config-emulation-probe-required": 1,
+        "config-emulation-resources": 1,
+        "config-emulation-boot-bounds": 1,
+        "config-emulation-control-route": 1,
+        "config-emulation-control-auth": 1,
+        "config-emulation-logs-source": 1})
     assert collections.Counter(names) == want, (
         collections.Counter(names) - want, want - collections.Counter(names))
-    assert sum(want.values()) == 51
+    assert sum(want.values()) == 62
     # every uppercase REJECT token in code is one of the 3 early
     # echo sites, the reject() definition, or a CONFIG REJECTED
     # summary: no other reject form hides outside the multiset
@@ -4551,7 +4562,7 @@ def test_mutmut_207_other_kill_partition_exact():
     assert len(bullets) == len(rows), \
         f"other kill partition bullets {len(bullets)} (#207)"
     got = [(int(i), loc) for i, loc in rows]
-    assert got == [(3131, "clean/log_agent.py:2404"), (3182, "clean/log_agent.py:2430"), (3183, "clean/log_agent.py:2430"), (5855, "tools/governance_gate.py:815"), (5878, "tools/governance_gate.py:841"), (5939, "tools/governance_gate.py:873"), (6553, "tools/governance_gate.py:1327"), (6554, "tools/governance_gate.py:1327"), (6555, "tools/governance_gate.py:1327"), (6556, "tools/governance_gate.py:1327"), (6559, "tools/governance_gate.py:1329"), (6560, "tools/governance_gate.py:1329"), (6563, "tools/governance_gate.py:1331"), (6564, "tools/governance_gate.py:1331"), (6571, "tools/governance_gate.py:1335"), (6597, "tools/governance_gate.py:1353"), (6687, "tools/governance_gate.py:1427"), (7810, "tools/mutmut_silence_watchdog.py:44"), (7811, "tools/mutmut_silence_watchdog.py:44"), (7812, "tools/mutmut_silence_watchdog.py:45"), (7813, "tools/mutmut_silence_watchdog.py:45"), (7814, "tools/mutmut_silence_watchdog.py:47"), (7824, "tools/mutmut_silence_watchdog.py:67"), (7832, "tools/mutmut_silence_watchdog.py:76"), (7833, "tools/mutmut_silence_watchdog.py:77"), (7834, "tools/mutmut_silence_watchdog.py:77"), (7835, "tools/mutmut_silence_watchdog.py:77"), (7836, "tools/mutmut_silence_watchdog.py:77"), (7838, "tools/mutmut_silence_watchdog.py:78"), (7839, "tools/mutmut_silence_watchdog.py:78"), (7845, "tools/mutmut_silence_watchdog.py:80"), (7846, "tools/mutmut_silence_watchdog.py:80"), (7894, "tools/mutmut_silence_watchdog.py:132"), (7896, "tools/mutmut_silence_watchdog.py:134"), (7897, "tools/mutmut_silence_watchdog.py:134"), (7903, "tools/mutmut_silence_watchdog.py:142"), (7945, "tools/mutmut_silence_watchdog.py:163"), (7991, "tools/mutmut_silence_watchdog.py:194"), (7992, "tools/mutmut_silence_watchdog.py:194"), (7993, "tools/mutmut_silence_watchdog.py:195"), (7997, "tools/mutmut_silence_watchdog.py:205"), (7998, "tools/mutmut_silence_watchdog.py:206"), (7999, "tools/mutmut_silence_watchdog.py:206"), (8000, "tools/mutmut_silence_watchdog.py:206"), (8051, "tools/mutmut_silence_watchdog.py:235"), (8052, "tools/mutmut_silence_watchdog.py:236"), (8053, "tools/mutmut_silence_watchdog.py:236"), (8054, "tools/mutmut_silence_watchdog.py:236"), (8055, "tools/mutmut_silence_watchdog.py:236"), (8062, "tools/mutmut_silence_watchdog.py:238"), (8065, "tools/mutmut_silence_watchdog.py:240"), (8066, "tools/mutmut_silence_watchdog.py:240"), (8085, "tools/mutmut_silence_watchdog.py:257"), (8086, "tools/mutmut_silence_watchdog.py:258"), (8087, "tools/mutmut_silence_watchdog.py:258"), (8088, "tools/mutmut_silence_watchdog.py:259"), (8092, "tools/mutmut_silence_watchdog.py:266")], \
+    assert got == [(3131, "clean/log_agent.py:2629"), (3182, "clean/log_agent.py:2655"), (3183, "clean/log_agent.py:2655"), (5855, "tools/governance_gate.py:815"), (5878, "tools/governance_gate.py:841"), (5939, "tools/governance_gate.py:873"), (6553, "tools/governance_gate.py:1327"), (6554, "tools/governance_gate.py:1327"), (6555, "tools/governance_gate.py:1327"), (6556, "tools/governance_gate.py:1327"), (6559, "tools/governance_gate.py:1329"), (6560, "tools/governance_gate.py:1329"), (6563, "tools/governance_gate.py:1331"), (6564, "tools/governance_gate.py:1331"), (6571, "tools/governance_gate.py:1335"), (6597, "tools/governance_gate.py:1353"), (6687, "tools/governance_gate.py:1427"), (7810, "tools/mutmut_silence_watchdog.py:44"), (7811, "tools/mutmut_silence_watchdog.py:44"), (7812, "tools/mutmut_silence_watchdog.py:45"), (7813, "tools/mutmut_silence_watchdog.py:45"), (7814, "tools/mutmut_silence_watchdog.py:47"), (7824, "tools/mutmut_silence_watchdog.py:67"), (7832, "tools/mutmut_silence_watchdog.py:76"), (7833, "tools/mutmut_silence_watchdog.py:77"), (7834, "tools/mutmut_silence_watchdog.py:77"), (7835, "tools/mutmut_silence_watchdog.py:77"), (7836, "tools/mutmut_silence_watchdog.py:77"), (7838, "tools/mutmut_silence_watchdog.py:78"), (7839, "tools/mutmut_silence_watchdog.py:78"), (7845, "tools/mutmut_silence_watchdog.py:80"), (7846, "tools/mutmut_silence_watchdog.py:80"), (7894, "tools/mutmut_silence_watchdog.py:132"), (7896, "tools/mutmut_silence_watchdog.py:134"), (7897, "tools/mutmut_silence_watchdog.py:134"), (7903, "tools/mutmut_silence_watchdog.py:142"), (7945, "tools/mutmut_silence_watchdog.py:163"), (7991, "tools/mutmut_silence_watchdog.py:194"), (7992, "tools/mutmut_silence_watchdog.py:194"), (7993, "tools/mutmut_silence_watchdog.py:195"), (7997, "tools/mutmut_silence_watchdog.py:205"), (7998, "tools/mutmut_silence_watchdog.py:206"), (7999, "tools/mutmut_silence_watchdog.py:206"), (8000, "tools/mutmut_silence_watchdog.py:206"), (8051, "tools/mutmut_silence_watchdog.py:235"), (8052, "tools/mutmut_silence_watchdog.py:236"), (8053, "tools/mutmut_silence_watchdog.py:236"), (8054, "tools/mutmut_silence_watchdog.py:236"), (8055, "tools/mutmut_silence_watchdog.py:236"), (8062, "tools/mutmut_silence_watchdog.py:238"), (8065, "tools/mutmut_silence_watchdog.py:240"), (8066, "tools/mutmut_silence_watchdog.py:240"), (8085, "tools/mutmut_silence_watchdog.py:257"), (8086, "tools/mutmut_silence_watchdog.py:258"), (8087, "tools/mutmut_silence_watchdog.py:258"), (8088, "tools/mutmut_silence_watchdog.py:259"), (8092, "tools/mutmut_silence_watchdog.py:266")], \
         f"other kill partition rows {got} (#207)"
 
 # [utest->req~req-058~1]
@@ -8566,7 +8577,7 @@ def test_kill_207_smoke52230224604_partition_exact():
             if ln.startswith("- 2769 ") or
             ln.startswith("- 9461 ")]
     expected = [
-        '- 2769 clean/log_agent.py:2233 diff=`in_echo = '
+        '- 2769 clean/log_agent.py:2458 diff=`in_echo = '
         'in_env = 0; c["group_headers"] += 1; continue`->'
         '`in_echo = in_env = 1; c["group_headers"] += 1; '
         'continue` result=killed '
@@ -8579,7 +8590,7 @@ def test_kill_207_smoke52230224604_partition_exact():
     assert rows == expected, rows
     digest = hashlib.sha256(
         ("\n".join(rows) + "\n").encode()).hexdigest()
-    assert digest == "028d1fecc68156051490b65ad93119d0099844768dcdb9eab5ffa3d249bb3a5e", digest
+    assert digest == "7574c739c1062c4f5285760fad75ac0d3245daca8f9a27576d0bab8cbca3bad9", digest
     assert f"Row-block sha256={digest}" in section
     runner = open(os.path.join(
         ROOT, "tools/mutmut_runner.py")).read().splitlines()
@@ -8587,9 +8598,9 @@ def test_kill_207_smoke52230224604_partition_exact():
         'f"elapsed_s={last_progress - start:.0f}",', runner[603]
     agent = open(os.path.join(
         ROOT, "clean/log_agent.py")).read().splitlines()
-    assert agent[2232].strip() == \
+    assert agent[2457].strip() == \
         'in_echo = in_env = 0; c["group_headers"] += 1; ' \
-        'continue', agent[2232]
+        'continue', agent[2457]
 
 
 # [utest->req~req-051~1]

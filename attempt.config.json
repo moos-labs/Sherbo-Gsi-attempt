@@ -56,6 +56,35 @@
       "mirror": "grafana-audit-stream"
     }
   },
+  "emulation": {
+    "_comment": "REQ-067 multi-route emulation layer, NO ROM this phase: route enum simulator|redroid|android-emulator-kvm|qemu-tcg; default android-emulator-kvm on x86_64 for full-system speed, redroid arm64 probe-gated (probe_required=true only there), qemu-tcg arm64 GSI-future fallback, simulator app/UI; blood/bloodsim watch-only rejected. enabled=false creates nothing; enabled=true rejects config-emulation-enabled until a route launcher lands (TPKG-EMU-03), never silently ignored. auth is a per-attempt credential NAME only, separate from command/challenge credentials; invalid shapes reject config-emulation-* in both validators.",
+    "enabled": false,
+    "route": "android-emulator-kvm",
+    "host_arch": "x86_64",
+    "guest_arch": "x86_64",
+    "probe_required": false,
+    "resources": {
+      "vcpu": 4,
+      "ram_mb": 2048,
+      "display": {"width": 720, "height": 1280, "dpi": 320}
+    },
+    "boot": {
+      "install_timeout_s": 600,
+      "boot_timeout_s": 600,
+      "stability_window_s": 900,
+      "guest_silence_bound_s": 60
+    },
+    "control": {
+      "route": "control-channel-primary",
+      "auth": {"credential_name": "EMULATION_GUEST_SECRET"},
+      "screen_latency_bound_ms": 5000
+    },
+    "logs": {
+      "host_source": "emulator",
+      "kernel_source": "guest-kernel",
+      "logcat_source": "guest-logcat"
+    }
+  },
   "runtime_tests": [
     {
       "name": "folder-readback",

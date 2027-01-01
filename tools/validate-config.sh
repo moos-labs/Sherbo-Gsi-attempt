@@ -65,13 +65,13 @@ bad_comment=$(jq -r '[.. | objects | to_entries[]
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   reject "config-credential-key key=$key (credentials are vault-only)"
-done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select($p[0:2] != ["control","auth"] and $p[0:3] != ["control","challenge","auth"]) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
+done < <(jq -r 'paths | map(tostring) as $p | select(any($p[]; startswith("_comment")) | not) | select($p[0:2] != ["control","auth"] and $p[0:3] != ["control","challenge","auth"] and $p[0:3] != ["emulation","control","auth"]) | select(any($p[]; test("^(token|secret|password|passwd|api_?key|private(_key)?|credential|auth)$|_(token|secret|password|passwd|api_?key|credential)$"; "i"))) | $p | join(".")' "$cfg")
 
 # 1. nothing unknown, nothing restating an invariant
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$key" in
-    grafana|sources|inspection|attempt|runtime_tests|control|_comment*) ;;
+    grafana|sources|inspection|attempt|runtime_tests|control|emulation|_comment*) ;;
     labels)            reject "config-unknown-key keys=$key invariant in config: labels (pinned: $PIN_LABELS)" ;;
     heartbeat_s)       reject "config-unknown-key keys=$key invariant in config: heartbeat_s (pinned: $PIN_HEARTBEAT_S)" ;;
     heartbeat_dead_s)  reject "config-unknown-key keys=$key invariant in config: heartbeat_dead_s (pinned: $PIN_HEARTBEAT_DEAD_S)" ;;
@@ -295,6 +295,146 @@ if jqok 'has("control")'; then
   fi
 fi
 
+# 5c. REQ-067 emulation layer (#546): multi-route, NO ROM; route enum
+# simulator|redroid|android-emulator-kvm|qemu-tcg, default
+# android-emulator-kvm x86_64, redroid arm64 probe-gated, qemu-tcg
+# arm64 GSI-future fallback, simulator app/UI; blood/bloodsim
+# watch-only rejected. Same reject names as clean validator.
+if jqok 'has("emulation")'; then
+  if ! jqok '.emulation | type == "object"
+      and ((if has("resources") then .resources else {} end)
+           | type == "object")
+      and ((if has("boot") then .boot else {} end)
+           | type == "object")
+      and ((if has("control") then .control else {} end)
+           | type == "object")
+      and ((if has("logs") then .logs else {} end)
+           | type == "object")
+      and (((.resources | if type == "object" then . else {} end)
+            | if has("display") then .display else {} end)
+           | type == "object")'; then
+    reject "config-emulation-shape"
+  fi
+  emu_json=$(jq -c '(.emulation | if type == "object" then . else {} end)
+    | .resources = (if (.resources|type) == "object" then .resources else {} end)
+    | .resources.display = (if (.resources.display|type) == "object"
+        then .resources.display else {} end)
+    | .boot = (if (.boot|type) == "object" then .boot else {} end)
+    | .control = (if (.control|type) == "object" then .control else {} end)
+    | .logs = (if (.logs|type) == "object" then .logs else {} end)' "$cfg")
+  emuok() { jq -e "$1" <<<"$emu_json" >/dev/null 2>&1; }
+  emu_unknown=$(jq -r '[([keys[] | select(startswith("_comment") | not)] - ["enabled","route","host_arch",
+        "guest_arch","probe_required","resources","boot","control",
+        "logs"])[],
+      ((.resources | [keys[] | select(startswith("_comment") | not)] - ["vcpu","ram_mb","display"])[]
+        | "resources.\(.)"),
+      ((.resources.display | [keys[] | select(startswith("_comment") | not)] - ["width","height","dpi"])[]
+        | "resources.display.\(.)"),
+      ((.boot | [keys[] | select(startswith("_comment") | not)] - ["install_timeout_s","boot_timeout_s",
+        "stability_window_s","guest_silence_bound_s"])[]
+        | "boot.\(.)"),
+      ((.control | [keys[] | select(startswith("_comment") | not)] - ["route","auth",
+        "screen_latency_bound_ms"])[] | "control.\(.)"),
+      ((.logs | [keys[] | select(startswith("_comment") | not)] - ["host_source","kernel_source",
+        "logcat_source"])[] | "logs.\(.)")] | join(",")' <<<"$emu_json")
+  [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
+  if emuok 'has("enabled")'; then
+    emuok '.enabled == false' \
+      || reject "config-emulation-enabled pinned=false-until-route-launcher"
+  fi
+  if emuok 'has("route")'; then
+    emuok '.route | IN("simulator","redroid",
+            "android-emulator-kvm","qemu-tcg")' \
+      || reject "config-emulation-route allowed=simulator,redroid,android-emulator-kvm,qemu-tcg"
+  fi
+  emuok '((has("route") and has("host_arch") and has("guest_arch")
+          and (.route | IN("simulator","redroid",
+                "android-emulator-kvm","qemu-tcg"))) | not)
+        or ([.route,.host_arch,.guest_arch]
+            | IN(["simulator","x86_64","x86_64"],
+                 ["simulator","arm64","arm64"],
+                 ["redroid","arm64","arm64"],
+                 ["android-emulator-kvm","x86_64","x86_64"],
+                 ["qemu-tcg","arm64","arm64"]))' \
+    || reject "config-emulation-route-arch"
+  if emuok 'has("probe_required")'; then
+    emuok '(.probe_required | type == "boolean")
+          and ((has("route") | not)
+               or (.probe_required == (.route == "redroid")))' \
+      || reject "config-emulation-probe-required pinned=redroid-only"
+  fi
+  emuok 'def intin(lo;hi): type == "number" and . == floor
+          and . >= lo and . <= hi;
+        ((.resources | has("vcpu") | not)
+          or (.resources.vcpu | intin(1;4)))
+        and ((.resources | has("ram_mb") | not)
+          or (.resources.ram_mb | intin(512;8192)))
+        and ((.resources.display | has("width") | not)
+          or (.resources.display.width | intin(320;1440)))
+        and ((.resources.display | has("height") | not)
+          or (.resources.display.height | intin(480;2560)))
+        and ((.resources.display | has("dpi") | not)
+          or (.resources.display.dpi | intin(120;480)))' \
+    || reject "config-emulation-resources"
+  emuok 'def intin(lo;hi): type == "number" and . == floor
+          and . >= lo and . <= hi;
+        ((.boot | has("install_timeout_s") | not)
+          or (.boot.install_timeout_s | intin(30;1800)))
+        and ((.boot | has("boot_timeout_s") | not)
+          or (.boot.boot_timeout_s | intin(30;3600)))
+        and ((.boot | has("stability_window_s") | not)
+          or (.boot.stability_window_s | intin(60;3600)))
+        and ((.boot | has("guest_silence_bound_s") | not)
+          or (.boot.guest_silence_bound_s | intin(10;300)))
+        and (((.boot | has("install_timeout_s")
+               and has("boot_timeout_s")) | not)
+          or (.boot.install_timeout_s | intin(30;1800) | not)
+          or (.boot.boot_timeout_s | intin(30;3600) | not)
+          or (.boot.install_timeout_s <= .boot.boot_timeout_s))' \
+    || reject "config-emulation-boot-bounds"
+  if emuok '.control | has("route")'; then
+    emuok '.control.route == "control-channel-primary"' \
+      || reject "config-emulation-control-route"
+  fi
+  if emuok '(.control | has("auth"))
+            or (.control | has("screen_latency_bound_ms"))'; then
+    { emuok 'def intin(lo;hi): type == "number" and . == floor
+              and . >= lo and . <= hi;
+            ((.control | has("auth") | not)
+              or (.control.auth | type == "object"
+                  and (([keys[] | select(startswith("_comment")
+                        | not)]) == []
+                       or ([keys[] | select(startswith("_comment")
+                            | not)]) == ["credential_name"])
+                  and ((has("credential_name") | not)
+                       or .credential_name
+                          == "EMULATION_GUEST_SECRET")))
+            and ((.control | has("screen_latency_bound_ms") | not)
+              or (.control.screen_latency_bound_ms
+                  | intin(100;30000)))' \
+      && jqok 'def cred: if type == "object"
+                  then (.auth | if type == "object"
+                        then (.credential_name // "") else "" end)
+                  else "" end;
+                ((.emulation.control | cred) as $emu
+                 | $emu == "" or ($emu != (.control | cred)
+                    and $emu != ((.control
+                      | if type == "object" then .challenge
+                        else {} end) | cred)))'; } \
+      || reject "config-emulation-control-auth want=EMULATION_GUEST_SECRET-reference-only-separate"
+  fi
+  if ! jq -e '
+      (((.logs | has("host_source")) | not)
+        or .logs.host_source == "emulator")
+      and (((.logs | has("kernel_source")) | not)
+        or .logs.kernel_source == "guest-kernel")
+      and (((.logs | has("logcat_source")) | not)
+        or .logs.logcat_source == "guest-logcat")' \
+      <<<"$emu_json" >/dev/null 2>&1; then
+    reject "config-emulation-logs-source"
+  fi
+fi
+
 # 6. no template field is default-filled (#216): absent top/grafana/
 # inspection fields and a source without plantable reject by name,
 # identical to clean/log_agent.py config-missing-field.
@@ -303,7 +443,36 @@ while IFS= read -r field; do
   reject "config-missing-field field=$field"
 done < <(jq -r '
   ((["attempt","grafana","sources","inspection","runtime_tests",
-     "control"] - keys)[]),
+     "control","emulation"] - keys)[]),
+  (if (.emulation|type)=="object" then
+     ((["enabled","route","host_arch","guest_arch","probe_required",
+        "resources","boot","control","logs"]
+      - (.emulation|keys))[] | "emulation.\(.)") else empty end),
+  (if (.emulation.resources|type)=="object" then
+     ((["vcpu","ram_mb","display"]
+      - (.emulation.resources|keys))[]
+      | "emulation.resources.\(.)") else empty end),
+  (if (.emulation.resources.display|type)=="object" then
+     ((["width","height","dpi"]
+      - (.emulation.resources.display|keys))[]
+      | "emulation.resources.display.\(.)") else empty end),
+  (if (.emulation.boot|type)=="object" then
+     ((["install_timeout_s","boot_timeout_s","stability_window_s",
+        "guest_silence_bound_s"]
+      - (.emulation.boot|keys))[]
+      | "emulation.boot.\(.)") else empty end),
+  (if (.emulation.control|type)=="object" then
+     ((["route","auth","screen_latency_bound_ms"]
+      - (.emulation.control|keys))[]
+      | "emulation.control.\(.)") else empty end),
+  (if (.emulation.control.auth|type)=="object" then
+     ((["credential_name"]
+      - (.emulation.control.auth|keys))[]
+      | "emulation.control.auth.\(.)") else empty end),
+  (if (.emulation.logs|type)=="object" then
+     ((["host_source","kernel_source","logcat_source"]
+      - (.emulation.logs|keys))[]
+      | "emulation.logs.\(.)") else empty end),
   (if (.control|type)=="object" then
      ((["enabled","route","fallback_route","host_pattern","auth",
         "heartbeat_max_gap_s","latency_bound_s","challenge"]

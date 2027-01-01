@@ -736,7 +736,8 @@ def test_known_gaps_live_234():
         issues = os.path.join(td, "issues.json")
         with open(issues, "w") as f:
             _json.dump([{"number": n} for n in
-                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477)]
+                        (207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                         546, 547, 548, 549, 550, 551, 552, 553)]
                        + [{"number": 235, "pull_request": {}}], f)
         cwd = os.getcwd()
         os.chdir(ROOT)
@@ -801,7 +802,8 @@ def test_known_gaps_377_fold_exact():
     # base+test: PLAN there lacks 373/374/377 and the records do
     # not exist, so this asserts by name before the fold lands.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     for run in ("51863358813", "51873195332"):
@@ -827,7 +829,8 @@ def test_known_gaps_357_359_fold_exact():
     for n in (357, 359):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_357_359_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # terminal evidence stays in the records the fixes corrected
@@ -853,7 +856,8 @@ def test_known_gaps_435_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 435 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
@@ -944,7 +948,8 @@ def test_known_gaps_412_fold_exact():
     # check asserts by name before this fold lands; manual completed
     # transition for 412 follows merge, never a closing keyword.
     plan_text = open(os.path.join(ROOT, "PLAN.md")).read()
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1120,7 +1125,8 @@ def test_known_gaps_417_fold_exact():
             f"test_known_gaps_417_fold_exact #{n} still listed"
     assert not re.search(r"(?m)^\s*-\s+#420(?:\s|$)", gaps), \
         "test_known_gaps_417_fold_exact #420 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1215,7 +1221,8 @@ def test_known_gaps_420_fold_exact():
     for n in (412, 417):
         assert not re.search(rf"(?m)^-\s+#{n}(?:\s|$)", gaps), \
             f"test_known_gaps_420_fold_exact #{n} still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1238,7 +1245,8 @@ def test_known_gaps_445_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^-\s+#445(?:\s|$)", gaps), \
         "test_known_gaps_445_fold_exact #445 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     record = open(os.path.join(
@@ -1272,7 +1280,8 @@ def test_known_gaps_461_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^- #461 ", gaps), \
         "test_known_gaps_461_fold_exact #461 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     # pin complete record identity, not shape only: a
@@ -2258,7 +2267,7 @@ def test_tpkg_tpkg_gov_01_complete():
     assert gov.check_docs(ROOT) == [], gov.check_docs(ROOT)
     # #266 audit follow-up: AGENTS Known-gaps pointer, no duplication
     test_agents_known_gaps_pointer_266()
-    assert gov.PLAN_MIN_NON_GAP_CHARS == 91092
+    assert gov.PLAN_MIN_NON_GAP_CHARS == 172563
     assert gov.REVIEWER_BOTS == (
         "coderabbitai[bot]", "cubic-dev-ai[bot]", "sourcery-ai[bot]",
         "deepsource-io[bot]", "github-actions[bot]")
@@ -4907,7 +4916,7 @@ def test_mutmut_207_equivalents_partition_exact():
     assert len(bullets) == len(rows), \
         f"equivalents partition bullets {len(bullets)} (#207)"
     got = [(int(i), loc) for i, loc, _ in rows]
-    assert got == [(899, "clean/log_agent.py:823"), (1517, "clean/log_agent.py:1252"), (2352, "clean/log_agent.py:1974"), (2415, "clean/log_agent.py:2035"), (2420, "clean/log_agent.py:2039"), (2602, "clean/log_agent.py:2158"), (2603, "clean/log_agent.py:2176"), (2604, "clean/log_agent.py:2176"), (3535, "clean/log_agent.py:2725"), (4579, "clean/coverage_gate.py:158"), (4733, "clean/coverage_gate.py:352"), (4914, "mutmut_merge.py:91"), (5164, "tools/governance_gate.py:188"), (5232, "tools/governance_gate.py:267"), (5418, "tools/governance_gate.py:481"), (5509, "tools/governance_gate.py:548"), (5515, "tools/governance_gate.py:553"), (5519, "tools/governance_gate.py:557"), (5542, "tools/governance_gate.py:574"), (5555, "tools/governance_gate.py:583"), (5613, "tools/governance_gate.py:621"), (5629, "tools/governance_gate.py:633"), (5633, "tools/governance_gate.py:640"), (5646, "tools/governance_gate.py:654"), (5675, "tools/governance_gate.py:673"), (5718, "tools/governance_gate.py:708"), (5775, "tools/governance_gate.py:752"), (5818, "tools/governance_gate.py:771"), (5837, "tools/governance_gate.py:789"), (5852, "tools/governance_gate.py:814"), (5883, "tools/governance_gate.py:850"), (5895, "tools/governance_gate.py:855"), (5899, "tools/governance_gate.py:856"), (5918, "tools/governance_gate.py:866"), (5922, "tools/governance_gate.py:867"), (5955, "tools/governance_gate.py:882"), (5967, "tools/governance_gate.py:885"), (6240, "tools/governance_gate.py:1077"), (6259, "tools/governance_gate.py:1093"), (6298, "tools/governance_gate.py:1123"), (6312, "tools/governance_gate.py:1144"), (6338, "tools/governance_gate.py:1159"), (6416, "tools/governance_gate.py:1199"), (6525, "tools/governance_gate.py:1287"), (6581, "tools/governance_gate.py:1345"), (6583, "tools/governance_gate.py:1346"), (6585, "tools/governance_gate.py:1347"), (6590, "tools/governance_gate.py:1349"), (6638, "tools/governance_gate.py:1393"), (6651, "tools/governance_gate.py:1397"), (6675, "tools/governance_gate.py:1422"), (6752, "tools/governance_gate.py:1477"), (6759, "tools/governance_gate.py:1479"), (7052, "tools/validate_dispatch_inputs.py:9"), (7417, "tools/mutmut_grafana.py:284"), (7600, "tools/mutmut_grafana.py:454"), (7768, "tools/mutmut_grafana.py:621"), (8028, "tools/mutmut_silence_watchdog.py:217"), (8029, "tools/mutmut_silence_watchdog.py:217"), (8032, "tools/mutmut_silence_watchdog.py:218"), (8036, "tools/mutmut_silence_watchdog.py:226"), (8038, "tools/mutmut_silence_watchdog.py:227"), (8039, "tools/mutmut_silence_watchdog.py:227"), (8040, "tools/mutmut_silence_watchdog.py:227"), (8041, "tools/mutmut_silence_watchdog.py:228"), (8042, "tools/mutmut_silence_watchdog.py:228"), (8044, "tools/mutmut_silence_watchdog.py:229"), (8045, "tools/mutmut_silence_watchdog.py:230"), (8046, "tools/mutmut_silence_watchdog.py:230"), (8047, "tools/mutmut_silence_watchdog.py:230")], \
+    assert got == [(899, "clean/log_agent.py:1048"), (1517, "clean/log_agent.py:1477"), (2352, "clean/log_agent.py:2199"), (2415, "clean/log_agent.py:2260"), (2420, "clean/log_agent.py:2264"), (2602, "clean/log_agent.py:2383"), (2603, "clean/log_agent.py:2401"), (2604, "clean/log_agent.py:2401"), (3535, "clean/log_agent.py:2950"), (4579, "clean/coverage_gate.py:158"), (4733, "clean/coverage_gate.py:352"), (4914, "mutmut_merge.py:91"), (5164, "tools/governance_gate.py:188"), (5232, "tools/governance_gate.py:267"), (5418, "tools/governance_gate.py:481"), (5509, "tools/governance_gate.py:548"), (5515, "tools/governance_gate.py:553"), (5519, "tools/governance_gate.py:557"), (5542, "tools/governance_gate.py:574"), (5555, "tools/governance_gate.py:583"), (5613, "tools/governance_gate.py:621"), (5629, "tools/governance_gate.py:633"), (5633, "tools/governance_gate.py:640"), (5646, "tools/governance_gate.py:654"), (5675, "tools/governance_gate.py:673"), (5718, "tools/governance_gate.py:708"), (5775, "tools/governance_gate.py:752"), (5818, "tools/governance_gate.py:771"), (5837, "tools/governance_gate.py:789"), (5852, "tools/governance_gate.py:814"), (5883, "tools/governance_gate.py:850"), (5895, "tools/governance_gate.py:855"), (5899, "tools/governance_gate.py:856"), (5918, "tools/governance_gate.py:866"), (5922, "tools/governance_gate.py:867"), (5955, "tools/governance_gate.py:882"), (5967, "tools/governance_gate.py:885"), (6240, "tools/governance_gate.py:1077"), (6259, "tools/governance_gate.py:1093"), (6298, "tools/governance_gate.py:1123"), (6312, "tools/governance_gate.py:1144"), (6338, "tools/governance_gate.py:1159"), (6416, "tools/governance_gate.py:1199"), (6525, "tools/governance_gate.py:1287"), (6581, "tools/governance_gate.py:1345"), (6583, "tools/governance_gate.py:1346"), (6585, "tools/governance_gate.py:1347"), (6590, "tools/governance_gate.py:1349"), (6638, "tools/governance_gate.py:1393"), (6651, "tools/governance_gate.py:1397"), (6675, "tools/governance_gate.py:1422"), (6752, "tools/governance_gate.py:1477"), (6759, "tools/governance_gate.py:1479"), (7052, "tools/validate_dispatch_inputs.py:9"), (7417, "tools/mutmut_grafana.py:284"), (7600, "tools/mutmut_grafana.py:454"), (7768, "tools/mutmut_grafana.py:621"), (8028, "tools/mutmut_silence_watchdog.py:217"), (8029, "tools/mutmut_silence_watchdog.py:217"), (8032, "tools/mutmut_silence_watchdog.py:218"), (8036, "tools/mutmut_silence_watchdog.py:226"), (8038, "tools/mutmut_silence_watchdog.py:227"), (8039, "tools/mutmut_silence_watchdog.py:227"), (8040, "tools/mutmut_silence_watchdog.py:227"), (8041, "tools/mutmut_silence_watchdog.py:228"), (8042, "tools/mutmut_silence_watchdog.py:228"), (8044, "tools/mutmut_silence_watchdog.py:229"), (8045, "tools/mutmut_silence_watchdog.py:230"), (8046, "tools/mutmut_silence_watchdog.py:230"), (8047, "tools/mutmut_silence_watchdog.py:230")], \
         f"equivalents partition rows {got} (#207)"
 
 # [utest->req~req-051~1]
@@ -5294,7 +5303,7 @@ def test_kill_207_proof52023241288_other_partition_exact():
                      if l.startswith("- ")]
         if hashlib.sha256(
                 "\n".join(row_lines).encode()).hexdigest() != \
-                "eeb82ffdfaafed4c1bfe57e660b5ecd8fffe8425dc2933268c0527e31bc7e642":
+                "13040f07b7a8bf196d8e54e125c22368c69fac66f84f170723d0981771d0f85f":
             return "other partition row pin (#207)"
         return None
     assert validate(section) is None, validate(section)
@@ -5793,7 +5802,8 @@ def test_known_gaps_464_465_467_fold_exact():
             f"test_known_gaps_464_465_467_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#464(?:\s|$)", "-  #464 x"), \
         "test_known_gaps_464_465_467_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_464_465_467_fold_exact listed {listed}"
@@ -5825,7 +5835,8 @@ def test_known_gaps_480_482_fold_exact():
             f"test_known_gaps_480_482_fold_exact #{n} still listed"
     assert re.search(r"(?m)^-\s+#480(?:\s|$)", "-  #480 x"), \
         "test_known_gaps_480_482_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_480_482_fold_exact listed {listed}"
@@ -5861,7 +5872,8 @@ def test_known_gaps_406_fold_exact():
             f"test_known_gaps_406_fold_exact #{n} still listed"
     assert re.search(r"(?m)^\s*-\s+#406(?:\s|$)", "  -  #406 x"), \
         "test_known_gaps_406_fold_exact whitespace control"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == open_set, \
         f"test_known_gaps_406_fold_exact listed {listed}"
@@ -5907,7 +5919,7 @@ def test_runner_control_req_063_489_exact():
                    "[TPKG-LIVE-09 \u00b7 COMPLETE",
                    "52613578028",
                    "| Live log watch | 11/11 |",
-                   "| **Total** | **116/125 = 92.8%** |"):
+                   "| **Total** | **116/133 = 87.2%** |"):
         assert needle in funcs, f"req-063 funcs missing: {needle}"
 
 
@@ -5952,7 +5964,7 @@ def test_runner_control_req_064_template_exact():
                    "[TPKG-LIVE-10 \u00b7 COMPLETE",
                    "live proof run 52759862842",
                    "| Live log watch | 11/11 |",
-                   "| **Total** | **116/125 = 92.8%** |"):
+                   "| **Total** | **116/133 = 87.2%** |"):
         assert needle in funcs, f"req-064 funcs missing: {needle}"
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     for n in (493, 495, 496, 497, 498, 499, 500, 501):
@@ -6190,7 +6202,8 @@ def test_known_gaps_517_fold_exact():
     gaps = plan_text.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert not re.search(r"(?m)^-\s+#517(?:\s|$)", gaps), \
         "test_known_gaps_517_fold_exact #517 still listed"
-    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
+    open_set = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
+                     546, 547, 548, 549, 550, 551, 552, 553]
     assert gov.check_known_gaps(plan_text, open_set) == [], \
         gov.check_known_gaps(plan_text, open_set)
     prose = "\n".join(line for line in gaps.splitlines()
