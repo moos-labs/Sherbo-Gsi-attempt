@@ -6077,6 +6077,65 @@ def test_reconstructed_readback_517_exact():
     # a non-reconstructed record claims no exemption to verify
     bare = record.replace("Reconstructed:", "Note:")
     assert gov.check_reconstructed_readback(bare, []) == []
+    # backdating cannot bypass: a run present in the payload is
+    # verified whatever Started claims, and a Terminal backdated
+    # before the source epoch against a post-epoch run rejects
+    backdated = record.replace("Started: 2027-01-02T09:26:43Z",
+                               "Started: 2026-12-25T06:50:44Z")
+    assert gov.check_reconstructed_readback(
+        backdated, [dict(run, conclusion="success")], jobs) == [
+        "live-log-record-reconstructed-mismatch:"
+        "52721040105:conclusion"]
+    back_term = record.replace("Terminal: 2027-01-02T09:29:12Z",
+                               "Terminal: 2026-12-30T09:29:12Z")
+    assert "live-log-record-reconstructed-mismatch:" \
+        "52721040105:terminal" in \
+        gov.check_reconstructed_readback(back_term, [run], jobs)
+    # source tokens are standalone and exactly one each: embedded
+    # or duplicated/conflicting tokens reject by name, and a
+    # digest with trailing junk is not a digest
+    embedded = record.replace("github-run=52721040105",
+                              "notgithub-run=52721040105")
+    assert ("live-log-record-reconstructed-source-missing:"
+            "github-run") in gov.check_live_log_record(embedded)
+    dup = record.replace("github-jobs=111,222",
+                         "github-jobs=111,222 github-jobs=999")
+    assert ("live-log-record-reconstructed-source-duplicate:"
+            "github-jobs") in gov.check_live_log_record(dup)
+    trailing = record.replace("loki-sha256=" + digest,
+                              "loki-sha256=" + digest + "g")
+    assert ("live-log-record-reconstructed-source-missing:"
+            "loki-sha256") in gov.check_live_log_record(trailing)
+    # CLI level: live-records rejects a reconstructed record
+    # whose run is absent from the payload, passes a verified one
+    import contextlib, io, json as _json
+    def run_cli(argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gov.main(argv)
+        return rc, buf.getvalue()
+    with tempfile.TemporaryDirectory() as td:
+        recdir = os.path.join(td, "records")
+        os.makedirs(recdir)
+        with open(os.path.join(recdir, "52721040105.md"), "w") as f:
+            f.write(record)
+        runs_path = os.path.join(td, "runs.json")
+        jobs_path = os.path.join(td, "jobs.json")
+        with open(jobs_path, "w") as f:
+            _json.dump({"52721040105": [111, 222]}, f)
+        with open(runs_path, "w") as f:
+            _json.dump([], f)
+        rc, out = run_cli(["governance_gate.py", "live-records",
+                           runs_path, recdir,
+                           "2027-01-02T12:00:00Z", jobs_path])
+        assert rc == 1 and ("live-log-record-reconstructed-"
+                            "run-unknown:52721040105") in out, out
+        with open(runs_path, "w") as f:
+            _json.dump([run], f)
+        assert run_cli(["governance_gate.py", "live-records",
+                        runs_path, recdir,
+                        "2027-01-02T12:00:00Z", jobs_path]) == \
+            (0, "live-records PASS\n")
     # docs pin the source-ID shape, grandfathering and the
     # merge-path rule (fixtures+governance green alone is never
     # clean while a current-head P2/pr-agent failure stands)

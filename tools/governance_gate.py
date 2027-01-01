@@ -1813,10 +1813,13 @@ def _checkpoint_slug_ok(value, workflow):
 # keep their line numbers.
 RECONSTRUCTED_SOURCE_EPOCH = "2027-01-01T00:00:00Z"
 _SOURCE_PATTERNS = (
-    ("github-run", r"github-run=(\d+)(?![\w-])"),
-    ("github-jobs", r"github-jobs=(\d+(?:,\d+)*)(?![\w,-])"),
-    ("loki-source", r"loki-source=([a-z0-9][a-z0-9-]*)(?![\w-])"),
-    ("loki-sha256", r"loki-sha256=([0-9a-f]{64})(?![0-9a-f])"),
+    ("github-run", r"(?<![\w-])github-run=(\d+)(?![\w-])"),
+    ("github-jobs",
+     r"(?<![\w-])github-jobs=(\d+(?:,\d+)*)(?![\w,-])"),
+    ("loki-source",
+     r"(?<![\w-])loki-source=([a-z0-9][a-z0-9-]*)(?![\w-])"),
+    ("loki-sha256",
+     r"(?<![\w-])loki-sha256=([0-9a-f]{64})(?![\w-])"),
 )
 
 
@@ -1828,6 +1831,10 @@ def _reconstructed_source_errors(recon, fields, terminal):
     errors = []
     found = {}
     for field, pattern in _SOURCE_PATTERNS:
+        if len(re.findall(rf"(?<![\w-]){field}=", marker)) > 1:
+            errors.append(
+                "live-log-record-reconstructed-source-duplicate:"
+                + field)
         m = re.search(pattern, marker)
         if m is None:
             errors.append(
@@ -1858,10 +1865,6 @@ def check_reconstructed_readback(text, runs, jobs_by_run=None):
         m = re.search(rf"(?m)^{re.escape(name)}:[ \t]*(.*)$",
                       text or "")
         fields[name] = m.group(1).strip() if m else ""
-    started = _parse_ts(fields["Started"])
-    if started is not None and started < _parse_ts(RECORD_EPOCH):
-        # outside the fetched payload window (grandfathered)
-        return []
     if not fields["Run"].isdigit():
         return []
     rid = int(fields["Run"])
@@ -1869,6 +1872,13 @@ def check_reconstructed_readback(text, runs, jobs_by_run=None):
                 if isinstance(r, dict) and r.get("id") == rid),
                None)
     if run is None:
+        started = _parse_ts(fields["Started"])
+        if started is not None and started < _parse_ts(
+                RECORD_EPOCH):
+            # outside the fetched payload window (grandfathered);
+            # a run present in the payload is verified whatever
+            # Started claims, so backdating cannot bypass
+            return []
         return [f"live-log-record-reconstructed-run-unknown:{rid}"]
     checks = (
         ("workflow", fields["Workflow"] == run.get("name")),
@@ -1884,12 +1894,20 @@ def check_reconstructed_readback(text, runs, jobs_by_run=None):
     errors = [f"live-log-record-reconstructed-mismatch:"
               f"{rid}:{field}" for field, ok in checks if not ok]
     terminal = _parse_ts(fields["Terminal"])
-    if terminal is not None and terminal >= _parse_ts(
-            RECONSTRUCTED_SOURCE_EPOCH):
+    run_terminal = _parse_ts(run.get("updated_at") or "")
+    epoch = _parse_ts(RECONSTRUCTED_SOURCE_EPOCH)
+    if run_terminal is not None and run_terminal >= epoch and \
+            (terminal is None or terminal < epoch):
+        # Terminal backdated before the source epoch against a
+        # post-epoch run: source IDs cannot be evaded by dating
+        errors.append(
+            f"live-log-record-reconstructed-mismatch:{rid}:terminal")
+    if (terminal is not None and terminal >= epoch) or \
+            (run_terminal is not None and run_terminal >= epoch):
         marker = re.search(r"(?m)^Reconstructed:[ \t]*(.*)$",
                            text or "")
         claimed = re.search(
-            r"github-jobs=(\d+(?:,\d+)*)(?![\w,-])",
+            r"(?<![\w-])github-jobs=(\d+(?:,\d+)*)(?![\w,-])",
             marker.group(1) if marker else "")
         actual = None
         for key in (rid, str(rid)):

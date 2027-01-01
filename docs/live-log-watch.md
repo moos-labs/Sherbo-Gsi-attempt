@@ -120,7 +120,17 @@ source IDs — their markers predate the shape and rewriting them
 would fabricate digests nobody computed — but the GitHub
 readback cross-check binds them all the same; records started
 before the record epoch are grandfathered from readback too,
-outside the fetched payload window. Merge path (#517): green
+outside the fetched payload window — by name, the only such
+records are 51742601572, 51742605536, 51747823462 and
+51747828688 (all started 2026-12-25 before 08:08:11Z, none of
+them reconstructed); every reconstructed record on main
+validates against the live payload. Backdating Started or
+Terminal cannot evade either bind: a run present in the payload
+is verified whatever Started claims, and a Terminal dated
+before the source epoch against a post-epoch run rejects
+`live-log-record-reconstructed-mismatch:<id>:terminal`. Source
+tokens are standalone and exactly one each; an embedded or
+duplicated token rejects by name. Merge path (#517): green
 `fixtures` + `governance` alone is never a clean merge signal
 while a current-head review P2 or a `pr-agent` failure stands
 unaddressed; the finding is fixed, rebutted with evidence, or
