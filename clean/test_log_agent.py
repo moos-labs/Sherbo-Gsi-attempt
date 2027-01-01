@@ -23597,6 +23597,15 @@ def test_req065_live_proof_record():
         raise AssertionError(
             "TPKG-LIVE-11 INCOMPLETE after deletion re-proof flip")
     assert "116/125 packages COMPLETE = 92.8%" in funcs
+    # deletion-head re-proof bound exact: tunnel + tunnel-death +
+    # fallback rerun records at deletion head, success, PROOF PASS
+    for _run in ("53103922952", "53103936438", "53105666435"):
+        _rec = open(os.path.join(
+            root, f"docs/live-log-records/{_run}.md")).read()
+        assert "Head: 6f68d860742adb73385e30b0e0c8b659b74a8de0" in _rec, _run
+        assert "Conclusion: success" in _rec, _run
+        assert "PROOF verdict=PASS reasons=none" in _rec, _run
+        assert "exact=true" in _rec, _run
     for code in ("TPKG-CHAL-11", "TPKG-CHAL-12", "TPKG-CHAL-13",
                  "TPKG-CHAL-14", "TPKG-CHAL-15", "TPKG-CHAL-16",
                  "TPKG-LIVE-11"):
