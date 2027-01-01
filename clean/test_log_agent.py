@@ -25464,6 +25464,14 @@ def _emu_route_cases(route):
             raise AssertionError("dispatch did not exit")
         except SystemExit as _e:
             assert _e.code == 1, _e.code
+        sys.argv = ["clean/log_agent.py", "owner-selector",
+                    "attempt.config.json", "--bogus"]
+        try:
+            _runpy.run_path("clean/log_agent.py",
+                            run_name="__main__")
+            raise AssertionError("owner-selector did not exit")
+        except SystemExit as _e:
+            assert _e.code == 1, _e.code
     finally:
         sys.argv = _argv
         os.environ.clear(); os.environ.update(_env)
