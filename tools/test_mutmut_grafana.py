@@ -2610,20 +2610,20 @@ def test_kill_207_smoke_51969568699_partition_exact():
         (8641, "tools/mutmut_grafana.py:1121",
          "remaining = deadline_s - (",
          "remaining = deadline_s + (", "killed", kill_ev),
-        (2468, "clean/log_agent.py:2085", '"kind"',
+        (2468, "clean/log_agent.py:2310", '"kind"',
          '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
-        (2469, "clean/log_agent.py:2085", '"heartbeat-gap"',
+        (2469, "clean/log_agent.py:2310", '"heartbeat-gap"',
          '"XXheartbeat-gapXX"', "equivalent",
          "proof:unread-dict-value"),
-        (2470, "clean/log_agent.py:2085", '"source"',
+        (2470, "clean/log_agent.py:2310", '"source"',
          '"XXsourceXX"', "equivalent",
          "proof:unread-dict-key"),
-        (3121, "clean/log_agent.py:2397", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+        (3121, "clean/log_agent.py:2622", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
          "equivalent", probe_ev),
-        (3780, "clean/log_agent.py:2975", "range(13)",
+        (3780, "clean/log_agent.py:3200", "range(13)",
          "range(14)", "equivalent",
          "proof:unreachable-iteration"),
-        (4007, "clean/log_agent.py:3084", "hb_stream > 0",
+        (4007, "clean/log_agent.py:3309", "hb_stream > 0",
          "hb_stream >= 0", "equivalent",
          "proof:clause-already-decides"),
         (5418, "tools/governance_gate.py:481", 'else ""', 'else "XXXX"', "equivalent", probe_ev),
@@ -2960,20 +2960,20 @@ def test_kill_207_smoke_51991224147_partition_exact():
          'f"XX{backlog_lines}+XX"', "killed", kill_ev),
         (8357, grafana + ":835", 'f"{tmp_bytes}+"',
          'f"XX{tmp_bytes}+XX"', "killed", kill_ev),
-        (2468, "clean/log_agent.py:2085", '"kind"',
+        (2468, "clean/log_agent.py:2310", '"kind"',
          '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
-        (2469, "clean/log_agent.py:2085", '"heartbeat-gap"',
+        (2469, "clean/log_agent.py:2310", '"heartbeat-gap"',
          '"XXheartbeat-gapXX"', "equivalent",
          "proof:unread-dict-value"),
-        (2470, "clean/log_agent.py:2085", '"source"',
+        (2470, "clean/log_agent.py:2310", '"source"',
          '"XXsourceXX"', "equivalent",
          "proof:unread-dict-key"),
-        (3121, "clean/log_agent.py:2397", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+        (3121, "clean/log_agent.py:2622", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
          "equivalent", probe_ev),
-        (3780, "clean/log_agent.py:2975", "range(13)",
+        (3780, "clean/log_agent.py:3200", "range(13)",
          "range(14)", "equivalent",
          "proof:unreachable-iteration"),
-        (4007, "clean/log_agent.py:3084", "hb_stream > 0",
+        (4007, "clean/log_agent.py:3309", "hb_stream > 0",
          "hb_stream >= 0", "equivalent",
          "proof:clause-already-decides"),
         (5418, "tools/governance_gate.py:481", 'else ""', 'else "XXXX"', "equivalent", probe_ev),
@@ -3236,20 +3236,20 @@ def test_kill_207_smoke_52009530632_partition_exact():
         (8320, grafana + ":776",
          'sample["backlog_bytes"] = backlog_bytes',
          'sample["backlog_bytes"] = None', "killed", kill_ev),
-        (2468, "clean/log_agent.py:2085", '"kind"',
+        (2468, "clean/log_agent.py:2310", '"kind"',
          '"XXkindXX"', "equivalent", "proof:unread-dict-key"),
-        (2469, "clean/log_agent.py:2085", '"heartbeat-gap"',
+        (2469, "clean/log_agent.py:2310", '"heartbeat-gap"',
          '"XXheartbeat-gapXX"', "equivalent",
          "proof:unread-dict-value"),
-        (2470, "clean/log_agent.py:2085", '"source"',
+        (2470, "clean/log_agent.py:2310", '"source"',
          '"XXsourceXX"', "equivalent",
          "proof:unread-dict-key"),
-        (3121, "clean/log_agent.py:2397", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
+        (3121, "clean/log_agent.py:2622", '"x-ratelimit-reset", ""', '"x-ratelimit-reset", "XXXX"',
          "equivalent", probe_ev),
-        (3780, "clean/log_agent.py:2975", "range(13)",
+        (3780, "clean/log_agent.py:3200", "range(13)",
          "range(14)", "equivalent",
          "proof:unreachable-iteration"),
-        (4007, "clean/log_agent.py:3084", "hb_stream > 0",
+        (4007, "clean/log_agent.py:3309", "hb_stream > 0",
          "hb_stream >= 0", "equivalent",
          "proof:clause-already-decides"),
         (5418, "tools/governance_gate.py:481", 'else ""', 'else "XXXX"', "equivalent", probe_ev),
@@ -6314,7 +6314,7 @@ def test_kill_207_proof52057864855_partition_exact():
         r"(?: -- .*)?$")
     kill_ev = ("test_kill_207_proof52057864855_"
                "diag_pressure_disk_exact:red-alone")
-    expected = [(1517, 'clean/log_agent.py:1252', 'for a in range(3):', 'for a in range(4):', 'equivalent', 'proof'), (2445, 'clean/log_agent.py:2072', 'return True', 'return False', 'equivalent', 'proof'), (2507, 'clean/log_agent.py:2102', 'done = False', 'done = None', 'equivalent', 'proof'), (2604, 'clean/log_agent.py:2176', 'echo_n = 0', 'echo_n = None', 'equivalent', 'proof'), (3097, 'clean/log_agent.py:2423', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 2):', 'equivalent', 'proof'), (3194, 'clean/log_agent.py:2483', 'for attempt in range(6):', 'for attempt in range(7):', 'equivalent', 'proof'), (3447, 'clean/log_agent.py:2726', 'result["expected_seq"] = cutoff', 'result["XXexpected_seqXX"] = cutoff', 'equivalent', 'proof'), (5852, 'tools/governance_gate.py:814', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "")', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "XXXX")', 'equivalent', 'proof'), (8324, 'tools/mutmut_grafana.py:798', 'sample["disk_free_bytes"] = \\', 'sample["XXdisk_free_bytesXX"] = \\', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9021, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = sample.get("XXram_total_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9022, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9023, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = sample.get("XXram_used_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9024, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9025, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = sample.get("XXprocsXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9026, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9035, 'tools/mutmut_grafana.py:1500', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 1', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 2', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9038, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 101.0 * used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9039, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 / used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9041, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total >= 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9042, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total > 86)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone')]
+    expected = [(1517, 'clean/log_agent.py:1477', 'for a in range(3):', 'for a in range(4):', 'equivalent', 'proof'), (2445, 'clean/log_agent.py:2297', 'return True', 'return False', 'equivalent', 'proof'), (2507, 'clean/log_agent.py:2327', 'done = False', 'done = None', 'equivalent', 'proof'), (2604, 'clean/log_agent.py:2401', 'echo_n = 0', 'echo_n = None', 'equivalent', 'proof'), (3097, 'clean/log_agent.py:2648', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 1):', 'for attempt in range(1, GH_GET_MAX_ATTEMPTS + 2):', 'equivalent', 'proof'), (3194, 'clean/log_agent.py:2708', 'for attempt in range(6):', 'for attempt in range(7):', 'equivalent', 'proof'), (3447, 'clean/log_agent.py:2951', 'result["expected_seq"] = cutoff', 'result["XXexpected_seqXX"] = cutoff', 'equivalent', 'proof'), (5852, 'tools/governance_gate.py:814', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "")', 'r"(?im)^Failing test:\\s*\\u0060?(test_\\w+)", issue_body or "XXXX")', 'equivalent', 'proof'), (8324, 'tools/mutmut_grafana.py:798', 'sample["disk_free_bytes"] = \\', 'sample["XXdisk_free_bytesXX"] = \\', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9021, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = sample.get("XXram_total_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9022, 'tools/mutmut_grafana.py:1494', 'total = sample.get("ram_total_bytes")', 'total = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9023, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = sample.get("XXram_used_bytesXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9024, 'tools/mutmut_grafana.py:1495', 'used = sample.get("ram_used_bytes")', 'used = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9025, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = sample.get("XXprocsXX")', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9026, 'tools/mutmut_grafana.py:1496', 'procs = sample.get("procs")', 'procs = None', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9035, 'tools/mutmut_grafana.py:1500', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 1', 'counts[p["shard"]] = counts.get(p["shard"], 0) + 2', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9038, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 101.0 * used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9039, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 / used / total > 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9041, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total >= 85)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone'), (9042, 'tools/mutmut_grafana.py:1502', 'and 100.0 * used / total > 85)', 'and 100.0 * used / total > 86)', 'killed', 'test_kill_207_proof52057864855_diag_pressure_disk_exact:red-alone')]
     # normalise kill evidence token in expected rows
     expected = [(i, loc, old, new, res,
                  kill_ev if res == "killed" else ev)
@@ -6346,7 +6346,7 @@ def test_kill_207_proof52057864855_partition_exact():
             ln for ln in sec.splitlines()
             if ln.startswith("- ")) + "\n"
         digest = hashlib.sha256(block.encode()).hexdigest()
-        if digest != "f8f1cbeca8086ba34cc22ca087bd5a91e53fdbbc8bcffa51360f4afdf877dba6":
+        if digest != "68c74024027c5b3aeca32a39a7e3cbc75214fbe78c37221fce4b7b5852a1d44e":
             return (f"proof52057864855 partition row-block "
                     f"sha256 {digest} (#207)")
         return None
@@ -6401,7 +6401,7 @@ def test_kill_207_proof52057864855_partition_exact():
                 "diff=`for a in range(3):`",
                 "diff=`for a in range(5):`", 1)),
             ("prose-only", section.replace(
-                first, "- 1517 clean/log_agent.py:1252: "
+                first, "- 1517 clean/log_agent.py:1477: "
                 "trust me, it is equivalent", 1))):
         assert validate(bad) is not None, \
             f"proof52057864855 partition control {label} " \
