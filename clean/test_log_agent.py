@@ -24625,7 +24625,7 @@ def _emu_route_cases(route):
     probe_fail = ("test -e /dev/kvm" if route.endswith("kvm")
                   else "modprobe binder_linux")
     ev, state, _ = _emu_run(route, fail=(probe_fail,))
-    assert "probe-failed" in ev["failures"], ev
+    assert any(f.startswith("probe-failed") for f in ev["failures"]), ev
     assert not any("emulator" == c[0] and "-avd" in c
                    for c in state["cmds"])
     assert not any(c[:2] == ["docker", "run"] for c in state["cmds"])

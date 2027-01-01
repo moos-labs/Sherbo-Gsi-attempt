@@ -5798,10 +5798,19 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
             emu, host_ram_mb, host_vcpu)
         if ev["probe_failures"] or ev["admission_failures"]:
             raise RuntimeError("emu-preflight-failed")
-        ev["install_ok"] = all(
-            runner(cmd, timeout=int(
-                emu["boot"]["install_timeout_s"]))[0] == 0
-            for cmd in plan["install_cmds"])
+        ev["install_ok"] = True
+        for cmd in plan["install_cmds"]:
+            rc, out = runner(cmd, timeout=int(
+                emu["boot"]["install_timeout_s"]))
+            if rc != 0:
+                ev["install_ok"] = False
+                detail = out.decode("utf-8", "replace").strip()
+                detail = detail.splitlines()[-1][:300] \
+                    if detail else "no-output"
+                emit("emulator", f"EMU route={route} "
+                     f"phase=install-failed cmd={' '.join(cmd)} "
+                     f"rc={rc} detail={detail}")
+                break
         if not ev["install_ok"]:
             raise RuntimeError("emu-install-failed")
         emit("emulator", f"EMU route={route} phase=install "
