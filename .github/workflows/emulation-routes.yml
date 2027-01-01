@@ -1,0 +1,195 @@
+name: emulation-routes
+# REQ-067 (#548/#549) TPKG-EMU-03/04: android-emulator-kvm and
+# redroid live proof on GitHub runners, no ROM. Boot/input/
+# screenshot/logs (Grafana emulator/guest-kernel/guest-logcat,
+# exact readback) + post-boot HMAC control chosen after the boot
+# marker, unauthenticated rejected by name. Push trigger is scoped
+# to the feature branch + this file because workflow_dispatch only
+# indexes workflows on the default branch; after merge, dispatch
+# with route choice is the route. No schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        type: choice
+        required: false
+        default: both
+        options: [both, android-emulator-kvm, redroid]
+  push:
+    branches: [feat/548-549-kvm-redroid-routes]
+    paths: [.github/workflows/emulation-routes.yml]
+permissions:
+  contents: read
+concurrency:
+  group: emulation-routes-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  kvm:
+    needs: traceability
+    if: github.event_name == 'push' || inputs.route == 'both' || inputs.route == 'android-emulator-kvm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUN_ID: emu-kvm-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUIRE_GRAFANA: "1"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: kvm route config + probe tools
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          ls "$SDK"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          which sdkmanager adb
+          ls -l /dev/kvm
+          sudo chmod 666 /dev/kvm
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.config.json"))
+          emu = cfg["emulation"]
+          emu["enabled"] = True
+          emu["route"] = "android-emulator-kvm"
+          emu["input"] = {"mode": "adb"}
+          emu["screenshot"] = {"mode": "adb-screencap"}
+          cfg["sources"] += [
+              {"name": n, "plantable": False} for n in
+              ("emulator", "guest-kernel", "guest-logcat")]
+          json.dump(cfg, open("/tmp/emu.config.json", "w"))
+          print("INPUTS OK kind=emulation-route route=android-emulator-kvm")
+          PY
+          bash tools/validate-config.sh /tmp/emu.config.json
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "emulator" "platform-tools"
+      - name: kvm boot snapshot control grafana proof
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(openssl rand -hex 16)"
+          export EMU_CONTROL_FIFO=/tmp/emu-control.fifo
+          mkfifo "$EMU_CONTROL_FIFO"
+          exec 3<>"$EMU_CONTROL_FIFO"
+          python3 -u clean/log_agent.py emulation-route /tmp/emu.config.json > /tmp/emu-route.out 2>&1 &
+          launcher=$!
+          for i in $(seq 1 120); do
+            grep -q "phase=boot boot_completed=true" /tmp/emu-route.out && break
+            grep -q "EMU-VERDICT" /tmp/emu-route.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          tail -n 50 /tmp/emu-route.out
+          python3 - <<'PY' >&3
+          import hashlib, hmac, os
+          secret = os.environ["EMULATION_GUEST_SECRET"]
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          sign("w0", "tap 10 10", key="wrong-secret")
+          sign("w1", "tap 360 640")
+          sign("w2", "type hello emu")
+          sign("w3", "key HOME")
+          sign("w4", "screenshot")
+          sign("w5", "shell echo emu-ok")
+          sign("w6", "quit")
+          PY
+          rc=0
+          wait "$launcher" || rc=$?
+          cat /tmp/emu-route.out
+          echo "launcher rc=$rc"
+          grep -q "EMU-VERDICT route=android-emulator-kvm verdict=pass" /tmp/emu-route.out
+          grep -q "phase=grafana readback=exact" /tmp/emu-route.out
+          test "$rc" -eq 0
+  redroid:
+    needs: traceability
+    if: github.event_name == 'push' || inputs.route == 'both' || inputs.route == 'redroid'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      RUN_ID: emu-redroid-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUIRE_GRAFANA: "1"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: redroid route config + adb
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          uname -m
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.config.json"))
+          emu = cfg["emulation"]
+          emu["enabled"] = True
+          emu["route"] = "redroid"
+          emu["host_arch"] = "arm64"
+          emu["guest_arch"] = "arm64"
+          emu["probe_required"] = True
+          emu["image"] = {"name": "redroid-android13",
+                          "version": "13.0.0_64only",
+                          "format": "container-image"}
+          emu["snapshot"] = {"mode": "none", "name": "none"}
+          emu["input"] = {"mode": "adb"}
+          emu["screenshot"] = {"mode": "adb-screencap"}
+          cfg["sources"] += [
+              {"name": n, "plantable": False} for n in
+              ("emulator", "guest-kernel", "guest-logcat")]
+          json.dump(cfg, open("/tmp/emu.config.json", "w"))
+          print("INPUTS OK kind=emulation-route route=redroid")
+          PY
+          bash tools/validate-config.sh /tmp/emu.config.json
+      - name: redroid probe boot control grafana proof
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(openssl rand -hex 16)"
+          export EMU_CONTROL_FIFO=/tmp/emu-control.fifo
+          mkfifo "$EMU_CONTROL_FIFO"
+          exec 3<>"$EMU_CONTROL_FIFO"
+          python3 -u clean/log_agent.py emulation-route /tmp/emu.config.json > /tmp/emu-route.out 2>&1 &
+          launcher=$!
+          for i in $(seq 1 120); do
+            grep -q "phase=boot boot_completed=true" /tmp/emu-route.out && break
+            grep -q "EMU-VERDICT" /tmp/emu-route.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          tail -n 50 /tmp/emu-route.out
+          python3 - <<'PY' >&3
+          import hashlib, hmac, os
+          secret = os.environ["EMULATION_GUEST_SECRET"]
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          sign("w0", "tap 10 10", key="wrong-secret")
+          sign("w1", "tap 360 640")
+          sign("w2", "type hello emu")
+          sign("w3", "key HOME")
+          sign("w4", "screenshot")
+          sign("w5", "shell echo emu-ok")
+          sign("w6", "quit")
+          PY
+          rc=0
+          wait "$launcher" || rc=$?
+          cat /tmp/emu-route.out
+          echo "launcher rc=$rc"
+          grep -q "EMU-VERDICT route=redroid verdict=pass" /tmp/emu-route.out
+          grep -q "phase=grafana readback=exact" /tmp/emu-route.out
+          test "$rc" -eq 0
