@@ -24766,6 +24766,23 @@ def test_req067_emulation_simulator_route():
             assert rc == 1 and any(name in l for l in out), out
             assert {s for s, _, _ in store} == {"emulator"}
             assert {t for _, _, t in store} == {"w"}
+        # parallel lanes share source=emulator: foreign lines
+        # interleaved between ours still read back exact when the
+        # complete pushed sequence lands in order (launch/verdict
+        # lines carry the unique run id and anchor the match)
+        store = []
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env_fast,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: store.append(
+                (src, line, tok)),
+            readback_fn=lambda src, tok: [
+                x for _, l, _ in store
+                for x in ("foreign lane line", l)])
+        assert rc == 0 and any(
+            "grafana-readback=exact" in l for l in out), out
         def bad_query(src, tok):
             raise RuntimeError("loki query down")
         out = []
@@ -24863,6 +24880,13 @@ def test_req067_emulation_simulator_route():
     assert "add-opens" in joined and "simulator" in joined
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
+    assert "android-all" in pom and "15-robolectric-14663667-2" in pom
+    assert "com.google.android" not in pom
+    assert "androidx.test" in pom and "monitor" in pom
+    assert "target/monitor/classes.jar:" in joined
+    assert "<artifactId>tracing</artifactId>" in pom
+    assert "maven-antrun-plugin" in pom and "monitor-1.7.2.aar" in pom
+    assert "conscrypt-openjdk-uber" in pom
     assert "junit" in pom and "4.13.2" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
