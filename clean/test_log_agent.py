@@ -24812,9 +24812,20 @@ def _emu_route_cases(route):
         assert ev["warm_boot_s"] is None, ev
         # guest died at boot + warm spawn OSError, named
         state, runner, spawn, sleep = _emu_fakes(route)
-        dead = _EmuProc(); dead.dead = True
+        class _DyingProc(_EmuProc):
+            def __init__(self):
+                super().__init__(); self.polls = 0
+            def poll(self):
+                self.polls += 1
+                return None if self.polls < 3 else 0
+        dead = _DyingProc()
+        def boot0_runner(cmd, timeout=None):
+            if "getprop" in cmd:
+                return 0, b"0\n"
+            return runner(cmd, timeout=timeout)
         ev = log_agent.emulation_run(
-            emu, secret, runner=runner, spawn=lambda cmd: dead,
+            emu, secret, runner=boot0_runner,
+            spawn=lambda cmd: dead,
             emit=lambda s, line: None, control_lines=iter([]),
             sleep=sleep, now=lambda: state["t"],
             host_ram_mb=16384, host_vcpu=4,
