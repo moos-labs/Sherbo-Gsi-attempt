@@ -53,7 +53,7 @@ TARGETS = {
 # is exact everywhere. Coverage pct keeps the pinned co_lines
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
-    "clean/log_agent.py": 3776,  # REQ-067 kvm+redroid launchers (3501 all-routes variables) (3489 declaration) (3407 after #530 clean-owner answer dispatch deletion)
+    "clean/log_agent.py": 3983,  # REQ-067 simulator #547 + kvm/redroid #548/#549
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,
