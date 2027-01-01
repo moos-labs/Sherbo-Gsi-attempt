@@ -24050,6 +24050,33 @@ def test_req067_emulation_config_validation():
                             "probe_required": probe}
         got = log_agent._validate_config(cfg)["emulation"]
         assert got["route"] == route and got["host_arch"] == host
+    # declaration normalization: absent -> default copy, integral
+    # floats normalize to int, empty auth -> missing-field by name
+    assert log_agent.emulation_declaration({}) == want
+    assert log_agent.emulation_declaration(None) == want
+    cfg = _full_cfg()
+    cfg["emulation"]["resources"]["vcpu"] = 4.0
+    cfg["emulation"]["control"]["screen_latency_bound_ms"] = 5000.0
+    decl = log_agent.emulation_declaration(cfg)
+    assert decl["resources"]["vcpu"] == 4
+    assert type(decl["resources"]["vcpu"]) is int
+    assert decl["control"]["screen_latency_bound_ms"] == 5000
+    for mutate, name in (
+            (lambda c: c["emulation"].update(guest_arch=["x86_64"]),
+             "config-emulation-route-arch"),
+            (lambda c: c["emulation"]["control"].update(auth="x"),
+             "config-emulation-control-auth"),
+            (lambda c: c["emulation"]["control"].update(auth={}),
+             "config-missing-field"),
+):
+        cfg = _full_cfg()
+        mutate(cfg)
+        try:
+            log_agent.emulation_declaration(cfg)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} not rejected")
     # enabled=true rejects by name until a route launcher lands
     # (TPKG-EMU-03): never silently ignored, sources or not
     cfg = _full_cfg(sources=[
