@@ -23,6 +23,7 @@ jobs:
       LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
       QEMU_WORKDIR: /tmp/qemu-tcg
+      QEMU_TIMEOUT_S: "240"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2

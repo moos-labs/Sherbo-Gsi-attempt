@@ -24426,7 +24426,7 @@ def test_req067_emulation_simulator_route():
     # rejects config-emulation-enabled in BOTH validators (parity)
     _vars = {
         "simulator": ({"name": "robolectric-android-all",
-                       "version": "robolectric-4.18.1-sdk34",
+                       "version": "robolectric-4.18.1-sdk35",
                        "format": "jar"},
                       {"mode": "none", "name": "none"},
                       {"mode": "semantic"}, {"mode": "semantic-tree"}),
@@ -24781,6 +24781,8 @@ def test_req067_emulation_simulator_route():
     pom = open(os.path.join(root, "simulator", "pom.xml")).read()
     assert "org.robolectric" in pom and "4.18.1" in pom
     assert "junit" in pom and "4.13.2" in pom
+    assert "android-all" in pom and "15-robolectric-14663667-2" in pom
+    assert "conscrypt-openjdk-uber" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
         "SimulatorHarnessTest.java")).read()
@@ -24817,7 +24819,7 @@ def test_req067_emulation_qemu_tcg_route():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _vars = {
         "simulator": ({"name": "robolectric-android-all",
-                       "version": "robolectric-4.18.1-sdk34",
+                       "version": "robolectric-4.18.1-sdk35",
                        "format": "jar"},
                       {"mode": "none", "name": "none"},
                       {"mode": "semantic"}, {"mode": "semantic-tree"}),

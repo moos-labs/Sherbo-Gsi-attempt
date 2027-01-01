@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config;
  * the controller streams realtime to Grafana.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34, manifest = Config.NONE)
+@Config(sdk = 35, manifest = Config.NONE)
 public class SimulatorHarnessTest {
 
   public static class AppActivity extends Activity {

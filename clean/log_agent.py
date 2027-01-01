@@ -6061,6 +6061,33 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
     if stability_s is None:
         stability_s = decl["boot"]["stability_window_s"]
     lines = []
+    # Grafana push is ~0.8s/line synchronous; guest kernel volume
+    # would stall serial drain + ack deadlines, so pushes queue to
+    # one worker (order exact), flushed before verdict, failure
+    # named at flush, never masked.
+    push_queue = queue.Queue()
+    push_errors = []
+    def push_worker():
+        while True:
+            item = push_queue.get()
+            if item is None:
+                push_queue.task_done()
+                return
+            try:
+                push_fn(item[0], item[1])
+            except Exception as e:
+                push_errors.append(
+                    f"source={item[0]} detail={e}")
+            push_queue.task_done()
+    if push_fn is not None:
+        threading.Thread(target=push_worker, daemon=True).start()
+    def flush_push():
+        if push_fn is None:
+            return
+        push_queue.join()
+        if push_errors:
+            raise RuntimeError(
+                "REJECT qemu-log-push-failed " + push_errors[0])
     def make_out(source):
         def out(line):
             lines.append(line)
@@ -6069,12 +6096,7 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
             else:
                 print(line, flush=True)
             if push_fn is not None:
-                try:
-                    push_fn(source, line)
-                except Exception as e:
-                    raise RuntimeError(
-                        "REJECT qemu-log-push-failed "
-                        f"source={source} detail={e}")
+                push_queue.put((source, line))
         return out
     out = make_out(decl["logs"]["host_source"])
     guest_out = make_out(decl["logs"]["kernel_source"])
@@ -6164,8 +6186,10 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
                 f"ack=true run={RUN}")
     except RuntimeError:
         guest.kill()
+        flush_push()
         raise
     teardown = guest.teardown()
+    flush_push()
     out(f"EMULATION qemu-tcg verdict PASS route=qemu-tcg "
         f"boot_ready_s={boot_s:.2f} acks={acks} anr_count=0 "
         f"snapshot={snapshot} screenshot_bytes={shot_bytes} "
