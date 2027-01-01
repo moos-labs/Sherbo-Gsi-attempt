@@ -5617,7 +5617,7 @@ def emulation_route_plan(emu):
                            f"{disp['dpi']} >> "
                            "\"${ANDROID_AVD_HOME:-"
                            "$HOME/.android/avd}/emu.avd/"
-                           "config.ini\""],
+                           "config.ini\""]],
             launch_cmd=launch + ["-no-snapshot-load"],
             warm_cmd=launch + ["-snapshot", emu["snapshot"]["name"]],
             teardown_cmd=["adb", "-s", "emulator-5554", "emu",
