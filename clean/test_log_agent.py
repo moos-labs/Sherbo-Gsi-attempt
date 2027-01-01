@@ -24943,7 +24943,12 @@ class _EmuProc:
             self.dead = True
 
     def wait(self, timeout=None):
+        if not self.dead and timeout is not None:
+            raise TimeoutError("guest ignores terminate")
         return 0 if self.dead else None
+
+    def kill(self):
+        self.dead = True
 
 
 def _emu_fakes(route, fail=(), boot="1", stubborn=False):

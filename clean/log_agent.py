@@ -6121,6 +6121,16 @@ def _emu_wait_boot(emu, plan, runner, proc, sleep, now, emit):
             return False, True, alive
         sleep(2)
 
+def _emu_stop(proc):
+    """Terminate guest host process; kill if it ignores SIGTERM
+    (emulator snapshot shutdown can exceed 30s, named not raised)."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=30)
+    except Exception:
+        proc.kill(); proc.wait()
+
+
 def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                   sleep, now, host_ram_mb, host_vcpu, readback):
     plan = emulation_route_plan(emu)
@@ -6202,7 +6212,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                             "snapshot", "save",
                             emu["snapshot"]["name"]])[0] == 0
             runner(plan["teardown_cmd"])
-            proc.terminate(); proc.wait(timeout=30)
+            _emu_stop(proc)
             try:
                 proc = spawn(plan["warm_cmd"])
             except OSError:
@@ -6274,7 +6284,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         if route == "android-emulator-kvm":
             runner(plan["teardown_cmd"])
             if proc is not None:
-                proc.terminate(); proc.wait(timeout=30)
+                _emu_stop(proc)
                 if proc.poll() is None:
                     ev["teardown_leaks"].append(
                         "emulator-process-alive")

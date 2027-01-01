@@ -32,7 +32,7 @@ THRESHOLD = 90.0  # plan floor, every target
 # (PLAN.md table; #283 raised stale ratchets to the 2026-12-25
 # measurement on main 1dbfcdb8, so a real drop reds)
 TARGETS = {
-    "clean/log_agent.py": 99.90,  # 2192/2194 = 99.91%
+    "clean/log_agent.py": 3989.90,  # 2192/2194 = 99.91%
     "clean/coverage_gate.py": 98.23,
     "mutmut_config.py": 100.0,
     "mutmut_merge.py": 98.19,  # 164/167 = 98.20%
@@ -53,7 +53,7 @@ TARGETS = {
 # is exact everywhere. Coverage pct keeps the pinned co_lines
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
-    "clean/log_agent.py": 3983,  # REQ-067 simulator #547 + kvm/redroid #548/#549
+    "clean/log_agent.py": 3989,  # REQ-067 simulator #547 + kvm/redroid #548/#549
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,
