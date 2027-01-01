@@ -24948,7 +24948,8 @@ class _EmuProc:
         return 0 if self.dead else None
 
     def kill(self):
-        self.dead = True
+        if not self.stubborn:
+            self.dead = True
 
 
 def _emu_fakes(route, fail=(), boot="1", stubborn=False):
