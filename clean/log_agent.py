@@ -5907,8 +5907,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if cmd == "watch":  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
-    if cmd == "emulation-simulator":
-        sys.exit(simulator_cli(sys.argv[2:], os.environ, cfg=CONFIG))
+    if cmd == "emulation-simulator": sys.exit(simulator_cli(sys.argv[2:], os.environ, cfg=CONFIG))
     if cmd == "control-controller":
         sys.exit(control_controller_cli(
             sys.argv[2:3], os.environ, cfg=CONFIG))
