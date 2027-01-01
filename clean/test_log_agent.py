@@ -25419,6 +25419,23 @@ def _emu_route_cases(route):
         host_ram_mb=16384, host_vcpu=4,
         readback=lambda line: True)
     assert "install-failed" in ev["failures"], ev
+    if route == "android-emulator-kvm":
+        # warm relaunch boot timeout named snapshot-failed
+        state, runner, spawn, sleep = _emu_fakes(route)
+        saved = {"done": False}
+        def warm0_runner(cmd, timeout=None):
+            if "snapshot" in cmd and "save" in cmd:
+                saved["done"] = True
+            if saved["done"] and "getprop" in cmd:
+                return 0, b"0\n"
+            return runner(cmd, timeout=timeout)
+        ev = log_agent.emulation_run(
+            emu, secret, runner=warm0_runner, spawn=spawn,
+            emit=lambda s, line: None, control_lines=iter([]),
+            sleep=sleep, now=lambda: state["t"],
+            host_ram_mb=16384, host_vcpu=4,
+            readback=lambda line: True)
+        assert "snapshot-failed" in ev["failures"], ev
     # CLI: no argv (disabled default), no-token emit/readback,
     # readback poll exhausts, default runner OSError named
     assert log_agent.emulation_route_cli(
@@ -25465,6 +25482,28 @@ def _emu_route_cases(route):
                          "EMU_CONTROL_FIFO": fifo2},
             sleep=sleep, now=lambda: state["t"])
         assert rc == 1, rc
+        # stdin control channel (no FIFO env)
+        import io as _io
+        state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
+        log_agent.subprocess.run = lambda cmd, \
+            capture_output=True, timeout=None: \
+            _types.SimpleNamespace(
+                returncode=fake_runner(cmd, timeout=timeout)[0],
+                stdout=fake_runner(cmd, timeout=timeout)[1],
+                stderr=b"")
+        log_agent.subprocess.Popen = lambda cmd, stdout=None, \
+            stderr=None: fake_spawn(cmd)
+        orig_stdin = log_agent.sys.stdin
+        try:
+            log_agent.sys.stdin = _io.StringIO(
+                _emu_sign("wrong", "s0", "tap 1 1") + "\n" +
+                _emu_sign(secret, "s1", "quit") + "\n")
+            rc = log_agent.emulation_route_cli(
+                [cfg_path], {"EMULATION_GUEST_SECRET": secret},
+                sleep=sleep, now=lambda: state["t"])
+            assert rc == 0, rc
+        finally:
+            log_agent.sys.stdin = orig_stdin
     finally:
         log_agent.subprocess.run = orig_run
         log_agent.subprocess.Popen = orig_popen
