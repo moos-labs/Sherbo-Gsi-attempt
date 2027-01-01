@@ -388,7 +388,8 @@ def _validate_emulation(cfg, sources=()):
             "pinned=redroid-only")
     if (("vcpu" in res and not _emu_int(res["vcpu"], 1, _vars[6]))
             or ("ram_mb" in res and not _emu_int(
-                res["ram_mb"], _vars[7], _vars[5]))
+                res["ram_mb"], _vars[7],
+                _vars[5]))
             or ("width" in disp and not _emu_int(disp["width"], 320, 1440))
             or ("height" in disp
                 and not _emu_int(disp["height"], 480, 2560))
