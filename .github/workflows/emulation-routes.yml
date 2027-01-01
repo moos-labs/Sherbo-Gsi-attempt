@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 22.
+# with route choice is the route. No schedule. Live rerun 23.
 on:
   workflow_dispatch:
     inputs:
@@ -208,6 +208,26 @@ jobs:
       - name: uncovered lines diagnostic
         timeout-minutes: 12
         run: |
-          python3 -m trace --count --summary --coverdir=/tmp/cov clean/test_log_agent.py > /tmp/trace.out 2>&1 || true
-          tail -5 /tmp/trace.out
-          grep -n ">>>>>>" /tmp/cov/clean.log_agent.cover || true
+          python3 - <<'PY'
+          import sys, runpy, ast
+          seen = set()
+          def tracer(frame, event, arg):
+              if frame.f_code.co_filename.endswith(
+                      "clean/log_agent.py"):
+                  seen.add(frame.f_lineno)
+                  return tracer
+              return None
+          sys.settrace(tracer)
+          try:
+              runpy.run_path("clean/test_log_agent.py",
+                             run_name="__main__")
+          except SystemExit:
+              pass
+          finally:
+              sys.settrace(None)
+          src = open("clean/log_agent.py").read().splitlines()
+          stmts = {n.lineno for n in ast.walk(ast.parse(
+              "\n".join(src))) if isinstance(n, ast.stmt)}
+          for ln in sorted(stmts - seen):
+              print("UNCOVERED", ln, src[ln - 1].strip())
+          PY
