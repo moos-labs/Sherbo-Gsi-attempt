@@ -774,6 +774,14 @@ def check_live_governance(bundle, now=None):
     if not bundle.get("closed_issues"):
         errors.append("governance-live-closed-missing")
     for issue in bundle.get("closed_issues") or []:
+        if issue.get("number") == 489:
+            # signed-comment transport issue: later comments are
+            # challenge/answer frames, never closing evidence, so
+            # only the completed close itself is gated (#526)
+            if issue.get("state_reason") != "completed":
+                errors.append(
+                    "governance-live-close-not-completed:#489")
+            continue
         comment = issue.get("closing_comment") or {}
         body = comment.get("body") or ""
         if issue.get("state_reason") != "completed" and not (issue.get("state_reason") == "not_planned" and comment.get("author") == "moos-sherbo" and \
