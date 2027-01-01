@@ -296,10 +296,11 @@ if jqok 'has("control")'; then
 fi
 
 # 5c. REQ-067 emulation layer (#546): multi-route, NO ROM; route enum
-# simulator|redroid|android-emulator-kvm|qemu-tcg, default
+# simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike, default
 # android-emulator-kvm x86_64, redroid arm64 probe-gated, qemu-tcg
-# arm64 GSI-future fallback, simulator app/UI; blood/bloodsim
-# watch-only rejected. Same reject names as clean validator.
+# arm64 GSI-future fallback, simulator app/UI, blood-spike x86_64
+# spike-only. Per-route image/snapshot/input/screenshot variables,
+# invalid combos reject by name. Same reject names as clean.
 if jqok 'has("emulation")'; then
   if ! jqok '.emulation | type == "object"
       and ((if has("resources") then .resources else {} end)
@@ -309,6 +310,14 @@ if jqok 'has("emulation")'; then
       and ((if has("control") then .control else {} end)
            | type == "object")
       and ((if has("logs") then .logs else {} end)
+           | type == "object")
+      and ((if has("image") then .image else {} end)
+           | type == "object")
+      and ((if has("snapshot") then .snapshot else {} end)
+           | type == "object")
+      and ((if has("input") then .input else {} end)
+           | type == "object")
+      and ((if has("screenshot") then .screenshot else {} end)
            | type == "object")
       and (((.resources | if type == "object" then . else {} end)
             | if has("display") then .display else {} end)
@@ -321,11 +330,15 @@ if jqok 'has("emulation")'; then
         then .resources.display else {} end)
     | .boot = (if (.boot|type) == "object" then .boot else {} end)
     | .control = (if (.control|type) == "object" then .control else {} end)
-    | .logs = (if (.logs|type) == "object" then .logs else {} end)' "$cfg")
+    | .logs = (if (.logs|type) == "object" then .logs else {} end)
+    | .image = (if (.image|type) == "object" then .image else {} end)
+    | .snapshot = (if (.snapshot|type) == "object" then .snapshot else {} end)
+    | .input = (if (.input|type) == "object" then .input else {} end)
+    | .screenshot = (if (.screenshot|type) == "object" then .screenshot else {} end)' "$cfg")
   emuok() { jq -e "$1" <<<"$emu_json" >/dev/null 2>&1; }
   emu_unknown=$(jq -r '[([keys[] | select(startswith("_comment") | not)] - ["enabled","route","host_arch",
         "guest_arch","probe_required","resources","boot","control",
-        "logs"])[],
+        "logs","image","snapshot","input","screenshot"])[],
       ((.resources | [keys[] | select(startswith("_comment") | not)] - ["vcpu","ram_mb","display"])[]
         | "resources.\(.)"),
       ((.resources.display | [keys[] | select(startswith("_comment") | not)] - ["width","height","dpi"])[]
@@ -336,7 +349,13 @@ if jqok 'has("emulation")'; then
       ((.control | [keys[] | select(startswith("_comment") | not)] - ["route","auth",
         "screen_latency_bound_ms"])[] | "control.\(.)"),
       ((.logs | [keys[] | select(startswith("_comment") | not)] - ["host_source","kernel_source",
-        "logcat_source"])[] | "logs.\(.)")] | join(",")' <<<"$emu_json")
+        "logcat_source"])[] | "logs.\(.)"),
+      ((.image | [keys[] | select(startswith("_comment") | not)] - ["name","version",
+        "format"])[] | "image.\(.)"),
+      ((.snapshot | [keys[] | select(startswith("_comment") | not)] - ["mode",
+        "name"])[] | "snapshot.\(.)"),
+      ((.input | [keys[] | select(startswith("_comment") | not)] - ["mode"])[] | "input.\(.)"),
+      ((.screenshot | [keys[] | select(startswith("_comment") | not)] - ["mode"])[] | "screenshot.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
     # #547: simulator launcher landed; enabled=true only there
@@ -346,18 +365,19 @@ if jqok 'has("emulation")'; then
   fi
   if emuok 'has("route")'; then
     emuok '.route | IN("simulator","redroid",
-            "android-emulator-kvm","qemu-tcg")' \
-      || reject "config-emulation-route allowed=simulator,redroid,android-emulator-kvm,qemu-tcg"
+            "android-emulator-kvm","qemu-tcg","blood-spike")' \
+      || reject "config-emulation-route allowed=simulator,redroid,android-emulator-kvm,qemu-tcg,blood-spike"
   fi
   emuok '((has("route") and has("host_arch") and has("guest_arch")
           and (.route | IN("simulator","redroid",
-                "android-emulator-kvm","qemu-tcg"))) | not)
+                "android-emulator-kvm","qemu-tcg","blood-spike"))) | not)
         or ([.route,.host_arch,.guest_arch]
             | IN(["simulator","x86_64","x86_64"],
                  ["simulator","arm64","arm64"],
                  ["redroid","arm64","arm64"],
                  ["android-emulator-kvm","x86_64","x86_64"],
-                 ["qemu-tcg","arm64","arm64"]))' \
+                 ["qemu-tcg","arm64","arm64"],
+                 ["blood-spike","x86_64","x86_64"]))' \
     || reject "config-emulation-route-arch"
   if emuok 'has("probe_required")'; then
     emuok '(.probe_required | type == "boolean")
@@ -367,10 +387,19 @@ if jqok 'has("emulation")'; then
   fi
   emuok 'def intin(lo;hi): type == "number" and . == floor
           and . >= lo and . <= hi;
-        ((.resources | has("vcpu") | not)
-          or (.resources.vcpu | intin(1;4)))
-        and ((.resources | has("ram_mb") | not)
-          or (.resources.ram_mb | intin(512;8192)))
+        ((.route // "") as $r
+         | ({"simulator":2,"redroid":2,"android-emulator-kvm":4,
+             "qemu-tcg":4,"blood-spike":1}[$r] // 4) as $vcap
+         | ({"simulator":512,"redroid":512,
+             "android-emulator-kvm":512,"qemu-tcg":512,
+             "blood-spike":64}[$r] // 512) as $rfloor
+         | ({"simulator":2048,"redroid":2048,
+             "android-emulator-kvm":4096,"qemu-tcg":4096,
+             "blood-spike":512}[$r] // 8192) as $rcap
+         | ((.resources | has("vcpu") | not)
+            or (.resources.vcpu | intin(1;$vcap)))
+           and ((.resources | has("ram_mb") | not)
+            or (.resources.ram_mb | intin($rfloor;$rcap))))
         and ((.resources.display | has("width") | not)
           or (.resources.display.width | intin(320;1440)))
         and ((.resources.display | has("height") | not)
@@ -435,6 +464,62 @@ if jqok 'has("emulation")'; then
       <<<"$emu_json" >/dev/null 2>&1; then
     reject "config-emulation-logs-source"
   fi
+  emuok '(.route // "") as $route | def vars: {"simulator":["robolectric-android-all",["jar"]],
+      "redroid":["redroid-android13",["container-image"]],
+      "android-emulator-kvm":["google-atd-api35",["system-image"]],
+      "qemu-tcg":["minimal-linux",["raw","qcow2"]],
+      "blood-spike":["bloodsim-apk",["apk"]]}[$route];
+    ((.image | has("name") | not)
+      or ((.image.name | type == "string")
+          and ((vars | not) or .image.name == vars[0])))
+    and ((.image | has("format") | not)
+      or ((.image.format | type == "string")
+          and ((vars | not) or (.image.format | IN(vars[1][])))))
+    and ((.image | has("version") | not)
+      or ((.image.version | type == "string")
+          and ((.image.version | ascii_downcase)
+               | IN("latest","stable","nightly","current","edge",
+                    "main","master","dev","development","release",
+                    "canary","beta","alpha","testing","unstable",
+                    "snapshot","head","trunk","default","prod",
+                    "production") | not)
+          and (.image.version | contains("\n") | not)
+          and (.image.version
+               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))' \
+    || reject "config-emulation-image"
+  emuok '(.route // "") as $route | def modes: {"simulator":["none"],"redroid":["none"],
+      "android-emulator-kvm":["quick-boot","none"],
+      "qemu-tcg":["savevm","none"],
+      "blood-spike":["cow","none"]}[$route];
+    ((.snapshot | has("mode") | not)
+      or ((.snapshot.mode | type == "string")
+          and ((modes | not) or (.snapshot.mode | IN(modes[])))))
+    and ((.snapshot | has("name") | not)
+      or ((.snapshot.name | type == "string")
+          and (.snapshot.name | contains("\n") | not)
+          and (.snapshot.name
+               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))
+    and (((.snapshot | has("mode") and has("name")) | not)
+      or ((.snapshot.mode == "none")
+          == (.snapshot.name == "none")))' \
+    || reject "config-emulation-snapshot"
+  emuok '(.route // "") as $route | def modes: {"simulator":["semantic"],"redroid":["adb","scrcpy"],
+      "android-emulator-kvm":["grpc","adb"],
+      "qemu-tcg":["serial","adb"],
+      "blood-spike":["mcp","adb-wire"]}[$route];
+    ((.input | has("mode") | not)
+      or ((.input.mode | type == "string")
+          and ((modes | not) or (.input.mode | IN(modes[])))))' \
+    || reject "config-emulation-input"
+  emuok '(.route // "") as $route | def modes: {"simulator":["semantic-tree"],
+      "redroid":["adb-screencap","scrcpy"],
+      "android-emulator-kvm":["grpc","adb-screencap"],
+      "qemu-tcg":["none","screendump"],
+      "blood-spike":["semantic"]}[$route];
+    ((.screenshot | has("mode") | not)
+      or ((.screenshot.mode | type == "string")
+          and ((modes | not) or (.screenshot.mode | IN(modes[])))))' \
+    || reject "config-emulation-screenshot"
 fi
 
 # 6. no template field is default-filled (#216): absent top/grafana/
@@ -444,52 +529,52 @@ while IFS= read -r field; do
   [ -z "$field" ] && continue
   reject "config-missing-field field=$field"
 done < <(jq -r '
+  def obj(k): if type == "object" and (.[k] | type) == "object"
+              then .[k] else null end;
+  def miss(node; fields; prefix):
+    if node == null then empty
+    else ((fields - (node | keys))[] | "\(prefix)\(.)") end;
   ((["attempt","grafana","sources","inspection","runtime_tests",
      "control","emulation"] - keys)[]),
-  (if (.emulation|type)=="object" then
-     ((["enabled","route","host_arch","guest_arch","probe_required",
-        "resources","boot","control","logs"]
-      - (.emulation|keys))[] | "emulation.\(.)") else empty end),
-  (if (.emulation.resources|type)=="object" then
-     ((["vcpu","ram_mb","display"]
-      - (.emulation.resources|keys))[]
-      | "emulation.resources.\(.)") else empty end),
-  (if (.emulation.resources.display|type)=="object" then
-     ((["width","height","dpi"]
-      - (.emulation.resources.display|keys))[]
-      | "emulation.resources.display.\(.)") else empty end),
-  (if (.emulation.boot|type)=="object" then
-     ((["install_timeout_s","boot_timeout_s","stability_window_s",
-        "guest_silence_bound_s"]
-      - (.emulation.boot|keys))[]
-      | "emulation.boot.\(.)") else empty end),
-  (if (.emulation.control|type)=="object" then
-     ((["route","auth","screen_latency_bound_ms"]
-      - (.emulation.control|keys))[]
-      | "emulation.control.\(.)") else empty end),
-  (if (.emulation.control.auth|type)=="object" then
-     ((["credential_name"]
-      - (.emulation.control.auth|keys))[]
-      | "emulation.control.auth.\(.)") else empty end),
-  (if (.emulation.logs|type)=="object" then
-     ((["host_source","kernel_source","logcat_source"]
-      - (.emulation.logs|keys))[]
-      | "emulation.logs.\(.)") else empty end),
-  (if (.control|type)=="object" then
-     ((["enabled","route","fallback_route","host_pattern","auth",
-        "heartbeat_max_gap_s","latency_bound_s","challenge"]
-      - (.control|keys))[] | "control.\(.)") else empty end),
-  (if (.control.challenge|type)=="object" then
-     ((["enabled","route","fallback_route","auth",
-        "answer_window_s","mirror"]
-      - (.control.challenge|keys))[] | "control.challenge.\(.)")
-   else empty end),
-  (if (.grafana|type)=="object" then
-     ((["push_url","query_url","user_id","datasource_uid"]
-      - (.grafana|keys))[] | "grafana.\(.)") else empty end),
-  (if (.inspection|type)=="object" then
-     ((["challenge_gap_min_s","challenge_gap_max_s"]
-      - (.inspection|keys))[] | "inspection.\(.)") else empty end),
+  miss(.emulation | if type == "object" then . else null end;
+       ["enabled","route","host_arch","guest_arch","probe_required",
+        "resources","boot","control","logs","image","snapshot",
+        "input","screenshot"]; "emulation."),
+  miss(obj("emulation") | obj("resources");
+       ["vcpu","ram_mb","display"]; "emulation.resources."),
+  miss(obj("emulation") | obj("resources") | obj("display");
+       ["width","height","dpi"]; "emulation.resources.display."),
+  miss(obj("emulation") | obj("boot");
+       ["install_timeout_s","boot_timeout_s","stability_window_s",
+        "guest_silence_bound_s"]; "emulation.boot."),
+  miss(obj("emulation") | obj("control");
+       ["route","auth","screen_latency_bound_ms"];
+       "emulation.control."),
+  miss(obj("emulation") | obj("control") | obj("auth");
+       ["credential_name"]; "emulation.control.auth."),
+  miss(obj("emulation") | obj("logs");
+       ["host_source","kernel_source","logcat_source"];
+       "emulation.logs."),
+  miss(obj("emulation") | obj("image");
+       ["name","version","format"]; "emulation.image."),
+  miss(obj("emulation") | obj("snapshot");
+       ["mode","name"]; "emulation.snapshot."),
+  miss(obj("emulation") | obj("input"); ["mode"]; "emulation.input."),
+  miss(obj("emulation") | obj("screenshot"); ["mode"];
+       "emulation.screenshot."),
+  miss(obj("control");
+       ["enabled","route","fallback_route","host_pattern","auth",
+        "heartbeat_max_gap_s","latency_bound_s","challenge"];
+       "control."),
+  miss(obj("control") | obj("challenge");
+       ["enabled","route","fallback_route","auth",
+        "answer_window_s","mirror"]; "control.challenge."),
+  miss(obj("grafana");
+       ["push_url","query_url","user_id","datasource_uid"];
+       "grafana."),
+  miss(obj("inspection");
+       ["challenge_gap_min_s","challenge_gap_max_s"];
+       "inspection."),
   (if (.sources|type)=="array" then
      (.sources | to_entries[]
       | select((.value|type)=="string"

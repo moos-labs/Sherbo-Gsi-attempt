@@ -17,18 +17,37 @@ GRAFANA_STACK_URL = "https://pinkimpatiens2422.grafana.net"
 # sish primary under *.t.moos.sherbeeny.com, pinggy next,
 # signed-comment last. Any other pattern rejects by name.
 CONTROL_HOST_PATTERN = "*.t.moos.sherbeeny.com"
-# REQ-067 (#546): multi-route emulation layer, NO ROM this phase.
-# Route enum exact; template default android-emulator-kvm on x86_64
-# (full-system speed), redroid arm64 probe-gated, qemu-tcg arm64
-# GSI-future fallback, simulator app/UI. Blood/bloodsim watch-only,
-# rejected as a route. Declaration only here: enabled=false creates
-# nothing; simulator route launches (#547), others reject.
+# REQ-067 (#546, all-routes #555/#556): multi-route emulation layer,
+# NO ROM this phase. Route enum exact; template default
+# android-emulator-kvm on x86_64 (full-system speed), redroid arm64
+# probe-gated, qemu-tcg arm64 GSI-future fallback, simulator app/UI,
+# blood-spike x86_64 spike-only (bloodsim alpha, never default/arm64).
+# Per-route variables image/arch/RAM/CPU/snapshot/display/input/
+# screenshot/logs/control; invalid combos reject by name in both
+# validators. Declaration only: enabled=false creates nothing until
+# a route package (TPKG-EMU-02..10) launches it.
 EMULATION_ROUTES = ("simulator", "redroid",
-                    "android-emulator-kvm", "qemu-tcg")
+                    "android-emulator-kvm", "qemu-tcg", "blood-spike")
 _EMU_ARCH = {"simulator": {("x86_64", "x86_64"), ("arm64", "arm64")},
              "redroid": {("arm64", "arm64")},
              "android-emulator-kvm": {("x86_64", "x86_64")},
-             "qemu-tcg": {("arm64", "arm64")}}
+             "qemu-tcg": {("arm64", "arm64")},
+             "blood-spike": {("x86_64", "x86_64")}}
+# route -> (image, formats, snapshot, input, screenshot, ram cap,
+# vcpu cap, ram floor); measured n=3 2027-01-01, blood floor 64
+_EMU_VARS = {
+    "simulator": ("robolectric-android-all", {"jar"}, {"none"},
+                  {"semantic"}, {"semantic-tree"}, 2048, 2, 512),
+    "redroid": ("redroid-android13", {"container-image"}, {"none"},
+                {"adb", "scrcpy"}, {"adb-screencap", "scrcpy"}, 2048, 2, 512),
+    "android-emulator-kvm": ("google-atd-api35", {"system-image"},
+                             {"quick-boot", "none"}, {"grpc", "adb"},
+                             {"grpc", "adb-screencap"}, 4096, 4, 512),
+    "qemu-tcg": ("minimal-linux", {"raw", "qcow2"},
+                 {"savevm", "none"}, {"serial", "adb"},
+                 {"none", "screendump"}, 4096, 4, 512),
+    "blood-spike": ("bloodsim-apk", {"apk"}, {"cow", "none"},
+                    {"mcp", "adb-wire"}, {"semantic"}, 512, 1, 64)}; _EMU_MUTABLE = {"latest", "stable", "nightly", "current", "edge", "main", "master", "dev", "development", "release", "canary", "beta", "alpha", "testing", "unstable", "snapshot", "head", "trunk", "default", "prod", "production"}
 _EMU_LOGS = {"host_source": "emulator",
              "kernel_source": "guest-kernel",
              "logcat_source": "guest-logcat"}
@@ -44,7 +63,12 @@ EMULATION_DEFAULT = {
     "control": {"route": "control-channel-primary",
                 "auth": {"credential_name": "EMULATION_GUEST_SECRET"},
                 "screen_latency_bound_ms": 5000},
-    "logs": dict(_EMU_LOGS)}
+    "logs": dict(_EMU_LOGS),
+    "image": {"name": "google-atd-api35",
+              "version": "android-35-google_atd-x86_64",
+              "format": "system-image"},
+    "snapshot": {"mode": "quick-boot", "name": "default"},
+    "input": {"mode": "grpc"}, "screenshot": {"mode": "grpc"}}
 RUN = os.environ.get("RUN_ID", "local")
 SEQF = os.environ.get("SEQF", "/tmp/clean-seq")
 AUDIT_SRC = "log agent audit"
@@ -315,11 +339,14 @@ def _validate_emulation(cfg, sources=()):
               "boot": {"install_timeout_s", "boot_timeout_s",
                        "stability_window_s", "guest_silence_bound_s"},
               "control": {"route", "auth", "screen_latency_bound_ms"},
-              "logs": set(_EMU_LOGS)}
+              "logs": set(_EMU_LOGS),
+              "image": {"name", "version", "format"},
+              "snapshot": {"mode", "name"},
+              "input": {"mode"}, "screenshot": {"mode"}}
     for key, allowed in nested.items():
         if key in emu and not isinstance(emu[key], dict):
             raise RuntimeError("REJECT config-emulation-shape")
-    res = emu.get("resources", {})
+    res = emu.get("resources", {}); _vars = _EMU_VARS.get(emu.get("route"), (0, 0, 0, 0, 0, 8192, 4, 512))
     if "display" in res and not isinstance(res["display"], dict):
         raise RuntimeError("REJECT config-emulation-shape")
     unknown = set(emu) - {"enabled", "route", "host_arch", "guest_arch",
@@ -359,8 +386,9 @@ def _validate_emulation(cfg, sources=()):
         raise RuntimeError(
             "REJECT config-emulation-probe-required "
             "pinned=redroid-only")
-    if (("vcpu" in res and not _emu_int(res["vcpu"], 1, 4))
-            or ("ram_mb" in res and not _emu_int(res["ram_mb"], 512, 8192))
+    if (("vcpu" in res and not _emu_int(res["vcpu"], 1, _vars[6]))
+            or ("ram_mb" in res and not _emu_int(
+                res["ram_mb"], _vars[7], _vars[5]))
             or ("width" in disp and not _emu_int(disp["width"], 320, 1440))
             or ("height" in disp
                 and not _emu_int(disp["height"], 480, 2560))
@@ -415,6 +443,40 @@ def _validate_emulation(cfg, sources=()):
     if any(logs.get(k, v) != v for k, v in _EMU_LOGS.items()):
         raise RuntimeError(
             f"REJECT config-emulation-logs-source logs={logs!r}")
+    route_vars = _EMU_VARS.get(emu.get("route"))
+    img = emu.get("image", {})
+    if (("name" in img and (not isinstance(img["name"], str)
+                            or (route_vars
+                                and img["name"] != route_vars[0])))
+            or ("format" in img and (not isinstance(img["format"], str)
+                                     or (route_vars and img["format"]
+                                         not in route_vars[1])))
+            or ("version" in img and (
+                not isinstance(img["version"], str)
+                or img["version"].lower() in _EMU_MUTABLE
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
+                                    img["version"])))):
+        raise RuntimeError(
+            f"REJECT config-emulation-image image={img!r}")
+    snap = emu.get("snapshot", {})
+    if (("mode" in snap and (not isinstance(snap["mode"], str)
+                             or (route_vars and snap["mode"]
+                                 not in route_vars[2])))
+            or ("name" in snap and (
+                not isinstance(snap["name"], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
+                                    snap["name"])))
+            or ({"mode", "name"} <= set(snap)
+                and (snap["mode"] == "none") != (snap["name"] == "none"))):
+        raise RuntimeError(
+            f"REJECT config-emulation-snapshot snapshot={snap!r}")
+    for key, idx in (("input", 3), ("screenshot", 4)):
+        node = emu.get(key, {})
+        if "mode" in node and (not isinstance(node["mode"], str)
+                               or (route_vars and node["mode"]
+                                   not in route_vars[idx])):
+            raise RuntimeError(
+                f"REJECT config-emulation-{key} {key}={node!r}")
     return emu
 
 def emulation_declaration(cfg, sources=()):
@@ -428,7 +490,8 @@ def emulation_declaration(cfg, sources=()):
     emu = raw
     missing = [f for f in ("enabled", "route", "host_arch",
                            "guest_arch", "probe_required",
-                           "resources", "boot", "control", "logs")
+                           "resources", "boot", "control", "logs",
+                           "image", "snapshot", "input", "screenshot")
                if f not in emu]
     for key, fields in (
             ("resources", ("vcpu", "ram_mb", "display")),
@@ -437,7 +500,10 @@ def emulation_declaration(cfg, sources=()):
                       "stability_window_s", "guest_silence_bound_s")),
             ("control", ("route", "auth", "screen_latency_bound_ms")),
             ("control.auth", ("credential_name",)),
-            ("logs", tuple(_EMU_LOGS))):
+            ("logs", tuple(_EMU_LOGS)),
+            ("image", ("name", "version", "format")),
+            ("snapshot", ("mode", "name")),
+            ("input", ("mode",)), ("screenshot", ("mode",))):
         node = emu
         for part in key.split("."):
             node = node.get(part) if isinstance(node, dict) else None
@@ -465,7 +531,13 @@ def emulation_declaration(cfg, sources=()):
                                  ctl["auth"]["credential_name"]},
                         "screen_latency_bound_ms":
                             int(ctl["screen_latency_bound_ms"])},
-            "logs": dict(_EMU_LOGS)}
+            "logs": dict(_EMU_LOGS),
+            "image": {k: emu["image"][k]
+                      for k in ("name", "version", "format")},
+            "snapshot": {k: emu["snapshot"][k]
+                         for k in ("mode", "name")},
+            "input": {"mode": emu["input"]["mode"]},
+            "screenshot": {"mode": emu["screenshot"]["mode"]}}
 
 def _validate_config(cfg):
     if not isinstance(cfg, dict):
@@ -565,7 +637,8 @@ def _validate_config(cfg):
         absent += [f"emulation.{f}" for f in
                    ("enabled", "route", "host_arch", "guest_arch",
                     "probe_required", "resources", "boot", "control",
-                    "logs") if f not in emu]
+                    "logs", "image", "snapshot", "input",
+                    "screenshot") if f not in emu]
         for key, fields in (
                 ("resources", ("vcpu", "ram_mb", "display")),
                 ("resources.display", ("width", "height", "dpi")),
@@ -575,7 +648,10 @@ def _validate_config(cfg):
                 ("control", ("route", "auth",
                              "screen_latency_bound_ms")),
                 ("control.auth", ("credential_name",)),
-                ("logs", tuple(_EMU_LOGS))):
+                ("logs", tuple(_EMU_LOGS)),
+                ("image", ("name", "version", "format")),
+                ("snapshot", ("mode", "name")),
+                ("input", ("mode",)), ("screenshot", ("mode",))):
             node = emu
             for part in key.split("."):
                 node = (node.get(part)
@@ -3446,7 +3522,8 @@ def control_exec(command, emit, cwd_file="/tmp/runner-control-cwd",
         registry.add(proc)
     os.set_blocking(proc.stdout.fileno(), False)
     buf = b""
-    deadline = time.monotonic() + timeout_s
+    started = time.monotonic()
+    deadline = started + timeout_s
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -5548,7 +5625,7 @@ def simulator_command(root):
 
 def simulator_run(decl, command, capabilities=(), engine="robolectric",
                   emit=None, push_fn=None, control_commands=(),
-                  timeout_s=120):
+                  timeout_s=120, heartbeat_s=10):
     """Launch the simulator harness as the controlled process: every
     line streams realtime to emit + Grafana host source (push_fn),
     stdin control commands chosen after launch are acked by name,
@@ -5557,7 +5634,10 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
     teardown quit then kill, named in the verdict line."""
     simulator_preflight(decl, capabilities, engine=engine)
     lines = []
+    last_out = [time.monotonic()]
     def out(line):
+        guard(line)  # secret rejects before emit/push (#15)
+        last_out[0] = time.monotonic()
         lines.append(line)
         if emit is not None:
             emit(line)
@@ -5575,7 +5655,13 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
     proc = subprocess.Popen(command, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True,
-                            bufsize=1)
+                            bufsize=1, start_new_session=True)
+    def kill_tree():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.kill()
+        proc.wait()
     queue_lines = queue.Queue()
     def reader():
         for raw in proc.stdout:
@@ -5583,9 +5669,10 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         queue_lines.put(None)
     reader_thread = threading.Thread(target=reader, daemon=True)
     reader_thread.start()
-    deadline = time.monotonic() + timeout_s
+    started = time.monotonic()
+    deadline = started + timeout_s
     state = {"first_frame": False, "ui_nodes": None,
-             "test_verdict": None, "acks": []}
+             "test_verdict": None, "acks": [], "quit_ack": False}
     pending = list(control_commands)
     sent = []
     ack_deadline = None
@@ -5601,7 +5688,9 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         if m:
             state["test_verdict"] = m.group(1)
         m = re.match(r"SIMULATOR ack cmd=(\S+) ok=true\b", line)
-        if m and m.group(1) != "quit":
+        if m and m.group(1) == "quit":
+            state["quit_ack"] = True
+        elif m:
             state["acks"].append(m.group(1))
     try:
         while True:
@@ -5609,19 +5698,27 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
                     len(state["acks"]) < len(sent) and \
                     time.monotonic() > ack_deadline and \
                     timeout_s >= 6:
-                proc.kill(); proc.wait()
+                kill_tree()
                 raise RuntimeError(
                     "REJECT simulator-control-ack-missing "
                     f"sent={','.join(sent)} "
                     f"acks={','.join(state['acks'])}")
             if time.monotonic() > deadline:
-                proc.kill(); proc.wait()
+                kill_tree()
                 raise RuntimeError(
                     f"REJECT simulator-timeout timeout_s={timeout_s} "
                     f"acks={','.join(state['acks'])}")
             try:
                 line = queue_lines.get(timeout=0.2)
             except queue.Empty:
+                if time.monotonic() - last_out[0] >= heartbeat_s:
+                    out(f"EMULATION simulator heartbeat "
+                        f"elapsed_s={int(time.monotonic() - started)} "
+                        f"run={RUN} source=emulator")
+                if not pending and not sent and \
+                        state["first_frame"] and state["ui_nodes"] \
+                        and state["test_verdict"] is not None:
+                    break
                 continue
             if line is None:
                 break
@@ -5641,25 +5738,35 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
                 break
     except RuntimeError:
         if proc.poll() is None:
-            proc.kill(); proc.wait()
+            kill_tree()
         raise
-    # teardown: quit, bounded wait, kill if ignored (named)
+    # teardown: quit acked by name, bounded wait, kill tree if
+    # ignored (named reject, never a killed PASS)
     teardown = "clean"
+    quit_sent = False
     if proc.poll() is None:
         try:
             proc.stdin.write("quit\n"); proc.stdin.flush()
+            quit_sent = True
         except OSError:
-            pass
+            teardown = "stdin-closed"
         try:
             proc.wait(timeout=min(5, max(1, timeout_s // 3)))
         except subprocess.TimeoutExpired:
-            proc.kill(); proc.wait(); teardown = "killed"
+            kill_tree(); teardown = "killed"
         # drain remaining lines so logs are complete exact
         reader_thread.join(timeout=2)
         while not queue_lines.empty():
             line = queue_lines.get_nowait()
             if line is not None:
                 note(line)
+    if teardown == "killed" or (quit_sent
+                                and not state["quit_ack"]):
+        raise RuntimeError(
+            f"REJECT simulator-quit-unacked teardown={teardown}")
+    if proc.returncode not in (0, None):
+        raise RuntimeError(
+            f"REJECT simulator-process-died rc={proc.returncode}")
     if sent and state["acks"] != sent:
         raise RuntimeError(
             "REJECT simulator-control-ack-missing "
@@ -5678,7 +5785,8 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
         raise RuntimeError("REJECT simulator-test-verdict-fail")
     out(f"EMULATION simulator verdict PASS route=simulator "
         f"engine={engine} first-frame=true ui_nodes={state['ui_nodes']} "
-        f"acks={','.join(state['acks'])} teardown={teardown} run={RUN}")
+        f"acks={','.join(state['acks'])} teardown={teardown} "
+        f"run={RUN} vm=none")
     return {"verdict": "PASS", "first_frame": True,
             "ui_nodes": state["ui_nodes"], "test_verdict": "PASS",
             "control_acks": state["acks"], "lines": lines,
@@ -5748,20 +5856,45 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit(str(e))
         return 1
     if wtoken and rtoken:
-        if readback_fn is not None:
-            landed = readback_fn(decl["logs"]["host_source"], rtoken)
+        # complete pushed sequence exact (contiguous, in order;
+        # launch/verdict lines carry the unique run id), bounded
+        # retry for Loki ingestion lag, query failure named
+        want = list(pushed)
+        tries = int(env.get("SIMULATOR_READBACK_TRIES") or 7)
+        nap = float(env.get("SIMULATOR_READBACK_SLEEP_S") or 5)
+        landed, query_err = [], None
+        for attempt in range(max(1, tries)):
+            try:
+                if readback_fn is not None:
+                    landed = readback_fn(
+                        decl["logs"]["host_source"], rtoken)
+                else:
+                    landed = [v[1] for v in query(
+                        decl["logs"]["host_source"], rtoken)]
+                query_err = None
+            except Exception as e:
+                query_err = e
+            if any(landed[i:i + len(want)] == want
+                   for i in range(len(landed) - len(want) + 1)):
+                break
+            if attempt < tries - 1:
+                time.sleep(nap)
         else:
-            landed = [v[1] for v in query(
-                decl["logs"]["host_source"], rtoken, run=RUN)]
-        verdict_line = [l for l in got["lines"]
-                        if "EMULATION simulator verdict PASS" in l]
-        if not verdict_line or verdict_line[0] not in landed:
-            emit("REJECT simulator-grafana-readback-missing "
-                 f"source={decl['logs']['host_source']} run={RUN}")
+            if query_err is not None:
+                line = ("REJECT simulator-grafana-readback-failed "
+                        f"source={decl['logs']['host_source']} "
+                        f"run={RUN} detail={query_err}")
+            else:
+                line = ("REJECT simulator-grafana-readback-missing "
+                        f"source={decl['logs']['host_source']} "
+                        f"run={RUN} want={len(want)} "
+                        f"landed={len(landed)}")
+            emit(line); push2(decl["logs"]["host_source"], line)
             return 1
-        emit(f"EMULATION simulator grafana-readback=exact "
-             f"source={decl['logs']['host_source']} run={RUN} "
-             f"lines={len(pushed)}")
+        line = (f"EMULATION simulator grafana-readback=exact "
+                f"source={decl['logs']['host_source']} run={RUN} "
+                f"lines={len(want)}")
+        emit(line); push2(decl["logs"]["host_source"], line)
     else:
         emit("EMULATION simulator grafana=skipped reason=no-token")
     return 0

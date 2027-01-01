@@ -3668,7 +3668,7 @@ def test_new_runner_and_owner_selector_30():
               '"heartbeat_max_gap_s":15,'
               '"host_pattern":"*.t.moos.sherbeeny.com","latency_bound_s":0.9,'
               '"route":"tunnel-primary"},'
-              '"emulation":{"boot":{"boot_timeout_s":600,"guest_silence_bound_s":60,"install_timeout_s":600,"stability_window_s":900},"control":{"auth":{"credential_name":"EMULATION_GUEST_SECRET"},"route":"control-channel-primary","screen_latency_bound_ms":5000},"enabled":false,"guest_arch":"x86_64","host_arch":"x86_64","logs":{"host_source":"emulator","kernel_source":"guest-kernel","logcat_source":"guest-logcat"},"probe_required":false,"resources":{"display":{"dpi":320,"height":1280,"width":720},"ram_mb":2048,"vcpu":4},"route":"android-emulator-kvm"},'
+              '"emulation":{"boot":{"boot_timeout_s":600,"guest_silence_bound_s":60,"install_timeout_s":600,"stability_window_s":900},"control":{"auth":{"credential_name":"EMULATION_GUEST_SECRET"},"route":"control-channel-primary","screen_latency_bound_ms":5000},"enabled":false,"guest_arch":"x86_64","host_arch":"x86_64","image":{"format":"system-image","name":"google-atd-api35","version":"android-35-google_atd-x86_64"},"input":{"mode":"grpc"},"logs":{"host_source":"emulator","kernel_source":"guest-kernel","logcat_source":"guest-logcat"},"probe_required":false,"resources":{"display":{"dpi":320,"height":1280,"width":720},"ram_mb":2048,"vcpu":4},"route":"android-emulator-kvm","screenshot":{"mode":"grpc"},"snapshot":{"mode":"quick-boot","name":"default"}},'
               '"grafana":{"datasource_uid":"grafanacloud-logs",'
               '"push_url":"https://logs-prod-039.grafana.net/loki/api/v1/push",'
               '"query_url":"https://logs-prod-039.grafana.net/loki/api/v1/query_range",'
@@ -9097,7 +9097,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (61) plus the CONFIG OK path is
+    # tools/validate-config.sh (65) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -9106,7 +9106,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 62, sites
+    assert sites == 66, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9255,7 +9255,17 @@ def test_validate_config_shell_137():
                  auth={"credential_name": "RUNNER_CONTROL_SECRET"})),
             ("config-emulation-logs-source",
              lambda c: c["emulation"]["logs"].update(
-                 host_source="github-runner"))]:
+                 host_source="github-runner")),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 version="latest")),
+            ("config-emulation-snapshot",
+             lambda c: c["emulation"]["snapshot"].update(mode="cow")),
+            ("config-emulation-input",
+             lambda c: c["emulation"]["input"].update(mode="serial")),
+            ("config-emulation-screenshot",
+             lambda c: c["emulation"]["screenshot"].update(
+                 mode="semantic"))]:
         cases.append((1, name, mutated(fn)))
     cases.append((0, "CONFIG OK", run(base)))
     assert len(cases) == sites + 1, (len(cases), sites)
@@ -9456,16 +9466,16 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 547, 548, 549, 550, 551, 552, 553]
+                   546, 547, 548, 549, 550, 551, 552, 553, 555, 556]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 133 unique TPKG codes, status each,
+    # test-package inventory: 135 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 133, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 133
+    assert len(pkgs) == 135, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 135
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/133 packages COMPLETE" in funcs, done
+    assert f"{done}/135 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
@@ -11137,7 +11147,15 @@ def test_mutmut123_string_config_dispatch_exact():
                               "screen_latency_bound_ms": 5000},
                           "logs": {"host_source": "emulator",
                                    "kernel_source": "guest-kernel",
-                                   "logcat_source": "guest-logcat"}}}
+                                   "logcat_source": "guest-logcat"},
+                          "image": {"name": "google-atd-api35",
+                                    "version":
+                                        "android-35-google_atd-x86_64",
+                                    "format": "system-image"},
+                          "snapshot": {"mode": "quick-boot",
+                                       "name": "default"},
+                          "input": {"mode": "grpc"},
+                          "screenshot": {"mode": "grpc"}}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
@@ -19048,7 +19066,7 @@ def test_tpkg_tpkg_tpl_03_complete():
         assert raw["sources"][0]["_comment"] == required_nested["sources"]
         assert raw["inspection"]["_comment"] == \
             required_nested["inspection"]
-        assert "simulator|redroid|android-emulator-kvm|qemu-tcg" \
+        assert "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike" \
             in raw["emulation"]["_comment"], fname
         assert "enabled=true rejects config-emulation-enabled" \
             in raw["emulation"]["_comment"], fname
@@ -24031,10 +24049,17 @@ def test_req067_emulation_config_validation():
                         "screen_latency_bound_ms": 5000},
             "logs": {"host_source": "emulator",
                      "kernel_source": "guest-kernel",
-                     "logcat_source": "guest-logcat"}}
+                     "logcat_source": "guest-logcat"},
+            "image": {"name": "google-atd-api35",
+                      "version": "android-35-google_atd-x86_64",
+                      "format": "system-image"},
+            "snapshot": {"mode": "quick-boot", "name": "default"},
+            "input": {"mode": "grpc"},
+            "screenshot": {"mode": "grpc"}}
     assert log_agent.DEFAULT_CONFIG["emulation"] == want
     assert log_agent.EMULATION_ROUTES == (
-        "simulator", "redroid", "android-emulator-kvm", "qemu-tcg")
+        "simulator", "redroid", "android-emulator-kvm", "qemu-tcg",
+        "blood-spike")
     for cfg_path in ("attempt.config.json",
                      "attempt.handoff-120.config.json"):
         raw = json.load(open(os.path.join(root, cfg_path)))
@@ -24046,16 +24071,38 @@ def test_req067_emulation_config_validation():
     assert log_agent.emulation_declaration(
         {"emulation": want}) == want
     # every route validates with its pinned arch pairing
-    for route, host, guest, probe in (
-            ("simulator", "arm64", "arm64", False),
-            ("simulator", "x86_64", "x86_64", False),
-            ("redroid", "arm64", "arm64", True),
-            ("android-emulator-kvm", "x86_64", "x86_64", False),
-            ("qemu-tcg", "arm64", "arm64", False)):
+    for route, host, guest, probe, img, snap, inp, shot, ram, vcpu in (
+            ("simulator", "arm64", "arm64", False,
+             ("robolectric-android-all", "15", "jar"),
+             ("none", "none"), "semantic", "semantic-tree", 2048, 2),
+            ("simulator", "x86_64", "x86_64", False,
+             ("robolectric-android-all", "15", "jar"),
+             ("none", "none"), "semantic", "semantic-tree", 2048, 2),
+            ("redroid", "arm64", "arm64", True,
+             ("redroid-android13", "13.0.0_64only", "container-image"),
+             ("none", "none"), "adb", "adb-screencap", 2048, 2),
+            ("android-emulator-kvm", "x86_64", "x86_64", False,
+             ("google-atd-api35", "android-35-google_atd-x86_64",
+              "system-image"),
+             ("quick-boot", "default"), "grpc", "grpc", 2048, 4),
+            ("qemu-tcg", "arm64", "arm64", False,
+             ("minimal-linux", "busybox-initramfs", "raw"),
+             ("savevm", "default"), "serial", "none", 2048, 4),
+            ("blood-spike", "x86_64", "x86_64", False,
+             ("bloodsim-apk", "v0.5.0-alpha.1", "apk"),
+             ("cow", "default"), "mcp", "semantic", 128, 1)):
         cfg = _full_cfg()
         cfg["emulation"] = {**copy.deepcopy(want), "route": route,
                             "host_arch": host, "guest_arch": guest,
-                            "probe_required": probe}
+                            "probe_required": probe,
+                            "image": {"name": img[0], "version": img[1],
+                                      "format": img[2]},
+                            "snapshot": {"mode": snap[0],
+                                         "name": snap[1]},
+                            "input": {"mode": inp},
+                            "screenshot": {"mode": shot}}
+        cfg["emulation"]["resources"]["ram_mb"] = ram
+        cfg["emulation"]["resources"]["vcpu"] = vcpu
         got = log_agent._validate_config(cfg)["emulation"]
         assert got["route"] == route and got["host_arch"] == host
     # declaration normalization: absent -> default copy, integral
@@ -24214,28 +24261,140 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-    # docs motion exact: REQ-067, packages 116/133, EMU 0/8,
+        assert "jq:" not in r.stderr, (name, r.stderr)
+    # all-routes invalid combos reject by name, both validators
+    for name, fn in [
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 version="latest")),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 name="redroid-android13")),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(format="apk")),
+            ("config-emulation-snapshot",
+             lambda c: c["emulation"]["snapshot"].update(mode="cow")),
+            ("config-emulation-snapshot",
+             lambda c: c["emulation"]["snapshot"].update(
+                 mode="none")),
+            ("config-emulation-input",
+             lambda c: c["emulation"]["input"].update(mode="serial")),
+            ("config-emulation-screenshot",
+             lambda c: c["emulation"]["screenshot"].update(
+                 mode="semantic")),
+            ("config-emulation-route-arch",
+             lambda c: c["emulation"].update(
+                 route="blood-spike", host_arch="arm64",
+                 guest_arch="arm64")),
+            ("config-emulation-resources",
+             lambda c: (c["emulation"].update(route="blood-spike"),
+                        c["emulation"]["image"].update(
+                            name="bloodsim-apk", format="apk"),
+                        c["emulation"]["snapshot"].update(mode="cow"),
+                        c["emulation"]["input"].update(mode="mcp"),
+                        c["emulation"]["screenshot"].update(
+                            mode="semantic"))),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 version="stable")),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 version="Nightly")),
+            ("config-emulation-image",
+             lambda c: c["emulation"]["image"].update(
+                 version="android-35\n")),
+            ("config-emulation-snapshot",
+             lambda c: c["emulation"]["snapshot"].update(
+                 name="default\n")),
+            ("config-emulation-resources",
+             lambda c: (c["emulation"].update(route="blood-spike"),
+                        c["emulation"]["image"].update(
+                            name="bloodsim-apk", format="apk"),
+                        c["emulation"]["snapshot"].update(mode="cow"),
+                        c["emulation"]["input"].update(mode="mcp"),
+                        c["emulation"]["screenshot"].update(
+                            mode="semantic"),
+                        c["emulation"]["resources"].update(
+                            ram_mb=512, vcpu=2))),
+            ("config-emulation-resources",
+             lambda c: (c["emulation"].update(route="blood-spike"),
+                        c["emulation"]["image"].update(
+                            name="bloodsim-apk", format="apk"),
+                        c["emulation"]["snapshot"].update(mode="cow"),
+                        c["emulation"]["input"].update(mode="mcp"),
+                        c["emulation"]["screenshot"].update(
+                            mode="semantic"),
+                        c["emulation"]["resources"].update(
+                            ram_mb=32, vcpu=1))),
+            ("config-emulation-resources",
+             lambda c: (c["emulation"].update(route="simulator"),
+                        c["emulation"]["image"].update(
+                            name="robolectric-android-all",
+                            version="15", format="jar"),
+                        c["emulation"]["snapshot"].update(
+                            mode="none", name="none"),
+                        c["emulation"]["input"].update(
+                            mode="semantic"),
+                        c["emulation"]["screenshot"].update(
+                            mode="semantic-tree"),
+                        c["emulation"]["resources"].update(vcpu=3))),
+            ("config-missing-field",
+             lambda c: c["emulation"].pop("image")),
+            ("config-missing-field",
+             lambda c: c["emulation"]["snapshot"].pop("mode"))]:
+        cfg = mutated(fn)
+        try:
+            log_agent._validate_config(copy.deepcopy(cfg))
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} combo accepted")
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert r.returncode == 1 and name in r.stdout, (
+            name, r.returncode, r.stdout)
+        assert "jq:" not in r.stderr, (name, r.stderr)
+    # docs motion exact: REQ-067, packages 116/135, EMU 0/10,
     # Known gaps exactly the 19 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
         root, "docs/plan-functionalities.md")).read()
     for needle in ("### REQ-067", "req~req-067~1",
-                   "simulator|redroid|android-emulator-kvm|qemu-tcg",
-                   "NO ROM", "bloodsim", "116/133"):
+                   "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
+                   "NO ROM", "bloodsim", "116/135",
+                   "shell reject-site denominator is 66",
+                   "its 66 reject sites",
+                   "reject-name multiset (66 sites)"):
         assert needle in plan, needle
-    for needle in ("116/133 packages COMPLETE = 87.2%",
-                   "| Emulation layer (REQ-067) | 0/8 |",
-                   "| **Total** | **116/133 = 87.2%** |"):
+    for needle in ("116/135 packages COMPLETE = 85.9%",
+                   "| Emulation layer (REQ-067) | 0/10 |",
+                   "| **Total** | **116/135 = 85.9%** |"):
         assert needle in funcs, needle
     for n in range(1, 9):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
+    for n, issue in ((9, 555), (10, 556)):
+        assert (f"[TPKG-EMU-{n:02d} \u00b7 INCOMPLETE \u00b7 "
+                f"issue #{issue},") in funcs, n
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
                       431, 477, 546, 547, 548, 549, 550, 551, 552,
-                      553], listed
-    assert len(listed) == 19
+                      553, 555, 556], listed
+    assert len(listed) == 21
+
+
+# [utest->req~req-067~1]
+def test_req067_emulation_allroutes_variables():
+    # #555/#556 TPKG-EMU-09/10: blood-spike + per-route variables;
+    # exercised exact inside the REQ-067 validation corpus above
+    # (every route combo accepted, invalid combos reject by name in
+    # both validators), kept one corpus so parity cannot drift.
+    test_req067_emulation_config_validation()
 
 
 # [utest->req~req-067~1]
@@ -24269,6 +24428,14 @@ def test_req067_emulation_simulator_route():
             **copy.deepcopy(log_agent.DEFAULT_CONFIG["emulation"]),
             "enabled": enabled, "route": route, "host_arch": host,
             "guest_arch": guest, "probe_required": probe}
+        if route == "simulator":
+            cfg["emulation"].update(
+                image={"name": "robolectric-android-all",
+                       "version": "15", "format": "jar"},
+                snapshot={"mode": "none", "name": "none"},
+                input={"mode": "semantic"},
+                screenshot={"mode": "semantic-tree"})
+            cfg["emulation"]["resources"]["vcpu"] = 2
         return cfg
     cfg = emu_cfg("simulator", "x86_64", "x86_64", False)
     decl = log_agent._validate_config(cfg)["emulation"]
@@ -24362,11 +24529,16 @@ def test_req067_emulation_simulator_route():
         " out('SIMULATOR first-frame resumed=true width=720 height=1280')\n"
         "nodes=0 if mode=='emptytree' else 5\n"
         "out(f'SIMULATOR ui-tree nodes={nodes} tree=title,counter,inc')\n"
+        "if mode=='secret': out('leak '+os.environ.get('FAKE_SECRET',''))\n"
+        "if mode=='slow':\n"
+        " import time; time.sleep(1.2)\n"
+        " out('SIMULATOR test-verdict name=app-ui PASS')\n"
         "for line in sys.stdin:\n"
         " cmd=line.strip()\n"
         " if mode=='eofnoack': sys.exit(0)\n"
         " if mode=='noack' and cmd.startswith('click'): continue\n"
-        " out(f'SIMULATOR ack cmd={cmd.split()[0]} ok=true')\n"
+        " if not (mode=='noquitack' and cmd=='quit'):\n"
+        "  out(f'SIMULATOR ack cmd={cmd.split()[0]} ok=true')\n"
         " if cmd=='verdict':\n"
         "  v='FAIL' if mode=='failverdict' else 'PASS'\n"
         "  if mode!='noverdict':\n"
@@ -24378,13 +24550,14 @@ def test_req067_emulation_simulator_route():
         " if cmd=='quit':\n"
         "  if mode=='ignorequit':\n"
         "   import time; time.sleep(30)\n"
+        "  if mode=='exitfail': sys.exit(3)\n"
         "  break\n")
     with tempfile.TemporaryDirectory() as td:
         script = os.path.join(td, "fake_harness.py")
         open(script, "w").write(fake)
         def run_fake(mode="ok", caps=(), cmds=("tree", "click inc",
                 "type name Sherbo", "verdict"), timeout=10,
-                push_fn=None, emit=None):
+                push_fn=None, emit=None, heartbeat_s=10):
             os.environ["FAKE_MODE"] = mode
             lines, pushed = [], []
             got = log_agent.simulator_run(
@@ -24392,7 +24565,8 @@ def test_req067_emulation_simulator_route():
                 emit=emit if emit is not None else lines.append,
                 push_fn=push_fn if push_fn is not None else
                 (lambda src, line: pushed.append((src, line))),
-                control_commands=list(cmds), timeout_s=timeout)
+                control_commands=list(cmds), timeout_s=timeout,
+                heartbeat_s=heartbeat_s)
             return got, lines, pushed
         got, lines, pushed = run_fake()
         assert got["verdict"] == "PASS" and got["ui_nodes"] == 5, got
@@ -24450,10 +24624,38 @@ def test_req067_emulation_simulator_route():
             assert "simulator-log-push-failed" in str(e), e
         else:
             raise AssertionError("push failure masked")
-        # quit ignored -> killed teardown, verdict still exact
-        got, lines, _ = run_fake(mode="ignorequit", timeout=3)
+        # quit ignored -> killed teardown rejects by name, and a
+        # harness exiting nonzero after full evidence, or exiting
+        # without acking quit, never false-passes (cubic/sourcery)
+        for mode, name in (("ignorequit", "simulator-quit-unacked"),
+                           ("exitfail", "simulator-process-died"),
+                           ("noquitack", "simulator-quit-unacked")):
+            try:
+                run_fake(mode=mode, timeout=3)
+            except RuntimeError as e:
+                assert name in str(e), (mode, name, e)
+            else:
+                raise AssertionError(f"{mode} false-passed")
+        # empty control list completes on evidence, no timeout;
+        # heartbeat lines stream during a silent harness
+        got, lines, _ = run_fake(mode="slow", cmds=(), timeout=10,
+                                 heartbeat_s=0.2)
         assert got["verdict"] == "PASS", got
-        assert any("teardown=killed" in l for l in lines), lines
+        assert any("EMULATION simulator heartbeat" in l
+                   for l in lines), lines
+        # secret in a harness line rejects before emit/push
+        os.environ["FAKE_SECRET"] = "supersecretvalue123"
+        os.environ["SIMULATOR_TEST_SECRET"] = "supersecretvalue123"
+        lines = []
+        try:
+            run_fake(mode="secret", emit=lines.append)
+        except RuntimeError as e:
+            assert "credential-in-line" in str(e), e
+        else:
+            raise AssertionError("secret line emitted")
+        assert not any("supersecretvalue123" in l for l in lines)
+        del os.environ["FAKE_SECRET"]
+        del os.environ["SIMULATOR_TEST_SECRET"]
         # EOF without ack, stdin closed at teardown, push failure
         # mid-run: each named, process killed, never masked
         try:
@@ -24509,9 +24711,43 @@ def test_req067_emulation_simulator_route():
         assert rc == 0, out
         assert any("grafana-readback=exact" in l for l in out), out
         assert {t for _, _, t in pushed} == {"w"}
+        # readback is the complete pushed sequence exact: a dropped
+        # or reordered intermediate line reds, query failure reds
+        # by its own name, routing (source+tokens) exact
+        env_fast = {**env, "SIMULATOR_READBACK_TRIES": "2",
+                    "SIMULATOR_READBACK_SLEEP_S": "0"}
+        for mutate, name in (
+                (lambda ls: ls[:2] + ls[3:],
+                 "simulator-grafana-readback-missing"),
+                (lambda ls: ls[::-1],
+                 "simulator-grafana-readback-missing")):
+            store = []
+            out = []
+            rc = log_agent.simulator_cli(
+                ["run"], env_fast,
+                cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+                emit=out.append,
+                push_fn=lambda src, line, tok: store.append(
+                    (src, line, tok)),
+                readback_fn=lambda src, tok, m=mutate: m(
+                    [l for _, l, _ in store]))
+            assert rc == 1 and any(name in l for l in out), out
+            assert {s for s, _, _ in store} == {"emulator"}
+            assert {t for _, _, t in store} == {"w"}
+        def bad_query(src, tok):
+            raise RuntimeError("loki query down")
         out = []
         rc = log_agent.simulator_cli(
-            ["run"], env,
+            ["run"], env_fast,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: None,
+            readback_fn=bad_query)
+        assert rc == 1 and any(
+            "simulator-grafana-readback-failed" in l for l in out), out
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env_fast,
             cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
             emit=out.append,
             push_fn=lambda src, line, tok: None,
@@ -24600,14 +24836,18 @@ def test_req067_emulation_simulator_route():
         root, "simulator", "src", "test", "java", "simulator",
         "SimulatorHarnessTest.java")).read()
     for needle in ("RobolectricTestRunner", "first-frame", "ui-tree",
-                   "test-verdict", "System.in", "semantic"):
+                   "test-verdict", "System.in", "semantic",
+                   "TextWatcher", "decor.draw", "draw=canvas"):
         assert needle in java, needle
+    assert "greeting.setText(\"Hello \" + parts[2])" not in java
     wf = open(os.path.join(
         root, ".github", "workflows", "simulator-route.yml")).read()
     for needle in ("workflow_dispatch", "emulation-simulator",
                    "LOKI_WRITE_TOKEN", "LOKI_READ_TOKEN",
                    "timeout-minutes", "contents: read",
-                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"):
+                   "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+                   "robolectric-android-all", "semantic-tree",
+                   '"vcpu": 2', "emulator"):
         assert needle in wf, needle
     for cfg_path in ("attempt.config.json",
                      "attempt.handoff-120.config.json"):
@@ -24617,7 +24857,7 @@ def test_req067_emulation_simulator_route():
 
 
 if __name__ == "__main__":
-    test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
+    test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()
     test_mutmut207_other_log_agent_survivors_exact()

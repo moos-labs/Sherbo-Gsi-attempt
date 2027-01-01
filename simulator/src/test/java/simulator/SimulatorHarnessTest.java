@@ -4,7 +4,11 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -65,6 +69,18 @@ public class SimulatorHarnessTest {
       greeting = new TextView(this);
       greeting.setText("Hello");
       greeting.setContentDescription("greeting");
+      // greeting is driven by the app's own text-change handler:
+      // typing must exercise it, never a direct greeting write
+      name.addTextChangedListener(new TextWatcher() {
+        @Override public void beforeTextChanged(
+            CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(
+            CharSequence s, int start, int before, int count) {}
+        @Override public void afterTextChanged(Editable s) {
+          greeting.setText("Hello " + s);
+          log("greeting-handler text=" + s);
+        }
+      });
       root.addView(title);
       root.addView(counter);
       root.addView(inc);
@@ -154,7 +170,14 @@ public class SimulatorHarnessTest {
         View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY));
     decor.layout(0, 0, 720, 1280);
     shadowOf(Looper.getMainLooper()).idle();
-    out("SIMULATOR first-frame resumed=true width=" + decor.getWidth()
+    // first frame means drawn, not only measured/laid out: draw
+    // the whole decor tree onto a real canvas before claiming it
+    Bitmap frame = Bitmap.createBitmap(
+        720, 1280, Bitmap.Config.ARGB_8888);
+    decor.draw(new Canvas(frame));
+    shadowOf(Looper.getMainLooper()).idle();
+    out("SIMULATOR first-frame resumed=true draw=canvas width="
+        + decor.getWidth()
         + " height=" + decor.getHeight()
         + " activity=AppActivity engine=robolectric vm=none rom=none");
     printTree(activity);
@@ -183,7 +206,6 @@ public class SimulatorHarnessTest {
               ? findByDesc(decor, parts[1]) : null;
           if (target instanceof EditText && parts.length > 2) {
             ((EditText) target).setText(parts[2]);
-            activity.greeting.setText("Hello " + parts[2]);
             log("type desc=" + parts[1] + " text=" + parts[2]);
           } else {
             ok = false;

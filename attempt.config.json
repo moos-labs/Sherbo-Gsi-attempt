@@ -57,7 +57,7 @@
     }
   },
   "emulation": {
-    "_comment": "REQ-067 multi-route emulation layer, NO ROM this phase: route enum simulator|redroid|android-emulator-kvm|qemu-tcg; default android-emulator-kvm on x86_64 for full-system speed, redroid arm64 probe-gated (probe_required=true only there), qemu-tcg arm64 GSI-future fallback, simulator app/UI; bloodsim watch-only rejected. enabled=false creates nothing; enabled=true rejects config-emulation-enabled for every route except simulator (Robolectric app/UI launcher TPKG-EMU-02 #547, no VM no ROM, unsupported GMS/camera/GPS/BT/NFC/arm64-native rejects by name), never silently ignored. auth is a per-attempt credential NAME only, separate from command/challenge credentials; invalid shapes reject config-emulation-* in both validators.",
+    "_comment": "REQ-067 multi-route emulation layer, NO ROM this phase: route enum simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike; default android-emulator-kvm on x86_64 for full-system speed, redroid arm64 probe-gated (probe_required=true only there), qemu-tcg arm64 GSI-future fallback, simulator app/UI, blood-spike x86_64 spike-only (bloodsim alpha, never default/arm64); bloodsim watch-only, blood/apksim/droidsim too, rejected as engines. Per-route variables image/arch/RAM/CPU/snapshot/display/input/screenshot/logs/control; invalid combos reject config-emulation-image/-snapshot/-input/-screenshot/-resources in both validators. enabled=false creates nothing; enabled=true rejects config-emulation-enabled for every route except simulator (Robolectric app/UI launcher TPKG-EMU-02 #547, no VM no ROM, unsupported GMS/camera/GPS/BT/NFC/arm64-native rejects by name), never silently ignored. auth is a per-attempt credential NAME only, separate from command/challenge credentials; invalid shapes reject config-emulation-* in both validators.",
     "enabled": false,
     "route": "android-emulator-kvm",
     "host_arch": "x86_64",
@@ -83,6 +83,21 @@
       "host_source": "emulator",
       "kernel_source": "guest-kernel",
       "logcat_source": "guest-logcat"
+    },
+    "image": {
+      "name": "google-atd-api35",
+      "version": "android-35-google_atd-x86_64",
+      "format": "system-image"
+    },
+    "snapshot": {
+      "mode": "quick-boot",
+      "name": "default"
+    },
+    "input": {
+      "mode": "grpc"
+    },
+    "screenshot": {
+      "mode": "grpc"
     }
   },
   "runtime_tests": [
