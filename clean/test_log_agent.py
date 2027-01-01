@@ -19072,7 +19072,9 @@ def test_tpkg_tpkg_tpl_03_complete():
             in raw["emulation"]["_comment"], fname
         assert "enabled=true only for simulator" \
             in raw["emulation"]["_comment"], fname
-        assert "other routes reject config-emulation-enabled" \
+        assert "and qemu-tcg (#550 arm64 virt MTTCG serial+QMP, " \
+            "snapshot-first); other routes reject " \
+            "config-emulation-enabled" \
             in raw["emulation"]["_comment"], fname
         assert [t["name"] for t in raw["runtime_tests"]] == \
             list(required_runtime), fname
@@ -24817,7 +24819,8 @@ def test_req067_emulation_qemu_tcg_route():
     # kernel, readback exact. Control commands chosen after boot,
     # acked by nonce arithmetic; death/timeout/no-ack/ANR/snapshot/
     # screenshot/QMP defects each red by name, never false-pass.
-    import copy, json, os, socket, subprocess, sys, tempfile, threading
+    import contextlib, copy, io, json, os, socket, subprocess, sys
+    import tempfile, threading, time
     import log_agent
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _vars = {
@@ -24945,6 +24948,7 @@ def test_req067_emulation_qemu_tcg_route():
             " if not m: continue\n"
             " acks+=1\n"
             " if mode=='noack': continue\n"
+            " if len(sys.argv)>2 and sys.argv[2]=='noack': continue\n"
             " if mode=='anr' and acks>2: continue\n"
             " out(f'QEMU-ACK-{m.group(1)}-42')\n")
         script = os.path.join(td, "fake_guest.py")
@@ -24964,8 +24968,11 @@ def test_req067_emulation_qemu_tcg_route():
                     except OSError:
                         return
                     f = conn.makefile("rwb", buffering=0)
-                    f.write(b'{"QMP": {"version": {"qemu": '
-                            b'{"major": 8}}, "capabilities": []}}\n')
+                    if mode == "badgreeting":
+                        f.write(b'{"nope": {}}\n')
+                    else:
+                        f.write(b'{"QMP": {"version": {"qemu": '
+                                b'{"major": 8}}, "capabilities": []}}\n')
                     for raw in f:
                         req = json.loads(raw)
                         exe = req.get("execute")
@@ -24986,7 +24993,9 @@ def test_req067_emulation_qemu_tcg_route():
             threading.Thread(target=serve, daemon=True).start()
             return srv
         def run_fake(mode="ok", qmp_mode="ok", timeout=15,
-                     stability_s=0, push_fn=None, decl_in=None):
+                     stability_s=0, push_fn=None, decl_in=None,
+                     restore_arg="noready", emit_none=False,
+                     push_none=False):
             os.environ["FAKE_MODE"] = mode
             port = free_port()
             qmp_path = os.path.join(td, f"qmp-{port}.sock")
@@ -24997,12 +25006,13 @@ def test_req067_emulation_qemu_tcg_route():
                     decl_in or decl,
                     [sys.executable, script, str(port)],
                     restore_command=[sys.executable, script,
-                                     str(port), "noready"],
+                                     str(port), restore_arg],
                     serial_port=port, qmp_path=qmp_path, workdir=td,
                     control_commands=["echo chosen-after-boot"],
                     timeout_s=timeout, stability_s=stability_s,
-                    emit=lines.append,
-                    push_fn=push_fn if push_fn is not None else
+                    emit=None if emit_none else lines.append,
+                    push_fn=None if push_none else
+                    push_fn if push_fn is not None else
                     (lambda src, line: pushed.append((src, line))))
             finally:
                 srv.close()
@@ -25059,6 +25069,135 @@ def test_req067_emulation_qemu_tcg_route():
         decl2["screenshot"] = {"mode": "none"}
         got, lines, _ = run_fake(decl_in=decl2)
         assert got["verdict"] == "PASS" and got["snapshot"] is None
+        # coverage-ratchet branches (#560): every qemu defect path
+        # reds by name, no dead branch buys the ratchet
+        decl3 = copy.deepcopy(decl)
+        decl3["boot"]["stability_window_s"] = 0
+        thread_names = []
+        def naming_push(src, line):
+            thread_names.append(
+                [t.name for t in threading.enumerate()])
+        got, lines, _ = run_fake(decl_in=decl3, stability_s=None,
+                                 push_fn=naming_push)
+        assert got["verdict"] == "PASS", got
+        assert any("qemu-push" in names for names in thread_names), \
+            thread_names
+        for _ in range(40):
+            if not [t for t in threading.enumerate()
+                    if t.name == "qemu-push" and t.is_alive()]:
+                break
+            time.sleep(0.05)
+        assert not [t for t in threading.enumerate()
+                    if t.name == "qemu-push" and t.is_alive()]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            got, lines, _ = run_fake(emit_none=True, push_none=True)
+        assert got["verdict"] == "PASS", got
+        assert "EMULATION qemu-tcg verdict PASS" in buf.getvalue()
+        decl4 = copy.deepcopy(decl)
+        decl4["control"]["screen_latency_bound_ms"] = -1
+        for kw, name in (
+                ({"decl_in": decl4}, "qemu-screen-latency-exceeded"),
+                ({"restore_arg": "noack"},
+                 "qemu-snapshot-restore-ack-missing")):
+            try:
+                run_fake(**kw)
+            except RuntimeError as e:
+                assert name in str(e), (kw, name, e)
+            else:
+                raise AssertionError(f"{name} false-passed")
+        bad_qmp = os.path.join(td, "qmp-bad.sock")
+        srv = qmp_server(bad_qmp, "badgreeting")
+        try:
+            log_agent._qmp(bad_qmp, "query-status")
+        except RuntimeError as e:
+            assert "qemu-qmp-failed greeting=" in str(e), e
+        else:
+            raise AssertionError("bad QMP greeting false-passed")
+        finally:
+            srv.close()
+        try:
+            log_agent._qmp(os.path.join(td, "qmp-absent.sock"),
+                           "query-status")
+        except RuntimeError as e:
+            assert "qemu-qmp-failed execute=query-status" in str(e), e
+        else:
+            raise AssertionError("absent QMP socket false-passed")
+        guest_lines = []
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c",
+             "print('guest-stdout-line', flush=True);"
+             "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        for _ in range(60):
+            if "guest-stdout-line" in guest_lines:
+                break
+            time.sleep(0.05)
+        assert "guest-stdout-line" in guest_lines, guest_lines
+        class BadSerial:
+            def sendall(self, data):
+                raise OSError("serial down")
+            def recv(self, n):
+                raise OSError("serial down")
+        guest.serial = BadSerial()
+        assert guest.command("echo x", 1) is False
+        guest._drain_serial()
+        class OkSerial:
+            def sendall(self, data):
+                pass
+        guest.serial = OkSerial()
+        guest.lines.put(None)
+        assert guest.command("echo x", 1) is False
+        guest.kill()
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        try:
+            guest.connect(free_port(), time.monotonic() + 0.3)
+        except RuntimeError as e:
+            assert "qemu-boot-timeout phase=serial-connect" in \
+                str(e), e
+        else:
+            raise AssertionError("serial-connect false-passed")
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "pass"],
+            free_port(), lines.append, guest_lines.append, 5)
+        guest.proc.wait()
+        try:
+            guest.wait_ready(time.monotonic() + 5)
+        except RuntimeError as e:
+            assert "qemu-process-died" in str(e), e
+        else:
+            raise AssertionError("wait_ready death false-passed")
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c",
+             "import signal, time;"
+             "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+             "print('term-ignored', flush=True); time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        for _ in range(60):
+            if "term-ignored" in guest_lines:
+                break
+            time.sleep(0.05)
+        assert guest.teardown() == "killed"
+        guest = log_agent._QemuGuest(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            free_port(), lines.append, guest_lines.append, 5)
+        guest.kill()
+        class LeakProc:
+            def poll(self):
+                return None
+            def terminate(self):
+                pass
+            def wait(self, timeout=None):
+                return 0
+        guest.proc = LeakProc()
+        try:
+            guest.teardown()
+        except RuntimeError as e:
+            assert "qemu-teardown-leak" in str(e), e
+        else:
+            raise AssertionError("teardown leak false-passed")
         # CLI run + Grafana readback exact / missing / token
         port = free_port()
         qmp_path = os.path.join(td, "qmp-cli.sock")
@@ -25115,6 +25254,87 @@ def test_req067_emulation_qemu_tcg_route():
             emit=out.append)
         assert rc == 1 and any(
             "qemu-command-invalid" in l for l in out), out
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = log_agent.qemu_cli(["bogus"], {}, cfg=_full_cfg())
+        assert rc == 1 and "qemu-cli-mode" in buf.getvalue()
+        for extra in ({"QEMU_COMMAND": "123"},
+                      {"QEMU_RESTORE_COMMAND": "[]"}):
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], {**env, **extra},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+            assert rc == 1 and any(
+                "qemu-command-invalid" in l for l in out), out
+        img_dir = os.path.join(td, "qemu-img")
+        os.mkdir(img_dir)
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"], {"QEMU_WORKDIR": img_dir},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-image-missing file=kernel" in l for l in out), out
+        for name in ("kernel", "initrd", "disk.qcow2"):
+            open(os.path.join(img_dir, name), "wb").write(b"x")
+        captured = {}
+        saved_run = log_agent.qemu_run
+        def fake_run(decl_in, command, **kw):
+            captured.update(command=command, kw=kw)
+            return {"lines": ["EMULATION qemu-tcg verdict PASS x"]}
+        log_agent.qemu_run = fake_run
+        try:
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"], {"QEMU_WORKDIR": img_dir},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+        finally:
+            log_agent.qemu_run = saved_run
+        assert rc == 0 and any(
+            "grafana=skipped reason=no-token" in l for l in out), out
+        assert captured["command"][0] == "qemu-system-aarch64", \
+            captured
+        assert "-loadvm" in captured["kw"]["restore_command"], \
+            captured
+        assert captured["kw"]["qmp_path"] == os.path.join(
+            img_dir, "qmp.sock"), captured
+        port = free_port()
+        os.environ["FAKE_MODE"] = "die"
+        out = []
+        rc = log_agent.qemu_cli(
+            ["run"],
+            {"QEMU_COMMAND": json.dumps(
+                 [sys.executable, script, str(port)]),
+             "QEMU_SERIAL_PORT": str(port),
+             "QEMU_QMP_PATH": os.path.join(td, "qmp-die.sock"),
+             "QEMU_WORKDIR": td, "QEMU_STABILITY_S": "0"},
+            cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+            emit=out.append)
+        assert rc == 1 and any(
+            "qemu-process-died" in l for l in out), out
+        port = free_port()
+        qmp_path = os.path.join(td, "qmp-skip.sock")
+        srv = qmp_server(qmp_path)
+        os.environ["FAKE_MODE"] = "ok"
+        try:
+            out = []
+            rc = log_agent.qemu_cli(
+                ["run"],
+                {"QEMU_COMMAND": json.dumps(
+                     [sys.executable, script, str(port)]),
+                 "QEMU_RESTORE_COMMAND": json.dumps(
+                     [sys.executable, script, str(port)]),
+                 "QEMU_SERIAL_PORT": str(port),
+                 "QEMU_QMP_PATH": qmp_path,
+                 "QEMU_WORKDIR": td, "QEMU_STABILITY_S": "0"},
+                cfg=emu_cfg("qemu-tcg", "arm64", "arm64", False),
+                emit=out.append)
+        finally:
+            srv.close()
+        assert rc == 0 and any(
+            "grafana=skipped reason=no-token" in l for l in out), out
         # real push/query wiring monkeypatched
         port = free_port()
         qmp_path = os.path.join(td, "qmp-cli2.sock")

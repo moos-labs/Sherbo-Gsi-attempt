@@ -6104,11 +6104,14 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
                     f"source={item[0]} detail={e}")
             push_queue.task_done()
     if push_fn is not None:
-        threading.Thread(target=push_worker, daemon=True).start()
-    def flush_push():
+        threading.Thread(target=push_worker, daemon=True,
+                         name="qemu-push").start()
+    def flush_push(final=False):
         if push_fn is None:
             return
         push_queue.join()
+        if final or push_errors:
+            push_queue.put(None)
         if push_errors:
             raise RuntimeError(
                 "REJECT qemu-log-push-failed " + push_errors[0])
@@ -6143,7 +6146,11 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
         # snapshot restore resumes past the ready marker; readiness
         # there is the acked shell command, not a reprinted marker
         return guest, time.monotonic() - started
-    guest, boot_s = launch(command)
+    try:
+        guest, boot_s = launch(command)
+    except RuntimeError:
+        flush_push(final=True)
+        raise
     acks = 0
     try:
         out(f"EMULATION qemu-tcg phase=boot boot_ready_s={boot_s:.2f} "
@@ -6214,7 +6221,7 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
                 f"ack=true run={RUN}")
     except RuntimeError:
         guest.kill()
-        flush_push()
+        flush_push(final=True)
         raise
     teardown = guest.teardown()
     flush_push()
@@ -6222,7 +6229,7 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
         f"boot_ready_s={boot_s:.2f} acks={acks} anr_count=0 "
         f"snapshot={snapshot} screenshot_bytes={shot_bytes} "
         f"teardown={teardown} run={RUN} phase=terminal")
-    flush_push()
+    flush_push(final=True)
     return {"verdict": "PASS", "boot_ready_s": boot_s, "acks": acks,
             "anr_count": 0, "snapshot": snapshot,
             "screenshot_bytes": shot_bytes, "teardown": teardown,
