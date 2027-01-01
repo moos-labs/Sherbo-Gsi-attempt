@@ -57,6 +57,7 @@ jobs:
           cfg["emulation"]["input"] = {"mode": "semantic"}
           cfg["emulation"]["screenshot"] = {"mode": "semantic-tree"}
           cfg["emulation"]["resources"]["ram_mb"] = 1024
+          cfg["emulation"]["resources"]["vcpu"] = 2
           json.dump(cfg, open("/tmp/simulator.config.json", "w"))
           print("INPUTS OK kind=simulator-route route=simulator")
           PY

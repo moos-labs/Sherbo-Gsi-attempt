@@ -24454,6 +24454,7 @@ def test_req067_emulation_simulator_route():
             "image": copy.deepcopy(img), "snapshot": dict(snap),
             "input": dict(inp), "screenshot": dict(shot)}
         cfg["emulation"]["resources"]["ram_mb"] = 1024
+        cfg["emulation"]["resources"]["vcpu"] = 2
         return cfg
     cfg = emu_cfg("simulator", "x86_64", "x86_64", False)
     decl = log_agent._validate_config(cfg)["emulation"]
@@ -24853,6 +24854,7 @@ def test_req067_emulation_qemu_tcg_route():
             "image": copy.deepcopy(img), "snapshot": dict(snap),
             "input": dict(inp), "screenshot": dict(shot)}
         cfg["emulation"]["resources"]["ram_mb"] = 1024
+        cfg["emulation"]["resources"]["vcpu"] = 2
         return cfg
     # enabled=true: qemu-tcg + simulator launch, others reject in
     # BOTH validators (parity)
@@ -24911,7 +24913,7 @@ def test_req067_emulation_qemu_tcg_route():
         joined = " ".join(cmd)
         for needle in ("qemu-system-aarch64", "-machine virt",
                        "-accel tcg,thread=multi", "-cpu cortex-a72",
-                       "-m 1024", "-smp 4", "console=ttyAMA0",
+                       "-m 1024", "-smp 2", "console=ttyAMA0",
                        "tcp:127.0.0.1:4567", "server=on", "nodelay=on",
                        "-qmp unix:", "virtio-gpu-pci", "kernel",
                        "initrd", "disk.qcow2"):
