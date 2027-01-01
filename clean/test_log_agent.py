@@ -7889,7 +7889,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
         ".github/workflows/emulation-routes.yml":
-            [30, 2, 5, 20, 30, 2, 10, 15, 15, 2, 12],
+            [30, 2, 5, 20, 30, 2, 10, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -25440,6 +25440,13 @@ def _emu_route_cases(route):
     # readback poll exhausts, default runner OSError named
     assert log_agent.emulation_route_cli(
         [], {"EMULATION_GUEST_SECRET": secret}) == 1
+    import subprocess as _sp
+    _r = _sp.run([sys.executable, "clean/log_agent.py",
+                  "emulation-route"], capture_output=True, text=True,
+                 env={k: v for k, v in os.environ.items()
+                      if k != "EMULATION_GUEST_SECRET"})
+    assert _r.returncode == 1, _r.stdout
+    assert "control-secret-missing" in _r.stdout, _r.stdout
     state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
     orig_run = log_agent.subprocess.run
     orig_popen = log_agent.subprocess.Popen
@@ -25466,6 +25473,15 @@ def _emu_route_cases(route):
         assert rc == 0, rc
         log_agent.query = lambda s, tok, run=None: []
         log_agent.time.sleep = lambda s: None
+        state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
+        log_agent.subprocess.run = lambda cmd, \
+            capture_output=True, timeout=None: \
+            _types.SimpleNamespace(
+                returncode=fake_runner(cmd, timeout=timeout)[0],
+                stdout=fake_runner(cmd, timeout=timeout)[1],
+                stderr=b"")
+        log_agent.subprocess.Popen = lambda cmd, stdout=None, \
+            stderr=None: fake_spawn(cmd)
         rc = log_agent.emulation_route_cli(
             [cfg_path],
             {"EMULATION_GUEST_SECRET": secret,
