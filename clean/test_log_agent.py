@@ -9416,7 +9416,7 @@ def test_docs_live_state_140():
     survivors = read("docs/mutmut-survivors-71.md")
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
-    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477, 524, 525, 526, 527, 528, 529, 530]
+    open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 125 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -23594,7 +23594,22 @@ def test_req065_live_proof_record():
         assert recs, "TPKG-LIVE-11 COMPLETE without proof record"
         assert re.search(r"Head: [0-9a-f]{40}", open(recs[0]).read())
     else:
-        assert "TPKG-LIVE-11 \u00b7 INCOMPLETE" in funcs
+        raise AssertionError(
+            "TPKG-LIVE-11 INCOMPLETE after deletion re-proof flip")
+    assert "116/125 packages COMPLETE = 92.8%" in funcs
+    # deletion-head re-proof bound exact: tunnel + tunnel-death +
+    # fallback rerun records at deletion head, success, PROOF PASS
+    for _run in ("53103922952", "53103936438", "53105666435"):
+        _rec = open(os.path.join(
+            root, f"docs/live-log-records/{_run}.md")).read()
+        assert "Head: 6f68d860742adb73385e30b0e0c8b659b74a8de0" in _rec, _run
+        assert "Conclusion: success" in _rec, _run
+        assert "PROOF verdict=PASS reasons=none" in _rec, _run
+        assert "exact=true" in _rec, _run
+    for code in ("TPKG-CHAL-11", "TPKG-CHAL-12", "TPKG-CHAL-13",
+                 "TPKG-CHAL-14", "TPKG-CHAL-15", "TPKG-CHAL-16",
+                 "TPKG-LIVE-11"):
+        assert f"{code} \u00b7 COMPLETE" in funcs, code
     # prove counts only the real audit section: fixture fake AUDIT
     # lines before the last AUDIT start are not challenges (live
     # run 52806406380 prove red on fixture pollution)
@@ -23847,7 +23862,7 @@ def test_req066_fixed_tunnel_host_pattern():
     assert "*.t.moos.sherbeeny.com" in plan and "sish" in plan.lower()
     assert re.search(r"TPKG-CTRL-10 \u00b7 COMPLETE \u00b7 issue #\d+, "
                      r"test_req066_fixed_tunnel_host_pattern", funcs), funcs[-2000:]
-    assert "109/125 packages COMPLETE" in funcs
+    assert "116/125 packages COMPLETE" in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "TPKG-CTRL-10" not in gaps, gaps[-1000:]
     # governance closing-evidence fetch paginates comments: the
