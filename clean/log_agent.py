@@ -5622,9 +5622,15 @@ def simulator_command(root):
         f"cd {sim} && mvn -q -B test-compile "
         "dependency:build-classpath "
         "-Dmdep.outputFile=target/cp.txt && "
-        "for a in $(tr ':' '\\n' < target/cp.txt | grep '\\.aar$'); "
-        "do d=target/aar-$(basename $a .aar); mkdir -p $d; "
-        "(cd $d && jar xf $a classes.jar); done && "
+        "mkdir -p target/aar && "
+        "for spec in androidx/test/monitor/1.8.0/monitor-1.8.0 "
+        "androidx/test/espresso/espresso-idling-resource/3.7.0/"
+        "espresso-idling-resource-3.7.0; do "
+        "curl -fsSL -o target/aar/$(basename $spec).aar "
+        "https://dl.google.com/dl/android/maven2/$spec.aar && "
+        "d=target/aar-$(basename $spec) && mkdir -p $d && "
+        "(cd $d && jar xf ../aar/$(basename $spec).aar "
+        "classes.jar); done && "
         f"java {opens} -cp target/test-classes:target/classes:"
         "\"$(cat target/cp.txt)\":target/aar-*/classes.jar "
         "org.junit.runner.JUnitCore simulator.SimulatorHarnessTest")
@@ -6115,12 +6121,15 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
         f"screenshot={decl['screenshot']['mode']} "
         f"vsock=design-option-recorded-not-enabled run={RUN}")
     ack_timeout = max(3, min(30, timeout_s // 10))
-    def launch(cmd):
+    def launch(cmd, wait_marker=True):
         guest = _QemuGuest(cmd, serial_port, out, guest_out,
                            timeout_s)
         started = time.monotonic()
         guest.connect(serial_port, started + timeout_s)
-        guest.wait_ready(started + timeout_s)
+        if wait_marker:
+            guest.wait_ready(started + timeout_s)
+        # snapshot restore resumes past the ready marker; readiness
+        # there is the acked shell command, not a reprinted marker
         return guest, time.monotonic() - started
     guest, boot_s = launch(command)
     acks = 0
@@ -6180,7 +6189,8 @@ def qemu_run(decl, command, restore_command=None, serial_port=4567,
             out(f"EMULATION qemu-tcg snapshot-save name={snapshot} "
                 f"run={RUN}")
             guest.teardown()
-            guest, restore_s = launch(restore_command or command)
+            guest, restore_s = launch(restore_command or command,
+                                      wait_marker=False)
             if not guest.command("echo snapshot-restored",
                                  ack_timeout):
                 raise RuntimeError(

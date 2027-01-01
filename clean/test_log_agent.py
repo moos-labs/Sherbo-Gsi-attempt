@@ -24934,7 +24934,7 @@ def test_req067_emulation_qemu_tcg_route():
             "conn,_=srv.accept(); f=conn.makefile('rwb',buffering=0)\n"
             "def out(s): f.write((s+'\\n').encode())\n"
             "out('[    0.000000] Linux version fake-arm64')\n"
-            "if mode!='noready': out('QEMU-GUEST ready shell=busybox')\n"
+            "if mode!='noready' and not (len(sys.argv)>2 and sys.argv[2]=='noready'): out('QEMU-GUEST ready shell=busybox')\n"
             "acks=0\n"
             "for raw in f:\n"
             " line=raw.decode(errors='replace').strip()\n"
@@ -24994,7 +24994,7 @@ def test_req067_emulation_qemu_tcg_route():
                     decl_in or decl,
                     [sys.executable, script, str(port)],
                     restore_command=[sys.executable, script,
-                                     str(port)],
+                                     str(port), "noready"],
                     serial_port=port, qmp_path=qmp_path, workdir=td,
                     control_commands=["echo chosen-after-boot"],
                     timeout_s=timeout, stability_s=stability_s,
