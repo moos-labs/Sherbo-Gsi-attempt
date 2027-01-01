@@ -25145,6 +25145,21 @@ def test_req067_emulation_qemu_tcg_route():
             cwd=root, capture_output=True, text=True, check=False)
         assert r.returncode == 1 and "qemu-cli-mode" in r.stdout, \
             r.stdout
+    # Grafana readback ingestion-lag poll: empty then exact, and
+    # never-landing rejects after bounded attempts (sleep stubbed)
+    saved_query, saved_sleep = log_agent.query, log_agent.time.sleep
+    pages = [[], [(0, "verdict-line")]]
+    log_agent.query = lambda src, tok, run=None: pages.pop(0)
+    log_agent.time.sleep = lambda s: None
+    try:
+        assert log_agent._emulation_readback(
+            "emulator", "r", None, "verdict-line") is True
+        log_agent.query = lambda src, tok, run=None: []
+        assert log_agent._emulation_readback(
+            "emulator", "r", None, "verdict-line") is False
+    finally:
+        log_agent.query = saved_query
+        log_agent.time.sleep = saved_sleep
     wf = open(os.path.join(
         root, ".github", "workflows", "qemu-tcg-route.yml")).read()
     for needle in ("workflow_dispatch", "ubuntu-24.04-arm",

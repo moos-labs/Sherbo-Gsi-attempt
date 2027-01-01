@@ -5775,6 +5775,19 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
             "control_acks": state["acks"], "lines": lines,
             "teardown": teardown}
 
+def _emulation_readback(source, rtoken, readback_fn, want):
+    """Grafana readback exact with bounded ingestion-lag poll on the
+    real query path; injected readback_fn is single-shot (tests)."""
+    if readback_fn is not None:
+        return want in readback_fn(source, rtoken)
+    for attempt in range(12):
+        landed = [v[1] for v in query(source, rtoken, run=RUN)]
+        if want in landed:
+            return True
+        if attempt < 11:
+            time.sleep(5)
+    return False
+
 def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
                   readback_fn=None):
     """emulation-simulator spike <engine> | run: spike prints the
@@ -5839,14 +5852,11 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit(str(e))
         return 1
     if wtoken and rtoken:
-        if readback_fn is not None:
-            landed = readback_fn(decl["logs"]["host_source"], rtoken)
-        else:
-            landed = [v[1] for v in query(
-                decl["logs"]["host_source"], rtoken, run=RUN)]
         verdict_line = [l for l in got["lines"]
                         if "EMULATION simulator verdict PASS" in l]
-        if not verdict_line or verdict_line[0] not in landed:
+        if not verdict_line or not _emulation_readback(
+                decl["logs"]["host_source"], rtoken, readback_fn,
+                verdict_line[0]):
             emit("REJECT simulator-grafana-readback-missing "
                  f"source={decl['logs']['host_source']} run={RUN}")
             return 1
@@ -6295,13 +6305,10 @@ def qemu_cli(argv, env, cfg=None, emit=None, push_fn=None,
         return 1
     if wtoken and rtoken:
         source = decl["logs"]["host_source"]
-        if readback_fn is not None:
-            landed = readback_fn(source, rtoken)
-        else:
-            landed = [v[1] for v in query(source, rtoken, run=RUN)]
         verdict = [l for l in got["lines"]
                    if "EMULATION qemu-tcg verdict PASS" in l]
-        if not verdict or verdict[0] not in landed:
+        if not verdict or not _emulation_readback(
+                source, rtoken, readback_fn, verdict[0]):
             emit("REJECT qemu-grafana-readback-missing "
                  f"source={source} run={RUN}")
             return 1
