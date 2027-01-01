@@ -53,7 +53,7 @@ TARGETS = {
 # is exact everywhere. Coverage pct keeps the pinned co_lines
 # definition; the pin guards statement deletion/growth.
 DENOMINATORS = {
-    "clean/log_agent.py": 3489,  # REQ-067 emulation declaration (3407 after #530 clean-owner answer dispatch deletion)
+    "clean/log_agent.py": 3501,  # REQ-067 all-routes variables (3489 declaration) (3407 after #530 clean-owner answer dispatch deletion)
     "clean/coverage_gate.py": 207,
     "mutmut_config.py": 64,
     "mutmut_merge.py": 147,
