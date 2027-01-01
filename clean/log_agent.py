@@ -5491,9 +5491,9 @@ SIMULATOR_ENGINES = {"robolectric": "simulator-engine-admitted",
                      "bloodsim": "simulator-engine-watch-only",
                      "apksim": "simulator-engine-watch-only",
                      "droidsim": "simulator-engine-watch-only"}
-SIMULATOR_CAPABILITIES = ("views", "compose", "logic")
+SIMULATOR_CAPABILITIES = ("views", "logic")
 SIMULATOR_UNSUPPORTED = ("gms", "camera", "gps", "bluetooth", "nfc",
-                         "arm64-native")
+                         "arm64-native", "compose")
 
 def simulator_spike_verdict(engine):
     """REQ-067 spike verdict by engine name; only Robolectric is

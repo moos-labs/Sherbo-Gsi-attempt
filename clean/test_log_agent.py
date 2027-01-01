@@ -24314,7 +24314,7 @@ def test_req067_emulation_simulator_route():
     decl = log_agent.emulation_declaration(
         emu_cfg("simulator", "x86_64", "x86_64", False))
     assert log_agent.simulator_preflight(
-        decl, ["views", "compose"]) == decl
+        decl, ["views", "logic"]) == decl
     for caps, name in (
             (["gms"], "simulator-unsupported-gms"),
             (["camera"], "simulator-unsupported-camera"),
@@ -24322,6 +24322,7 @@ def test_req067_emulation_simulator_route():
             (["bluetooth"], "simulator-unsupported-bluetooth"),
             (["nfc"], "simulator-unsupported-nfc"),
             (["arm64-native"], "simulator-unsupported-arm64-native"),
+            (["compose"], "simulator-unsupported-compose"),
             (["telepathy"], "simulator-capability-unknown")):
         try:
             log_agent.simulator_preflight(decl, caps)
