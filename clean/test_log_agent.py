@@ -11139,7 +11139,15 @@ def test_mutmut123_string_config_dispatch_exact():
                               "screen_latency_bound_ms": 5000},
                           "logs": {"host_source": "emulator",
                                    "kernel_source": "guest-kernel",
-                                   "logcat_source": "guest-logcat"}}}
+                                   "logcat_source": "guest-logcat"},
+                          "image": {"name": "google-atd-api35",
+                                    "version":
+                                        "android-35-google_atd-x86_64",
+                                    "format": "system-image"},
+                          "snapshot": {"mode": "quick-boot",
+                                       "name": "default"},
+                          "input": {"mode": "grpc"},
+                          "screenshot": {"mode": "grpc"}}}
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             os.environ["ATTEMPT_CONFIG_JSON"] = "{bad json"
