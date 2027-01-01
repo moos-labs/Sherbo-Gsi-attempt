@@ -61,15 +61,21 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-dependency-plugin</artifactId>
         <version>3.6.1</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.1.0</version>
         <executions>
           <execution>
             <id>unpack-monitor</id>
             <phase>process-classes</phase>
-            <goals><goal>unpack-dependencies</goal></goals>
+            <goals><goal>run</goal></goals>
             <configuration>
-              <includeGroupIds>androidx.test</includeGroupIds>
-              <includeArtifactIds>monitor</includeArtifactIds>
-              <outputDirectory>${project.build.directory}/monitor</outputDirectory>
+              <target>
+                <unzip src="${settings.localRepository}/androidx/test/monitor/1.7.2/monitor-1.7.2.aar"
+                       dest="${project.build.directory}/monitor"/>
+              </target>
             </configuration>
           </execution>
         </executions>

@@ -24848,6 +24848,7 @@ def test_req067_emulation_simulator_route():
     assert "androidx.test" in pom and "monitor" in pom
     assert "target/monitor/classes.jar:" in joined
     assert "<artifactId>tracing</artifactId>" in pom
+    assert "maven-antrun-plugin" in pom and "monitor-1.7.2.aar" in pom
     assert "junit" in pom and "4.13.2" in pom
     java = open(os.path.join(
         root, "simulator", "src", "test", "java", "simulator",
