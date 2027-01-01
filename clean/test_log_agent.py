@@ -9475,7 +9475,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 548, 549, 551, 552, 553, 555, 556]
+                   546, 551, 552, 553, 555, 556]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 135 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -24386,23 +24386,24 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-    # docs motion exact: REQ-067, packages 118/135, EMU 2/10,
-    # Known gaps exactly the 19 open issues
+    # docs motion exact: REQ-067, packages 120/135, EMU 4/10,
+    # Known gaps exactly the 17 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
         root, "docs/plan-functionalities.md")).read()
     for needle in ("### REQ-067", "req~req-067~1",
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
-                   "NO ROM", "bloodsim", "118/135"):
+                   "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("118/135 packages COMPLETE = 87.4%",
-                   "| Emulation layer (REQ-067) | 2/10 |",
-                   "| **Total** | **118/135 = 87.4%** |"):
+    for needle in ("120/135 packages COMPLETE = 88.9%",
+                   "| Emulation layer (REQ-067) | 4/10 |",
+                   "| **Total** | **120/135 = 88.9%** |"):
         assert needle in funcs, needle
-    for n in (1, 3, 4, 6, 7, 8):
+    for n in (1, 6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
-    for n, run in ((2, 53153117411), (5, 53153117455)):
+    for n, run in ((2, 53153117411), (3, 53175784627),
+                   (4, 53175784627), (5, 53153117455)):
         assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
                 f"live run {run} success") in funcs, n
     for n, issue in ((9, 555), (10, 556)):
@@ -24411,9 +24412,9 @@ def test_req067_emulation_config_validation():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
-                      431, 477, 546, 548, 549, 551, 552,
+                      431, 477, 546, 551, 552,
                       553, 555, 556], listed
-    assert len(listed) == 19
+    assert len(listed) == 17
 
 
 # [utest->req~req-067~1]
@@ -25475,6 +25476,18 @@ def test_req067_emulation_kvm_route():
     # never passes (boot+frame+input+screenshot+logcat+kernel+
     # control+unauth+Grafana readback+teardown all required).
     _emu_route_cases("android-emulator-kvm")
+    # flip pin (#548): COMPLETE only on live run 53175784627
+    # evidence, packages 120/135, Known gaps line removed in the
+    # same motion; on base docs this reds by name.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
+            "live run 53175784627 success") in funcs
+    assert "120/135 packages COMPLETE = 88.9%" in funcs
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #548 " not in "\n" + gaps
 
 
 # [utest->req~req-067~1]
@@ -25483,6 +25496,18 @@ def test_req067_emulation_redroid_probe():
     # probe failure rejects by name, no silent fallback, adb
     # localhost-only, docker+logcat logs, same verdict discipline.
     _emu_route_cases("redroid")
+    # flip pin (#549): COMPLETE only on live run 53175784627
+    # evidence, packages 120/135, Known gaps line removed in the
+    # same motion; on base docs this reds by name.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
+            "live run 53175784627 success") in funcs
+    assert "120/135 packages COMPLETE = 88.9%" in funcs
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #549 " not in "\n" + gaps
 
 
 def _emu_decl(route):
