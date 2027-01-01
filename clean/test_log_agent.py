@@ -24606,6 +24606,18 @@ def test_req067_emulation_simulator_route():
                 assert name in str(e), (mode, name, e)
             else:
                 raise AssertionError(f"{mode} false-passed")
+        # killpg failure falls back to proc.kill, still named
+        saved_killpg = os.killpg
+        os.killpg = lambda pid, sig: (_ for _ in ()).throw(
+            ProcessLookupError("gone"))
+        try:
+            run_fake(mode="hang", timeout=2)
+        except RuntimeError as e:
+            assert "simulator-timeout" in str(e), e
+        else:
+            raise AssertionError("hang with dead group false-passed")
+        finally:
+            os.killpg = saved_killpg
         # unsupported capability rejects before any launch line
         lines = []
         try:

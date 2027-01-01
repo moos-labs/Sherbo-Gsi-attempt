@@ -5773,9 +5773,6 @@ def simulator_run(decl, command, capabilities=(), engine="robolectric",
             "REJECT simulator-control-ack-missing "
             f"sent={','.join(sent)} acks={','.join(state['acks'])}")
     if not state["first_frame"]:
-        if proc.returncode not in (0, None):
-            raise RuntimeError(
-                f"REJECT simulator-process-died rc={proc.returncode}")
         raise RuntimeError("REJECT simulator-first-frame-missing")
     if not state["ui_nodes"]:
         raise RuntimeError(
