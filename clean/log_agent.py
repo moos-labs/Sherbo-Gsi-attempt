@@ -5620,7 +5620,8 @@ def simulator_command(root):
         "dependency:build-classpath "
         "-Dmdep.outputFile=target/cp.txt && "
         f"java {opens} -cp target/test-classes:target/classes:"
-        "\"$(cat target/cp.txt)\" org.junit.runner.JUnitCore "
+        "target/monitor/classes.jar:\"$(cat target/cp.txt)\" "
+        "org.junit.runner.JUnitCore "
         "simulator.SimulatorHarnessTest")
     return ["bash", "-lc", script]
 
