@@ -24919,6 +24919,7 @@ def _emu_decl(route):
                           "version": "13.0.0_64only",
                           "format": "container-image"},
                    snapshot={"mode": "none", "name": "none"})
+        emu["resources"].update(vcpu=2, ram_mb=2048)
     return emu
 
 
@@ -25194,10 +25195,10 @@ def _emu_route_cases(route):
     else:
         ev, _, _ = _emu_run(route, fail=("docker-rm",))
         assert any("container-alive" in f for f in ev["failures"]), ev
-    # enabled=true only for the two landed routes, both validators
+    # enabled=true only for landed routes, both validators
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for other, want_ok in (("android-emulator-kvm", True),
-                           ("redroid", True), ("simulator", False),
+                           ("redroid", True), ("simulator", True),
                            ("qemu-tcg", False),
                            ("blood-spike", False)):
         cfg = _full_cfg()
@@ -25212,6 +25213,7 @@ def _emu_route_cases(route):
                 snapshot={"mode": "none", "name": "none"},
                 input={"mode": "semantic"},
                 screenshot={"mode": "semantic-tree"})
+            cfg["emulation"]["resources"].update(vcpu=2, ram_mb=2048)
         if other == "qemu-tcg":
             cfg["emulation"].update(
                 host_arch="arm64", guest_arch="arm64",

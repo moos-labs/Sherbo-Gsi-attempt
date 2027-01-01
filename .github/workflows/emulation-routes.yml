@@ -6,7 +6,7 @@ name: emulation-routes
 # marker, unauthenticated rejected by name. Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
-# with route choice is the route. No schedule. Live rerun 15.
+# with route choice is the route. No schedule. Live rerun 16.
 on:
   workflow_dispatch:
     inputs:
@@ -149,6 +149,7 @@ jobs:
           emu["snapshot"] = {"mode": "none", "name": "none"}
           emu["input"] = {"mode": "adb"}
           emu["screenshot"] = {"mode": "adb-screencap"}
+          emu["resources"].update(vcpu=2, ram_mb=2048)
           cfg["sources"] += [
               {"name": n, "plantable": False} for n in
               ("emulator", "guest-kernel", "guest-logcat")]
