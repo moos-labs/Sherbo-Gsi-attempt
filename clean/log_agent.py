@@ -5631,8 +5631,9 @@ def simulator_command(root):
         "d=target/aar-$(basename $spec) && mkdir -p $d && "
         "(cd $d && jar xf ../aar/$(basename $spec).aar "
         "classes.jar); done && "
-        f"java {opens} -cp target/test-classes:target/classes:"
-        "\"$(cat target/cp.txt)\":target/aar-*/classes.jar "
+        f"java {opens} -cp \"target/test-classes:target/classes:"
+        "$(cat target/cp.txt):"
+        "$(ls target/aar-*/classes.jar | tr '\\n' ':')\" "
         "org.junit.runner.JUnitCore simulator.SimulatorHarnessTest")
     return ["bash", "-lc", script]
 
