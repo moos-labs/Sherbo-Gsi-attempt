@@ -4907,7 +4907,7 @@ def test_mutmut_207_equivalents_partition_exact():
     assert len(bullets) == len(rows), \
         f"equivalents partition bullets {len(bullets)} (#207)"
     got = [(int(i), loc) for i, loc, _ in rows]
-    assert got == [(899, "clean/log_agent.py:828"), (1517, "clean/log_agent.py:1257"), (2352, "clean/log_agent.py:2033"), (2415, "clean/log_agent.py:2094"), (2420, "clean/log_agent.py:2098"), (2602, "clean/log_agent.py:2217"), (2603, "clean/log_agent.py:2235"), (2604, "clean/log_agent.py:2235"), (3535, "clean/log_agent.py:2784"), (4579, "clean/coverage_gate.py:158"), (4733, "clean/coverage_gate.py:352"), (4914, "mutmut_merge.py:91"), (5164, "tools/governance_gate.py:188"), (5232, "tools/governance_gate.py:267"), (5418, "tools/governance_gate.py:481"), (5509, "tools/governance_gate.py:548"), (5515, "tools/governance_gate.py:553"), (5519, "tools/governance_gate.py:557"), (5542, "tools/governance_gate.py:574"), (5555, "tools/governance_gate.py:583"), (5613, "tools/governance_gate.py:621"), (5629, "tools/governance_gate.py:633"), (5633, "tools/governance_gate.py:640"), (5646, "tools/governance_gate.py:654"), (5675, "tools/governance_gate.py:673"), (5718, "tools/governance_gate.py:708"), (5775, "tools/governance_gate.py:752"), (5818, "tools/governance_gate.py:771"), (5837, "tools/governance_gate.py:789"), (5852, "tools/governance_gate.py:814"), (5883, "tools/governance_gate.py:850"), (5895, "tools/governance_gate.py:855"), (5899, "tools/governance_gate.py:856"), (5918, "tools/governance_gate.py:866"), (5922, "tools/governance_gate.py:867"), (5955, "tools/governance_gate.py:882"), (5967, "tools/governance_gate.py:885"), (6240, "tools/governance_gate.py:1077"), (6259, "tools/governance_gate.py:1093"), (6298, "tools/governance_gate.py:1123"), (6312, "tools/governance_gate.py:1144"), (6338, "tools/governance_gate.py:1159"), (6416, "tools/governance_gate.py:1199"), (6525, "tools/governance_gate.py:1287"), (6581, "tools/governance_gate.py:1345"), (6583, "tools/governance_gate.py:1346"), (6585, "tools/governance_gate.py:1347"), (6590, "tools/governance_gate.py:1349"), (6638, "tools/governance_gate.py:1393"), (6651, "tools/governance_gate.py:1397"), (6675, "tools/governance_gate.py:1422"), (6752, "tools/governance_gate.py:1477"), (6759, "tools/governance_gate.py:1479"), (7052, "tools/validate_dispatch_inputs.py:9"), (7417, "tools/mutmut_grafana.py:284"), (7600, "tools/mutmut_grafana.py:454"), (7768, "tools/mutmut_grafana.py:621"), (8028, "tools/mutmut_silence_watchdog.py:217"), (8029, "tools/mutmut_silence_watchdog.py:217"), (8032, "tools/mutmut_silence_watchdog.py:218"), (8036, "tools/mutmut_silence_watchdog.py:226"), (8038, "tools/mutmut_silence_watchdog.py:227"), (8039, "tools/mutmut_silence_watchdog.py:227"), (8040, "tools/mutmut_silence_watchdog.py:227"), (8041, "tools/mutmut_silence_watchdog.py:228"), (8042, "tools/mutmut_silence_watchdog.py:228"), (8044, "tools/mutmut_silence_watchdog.py:229"), (8045, "tools/mutmut_silence_watchdog.py:230"), (8046, "tools/mutmut_silence_watchdog.py:230"), (8047, "tools/mutmut_silence_watchdog.py:230")], \
+    assert got == [(899, "clean/log_agent.py:823"), (1517, "clean/log_agent.py:1252"), (2352, "clean/log_agent.py:1974"), (2415, "clean/log_agent.py:2035"), (2420, "clean/log_agent.py:2039"), (2602, "clean/log_agent.py:2158"), (2603, "clean/log_agent.py:2176"), (2604, "clean/log_agent.py:2176"), (3535, "clean/log_agent.py:2725"), (4579, "clean/coverage_gate.py:158"), (4733, "clean/coverage_gate.py:352"), (4914, "mutmut_merge.py:91"), (5164, "tools/governance_gate.py:188"), (5232, "tools/governance_gate.py:267"), (5418, "tools/governance_gate.py:481"), (5509, "tools/governance_gate.py:548"), (5515, "tools/governance_gate.py:553"), (5519, "tools/governance_gate.py:557"), (5542, "tools/governance_gate.py:574"), (5555, "tools/governance_gate.py:583"), (5613, "tools/governance_gate.py:621"), (5629, "tools/governance_gate.py:633"), (5633, "tools/governance_gate.py:640"), (5646, "tools/governance_gate.py:654"), (5675, "tools/governance_gate.py:673"), (5718, "tools/governance_gate.py:708"), (5775, "tools/governance_gate.py:752"), (5818, "tools/governance_gate.py:771"), (5837, "tools/governance_gate.py:789"), (5852, "tools/governance_gate.py:814"), (5883, "tools/governance_gate.py:850"), (5895, "tools/governance_gate.py:855"), (5899, "tools/governance_gate.py:856"), (5918, "tools/governance_gate.py:866"), (5922, "tools/governance_gate.py:867"), (5955, "tools/governance_gate.py:882"), (5967, "tools/governance_gate.py:885"), (6240, "tools/governance_gate.py:1077"), (6259, "tools/governance_gate.py:1093"), (6298, "tools/governance_gate.py:1123"), (6312, "tools/governance_gate.py:1144"), (6338, "tools/governance_gate.py:1159"), (6416, "tools/governance_gate.py:1199"), (6525, "tools/governance_gate.py:1287"), (6581, "tools/governance_gate.py:1345"), (6583, "tools/governance_gate.py:1346"), (6585, "tools/governance_gate.py:1347"), (6590, "tools/governance_gate.py:1349"), (6638, "tools/governance_gate.py:1393"), (6651, "tools/governance_gate.py:1397"), (6675, "tools/governance_gate.py:1422"), (6752, "tools/governance_gate.py:1477"), (6759, "tools/governance_gate.py:1479"), (7052, "tools/validate_dispatch_inputs.py:9"), (7417, "tools/mutmut_grafana.py:284"), (7600, "tools/mutmut_grafana.py:454"), (7768, "tools/mutmut_grafana.py:621"), (8028, "tools/mutmut_silence_watchdog.py:217"), (8029, "tools/mutmut_silence_watchdog.py:217"), (8032, "tools/mutmut_silence_watchdog.py:218"), (8036, "tools/mutmut_silence_watchdog.py:226"), (8038, "tools/mutmut_silence_watchdog.py:227"), (8039, "tools/mutmut_silence_watchdog.py:227"), (8040, "tools/mutmut_silence_watchdog.py:227"), (8041, "tools/mutmut_silence_watchdog.py:228"), (8042, "tools/mutmut_silence_watchdog.py:228"), (8044, "tools/mutmut_silence_watchdog.py:229"), (8045, "tools/mutmut_silence_watchdog.py:230"), (8046, "tools/mutmut_silence_watchdog.py:230"), (8047, "tools/mutmut_silence_watchdog.py:230")], \
         f"equivalents partition rows {got} (#207)"
 
 # [utest->req~req-051~1]
@@ -5259,7 +5259,7 @@ def test_kill_207_proof52023241288_other_partition_exact():
     text = open(os.path.join(
         ROOT, "docs/mutmut-survivors-207.md")).read()
     marker = ("## Run 52023241288 lane other "
-              "(160 = 25 killed + 135 equivalent)")
+              "(157 = 25 killed + 132 equivalent; 3 equivalent rows for the deleted clean-owner answer dispatch removed by #530)")
     assert marker in text, \
         "proof 52023241288 other partition section absent (#207)"
     section = text.split(marker, 1)[1].split("\n## ", 1)[0]
@@ -5272,14 +5272,14 @@ def test_kill_207_proof52023241288_other_partition_exact():
         bullets = re.findall(r"(?m)^- ", sec)
         killed = [r for r in rows if r[4] == "killed"]
         equiv = [r for r in rows if r[4] == "equivalent"]
-        if len(bullets) != 160 or len(rows) != 160:
+        if len(bullets) != 157 or len(rows) != 157:
             return (f"other partition machine rows "
-                    f"{len(rows)}/160 bullets {len(bullets)} "
+                    f"{len(rows)}/157 bullets {len(bullets)} "
                     f"(#207)")
-        if len(killed) != 25 or len(equiv) != 135:
+        if len(killed) != 25 or len(equiv) != 132:
             return (f"other partition killed {len(killed)}/25 "
-                    f"equivalent {len(equiv)}/135 (#207)")
-        if len({r[0] for r in rows}) != 160:
+                    f"equivalent {len(equiv)}/132 (#207)")
+        if len({r[0] for r in rows}) != 157:
             return "other partition duplicate ids (#207)"
         if any(r[5] != "test_kill_207_proof52023241288_"
                "other_*:red-alone" for r in killed):
@@ -5288,13 +5288,13 @@ def test_kill_207_proof52023241288_other_partition_exact():
             return "other partition equivalent evidence (#207)"
         # exact row pin: any fabricated/altered id, location,
         # diff, result or evidence token changes this hash, so
-        # the 160 survivor identities cannot drift silently
+        # the 157 survivor identities cannot drift silently
         import hashlib
         row_lines = [l for l in sec.splitlines()
                      if l.startswith("- ")]
         if hashlib.sha256(
                 "\n".join(row_lines).encode()).hexdigest() != \
-                "bcf45207c7eb685e05c2540156c5cc318f88f869bbec5cda7a38b217a5a73f6b":
+                "eeb82ffdfaafed4c1bfe57e660b5ecd8fffe8425dc2933268c0527e31bc7e642":
             return "other partition row pin (#207)"
         return None
     assert validate(section) is None, validate(section)

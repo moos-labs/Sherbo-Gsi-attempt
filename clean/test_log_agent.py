@@ -48,6 +48,21 @@ def _full_cfg(**over):
     return cfg
 
 
+class _FakeChannel:
+    """#530: do_challenge channel fake (clean-owner answer dispatch
+    deleted); ask returns the pinned answer or raises/None."""
+    def __init__(self, answer, capture=None):
+        self.answer, self.capture = answer, capture
+        self.mirror_push = None
+    def ask(self, nonce, cycle, ts, sources, window_s=180):
+        if self.capture is not None:
+            self.capture.update(nonce=nonce, cycle=cycle,
+                                challenge_ts=str(ts), sources=sources)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
 def _prove_lines(run, nonce):
     # #127 evidence prefix: folder readback + announced runtime tests,
     # audit start + executed runtime tests, then the proven audit body
@@ -113,13 +128,13 @@ def test_mutmut207_log_agent_survivors_exact():
         builtins.print = lambda *a, **k: prints.append((a, k))
         try:
             log_agent.dispatch_owner(
-                {"mode": "answer", "run": "run123",
+                {"mode": "watch", "run": "run123",
                  "nonce": "abcd1234"})
         finally:
             builtins.print = orig_print
         assert prints == [((
             "AUDIT dispatch-receipt workflow=clean-owner "
-            "mode=answer run=run123 nonce=abcd1234 status=204",),
+            "mode=watch run=run123 nonce=abcd1234 status=204",),
             {"flush": True})], prints
         # do_challenge nonce: randbytes(8) exact, value exact in
         # plant/dispatch/answer (1944/1945 suspicious)
@@ -127,25 +142,27 @@ def test_mutmut207_log_agent_survivors_exact():
         log_agent.random = types.SimpleNamespace(
             randbytes=lambda n: rand_calls.append(n)
             or b"\x01\x02\x03\x04\x05\x06\x07\x08")
-        planted, dispatched = [], []
+        planted, dispatched = [], {}
+        log_agent.push = lambda s, line, tok: None
         log_agent.plant = lambda body, tok, source=None: \
             planted.append(body)
         expected = [f"line {i}" for i in range(5)]
         log_agent.expected_last5 = lambda tok, ts, run: list(expected)
-        log_agent.dispatch_owner = dispatched.append
-        log_agent.query = lambda source, token, run=None: [[
-            "1", "ANSWER nonce=0102030405060708 lines="
-            + json.dumps(expected) + " seq=0 run=run123 mono=1"]]
+        log_agent.query = lambda source, token, run=None, **kw: [[
+            "1", "planted@source CHALLENGE nonce=0102030405060708 cycle=1"]]
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: None, time_ns=lambda: 123,
             monotonic=lambda: 100.0, time=lambda: 1000.0)
         with contextlib.redirect_stdout(io.StringIO()):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                         window_s=10, poll_s=1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=1,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"},
+                    dispatched))
         assert rand_calls == [8], rand_calls
         assert planted == ["CHALLENGE nonce=0102030405060708 "
                            "cycle=1"] * 3, planted
-        assert dispatched[0]["nonce"] == "0102030405060708", dispatched
+        assert dispatched["nonce"] == "0102030405060708", dispatched
         assert res["ok"] is True and res["nonce"] == \
             "0102030405060708", res
         # gh_get boundaries exact (see doc for the 18 killed ids)
@@ -734,34 +751,30 @@ def test_mutmut207_tee_challenge_watch_diag_exact():
         # 1952/1953/1955 challenge ANSWER filter exact; 1968 payload
         clock = fake_clock(1000.0); log_agent.time = clock
         expected = [f"line {i}" for i in range(5)]
-        log_agent.plant = lambda body, tok, source=None: None
+        _planted = []
+        log_agent.plant = lambda body, tok, source=None: _planted.append(body)
         log_agent.expected_last5 = lambda tok, ts, run: list(expected)
-        dispatched = []
-        log_agent.dispatch_owner = dispatched.append
-        def answer_query(payload):
-            def q(source, token, run=None, **kw):
-                nonce = dispatched[-1]["nonce"]
-                return [["0", "noise seq=0 run=r mono=0"],
-                        ["1", f"ANSWER nonce={nonce} lines={payload} "
-                              "seq=0 run=r mono=1"]]
-            return q
-        log_agent.query = answer_query(json.dumps(expected))
+        log_agent.query = lambda source, token, run=None, **kw: [[
+            "1", f"planted@source {_planted[-1]}"]]
         with contextlib.redirect_stdout(io.StringIO()):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                         window_s=10, poll_s=1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=1,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert res["ok"] is True and res["received"] == expected, res
         assert res["reason"] == "exact", res
-        log_agent.query = answer_query("42")
         with contextlib.redirect_stdout(io.StringIO()):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                         window_s=10, poll_s=1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=1,
+                channel=_FakeChannel(
+                    {"lines": 42, "route": "tunnel"}))
         assert res["ok"] is False and \
-            res["reason"] == "challenge-answer-unreadable", res
+            res["reason"] == "challenge-query-failed", res
         # 2140 audit countdown due exact (buffered, fake clock)
         clock = fake_clock(1_700_000_000.0); log_agent.time = clock
         log_agent.dispatch_watch = lambda dur: True
         log_agent.push = lambda s, line, tok: None
-        log_agent.query = lambda s, t, run=None, **kw: [[
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [[
             str(clock.time_ns()),
             "planted@source HEARTBEAT run=r seq=1 run=r "
             f"mono={int(clock.now * 1000)}"]]
@@ -829,7 +842,7 @@ def test_mutmut207_tee_challenge_watch_diag_exact():
             log_agent.find_diag_pages = lambda env=None: "/pages207"
             log_agent.seq_high_water = lambda: bound
             stream = [done, workl] if stream is None else stream
-            log_agent.query = lambda s, t, run=None, **kw: [
+            log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
                 [str(i), l] for i, l in enumerate(stream)]
             pushed, reads, prints = [], [], []
             log_agent.push = lambda s, line, tok: pushed.append(line)
@@ -925,7 +938,7 @@ def test_mutmut207_tee_challenge_watch_diag_exact():
             "work line 0 seq=1 run=r mono=0\n"
         log_agent.stream_results = lambda lines, w, r: None
         clock = fake_clock(); log_agent.time = clock
-        log_agent.query = lambda s, t, run=None, **kw: []
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: []
         import os as _os
         saved_env = {k: _os.environ.get(k) for k in
                      ("GITHUB_TOKEN", "GITHUB_REPOSITORY",
@@ -1281,7 +1294,7 @@ def test_mutmut188_diag_exact():
         log_agent.RUN = "r188"
         log_agent.find_diag_pages = lambda env=None: "/pages188"
         stream = [done, work] if stream is None else stream
-        log_agent.query = lambda s, t, run=None, **kw: [
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [
             [str(i), l] for i, l in enumerate(stream)]
         pushed, reads = [], []
         log_agent.push = lambda s, line, tok: pushed.append(line)
@@ -1383,22 +1396,16 @@ def test_mutmut188_tee_challenge_audit_exact():
         clock.sleep = lambda s: setattr(clock, "now", clock.now + s)
         log_agent.time = clock
         expected = [f"line {i}" for i in range(5)]
-        log_agent.plant = lambda body, tok, source=None: None
+        _planted = []
+        log_agent.plant = lambda body, tok, source=None: _planted.append(body)
         log_agent.expected_last5 = lambda tok, ts, run: list(expected)
-        dispatched = []
-        log_agent.dispatch_owner = dispatched.append
-        def fake_query(source, token, run=None, **kw):
-            nonce = dispatched[0]["nonce"]
-            # wrong-nonce ANSWER first (cubic P2 on PR #190): it
-            # must be ignored, only this nonce's ANSWER is read
-            return [["0", "ANSWER nonce=wrong188 "
-                           "lines=[] seq=0 run=r mono=0"],
-                    ["1", f"ANSWER nonce={nonce} "
-                           f"lines={json.dumps(expected)} seq=0 run=r mono=1"]]
-        log_agent.query = fake_query
+        log_agent.query = lambda source, token, run=None, **kw: [[
+            "1", f"planted@source {_planted[-1]}"]]
         with contextlib.redirect_stdout(io.StringIO()):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
-                                         poll_s=1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=1,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert res["ok"] is True and res["received"] == expected, res
         # 1882: countdown sleep advances to the challenge offset; a
         # zero sleep spins printing work lines forever
@@ -1410,7 +1417,7 @@ def test_mutmut188_tee_challenge_audit_exact():
         log_agent.time = clock2
         log_agent.dispatch_watch = lambda dur: True
         log_agent.push = lambda s, line, tok: None
-        log_agent.query = lambda s, t, run=None, **kw: [[
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: [[
             str(clock2.time_ns()),
             "planted@source HEARTBEAT run=r seq=1 run=r "
             f"mono={int(clock2.now * 1000)}"]]
@@ -1828,7 +1835,9 @@ def test_owner_bogus_nonce():
     orig = log_agent.query
     log_agent.query = lambda *a, **k: [[ "1", "work seq=1 run=r mono=1"]]
     try:
-        assert log_agent.owner("w", "r", "deadbeef", "r", "123") == 1
+        assert not hasattr(log_agent, "owner")
+        assert log_agent.owner_challenge_answer(
+            "r", "deadbeef", "r", 123, wait_s=0) == (None, "bogus-nonce")
     finally:
         log_agent.query = orig
 
@@ -1932,8 +1941,9 @@ def test_multi_source_owner_payload():
     log_agent.query = fake_query
     log_agent.push = lambda src, line, tok: pushed.append(line)
     try:
-        assert log_agent.owner("w", "r", "abc", "r", "123") == 0
-        payload = json.loads(pushed[0].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
+        payload, reason = log_agent.owner_challenge_answer(
+            "r", "abc", "r", 123, wait_s=0)
+        assert reason is None, reason
         assert set(payload) == {"github-runner", "gsi-logcat"}, payload
         assert all(len(v) == 5 for v in payload.values()), payload
         assert payload["gsi-logcat"] == [f"gsi-logcat line {i} seq={i} run=r mono={i}" for i in range(5)], payload
@@ -2680,10 +2690,10 @@ def test_direct_plant_fallback():
     pushed2 = []
     lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
     def fake_query(source, token, end_ns=None, run=None, **k):
-        if source == log_agent.AUDIT_SRC:
-            nonce = [l.split("nonce=")[1].split()[0] for _, l in pushed2 if "CHALLENGE" in l][0]
-            return [["9", f"ANSWER nonce={nonce} lines={json.dumps(lines5)} seq=0 run=r mono=9"]]
-        return [[str(i), l] for i, l in enumerate(lines5)]
+        rows = [[str(i), l] for i, (s, l) in enumerate(pushed2)
+                if s == source and "CHALLENGE" in l]
+        rows += [[str(10 + i), l] for i, l in enumerate(lines5)]
+        return rows
     log_agent.SOURCES = [{"name": "github-runner", "plantable": False}]
     log_agent.query = fake_query
     log_agent.push = lambda src, line, tok: pushed2.append((src, line))
@@ -2694,7 +2704,9 @@ def test_direct_plant_fallback():
     try:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            assert log_agent.do_challenge("w", "r", 1, 1, 0)["ok"] is True
+            assert log_agent.do_challenge(
+                "w", "r", 1, 1, 0, channel=_FakeChannel(
+                    {"lines": list(lines5), "route": "tunnel"}))["ok"] is True
         assert "planted@source CHALLENGE" not in buf.getvalue(), buf.getvalue()
         assert any(l.startswith("planted@stream CHALLENGE") for _, l in pushed2), pushed2
         # canary planted per source; secondary heartbeats counted for prove
@@ -2913,32 +2925,33 @@ def test_response_time_and_retry():
     lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
     wrong = ["wrong"] * 5
     orig = (log_agent.SOURCES, log_agent.query, log_agent.push,
-            log_agent.urllib.request.urlopen)
-    os.environ["GITHUB_TOKEN"] = "t"; os.environ["GITHUB_REPOSITORY"] = "o/r"
+            log_agent.plant)
     log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
     state = {}
     def run_case(script):
-        # script: answer payload per dispatched challenge, None = no answer
-        state.update(dispatches=0, nonces=[])
-        def fake_query(source, token, end_ns=None, run=None, **k):
-            if source == log_agent.AUDIT_SRC:
-                i = state["dispatches"] - 1
-                if i < 0 or i >= len(script) or script[i] is None:
-                    return []
-                return [["9", f"ANSWER nonce={state['nonces'][i]} "
-                              f"lines={json.dumps(script[i])} seq=0 run=r mono=9"]]
-            return [[str(i), l] for i, l in enumerate(lines5)]
-        def fake_open(req, timeout=30):
-            body = json.loads(req.data)
-            state["nonces"].append(body["inputs"]["nonce"])
-            state["dispatches"] += 1
-            return type("R", (), {"status": 204})()  # #278 receipt
-        log_agent.query, log_agent.push = fake_query, lambda *a: None
-        log_agent.urllib.request.urlopen = fake_open
+        # script: answer payload per challenge, None = no answer
+        state.update(dispatches=0, nonces=[], planted=[])
+        log_agent.plant = lambda body, tok, source=None: \
+            state["planted"].append(body)
+        log_agent.query = lambda source, token, end_ns=None, run=None, **k: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(state["planted"])] + \
+            [[str(10 + i), l] for i, l in enumerate(lines5)]
+        log_agent.push = lambda *a: None
+        class _ScriptChan:
+            mirror_push = None
+            def ask(self, nonce, cycle, ts, sources, window_s=180):
+                i = state["dispatches"]
+                state["nonces"].append(nonce)
+                state["dispatches"] += 1
+                if i >= len(script) or script[i] is None:
+                    return None
+                return {"lines": list(script[i]), "route": "tunnel"}
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0,
-                                                window_s=0.3, poll_s=0.05)
+            ok = log_agent.challenge_with_retry(
+                "w", "r", 1, 1, 0, window_s=0.3, poll_s=0.05,
+                channel=_ScriptChan())
         return ok, buf.getvalue()
     try:
         ok, out = run_case([lines5])  # exact first try: timed, no retry
@@ -2957,11 +2970,11 @@ def test_response_time_and_retry():
         assert "response_time_s=" in stop[0], stop
         ok, out = run_case([None, lines5])  # overtime: warn + retry, then exact
         assert ok is True and state["dispatches"] == 2, out
-        assert "WARNING" in out and "reason=answer-timeout" in out, out
+        assert "WARNING" in out and "reason=challenge-send-failed" in out, out
         ok, out = run_case([None, None])  # no answer ever: stop, no response time
         assert ok is False and state["dispatches"] == 2, out
         stop = [l for l in out.splitlines() if l.startswith("REJECT challenge-failed")]
-        assert stop and "stop_reason=answer-timeout" in stop[0], out
+        assert stop and "stop_reason=challenge-send-failed" in stop[0], out
         assert "expected=" in stop[0] and "received=none" in stop[0], stop
         assert "response_time_s" not in stop[0], stop
         # prove accounting: failed-attempt answer + retry answer both belong
@@ -2977,7 +2990,7 @@ def test_response_time_and_retry():
         assert log_agent.challenged_nonces(bare) == set()
     finally:
         (log_agent.SOURCES, log_agent.query, log_agent.push,
-         log_agent.urllib.request.urlopen) = orig
+         log_agent.plant) = orig
 
 
 # [utest->req~req-032~1]
@@ -3358,10 +3371,8 @@ def test_workflow_hardening_42_43_38():
     assert log_agent.validate_dispatch("audit", {"control": "lossy", "duration_s": "900"}) == 900
     for bad, name in [({"mode": "bogus", "run": "clean-1"}, "unknown-mode"),
                       ({"mode": "watch", "run": "clean-1", "duration_s": "x"}, "duration-invalid"),
-                      ({"mode": "answer", "run": "clean-1", "nonce": "zz", "challenge_ts": "1"}, "nonce-invalid"),
-                      ({"mode": "answer", "run": "a;rm", "nonce": "abcd1234", "challenge_ts": "1"}, "run-invalid"),
-                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "x"}, "challenge-ts-invalid"),
-                      ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234", "challenge_ts": "0"}, "challenge-ts-invalid")]:
+                      ({"mode": "answer", "run": "clean-1"}, "unknown-mode"),
+                      ({"mode": "watch", "run": "a;rm"}, "run-invalid")]:
         try:
             log_agent.validate_dispatch("owner", bad); raise AssertionError(bad)
         except RuntimeError as e:
@@ -3387,7 +3398,7 @@ def test_workflow_hardening_42_43_38():
     assert opts and [l.split("- ")[1].strip() for l in opts.group(1).splitlines()] == list(log_agent.CONTROLS), audit_wf[:600]
     assert re.search(r"control:\n\s+type: choice", audit_wf)
     assert re.search(r"duration_s:\n\s+type: number", audit_wf)
-    assert re.search(r"mode:\n\s+type: choice\n(?:\s+\w+:.*\n)*?\s+options: \[answer, watch\]", owner_wf)
+    assert re.search(r"mode:\n\s+type: choice\n(?:\s+\w+:.*\n)*?\s+options: \[watch\]", owner_wf)
     assert re.search(r"duration_s:\n\s+type: number", owner_wf)
     for f in (".github/workflows/clean-audit.yml", ".github/workflows/clean-owner.yml"):
         in_run = False
@@ -4104,9 +4115,8 @@ def test_cli_dispatch():
         code, out = run(["validate", "audit"], {"CONTROL": "bogus"})
         assert code == 1 and "REJECT unknown-control" in out, out
         code, out = run(["validate", "owner"],
-                        {"MODE": "answer", "NONCE": "zz", "RUN_IN": "r1",
-                         "CHALLENGE_TS": "1000000000000000"})
-        assert code == 1 and "REJECT nonce-invalid" in out, out
+                        {"MODE": "answer", "RUN_IN": "r1"})
+        assert code == 1 and "REJECT unknown-mode" in out, out
         code, out = run(["validate", "bogus-kind"])
         assert code == 1 and "REJECT unknown-kind" in out, out
         code, out = run(["runtime-tests"])
@@ -4123,8 +4133,7 @@ def test_cli_dispatch():
         code, out = run(["folder"])
         assert code == 1 and "REJECT folder-url-missing" in out, (code, out)
         # owner/watch without their own tokens reject, never fall back
-        for argv in (["owner", "abcd1234", "r1", "1000000000000000"],
-                     ["watch", "r1", "10"]):
+        for argv in (["watch", "r1", "10"],):
             code, out = run(argv)
             assert code == 1 and "REJECT owner-write-token-missing" in out, (argv, out)
         # tee plant-off on empty stdin: no heartbeat, no push, clean exit
@@ -4585,8 +4594,8 @@ def test_small_reject_table():
         dup = [[str(i), f"work seq=1 run=r mono={i * 1000}"] for i in (1, 2)]
         kinds = [a["kind"] for a in log_agent.scan_anomalies(dup, "src")]
         assert "seq-duplicate" in kinds, kinds
-        # owner: lines != 5 refuses; payload mismatch rejects; unreadable
-        # answer rejects after bounded poll (fake sleep)
+        # owner answer: lines != 5 refuses by name (#530 deletion:
+        # owner_challenge_answer is the only owner answer path)
         log_agent.time = types.SimpleNamespace(
             time=lambda: 1_700_000_000.0, monotonic=lambda: 1000.0,
             time_ns=lambda: 1_700_000_000_000_000_000,
@@ -4594,27 +4603,10 @@ def test_small_reject_table():
         log_agent.SOURCES = srcs; log_agent.SRC = "github-runner"
         chal = [[str(1), "planted@source CHALLENGE nonce=abcd1234 seq=1 run=r mono=1"]]
         log_agent.query = lambda s, t, end_ns=None, run=None, **kw: chal
-        log_agent.expected_last5 = lambda t, ts, run: ["only", "three", "lines"]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = log_agent.owner("w", "r", "abcd1234", "r", "1000000000000000")
-        assert rc == 1 and "REJECT owner-lines lines=3" in out.getvalue(), out.getvalue()
+        assert log_agent.owner_challenge_answer(
+            "r", "abcd1234", "r", 1000000000000000, wait_s=0) == \
+            (None, "owner-lines")
         five = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
-        log_agent.expected_last5 = lambda t, ts, run: five
-        pushed = []
-        log_agent.push = lambda s, line, tok: pushed.append((s, line))
-        wrong = json.dumps(["different"] * 5)
-        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: (
-            chal if s != log_agent.AUDIT_SRC else
-            [[str(2), f"ANSWER nonce=abcd1234 lines={wrong} seq=0 run=r mono=2"]])
-        rejects(lambda: log_agent.owner("w", "r", "abcd1234", "r",
-                                        "1000000000000000"),
-                "owner-answer-payload-mismatch")
-        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: (
-            chal if s != log_agent.AUDIT_SRC else [])
-        rejects(lambda: log_agent.owner("w", "r", "abcd1234", "r",
-                                        "1000000000000000"),
-                "owner-answer-not-readable")
         # owner_watch report: credential-like anomaly line is redacted,
         # the secret never reaches the audit stream
         secret = "ghp_" + "A" * 30
@@ -4645,18 +4637,15 @@ def test_small_reject_table():
                              {"name": "second-src", "plantable": False}]
         planted = []
         log_agent.push = lambda s, line, tok: planted.append((s, line))
-        log_agent.dispatch_owner = lambda inputs: None
         log_agent.expected_last5 = lambda t, ts, run: five
-        # answer echoes the nonce the challenge planted: capture via query
-        def answering_query(s, t, end_ns=None, run=None, **kw):
-            nonce = [l for src_, l in planted
-                     if "CHALLENGE nonce=" in l][0].split("nonce=")[1].split()[0]
-            return [[str(3), f"ANSWER nonce={nonce} lines={json.dumps(five)} "
-                             f"seq=0 run=r mono=3"]]
-        log_agent.query = answering_query
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [[str(i), l] for i, (src_, l) in enumerate(planted)
+             if "CHALLENGE nonce=" in l]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, channel=_FakeChannel(
+                    {"lines": list(five), "route": "tunnel"}))
         assert r["ok"] and r["reason"] == "exact", r
         assert any(s == "second-src" and "planted@stream CHALLENGE" in l
                    for s, l in planted), planted
@@ -5136,49 +5125,40 @@ def test_mutmut101_tee_plant_challenge_retry():
         assert out.getvalue() == (
             "planted@source CANARY run=run-101\n"
             "planted@source CHALLENGE nonce=abc cycle=1\n"), out.getvalue()
-        # --- do_challenge: ts is the exact time_ns stamp, dispatched exact
-        captured = {}
-        log_agent.plant = lambda body, tok, src=None: None
-        log_agent.dispatch_owner = lambda inputs: captured.update(inputs)
+        # --- do_challenge: ts is the exact time_ns stamp, channel exact
+        captured, _planted = {}, []
+        log_agent.plant = lambda body, tok, src=None: _planted.append(body)
         def fake_expected(rtoken, ts, run):
             captured["expected_ts"] = ts
             return [f"line {i} seq={i} run={run} mono={i}" for i in range(5)]
         log_agent.expected_last5 = fake_expected
-        def fake_query(source, token, end_ns=None, run=None, **kw):
-            nonce = captured["nonce"]
-            lines = [f"line {i} seq={i} run={run} mono={i}" for i in range(5)]
-            return [["1", f"ANSWER nonce={nonce} lines={json.dumps(lines)} "
-                           f"seq=0 run={run} mono=1"]]
-        log_agent.query = fake_query
+        log_agent.query = lambda source, token, end_ns=None, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: None, time_ns=lambda: 1234567890123456789,
             monotonic=lambda: 50.0, time=lambda: 100.0)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
-                                       poll_s=0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=0,
+                channel=_FakeChannel(
+                    {"lines": [f"line {i} seq={i} run=run-101 mono={i}"
+                               for i in range(5)], "route": "tunnel"},
+                    captured))
         assert r["ok"] is True, r
         assert captured["expected_ts"] == 1234567890123456789, captured
         assert captured["challenge_ts"] == "1234567890123456789", captured
-        assert captured["run"] == "run-101" and captured["mode"] == "answer"
-        # deadline boundary: time() == deadline exactly -> no poll at all
-        polls = []
-        def cap_query(source, token, end_ns=None, run=None, **kw):
-            polls.append(source)
-            if len(polls) > 3:
-                raise KeyboardInterrupt("deadline boundary looped")
-            return []
-        log_agent.query = cap_query
-        ticks = iter([100.0] + [110.0] * 20)
-        log_agent.time = types.SimpleNamespace(
-            sleep=lambda s: None, time_ns=lambda: 1234567890123456789,
-            monotonic=lambda: 50.0, time=lambda: next(ticks))
+        # plant-not-queryable boundary: no planted nonce -> named reject
+        log_agent.query = lambda source, token, end_ns=None, run=None, **kw: []
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
-                                       poll_s=0)
-        assert r["ok"] is False and r["reason"] == "answer-timeout", r
-        assert polls == [], polls
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=0,
+                channel=_FakeChannel(
+                    {"lines": [], "route": "tunnel"}))
+        assert r["ok"] is False and \
+            r["reason"] == "challenge-plant-not-queryable", r
         # --- challenge_with_retry: warning/reject lines exact + flushed
         fail = {"ok": False, "reason": "answer-mismatch", "nonce": "n101",
                 "expected": ["e"], "received": ["g"],
@@ -5265,24 +5245,16 @@ def test_mutmut101_audit_owner_watch():
             out.getvalue()
         assert "work line" not in out.getvalue(), out.getvalue()
         log_agent.time = saved["time"]
-        # --- owner: RUN set exact before the answer push
-        pushed = []
-        log_agent.owner_push = lambda s, line, tok: pushed.append(line)
+        # --- owner answer: payload exact via owner_challenge_answer
         payload = [f"line {i} seq={i} run=run-101 mono={i}" for i in range(5)]
         log_agent.expected_last5 = lambda rtok, ts, run: payload
-        def owner_query(source, token, end_ns=None, run=None, **kw):
-            if source == log_agent.AUDIT_SRC:
-                return [["9", pushed[0]]] if pushed else []
-            return [["1", "planted@source CHALLENGE nonce=abc101 cycle=1 "
-                           "seq=1 run=run-101 mono=1"]]
-        log_agent.query = owner_query
-        log_agent.RUN = "before"
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            assert log_agent.owner("w", "r", "abc101", "run-101",
-                                   "1234567890123456789") == 0
-        assert log_agent.RUN == "run-101", log_agent.RUN
-        assert pushed and "ANSWER nonce=abc101" in pushed[0], pushed
+        log_agent.query = lambda source, token, end_ns=None, run=None, **kw: \
+            [["1", "planted@source CHALLENGE nonce=abc101 cycle=1 "
+                   "seq=1 run=run-101 mono=1"]] + \
+            [[str(i + 2), l] for i, l in enumerate(payload)]
+        assert log_agent.owner_challenge_answer(
+            "r", "abc101", "run-101", 1234567890123456789,
+            wait_s=0) == (payload, None)
         # --- owner_watch: done on first poll, anomaly detail default exact
         clock = {"t": 0.0, "sleeps": 0}
         log_agent.time = types.SimpleNamespace(
@@ -6191,7 +6163,7 @@ def test_mutmut99_arithmetic_exact_c():
         printed = run_cli(["log_agent.py", "bogus"])
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
-            "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
+            "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
             "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
@@ -7679,7 +7651,7 @@ def test_tpkg_tpkg_ctrl_04_complete():
         assert _tpkg_config_json_gate(seq_block) is not None, f
     owner = wf[".github/workflows/clean-owner.yml"]
     assert owner.index("validate dispatch inputs") < \
-        owner.index("owner answer or live watch")
+        owner.index("owner live watch")
     for f, work in (
             (".github/workflows/coverage-mutmut.yml",
              "- name: coverage.py --branch cross-check"),
@@ -7781,13 +7753,9 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-death"]}},
         ".github/workflows/clean-owner.yml": {
             "mode": {"type": "choice", "required": "false",
-                     "default": "answer",
-                     "options": ["answer", "watch"]},
-            "nonce": {"type": "string", "required": "false",
-                      "default": ""},
+                     "default": "watch",
+                     "options": ["watch"]},
             "run": {"type": "string", "required": "true"},
-            "challenge_ts": {"type": "string", "required": "false",
-                             "default": ""},
             "duration_s": {"type": "number", "required": "false",
                            "default": "600"},
             "config": {"type": "string", "required": "false",
@@ -7847,12 +7815,8 @@ def test_tpkg_tpkg_ctrl_09_complete():
         assert referenced == set(want), (f, referenced, want)
     # string formats reject by name in the code gates
     for bad, name in (
-            ({"mode": "answer", "run": "clean-1", "nonce": "zz",
-              "challenge_ts": "1"}, "nonce-invalid"),
-            ({"mode": "answer", "run": "a;rm", "nonce": "abcd1234",
-              "challenge_ts": "1"}, "run-invalid"),
-            ({"mode": "answer", "run": "clean-1", "nonce": "abcd1234",
-              "challenge_ts": "x"}, "challenge-ts-invalid")):
+            ({"mode": "answer", "run": "clean-1"}, "unknown-mode"),
+            ({"mode": "watch", "run": "a;rm"}, "run-invalid")):
         try:
             log_agent.validate_dispatch("owner", bad)
             raise AssertionError(bad)
@@ -9596,79 +9560,92 @@ def test_run_identity_countdown_watch_131_132_133():
     assert log_agent.countdown_inexact(log.replace("3.0", "3.1")) is True
     assert inspect.signature(log_agent.do_challenge).parameters["poll_s"].default == 1
     # #132 challenge failure paths: named results, warn-retry-stop, no crash
+    # (#530: channel scripted; dispatch-fail is channel-send-failed)
     lines5 = [f"line {i} seq={i} run=r mono={i}" for i in range(5)]
     saved = {k: getattr(log_agent, k) for k in
-             ("SOURCES", "query", "dispatch_owner", "push", "plant")}
+             ("SOURCES", "query", "dispatch_owner", "push", "plant",
+              "expected_last5")}
     saved_sleep = log_agent.time.sleep
     log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
     log_agent.push = lambda *a: None
     log_agent.time.sleep = lambda s: None
-    state = {}
+    log_agent.expected_last5 = lambda tok, ts, run: list(lines5)
+    state, _planted = {}, []
+    log_agent.plant = lambda body, tok, source=None: _planted.append(body)
     def fake_query(source, token, end_ns=None, run=None, **kw):
         if state.get("query_fail") == source:
             raise RuntimeError("loki 503")
-        if source == log_agent.AUDIT_SRC:
-            if state.get("answer") == "malformed":
-                return [["9", f"ANSWER nonce={state['nonce']} lines=not-json seq=0 run=r mono=9"]]
-            if state.get("answer") == "badtype":
-                return [["9", f"ANSWER nonce={state['nonce']} lines=42 seq=0 run=r mono=9"]]
-            if state.get("answer"):
-                return [["9", f"ANSWER nonce={state['nonce']} "
-                              f"lines={json.dumps(lines5)} seq=0 run=r mono=9"]]
-            return []
-        return [[str(i), l] for i, l in enumerate(lines5)]
-    def fake_dispatch(inputs):
-        state["dispatches"] = state.get("dispatches", 0) + 1
-        state["nonce"] = inputs["nonce"]
-        if state.get("dispatch_fail"):
-            state["dispatch_fail"] -= 1
-            raise RuntimeError("github 502")
-        state["answer"] = True
-    log_agent.query, log_agent.dispatch_owner = fake_query, fake_dispatch
+        return [[str(i), l] for i, l in enumerate(lines5)] + \
+            [[str(10 + i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
+    log_agent.query = fake_query
+    def channel_for(setup):
+        if setup.get("dispatch_fail"):
+            return _FakeChannel(RuntimeError("github 502"))
+        if setup.get("answer") == "malformed":
+            return _FakeChannel({"lines": "not-json", "route": "tunnel"})
+        if setup.get("answer") == "badtype":
+            return _FakeChannel({"lines": 42, "route": "tunnel"})
+        return _FakeChannel({"lines": list(lines5), "route": "tunnel"})
     try:
         for setup, reason in (
                 ({"query_fail": "github-runner"}, "challenge-query-failed"),
-                ({"dispatch_fail": 1}, "challenge-dispatch-failed"),
-                ({"query_fail": log_agent.AUDIT_SRC}, "challenge-query-failed"),
-                ({"answer": "malformed"}, "challenge-answer-unreadable"),
-                ({"answer": "badtype"}, "challenge-answer-unreadable"),
+                ({"dispatch_fail": 1}, "challenge-send-failed"),
+                ({"answer": "malformed"}, "answer-mismatch"),
+                ({"answer": "badtype"}, "challenge-query-failed"),
                 ({"plant_fail": True}, "challenge-plant-failed")):
-            state.clear(); state.update(setup)
+            state.clear(); state.update(setup); _planted.clear()
             if setup.get("plant_fail"):
                 log_agent.plant = lambda *a, **kw: (_ for _ in ()).throw(
                     RuntimeError("loki push 503"))
-            if setup.get("answer") in ("malformed", "badtype"):
-                # dispatch must not overwrite the malformed answer
-                log_agent.dispatch_owner = lambda inputs: state.update(
-                    nonce=inputs["nonce"])
             with contextlib.redirect_stdout(io.StringIO()):
-                r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
-            log_agent.dispatch_owner = fake_dispatch
-            log_agent.plant = saved["plant"]
+                r = log_agent.do_challenge(
+                    "w", "r", 1, 1, 0, window_s=0.3,
+                    channel=channel_for(setup))
+            log_agent.plant = lambda body, tok, source=None: \
+                _planted.append(body)
             assert r["ok"] is False and r["reason"] == reason, (setup, r)
-            assert r["received"] is None and r["response_time_s"] is None, r
-        # dispatch fails once, retry succeeds exact: warning names the reason
-        state.clear(); state["dispatch_fail"] = 1
+            if reason != "answer-mismatch":
+                assert r["received"] is None and \
+                    r["response_time_s"] is None, r
+        # channel fails once, retry succeeds exact: warning names reason
+        _seq = [_FakeChannel(RuntimeError("github 502")),
+                _FakeChannel({"lines": list(lines5), "route": "tunnel"})]
+        _orig = log_agent.do_challenge
+        log_agent.do_challenge = lambda *a, **kw: _orig(
+            *a, channel=_seq.pop(0), **kw)
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0, window_s=0.3)
-        assert ok is True and state["dispatches"] == 2, buf.getvalue()
+        try:
+            with contextlib.redirect_stdout(buf):
+                ok = log_agent.challenge_with_retry(
+                    "w", "r", 1, 1, 0, window_s=0.3)
+        finally:
+            log_agent.do_challenge = _orig
+        assert ok is True, buf.getvalue()
         assert "AUDIT WARNING" in buf.getvalue() \
-            and "reason=challenge-dispatch-failed" in buf.getvalue(), buf.getvalue()
+            and "reason=challenge-send-failed" in buf.getvalue(), buf.getvalue()
         # query fails both times: explicit stop, no response time, no crash
         state.clear(); state["query_fail"] = "github-runner"
+        log_agent.do_challenge = lambda *a, **kw: _orig(
+            *a, channel=channel_for({}), **kw)
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            ok = log_agent.challenge_with_retry("w", "r", 1, 1, 0, window_s=0.3)
+        try:
+            with contextlib.redirect_stdout(buf):
+                ok = log_agent.challenge_with_retry(
+                    "w", "r", 1, 1, 0, window_s=0.3)
+        finally:
+            log_agent.do_challenge = _orig
         assert ok is False, buf.getvalue()
         stop = [l for l in buf.getvalue().splitlines()
                 if l.startswith("REJECT challenge-failed")]
         assert stop and "stop_reason=challenge-query-failed" in stop[0], stop
         assert "received=none" in stop[0] and "response_time_s" not in stop[0], stop
-        # exact answer: response time is whole seconds (1s poll granularity)
+        # exact answer: response time is whole seconds
         state.clear()
         with contextlib.redirect_stdout(io.StringIO()):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=0.3,
+                channel=channel_for({}))
         assert r["ok"] is True and isinstance(r["response_time_s"], int) \
             and r["response_time_s"] >= 1, r
         # watch dispatch: warn + one retry, then named stop
@@ -9876,18 +9853,12 @@ def test_mutmut122_numeric_config_dispatch_exact():
         dict(base, inspection={"challenge_gap_min_s": 60,
                                "challenge_gap_max_s": 601})),
         "REJECT config-inspection-gaps min=60 max=601")
-    # challenge_ts: exactly 10**15 admitted, one below rejected exact;
-    # missing/empty/non-digit reject exact (190-198)
-    ok = {"mode": "answer", "run": "r1", "nonce": "abcdef0123456789",
-          "challenge_ts": str(10**15), "duration_s": "600"}
+    # #530 deletion: answer mode rejects exact; watch duration exact
+    ok = {"mode": "watch", "run": "r1", "duration_s": "600"}
     assert log_agent.validate_dispatch("owner", ok) == 600
-    for bad in (str(10**15 - 1), "", "12a", None):
-        v = dict(ok, challenge_ts=bad)
-        _exact_reject(lambda v=v: log_agent.validate_dispatch("owner", v),
-                      f"REJECT challenge-ts-invalid challenge_ts={bad!r}")
-    v = {k: val for k, val in ok.items() if k != "challenge_ts"}
-    _exact_reject(lambda: log_agent.validate_dispatch("owner", v),
-                  "REJECT challenge-ts-invalid challenge_ts=None")
+    _exact_reject(lambda: log_agent.validate_dispatch(
+        "owner", dict(ok, mode="answer")),
+        "REJECT unknown-mode mode='answer' allowed=watch")
     # slug length 40 admitted, 41 rejected (232: >40 mutated to >=40)
     wf = open(".github/workflows/clean-audit.yml").read()
     cfg = log_agent._validate_config(base)
@@ -10332,35 +10303,33 @@ def test_mutmut122_numeric_tee_schedule_challenge_exact():
         log_agent.plant = lambda body, tok, src=None: plants.append(body)
         log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
         log_agent.RUN = "run122"
-        log_agent.dispatch_owner = lambda inputs: captured.update(inputs)
         expected = ["x lines=y"] + [f"l{i}" for i in range(4)]
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
-        def fake_query(source, token, run=None):
-            nonce = captured["nonce"]
-            return [["1", f"ANSWER nonce={nonce} "
-                           f"lines={json.dumps(expected)} "
-                           f"seq=0 run=run122 mono=1"]]
-        log_agent.query = fake_query
-        mono = iter([10.0, 12.26])
+        log_agent.query = lambda source, token, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(plants)]
+        mono = iter([0.0, 10.0, 12.26, 12.26])
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: sleeps.append(s),
             time_ns=lambda: 1234567890123456789,
             monotonic=lambda: next(mono), time=lambda: 100.0)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
-                                       poll_s=0, actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, poll_s=0,
+                actual_offset_s=1.0, channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}, captured))
         assert r["ok"] is True and r["response_time_s"] == 3, r  # #132 whole-second ceil
         assert len(captured["nonce"]) == 16 and all(
             c in "0123456789abcdef" for c in captured["nonce"]), captured
         assert plants == [f"CHALLENGE nonce={captured['nonce']} cycle=1"] * 3
-        assert sleeps == [2], sleeps
+        assert sleeps == [], sleeps
         assert out.getvalue() == (
             f"AUDIT challenge cycle=1 nonce={captured['nonce']} offset_s=1 "
             f"actual_offset_s=1.0 gap_s=0 expected=5 sources=1\n"
             f"AUDIT cycle=1 nonce={captured['nonce']} expected=5 "
             f"received=5 exact=true response_time_s=3 "
-            f"response_ms=2260 route=legacy-dispatch\n"), out.getvalue()
+            f"response_ms=2260 route=tunnel\n"), out.getvalue()
     finally:
         urllib.request.urlopen = saved_urlopen
         log_agent.sys.stdin = saved_stdin
@@ -10489,8 +10458,7 @@ def test_mutmut122_numeric_audit_owner_exact():
             "REJECT heartbeat-stale source=src-a phase=final "
             "max_gap_s=0.0 tail_gap_s=100.0 bound_s=15 control=none"), \
             out.getvalue()
-        # owner readback: sleep(5) per poll, 12 polls, then exact
-        # reject (1483)
+        # owner answer: planted but payload not 5 -> owner-lines exact
         sleeps = []
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: sleeps.append(s), monotonic=lambda: 2.5,
@@ -10499,20 +10467,17 @@ def test_mutmut122_numeric_audit_owner_exact():
             [f"l{i}" for i in range(5)]
         log_agent.owner_push = lambda s, line, tok: None
         polls = []
-        def owner_query(source, token, run=None):
+        def owner_query(source, token, end_ns=None, run=None):
             polls.append(source)
             if source == "src-a":
                 return [["1", "planted@source CHALLENGE nonce=abc123 "
                                "cycle=1 seq=1 run=run122 mono=1"]]
             return []
         log_agent.query = owner_query
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            _exact_reject(lambda: log_agent.owner(
-                "w", "r", "abc123", "run122", "1234567890123456789"),
-                "REJECT owner-answer-not-readable")
-        assert polls.count(log_agent.AUDIT_SRC) == 12, polls
-        assert sleeps == [5] * 12, sleeps
+        assert log_agent.owner_challenge_answer(
+            "r", "abc123", "run122", 1234567890123456789,
+            wait_s=0) == (None, "owner-lines")
+        assert sleeps == [0.7] * 6, sleeps
     finally:
         for k, v in saved.items():
             setattr(log_agent, k, v)
@@ -11181,19 +11146,13 @@ def test_mutmut123_string_config_dispatch_exact():
              ",".join(log_agent.CONTROLS)),
             (lambda: log_agent.validate_dispatch(
                 "owner", {"mode": "bogus"}),
-             "REJECT unknown-mode mode='bogus' allowed=answer,watch"),
+             "REJECT unknown-mode mode='bogus' allowed=watch"),
             (lambda: log_agent.validate_dispatch(
                 "owner", {"mode": "watch", "run": "bad run!"}),
              "REJECT run-invalid run='bad run!'"),
             (lambda: log_agent.validate_dispatch(
-                "owner", {"mode": "answer", "run": "r1",
-                          "nonce": "zz",
-                          "challenge_ts": str(10**15)}),
-             "REJECT nonce-invalid nonce='zz'"),
-            (lambda: log_agent.validate_dispatch(
-                "owner", {"mode": "answer", "run": "r1",
-                          "nonce": "abcdef01", "challenge_ts": "1"}),
-             "REJECT challenge-ts-invalid challenge_ts='1'"),
+                "owner", {"mode": "answer", "run": "r1"}),
+             "REJECT unknown-mode mode='answer' allowed=watch"),
         ]
         for fn, want in cases:
             _exact_reject(fn, want)
@@ -11700,30 +11659,30 @@ def test_mutmut123_string_audit_owner_watch_exact():
         "plant_canaries", "challenge_schedule", "check_liveness",
         "challenge_with_retry", "flush_direct", "owner_push", "push")}
     try:
-        # do_challenge dispatch inputs exact incl config key (1161)
-        captured = {}
-        log_agent.plant = lambda body, tok, src=None: None
+        # do_challenge channel frame exact (cycle/ts/sources)
+        log_agent.push = lambda s, line, tok: None
+        captured, _planted = {}, []
+        log_agent.plant = lambda body, tok, src=None: _planted.append(body)
         log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
         log_agent.RUN = "run123"
-        log_agent.dispatch_owner = lambda inputs: captured.update(inputs)
         expected = [f"l{i}" for i in range(5)]
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
-        log_agent.query = lambda s, t, run=None: [[
-            "1", f"ANSWER nonce={captured['nonce']} "
-                 f"lines={json.dumps(expected)} seq=0 run=run123 mono=1"]]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: None, time_ns=lambda: 1234567890123456789,
             monotonic=lambda: 10.0, time=lambda: 100.0)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 2, 61, 60, window_s=10,
-                                       poll_s=0, actual_offset_s=61.0)
+            r = log_agent.do_challenge(
+                "w", "r", 2, 61, 60, window_s=10, poll_s=0,
+                actual_offset_s=61.0, channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}, captured))
         assert r["ok"] is True, r
-        assert set(captured) == {"mode", "nonce", "run", "challenge_ts",
-                                 "config"}, captured
-        assert captured["mode"] == "answer" and \
-            captured["run"] == "run123", captured
-        assert json.loads(captured["config"]) == log_agent.CONFIG
+        assert captured["cycle"] == 2 and \
+            captured["challenge_ts"] == "1234567890123456789", captured
+        assert captured["sources"] == ["src-a"], captured
         # audit: liveness bounds/phases exact, duration key validated
         # (1245, 1331, 1359, 1399); final stale skipped for lossy/
         # plant-off (1387, 1388, 1394)
@@ -11786,18 +11745,16 @@ def test_mutmut123_string_audit_owner_watch_exact():
         log_agent.time = types.SimpleNamespace(
             sleep=lambda s: None, monotonic=lambda: 2.5,
             time=lambda: 1.0, time_ns=lambda: 1)
-        def owner_query(source, token, run=None):
+        def owner_query(source, token, end_ns=None, run=None):
             if source == "src-a":
                 return [["1", "planted@source CHALLENGE nonce=abc123 "
                                "cycle=1 seq=1 run=run123 mono=1"]]
             return [["1", 'ANSWER nonce=abc123 lines=["wrong"] '
                            "seq=0 run=run123 mono=1"]]
         log_agent.query = owner_query
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            _exact_reject(lambda: log_agent.owner(
-                "w", "r", "abc123", "run123", "1234567890123456789"),
-                "REJECT owner-answer-payload-mismatch nonce=abc123")
+        assert log_agent.owner_challenge_answer(
+            "r", "abc123", "run123", 1234567890123456789,
+            wait_s=0) == (None, "owner-lines")
         # scan_anomalies dicts exact incl slices (1508-1538)
         vals = [[str(i), f"work seq={i} run=r mono={i * 1000}"]
                 for i in [1] + list(range(23, 45))]
@@ -12263,19 +12220,14 @@ def test_mutmut123_string_prove_control_cli_exact():
                        {"MODE": "watch", "RUN_IN": "r1",
                         "DURATION_S": "123"}) == (
             0, "INPUTS OK kind=owner duration_s=123\n")
-        assert run_cli(["validate", "owner"],
-                       {"RUN_IN": "r1", "NONCE": "abcdef01",
-                        "CHALLENGE_TS": str(10**15)}) == (
+        assert run_cli(["validate", "owner"], {"RUN_IN": "r1"}) == (
             0, "INPUTS OK kind=owner duration_s=600\n")
-        code, out = run_cli(["validate", "owner"], {"RUN_IN": "r1"})
+        code, out = run_cli(["validate", "owner"],
+                            {"MODE": "answer", "RUN_IN": "r1"})
         assert code == 1 and out == \
-            "REJECT nonce-invalid nonce=''\n", out
+            "REJECT unknown-mode mode='answer' allowed=watch\n", out
         code, out = run_cli(["validate", "owner"], {"MODE": "watch"})
         assert code == 1 and out == "REJECT run-invalid run=''\n", out
-        code, out = run_cli(["validate", "owner"],
-                            {"RUN_IN": "r1", "NONCE": "abcdef01"})
-        assert code == 1 and out == \
-            "REJECT challenge-ts-invalid challenge_ts=''\n", out
         try:
             code, out = run_cli(["audit"], {"CONTROL": "none"})
         except KeyError:
@@ -12528,84 +12480,68 @@ def test_mutmut124_output_tee_challenge_owner_exact():
         assert out.flushes == 1, out.flushes
         # challenge lines exact + flushed (1162, 1163, 1188, 1189,
         # 1198, 1199)
-        log_agent.plant = lambda body, tok, source=None: None
+        _planted = []
+        log_agent.plant = lambda body, tok, source=None: _planted.append(body)
         log_agent.random = types.SimpleNamespace(
             randbytes=lambda n: b"\x01" * n)
         expected = [f"line {i}" for i in range(5)]
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
-        log_agent.dispatch_owner = lambda inputs: None
         nonce = "01" * 8
-        log_agent.query = lambda s, t, run=None: [
-            ["1", f"ANSWER nonce={nonce} lines={json.dumps(expected)}"
-                  " seq=0 run=run123 mono=1"]]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                       actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, actual_offset_s=1.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["ok"] is True, r
         assert out.getvalue().splitlines() == [
             f"AUDIT challenge cycle=1 nonce={nonce} offset_s=1 "
             "actual_offset_s=1.0 gap_s=0 expected=5 sources=1",
             f"AUDIT cycle=1 nonce={nonce} expected=5 received=5 "
             "exact=true response_time_s=1 response_ms=0 "
-            "route=legacy-dispatch"], out.getvalue()  # #132 whole-second ceil
+            "route=tunnel"], out.getvalue()  # #132 whole-second ceil
         assert out.flushes == 2, out.flushes
         clock = [1000.0]
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 2.5, time=lambda: clock[0],
             sleep=lambda s: clock.__setitem__(0, clock[0] + s),
             time_ns=lambda: 10**15)
-        log_agent.query = lambda s, t, run=None: []
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 2, 61, 60,
-                                       window_s=10, poll_s=5,
-                                       actual_offset_s=61.0)
-        assert r["ok"] is False and r["reason"] == "answer-timeout", r
+            r = log_agent.do_challenge(
+                "w", "r", 2, 61, 60, window_s=10, poll_s=5,
+                actual_offset_s=61.0, channel=_FakeChannel(None))
+        assert r["ok"] is False and \
+            r["reason"] == "challenge-send-failed", r
         assert out.getvalue().splitlines()[-1] == (
-            f"AUDIT cycle=2 nonce={nonce} expected=5 received=0 "
-            "exact=false reason=answer-timeout window_s=10"), \
+            f"AUDIT cycle=2 nonce={nonce} exact=false "
+            "reason=challenge-send-failed error=RuntimeError"), \
             out.getvalue()
         assert out.flushes == 2, out.flushes
-        # owner lines exact (1455, 1459, 1485)
+        # owner answer exact: bogus / owner-lines / payload
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 2.5, time=lambda: 1000.0,
             sleep=lambda s: None, time_ns=lambda: 10**15)
-        out = _FlushOut()
-        with contextlib.redirect_stdout(out):
-            assert log_agent.owner("w", "r", "abcdef01", "run123",
-                                   str(10**15)) == 1
-        assert out.getvalue() == (
-            "REJECT bogus-nonce nonce=abcdef01 run=run123: not in "
-            "source stream, no answer\n"), out.getvalue()
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: []
+        assert log_agent.owner_challenge_answer(
+            "r", "abcdef01", "run123", 10**15, wait_s=0) == \
+            (None, "bogus-nonce")
         src_lines = [["1", "a CHALLENGE nonce=abcdef01 seq=1 "
                            "run=run123 mono=1"]]
-        log_agent.query = lambda s, t, run=None: list(src_lines)
-        log_agent.expected_last5 = lambda r, ts, run: ["only"]
-        out = _FlushOut()
-        with contextlib.redirect_stdout(out):
-            assert log_agent.owner("w", "r", "abcdef01", "run123",
-                                   str(10**15)) == 1
-        assert out.getvalue().startswith(
-            "REJECT owner-lines lines=1 sources=1 nonce=abcdef01: "
-            "expected 5 per source"), out.getvalue()
-        assert "XX" not in out.getvalue(), out.getvalue()
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: list(src_lines)
+        assert log_agent.owner_challenge_answer(
+            "r", "abcdef01", "run123", 10**15, wait_s=0) == \
+            (None, "owner-lines")
         five = [f"line {i}" for i in range(5)]
         log_agent.expected_last5 = lambda r, ts, run: list(five)
-        log_agent.push = lambda s, line, tok: None
-        log_agent.query = lambda s, t, run=None: list(src_lines) \
-            if s == "src-a" else [
-                ["2", f"ANSWER nonce=abcdef01 "
-                      f"lines={json.dumps(five)} seq=0 run=run123 "
-                      "mono=1"]]
-        out = _FlushOut()
-        with contextlib.redirect_stdout(out):
-            assert log_agent.owner("w", "r", "abcdef01", "run123",
-                                   str(10**15)) == 0
-        assert out.getvalue() == (
-            "OWNER answered nonce=abcdef01 lines=5 sources=1 "
-            "readback=payload-equal nonce_verified=true\n"), \
-            out.getvalue()
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            list(src_lines) + [[str(i + 2), l]
+                               for i, l in enumerate(five)]
+        assert log_agent.owner_challenge_answer(
+            "r", "abcdef01", "run123", 10**15, wait_s=0) == (five, None)
         # watch query-failed exact + flushed (1574)
         def boom_query(s, t, run=None):
             raise RuntimeError("read-down-124")
@@ -12699,7 +12635,8 @@ def test_mutmut124_output_tee_challenge_owner_exact():
         assert code == 0 and out.getvalue() == \
             "INPUTS OK kind=owner duration_s=600\n" \
             and out.flushes == 1, (code, out.getvalue(), out.flushes)
-        code, out = run_cli(["validate", "owner"], {"RUN_IN": "r1"})
+        code, out = run_cli(["validate", "owner"],
+                            {"MODE": "answer", "RUN_IN": "r1"})
         assert code == 1 and out.flushes == 1, \
             (code, out.getvalue(), out.flushes)
         code, out = run_cli(["audit"],
@@ -13013,30 +12950,19 @@ def test_mutmut121_numeric_arithmetic_tee_audit_owner_exact():
         assert challenged == [(1, 1, 1.0), (2, 63, 63.0)], challenged
         assert clock.sleeps[:3] == [1, 5, 5] and 2 in clock.sleeps, \
             clock.sleeps
-        # owner answer mono + payload split exact (2016, 2017, 2028)
+        # owner answer payload exact incl lines= in payload
         lines = ["x lines=y seq=1", "b", "c", "d", "e"]
-        pushed = []
         log_agent.SOURCES = [{"name": "github-runner", "plantable": True}]
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 12.345678, time=lambda: 100.0,
             time_ns=lambda: 10**11, sleep=lambda s: None)
-        log_agent.push = lambda s, line, tok: pushed.append((s, line))
         log_agent.expected_last5 = lambda tok, ts, run: list(lines)
-        def owner_query(source, token, end_ns=None, run=None, **kw):
-            if source == log_agent.AUDIT_SRC:
-                return [["2", f"ANSWER nonce=abc123 lines="
-                              f"{json.dumps(lines)} seq=0 run=run-121 "
-                              f"mono=12345"]]
-            return [["1", "planted@source CHALLENGE nonce=abc123 "
-                          "cycle=1 seq=1 run=run-121 mono=1"]]
-        log_agent.query = owner_query
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = log_agent.owner("w", "r", "abc123", "run-121", "1000")
-        assert rc == 0, out.getvalue()
-        assert pushed == [(log_agent.AUDIT_SRC,
-                           f"ANSWER nonce=abc123 lines={json.dumps(lines)} "
-                           f"seq=0 run=run-121 mono=12345")], pushed
+        log_agent.query = lambda source, token, end_ns=None, run=None, **kw: \
+            [["1", "planted@source CHALLENGE nonce=abc123 "
+                   "cycle=1 seq=1 run=run-121 mono=1"]] + \
+            [[str(i + 2), l] for i, l in enumerate(lines)]
+        assert log_agent.owner_challenge_answer(
+            "r", "abc123", "run-121", 1000, wait_s=0) == (lines, None)
     finally:
         sys.stdin = saved_stdin
         for k, v in saved.items():
@@ -13925,20 +13851,23 @@ def test_mutmut121_tee_challenge_audit_owner_exact():
             monotonic=lambda: clock[0], time=lambda: clock[0],
             sleep=lambda s: clock.__setitem__(0, clock[0] + s),
             time_ns=lambda: 10**15)
-        log_agent.plant = lambda body, tok, source=None: None
+        _planted = []
+        log_agent.plant = lambda body, tok, source=None: _planted.append(body)
+        log_agent.push = lambda s, line, tok: None
         log_agent.random = types.SimpleNamespace(
             randbytes=lambda n: b"\x01" * n)
         expected = [f"line {i}" for i in range(5)]
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
-        log_agent.dispatch_owner = lambda inputs: None
         nonce = "01" * 8
-        log_agent.query = lambda s, t, run=None: [
-            ["1", f"ANSWER nonce={nonce} lines={json.dumps(expected)}"
-                  " seq=0 run=run123 mono=1"]]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                       actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, actual_offset_s=1.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["ok"] is True, r
         calls = [0]
         def query_boom(r, ts, run):
@@ -13949,8 +13878,10 @@ def test_mutmut121_tee_challenge_audit_owner_exact():
         log_agent.expected_last5 = query_boom
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            r = log_agent.do_challenge("w", "r", 2, 61, 60,
-                                       actual_offset_s=61.0)
+            r = log_agent.do_challenge(
+                "w", "r", 2, 61, 60, actual_offset_s=61.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["ok"] is False and \
             r["reason"] == "challenge-query-failed", r
         assert out.getvalue() == (
@@ -14031,24 +13962,13 @@ def test_mutmut121_tee_challenge_audit_owner_exact():
             sleep=lambda s: None, time_ns=lambda: 10**15)
         five = ["x lines=y"] + [f"line {i}" for i in range(4)]
         log_agent.expected_last5 = lambda r, ts, run: list(five)
-        answered = []
-        log_agent.owner_push = lambda s, line, tok: answered.append(
-            (s, line))
         src_lines = [["1", "a CHALLENGE nonce=abcdef01 seq=1 "
                            "run=run123 mono=1"]]
-        log_agent.query = lambda s, t, run=None: list(src_lines) \
-            if s == "s0" else [
-                ["2", f"ANSWER nonce=abcdef01 "
-                      f"lines={json.dumps(five)} seq=0 run=run123 "
-                      "mono=1"]]
-        out = _FlushOut()
-        with contextlib.redirect_stdout(out):
-            assert log_agent.owner("w", "r", "abcdef01", "run123",
-                                   str(10**15)) == 0
-        assert answered == [(
-            log_agent.AUDIT_SRC,
-            f"ANSWER nonce=abcdef01 lines={json.dumps(five)} "
-            "seq=0 run=run123 mono=2500")], answered
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            list(src_lines) + [[str(i + 2), l]
+                               for i, l in enumerate(five)]
+        assert log_agent.owner_challenge_answer(
+            "r", "abcdef01", "run123", 10**15, wait_s=0) == (five, None)
         # watch kinds reason exact
         assert log_agent.watch_kinds_reason(
             "none", "unknown-line:2") is None
@@ -15124,24 +15044,23 @@ def test_mutmut121_other_output_challenge_diag_exact():
             "REJECT heartbeat-stale source=github-runner phase=verdict "
             "age_s=None bound_s=15 control=none\n"), out.getvalue()
         assert out.flushes == 1, out.flushes
-        # do_challenge success exact (1683 ans=None crashes len/parse)
-        log_agent.plant = lambda *a: None
+        # do_challenge success exact over channel
         log_agent.expected_last5 = lambda *a: {"github-runner": ["x"]}
-        log_agent.dispatch_owner = lambda payload: None
         log_agent.payload_ok = lambda exp: True
+        log_agent.push = lambda s, line, tok: None
         nonce_box = []
-        def q_ans(src, tok, run=None):
-            return [["1", 'ANSWER nonce=' + nonce_box[0] +
-                     ' lines={"github-runner": ["x"]} seq=0 '
-                     'run=run-168 mono=1']]
-        # nonce is random inside; capture via plant
         def plant_cap(line, tok, src=None):
             nonce_box.append(line.split("nonce=")[1].split()[0])
         log_agent.plant = plant_cap
-        log_agent.query = q_ans
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [["1", f"planted@source CHALLENGE nonce={nonce_box[0]} cycle=1"]]
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0, 30, 1, 1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, 30, 1, 1,
+                channel=_FakeChannel(
+                    {"lines": {"github-runner": ["x"]},
+                     "route": "tunnel"}))
         assert res["ok"] is True and res["reason"] == "exact", res
         lines = out.getvalue().splitlines()
         assert lines[0] == (
@@ -15152,19 +15071,23 @@ def test_mutmut121_other_output_challenge_diag_exact():
             "exact=true response_time_s="), lines
         assert out.flushes == 2, out.flushes
         # do_challenge failure print exact + flush (1716-1718)
-        def q_boom(src, tok, run=None):
+        def q_boom(src, tok, end_ns=None, run=None, **kw):
             raise RuntimeError("boom")
         log_agent.query = q_boom
         out = _FlushOut()
         with contextlib.redirect_stdout(out):
-            res = log_agent.do_challenge("w", "r", 2, 63, 62, 30, 1, 63)
+            res = log_agent.do_challenge(
+                "w", "r", 2, 63, 62, 30, 1, 63,
+                channel=_FakeChannel(
+                    {"lines": {"github-runner": ["x"]},
+                     "route": "tunnel"}))
         assert res["ok"] is False, res
         assert res["reason"] == "challenge-query-failed", res
         assert out.getvalue().splitlines()[-1] == (
             f"AUDIT cycle=2 nonce={nonce_box[-1]} exact=false "
             "reason=challenge-query-failed error=RuntimeError"), \
             out.getvalue()
-        assert out.flushes == 2, out.flushes
+        assert out.flushes == 1, out.flushes
         # dispatch_watch warning/reject exact + flush (1752-1756)
         attempts = [0]
         def dw_fail(payload):
@@ -15935,11 +15858,12 @@ def test_mutmut121_challenge_audit_owner_exact():
     import log_agent
     saved = {k: getattr(log_agent, k) for k in (
         "time", "plant", "expected_last5", "dispatch_owner", "query",
-        "random", "SOURCES", "SRC", "RUN", "CONTROL", "seq",
+        "random", "SOURCES", "SRC", "RUN", "CONTROL", "seq", "push",
         "dispatch_watch", "plant_canaries", "_direct_push",
         "challenge_schedule", "check_liveness", "challenge_with_retry",
         "flush_direct", "heartbeat_stats", "owner_push", "CONFIG")}
     try:
+        log_agent.push = lambda s, line, tok: None
         log_agent.RUN, log_agent.SRC = "run121", "src-a"
         log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
         log_agent.plant = lambda body, tok, source=None: None
@@ -15948,33 +15872,26 @@ def test_mutmut121_challenge_audit_owner_exact():
         nonce = "02" * 8
         expected = [f"line {i}" for i in range(5)]
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
-        log_agent.dispatch_owner = lambda inputs: None
+        _planted = []
+        log_agent.plant = lambda body, tok, source=None: _planted.append(body)
         clock = [1000.0]
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 123.456, time=lambda: clock[0],
             sleep=lambda s: None, time_ns=lambda: 10**15)
-        # non-answer lines in the audit stream are not the answer
-        log_agent.query = lambda s, t, run=None: [
-            ["1", "noise seq=0 run=run121 mono=1"],
-            ["2", f"ANSWER nonce={nonce} lines={json.dumps(expected)}"
-                  " seq=0 run=run121 mono=2"],
-            ["3", "ANSWER nonce=other lines=[] seq=0 run=run121 mono=3"]]
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [[str(i), f"planted@source {b}"]
+             for i, b in enumerate(_planted)]
         with contextlib.redirect_stdout(io.StringIO()):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                       actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, actual_offset_s=1.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["ok"] is True and r["received"] == expected, r
-        # deadline exact: time == deadline polls no more
-        times = iter([1000.0, 1010.0, 1010.0, 1010.0])
-        log_agent.time = types.SimpleNamespace(
-            monotonic=lambda: 123.456, time=lambda: next(times),
-            sleep=lambda s: None, time_ns=lambda: 10**15)
-        def query_guard(s, t, run=None):
-            raise AssertionError("polled at/after deadline")
-        log_agent.query = query_guard
         with contextlib.redirect_stdout(io.StringIO()):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=10,
-                                       actual_offset_s=1.0)
-        assert r["reason"] == "answer-timeout", r
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, window_s=10, actual_offset_s=1.0,
+                channel=_FakeChannel(None))
+        assert r["reason"] == "challenge-send-failed", r
         # expected-last5 failure is named challenge-query-failed
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 123.456, time=lambda: 1000.0,
@@ -15983,8 +15900,10 @@ def test_mutmut121_challenge_audit_owner_exact():
             raise RuntimeError("query-down-121")
         log_agent.expected_last5 = boom_last5
         with contextlib.redirect_stdout(io.StringIO()):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                       actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, actual_offset_s=1.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["reason"] == "challenge-query-failed", r
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
         # verdict-time recompute failure is also challenge-query-failed
@@ -15995,12 +15914,11 @@ def test_mutmut121_challenge_audit_owner_exact():
                 raise RuntimeError("recompute-down-121")
             return list(expected)
         log_agent.expected_last5 = second_boom
-        log_agent.query = lambda s, t, run=None: [
-            ["2", f"ANSWER nonce={nonce} lines={json.dumps(expected)}"
-                  " seq=0 run=run121 mono=2"]]
         with contextlib.redirect_stdout(io.StringIO()):
-            r = log_agent.do_challenge("w", "r", 1, 1, 0,
-                                       actual_offset_s=1.0)
+            r = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, actual_offset_s=1.0,
+                channel=_FakeChannel(
+                    {"lines": list(expected), "route": "tunnel"}))
         assert r["reason"] == "challenge-query-failed", r
         log_agent.expected_last5 = lambda r, ts, run: list(expected)
         # audit: mono stamps exact on STREAM-ONLY/SEED, work-loop
@@ -16054,25 +15972,19 @@ def test_mutmut121_challenge_audit_owner_exact():
         assert len(seeds) == 4 and all(
             l.endswith("mono=123456") for l in seeds), seeds
         assert all(tok == "wtok121" for _, _, tok in direct), direct
-        # owner answer mono stamp exact
+        # owner answer payload exact
         log_agent.SOURCES = [{"name": "src-a", "plantable": True}]
         log_agent.time = types.SimpleNamespace(
             monotonic=lambda: 123.456, time=lambda: 1000.0,
             sleep=lambda s: None, time_ns=lambda: 10**15)
-        pushed = []
-        log_agent.owner_push = lambda s, line, tok: pushed.append(line)
-        def owner_query(s, t, run=None):
-            if s == "src-a":
-                return [["1", "x CHALLENGE nonce=abcdef01 seq=1 "
-                              "run=run121 mono=1"]]
-            return [["2", f"ANSWER nonce=abcdef01 "
-                          f"lines={json.dumps(expected)} seq=0 "
-                          "run=run121 mono=123456"]]
-        log_agent.query = owner_query
-        with contextlib.redirect_stdout(io.StringIO()):
-            assert log_agent.owner("w", "r", "abcdef01", "run121",
-                                   str(10**15)) == 0
-        assert pushed and pushed[0].endswith("mono=123456"), pushed
+        log_agent.expected_last5 = lambda r, ts, run: list(expected)
+        log_agent.query = lambda s, t, end_ns=None, run=None, **kw: \
+            [["1", "x CHALLENGE nonce=abcdef01 seq=1 "
+                   "run=run121 mono=1"]] + \
+            [[str(i + 2), l] for i, l in enumerate(expected)]
+        assert log_agent.owner_challenge_answer(
+            "r", "abcdef01", "run121", 10**15, wait_s=0) == \
+            (expected, None)
     finally:
         for k, v in saved.items():
             setattr(log_agent, k, v)
@@ -17006,17 +16918,18 @@ def test_mutmut188_tee_challenge_watch_diag_exact():
         log_agent.expected_last5 = lambda *a: {"github-runner": ["x"]}
         log_agent.dispatch_owner = lambda payload: None
         log_agent.payload_ok = lambda exp: True
-        log_agent.query = lambda src, tok, run=None: [
-            ["1", "ANSWER nonce=" + nonce_box[0] +
-             " lines=42 seq=0 run=run-188 mono=1"]]
+        log_agent.query = lambda src, tok, end_ns=None, run=None, **kw: \
+            [["1", f"planted@source CHALLENGE nonce={nonce_box[0]} cycle=1"]]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            res = log_agent.do_challenge("w", "r", 1, 1, 0, 30, 1, 1)
+            res = log_agent.do_challenge(
+                "w", "r", 1, 1, 0, 30, 1, 1,
+                channel=_FakeChannel({"lines": 42, "route": "tunnel"}))
         assert res["ok"] is False, res
-        assert res["reason"] == "challenge-answer-unreadable", res
+        assert res["reason"] == "challenge-query-failed", res
         assert out.getvalue().splitlines()[-1] == (
             f"AUDIT cycle=1 nonce={nonce_box[0]} exact=false "
-            "reason=challenge-answer-unreadable error=ValueError"), \
+            "reason=challenge-query-failed error=TypeError"), \
             out.getvalue()
         # 1743 dispatch_watch warn-then-reject exact
         attempts = [0]
@@ -17573,13 +17486,7 @@ def test_log_agent_cli_missing_args_named_reject_217():
             (["validate"], "REJECT validate-kind-required"),
             (["new-runner"], "REJECT config-required"),
             (["new-runner", "slug"], "REJECT config-required"),
-            (["owner"], "REJECT owner-args-required"),
-            (["owner", "nonce"], "REJECT owner-args-required"),
-            (["owner", "nonce", "r1"], "REJECT owner-args-required"),
-            (["owner", "nonce", "r1", "notanint"],
-             "REJECT owner-ts-invalid"),
-            (["owner", "nonce", "r1", "1000"],
-             "REJECT owner-write-token-missing"),
+            (["owner"], "REJECT unknown-command"),
             (["watch"], "REJECT watch-args-required"),
             (["watch", "r1"], "REJECT watch-args-required"),
             (["watch", "r1", "notanint"], "REJECT watch-duration-invalid"),
@@ -17598,18 +17505,14 @@ def test_log_agent_cli_missing_args_named_reject_217():
     # dispatch success paths reach owner/owner_watch with exact args
     import log_agent
     saved = {k: getattr(log_agent, k)
-             for k in ("owner_tokens", "owner", "owner_watch")}
+             for k in ("owner_tokens", "owner_watch")}
     calls = []
     log_agent.owner_tokens = lambda env: ("ow", "orr")
-    log_agent.owner = lambda *a: calls.append(("owner", a)) or 7
     log_agent.owner_watch = lambda *a: calls.append(("watch", a))
     try:
         assert log_agent._cli_owner_watch(
-            "owner", ["x", "owner", "nonce", "r1", "1000"], {}) == 7
-        assert log_agent._cli_owner_watch(
             "watch", ["x", "watch", "r1", "10"], {}) == 0
-        assert calls == [("owner", ("ow", "orr", "nonce", "r1", "1000")),
-                         ("watch", ("ow", "orr", "r1", 10))], calls
+        assert calls == [("watch", ("ow", "orr", "r1", 10))], calls
     finally:
         for k, v in saved.items():
             setattr(log_agent, k, v)
@@ -18068,13 +17971,8 @@ def test_mutmut219_survivors_diag_cli_exact():
     assert pushed[0][1] == lines[1] and pushed[1][1] == lines[2]
     # _cli_owner_watch exact outputs
     for cmd, argv, want in (
-            ("owner", ["x", "owner"],
-             "REJECT owner-args-required usage=owner <nonce> <run> "
-             "<challenge_ts>\n"),
             ("watch", ["x", "watch"],
              "REJECT watch-args-required usage=watch <run> <duration_s>\n"),
-            ("owner", ["x", "owner", "n", "r", "zz"],
-             "REJECT owner-ts-invalid\n"),
             ("watch", ["x", "watch", "r", "zz"],
              "REJECT watch-duration-invalid\n")):
         buf = io.StringIO()
@@ -18093,7 +17991,7 @@ def test_mutmut219_survivors_diag_cli_exact():
     assert cli("bogus") == (
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
-        "audit,folder,reset-seq,tee,owner,watch,diag,control-check,"
+        "audit,folder,reset-seq,tee,watch,diag,control-check,"
         "prove,runtime-tests,control-agent,control-controller,tunnel-client\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
@@ -18122,14 +18020,10 @@ def test_mutmut219_survivors_misc_exact():
         except RuntimeError as e:
             return str(e)
         raise AssertionError("no reject")
-    base = {"mode": "answer", "run": "r1", "nonce": "aabbccdd",
-            "challenge_ts": "1700000000000000000", "duration_s": "600"}
+    base = {"mode": "watch", "run": "r1", "duration_s": "600"}
     assert la.validate_dispatch("owner", dict(base)) == 600
-    for bad in (None, "", "zz"):
-        assert verr(dict(base, nonce=bad)) == \
-            f"REJECT nonce-invalid nonce={bad!r}"
-        assert verr(dict(base, challenge_ts=bad)) == \
-            f"REJECT challenge-ts-invalid challenge_ts={bad!r}"
+    assert verr(dict(base, mode="answer")) == \
+        "REJECT unknown-mode mode='answer' allowed=watch"
     assert la.dash_uid_for("Att") == "att"
     assert la.watch_kinds_reason("none", "reject-line:2,unknown-line:3") == \
         "watch-anomaly"
@@ -18223,24 +18117,20 @@ def test_mutmut219_survivors2_exact():
     assert buf.getvalue() == (
         "REJECT reason=github-env-missing control=none "
         "env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID\n"), buf.getvalue()
-    pushed = []
-    orig = (la.query, la.owner_push, la.expected_last5, la.RUN)
-    la.query = lambda src, tok, run=None: [
+    orig = (la.query, la.owner_push, la.expected_last5, la.RUN,
+            la.SOURCES)
+    la.SOURCES = [{"name": "github-runner", "plantable": True}]
+    la.query = lambda src, tok, end_ns=None, run=None, **kw: [
         (0, "planted@source CHALLENGE nonce=aabbccdd"),
-        (0, 'ANSWER nonce=aabbccdd lines=["a","b","c","d","e"] '
-            'seq=0 run=r1 mono=1')]
-    la.owner_push = lambda src, line, tok: pushed.append(line)
+        (0, "a"), (0, "b"), (0, "c"), (0, "d"), (0, "e")]
     la.expected_last5 = lambda tok, ts, run: ["a", "b", "c", "d", "e"]
-    buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf):
-            assert la.owner("w", "r", "aabbccdd", "r1",
-                            "1700000000000000000") == 0
+        assert la.owner_challenge_answer(
+            "r", "aabbccdd", "r1", 1700000000000000000,
+            wait_s=0) == (["a", "b", "c", "d", "e"], None)
     finally:
-        la.query, la.owner_push, la.expected_last5, la.RUN = orig
-    assert buf.getvalue() == (
-        "OWNER answered nonce=aabbccdd lines=5 sources=1 "
-        "readback=payload-equal nonce_verified=true\n"), buf.getvalue()
+        (la.query, la.owner_push, la.expected_last5, la.RUN,
+         la.SOURCES) = orig
     sleeps = []
     real_sleep = la.time.sleep
     la.time.sleep = lambda s: sleeps.append(s)
@@ -18771,9 +18661,9 @@ def test_tpkg_tpkg_chal_03_complete():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             log_agent.dispatch_owner(
-                {"mode": "answer", "nonce": "aabbccdd", "run": "r1"})
+                {"mode": "watch", "nonce": "aabbccdd", "run": "r1"})
         assert out.getvalue() == (
-            "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+            "AUDIT dispatch-receipt workflow=clean-owner mode=watch "
             "run=r1 nonce=aabbccdd status=204\n"), out.getvalue()
         # watch dispatch carries no nonce: receipt names it none
         out = io.StringIO()
@@ -18815,7 +18705,7 @@ def test_tpkg_tpkg_chal_03_complete():
         os.environ.clear(); os.environ.update(saved_env)
     # receipt line is a known healthy shape for the owner watch
     assert log_agent.anomaly_kind(
-        "AUDIT dispatch-receipt workflow=clean-owner mode=answer "
+        "AUDIT dispatch-receipt workflow=clean-owner mode=watch "
         "run=r1 nonce=aabbccdd status=204 seq=3 run=r1 mono=1") is None
 
 
@@ -22251,7 +22141,11 @@ def test_req065_challenge_config_validation():
                        capture_output=True, text=True, timeout=30)
     assert r.returncode == 0 and "CONFIG OK" in r.stdout, r.stdout
     legacy = mut(lambda c: ch(c).update(route="legacy-dispatch"))
-    assert log_agent._validate_config(legacy)["control"]["challenge"]["route"] == "legacy-dispatch"
+    try:
+        log_agent._validate_config(legacy)
+        raise AssertionError("legacy route accepted after deletion")
+    except RuntimeError as e:
+        assert "config-control-challenge-route" in str(e), e
 
     # partial challenge declarations: absent auth/window/mirror pass
     # the present-but-bad validator; absent challenge = legacy default
@@ -23141,10 +23035,6 @@ def test_req065_challenge_runner_integration():
     assert mirror.startswith("ANSWER nonce=feed01 lines="), mirror
     assert "route=tunnel" in mirror and f"run={run}" in mirror, mirror
     assert log_agent.answer_nonces([mirror]) == {"feed01"}
-    assert "challenge-route-deprecated" in \
-        log_agent.challenge_route_verdict("legacy-dispatch", run)
-    assert log_agent.challenge_route_verdict(
-        "control-channel-primary", run) is None
 
     # do_challenge over channel: exact, mirror paths, refusal, failure
     import types as _types
@@ -23232,8 +23122,6 @@ def test_req065_challenge_runner_integration():
         import copy as _copy, hashlib as _hl, hmac as _hm
         _cfg = _copy.deepcopy(_saved["CONFIG"])
         log_agent.CONFIG = _cfg
-        _cfg["control"]["challenge"]["route"] = "legacy-dispatch"
-        assert log_agent.start_challenge_channel("wt", "none", {}) is None
         _cfg["control"]["challenge"]["route"] = "control-channel-primary"
         assert log_agent.start_challenge_channel(
             "wt", "buffered", {"CHALLENGE_CHANNEL": "1"}) is None
@@ -23633,7 +23521,7 @@ def test_req065_challenge_verdicts_deprecation():
                  "challenge-answer-unreadable", "challenge-refused",
                  "challenge-route-fallback", "challenge-answer-duplicate",
                  "challenge-answer-stranger", "challenge-answer-late",
-                 "challenge-owner-absent", "challenge-route-deprecated"):
+                 "challenge-owner-absent"):
         assert name in log_agent.CHALLENGE_VERDICTS, name
     assert log_agent.EXPECTED_RED.keys() == set(
         c for c in log_agent.CONTROLS if c != "none")
@@ -23723,6 +23611,48 @@ def test_req065_live_proof_record():
     assert log_agent.challenged_nonces(section) == {"real"}, section
     assert log_agent.audit_section(real) == real
     assert log_agent.audit_section("no audit here") == "no audit here"
+    # #530 deletion: clean-owner answer dispatch is gone exact --
+    # answer mode rejects, legacy route rejects, no owner() answer
+    # transport, workflow is watch-only (flip gate proven live:
+    # pinned >=10 tunnel, tunnel-death + fallback exact, unauth
+    # set rejected, mirror/teardown exact)
+    try:
+        log_agent.validate_dispatch(
+            "owner", {"mode": "answer", "run": "r1",
+                      "nonce": "aabbccdd", "challenge_ts": "1" * 16})
+        raise AssertionError("answer mode accepted after deletion")
+    except RuntimeError as e:
+        assert "unknown-mode" in str(e) and "allowed=watch" in str(e), e
+    assert not hasattr(log_agent, "owner"), "owner() answer transport remains"
+    assert not hasattr(log_agent, "challenge_route_verdict")
+    _wf = open(os.path.join(
+        root, ".github/workflows/clean-owner.yml")).read()
+    assert "options: [watch]" in _wf and "nonce:" not in _wf, _wf
+    assert "challenge_ts:" not in _wf and "log_agent.py owner" not in _wf
+    _src = open(os.path.join(root, "clean/log_agent.py")).read()
+    assert "legacy-dispatch" not in _src
+    assert '"mode": "answer"' not in _src
+    # watch-only CLI rejects by name; no channel rejects by name,
+    # never a dispatch fallback (#530 deletion coverage exact)
+    assert log_agent._cli_owner_watch("watch", ["x", "watch"], {}) == 1
+    assert log_agent._cli_owner_watch(
+        "watch", ["x", "watch", "r1", "nope"], {}) == 1
+    _saved = {k: getattr(log_agent, k) for k in
+              ("plant", "expected_last5", "SOURCES")}
+    _sleep = log_agent.time.sleep
+    try:
+        log_agent.SOURCES = [{"name": "github-runner",
+                              "plantable": True}]
+        log_agent.plant = lambda *a, **kw: None
+        log_agent.expected_last5 = lambda tok, ts, run: ["l"] * 5
+        log_agent.time.sleep = lambda s: None
+        _r = log_agent.do_challenge("w", "r", 1, 1, 0, window_s=0.3)
+        assert _r["ok"] is False, _r
+        assert _r["reason"] == "challenge-channel-not-ready", _r
+    finally:
+        for _k, _v in _saved.items():
+            setattr(log_agent, _k, _v)
+        log_agent.time.sleep = _sleep
 
 
 # [utest->req~req-066~1]

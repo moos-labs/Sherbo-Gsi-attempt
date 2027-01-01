@@ -45,7 +45,7 @@
     "heartbeat_max_gap_s": 15,
     "latency_bound_s": 0.9,
     "challenge": {
-      "_comment": "REQ-065: owner answers random challenges over this control channel (pinggy tunnel primary, signed-comment fallback named by verdict); auth is a credential NAME only, separate from command auth so the owner cannot command; answer_window_s may only narrow the pinned 180s; route legacy-dispatch exists only during migration and rejects after deletion; answers mirrored to Grafana audit stream.",
+      "_comment": "REQ-065: owner answers random challenges over this control channel (pinggy tunnel primary, signed-comment fallback named by verdict); auth is a credential NAME only, separate from command auth so the owner cannot command; answer_window_s may only narrow the pinned 180s; clean-owner answer dispatch deleted after flip-gate proof (#530); answers mirrored to Grafana audit stream.",
       "enabled": true,
       "route": "control-channel-primary",
       "fallback_route": "signed-comment-fallback",

@@ -175,8 +175,8 @@ def _validate_challenge(control):
         raise RuntimeError("REJECT config-control-challenge-enabled")
     if chal.get("enabled") is False and control.get("enabled") is True:
         raise RuntimeError("REJECT config-control-challenge-disabled")
-    if ("route" in chal and chal["route"] not in (
-            "control-channel-primary", "legacy-dispatch")) or (
+    if ("route" in chal
+            and chal["route"] != "control-channel-primary") or (
             "fallback_route" in chal
             and chal["fallback_route"] != "signed-comment-fallback"):
         raise RuntimeError(
@@ -420,15 +420,10 @@ def validate_dispatch(kind, v):
                 f"REJECT config-inspection-gaps-cannot-fit challenges={target} "
                 f"duration_s={dur} gap_min_s={lo}")
         return dur
-    if v.get("mode") not in ("answer", "watch"):
-        raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=answer,watch")
+    if v.get("mode") != "watch":
+        raise RuntimeError(f"REJECT unknown-mode mode={v.get('mode')!r} allowed=watch")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", v.get("run") or ""):
         raise RuntimeError(f"REJECT run-invalid run={v.get('run')!r}")
-    if v["mode"] == "answer":
-        if not re.fullmatch(r"[0-9a-f]{8,32}", v.get("nonce") or ""):
-            raise RuntimeError(f"REJECT nonce-invalid nonce={v.get('nonce')!r}")
-        if not re.fullmatch(r"\d+", v.get("challenge_ts") or "") or int(v["challenge_ts"]) < 10**15:
-            raise RuntimeError(f"REJECT challenge-ts-invalid challenge_ts={v.get('challenge_ts')!r}")
     return _duration(v.get("duration_s", "600"), 1, 1500)
 
 CONTROL = "none"  # set by audit() only; fixtures importing this module
@@ -1713,31 +1708,8 @@ def do_challenge(wtoken, rtoken, cycle, offset_s, gap_s,
                     "nonce": nonce, "expected": expected, "received": got,
                     "response_time_s": response_time_s,
                     "response_ms": response_ms, "route": route}
-        phase = "challenge-dispatch-failed"
-        dispatch_owner({"mode": "answer", "nonce": nonce, "run": RUN,
-                        "challenge_ts": str(ts), "config": json.dumps(CONFIG)})
-        deadline = time.time() + window_s
-        while time.time() < deadline:
-            phase = "challenge-query-failed"
-            ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=RUN)
-                   if f"ANSWER nonce={nonce}" in v[1]]
-            if ans:
-                phase = "challenge-answer-unreadable"
-                got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
-                if not isinstance(got, (list, dict)):
-                    raise ValueError("answer payload is not a list/object")
-                # Anchor: recompute expected at verdict time at same ts;
-                # lines pushed with ts<=challenge_ts may ingest late.
-                phase = "challenge-query-failed"
-                expected = expected_last5(rtoken, ts, RUN)
-                ok = got == expected and payload_ok(expected)
-                response_ms = int((time.monotonic() - dispatched) * 1000)
-                response_time_s = max(1, math.ceil(response_ms / 1000))
-                print(f"AUDIT cycle={cycle} nonce={nonce} expected={payload_count(expected)} received={payload_count(got)} exact={str(ok).lower()} response_time_s={response_time_s} response_ms={response_ms} route=legacy-dispatch", flush=True)
-                return {"ok": ok, "reason": "exact" if ok else "answer-mismatch",
-                        "nonce": nonce, "expected": expected, "received": got,
-                        "response_time_s": response_time_s}
-            time.sleep(poll_s)
+        phase = "challenge-channel-not-ready"
+        raise RuntimeError("challenge-channel-not-ready")
     except Exception as e:
         print(f"AUDIT cycle={cycle} nonce={nonce} exact=false reason={phase} "
               f"error={type(e).__name__}", flush=True)
@@ -1793,17 +1765,12 @@ def challenge_with_retry(wtoken, rtoken, cycle, offset_s, gap_s, **kw):
 def start_challenge_channel(wtoken, control, env=None):
     """REQ-065 channel auto-created by the audit on a real runner
     (GITHUB_ACTIONS): pinggy tunnel + signed-comment fallback, async
-    Grafana emit to runner-control stream. Legacy route / challenge-
-    free controls / local fixtures return None (named verdict for
-    legacy); missing secrets on a runner reject by name, never a
-    silent revert to dispatch."""
+    Grafana emit to runner-control stream. Challenge-free controls
+    / local fixtures return None; missing secrets on a runner
+    reject by name, never a silent revert to dispatch."""
     env = os.environ if env is None else env
     decl = challenge_declaration(CONFIG.get("control") or {})
-    verdict = challenge_route_verdict(decl["route"], RUN)
-    if verdict:
-        print(f"AUDIT challenge-channel {verdict}", flush=True)
-    if not decl["enabled"] or decl["route"] == "legacy-dispatch" \
-            or control in ("buffered", "plant-off"):
+    if not decl["enabled"] or control in ("buffered", "plant-off"):
         return None
     if env.get("CHALLENGE_CHANNEL") != "1":
         return None  # only the audit step arms the channel (env flag)
@@ -1981,32 +1948,6 @@ def owner_push(source, line, token):
     if source != AUDIT_SRC:
         raise RuntimeError(f"REJECT owner-push-not-audit-stream source={source}")
     return push(source, line, token)
-
-def owner(wtoken, rtoken, nonce, run, ts):
-    # Verify the nonce was actually planted in the source stream for this run;
-    # a bogus nonce gets no answer (named refusal, nonzero exit).
-    src = query(SRC, rtoken, run=run)
-    if not any(f"CHALLENGE nonce={nonce}" in v[1] for v in src):
-        print(f"REJECT bogus-nonce nonce={nonce} run={run}: not in source stream, no answer")
-        return 1
-    lines = expected_last5(rtoken, int(ts), run)
-    if not payload_ok(lines):
-        print(f"REJECT owner-lines lines={payload_count(lines)} sources={len(SOURCES)} nonce={nonce}: expected 5 per source, no answer")
-        return 1
-    global RUN; RUN = run
-    owner_push(AUDIT_SRC, f"ANSWER nonce={nonce} lines={json.dumps(lines)} seq=0 run={run} mono={int(time.monotonic()*1000)}", wtoken)
-    for _ in range(12):  # readback: payload in Grafana must equal payload sent
-        ans = [v[1] for v in query(AUDIT_SRC, rtoken, run=run) if f"ANSWER nonce={nonce}" in v[1]]
-        if ans:
-            got = json.loads(ans[-1].split("lines=", 1)[1].rsplit(" seq=", 1)[0])
-            if got != lines:
-                raise RuntimeError(f"REJECT owner-answer-payload-mismatch nonce={nonce}")
-            break
-        time.sleep(5)
-    else:
-        raise RuntimeError("REJECT owner-answer-not-readable")
-    print(f"OWNER answered nonce={nonce} lines={payload_count(lines)} sources={len(SOURCES)} readback=payload-equal nonce_verified=true")
-    return 0
 
 ANOMALY_PATTERNS = [
     ("reject-line", re.compile(r"^REJECT ")),
@@ -4247,7 +4188,7 @@ CHALLENGE_VERDICTS = ("challenge-channel-not-ready",
     "challenge-refused", "challenge-route-fallback",
     "challenge-answer-duplicate", "challenge-answer-stranger",
     "challenge-answer-late", "challenge-owner-absent",
-    "challenge-route-deprecated", "challenge-unauthenticated",
+    "challenge-unauthenticated",
     "challenge-wrong-run", "challenge-malformed",
     "challenge-expected-leak", "tunnel-role-forbidden")
 CHALLENGE_ISSUE = 489
@@ -4405,12 +4346,6 @@ def answer_mirror_line(nonce, lines, route, run):
     return (f"ANSWER nonce={nonce} lines={json.dumps(lines)} "
             f"route={route} seq=0 run={run} "
             f"mono={int(time.monotonic() * 1000)}")
-
-def challenge_route_verdict(route, run):
-    if route == "legacy-dispatch":
-        return (f"LOG-AGENT-VERDICT challenge-route-deprecated run={run} "
-                "route=legacy-dispatch replacement=control-channel")
-    return None
 
 CHALLENGE_FIXTURES = ("none", "tunnel-unavailable", "tunnel-death")
 
@@ -5281,24 +5216,19 @@ def _cli_owner_watch(cmd, argv, env):
     """#217: owner/watch args validated by name before tokens or work;
     missing/invalid args and missing tokens reject with exit 1, never
     a traceback. Returns the process exit code."""
-    need = 5 if cmd == "owner" else 4
-    if len(argv) < need:
-        print(f"REJECT {cmd}-args-required usage=" + (
-            "owner <nonce> <run> <challenge_ts>" if cmd == "owner"
-            else "watch <run> <duration_s>"), flush=True)
+    if len(argv) < 4:
+        print("REJECT watch-args-required usage=watch <run> "
+              "<duration_s>", flush=True)
         return 1
     try:
-        int(argv[4] if cmd == "owner" else argv[3])
+        int(argv[3])
     except ValueError:
-        print("REJECT owner-ts-invalid" if cmd == "owner" else
-              "REJECT watch-duration-invalid", flush=True)
+        print("REJECT watch-duration-invalid", flush=True)
         return 1
     try:
         ow, orr = owner_tokens(env)
     except RuntimeError as e:
         print(e, flush=True); return 1
-    if cmd == "owner":
-        return owner(ow, orr, argv[2], argv[3], argv[4])
     decl = challenge_declaration(CONFIG.get("control") or {})
     chal_secret = env.get(decl["auth"]["credential_name"], "")
     endpoint = None
@@ -5344,9 +5274,8 @@ if __name__ == "__main__":
                   flush=True); sys.exit(0)
         vals = ({"control": os.environ.get("CONTROL") or "none",
                  "duration_s": os.environ.get("DURATION_S") or "90"} if vkind == "audit"
-                else {"mode": os.environ.get("MODE", "answer"),
-                      "nonce": os.environ.get("NONCE", ""), "run": os.environ.get("RUN_IN", ""),
-                      "challenge_ts": os.environ.get("CHALLENGE_TS", ""),
+                else {"mode": os.environ.get("MODE", "watch"),
+                      "run": os.environ.get("RUN_IN", ""),
                       "duration_s": os.environ.get("DURATION_S") or "600"})
         try:
             dur = validate_dispatch(vkind, vals)
@@ -5466,7 +5395,7 @@ if __name__ == "__main__":
     if cmd == "tee":
         tee(w, control, reset=len(sys.argv) > 2 and sys.argv[2] == "reset")
         sys.exit(0)
-    if cmd in ("owner", "watch"):  # #217: named rejects, no traceback
+    if cmd == "watch":  # #217: named rejects, no traceback
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
     if cmd == "control-controller":
         sys.exit(control_controller_cli(
@@ -5520,6 +5449,6 @@ if __name__ == "__main__":
         sys.exit(prove(r, control, w))
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
-          "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,owner,watch,diag,"
+          "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
           "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client", flush=True)
     sys.exit(1)
