@@ -5841,17 +5841,50 @@ def simulator_cli(argv, env, cfg=None, emit=None, push_fn=None,
         emit(str(e))
         return 1
     if wtoken and rtoken:
-        verdict_line = [l for l in got["lines"]
-                        if "EMULATION simulator verdict PASS" in l]
-        if not verdict_line or not _emulation_readback(
-                decl["logs"]["host_source"], rtoken, readback_fn,
-                verdict_line[0]):
-            emit("REJECT simulator-grafana-readback-missing "
-                 f"source={decl['logs']['host_source']} run={RUN}")
+        # complete pushed sequence exact as an ordered
+        # subsequence: parallel lanes share the host source, so
+        # foreign lines may interleave; launch/verdict lines carry
+        # the unique run id and anchor the match. Bounded retry
+        # for Loki ingestion lag, query failure named
+        want = list(pushed)
+        tries = int(env.get("SIMULATOR_READBACK_TRIES") or 7)
+        nap = float(env.get("SIMULATOR_READBACK_SLEEP_S") or 5)
+        landed, query_err = [], None
+        for attempt in range(max(1, tries)):
+            try:
+                if readback_fn is not None:
+                    landed = readback_fn(
+                        decl["logs"]["host_source"], rtoken)
+                else:
+                    landed = [v[1] for v in query(
+                        decl["logs"]["host_source"], rtoken)]
+                query_err = None
+            except Exception as e:
+                query_err = e
+            pos = 0
+            for landed_line in landed:
+                if pos < len(want) and landed_line == want[pos]:
+                    pos += 1
+            if pos == len(want):
+                break
+            if attempt < tries - 1:
+                time.sleep(nap)
+        else:
+            if query_err is not None:
+                line = ("REJECT simulator-grafana-readback-failed "
+                        f"source={decl['logs']['host_source']} "
+                        f"run={RUN} detail={query_err}")
+            else:
+                line = ("REJECT simulator-grafana-readback-missing "
+                        f"source={decl['logs']['host_source']} "
+                        f"run={RUN} want={len(want)} "
+                        f"landed={len(landed)}")
+            emit(line); push2(decl["logs"]["host_source"], line)
             return 1
-        emit(f"EMULATION simulator grafana-readback=exact "
-             f"source={decl['logs']['host_source']} run={RUN} "
-             f"lines={len(pushed)}")
+        line = (f"EMULATION simulator grafana-readback=exact "
+                f"source={decl['logs']['host_source']} run={RUN} "
+                f"lines={len(want)}")
+        emit(line); push2(decl["logs"]["host_source"], line)
     else:
         emit("EMULATION simulator grafana=skipped reason=no-token")
     return 0

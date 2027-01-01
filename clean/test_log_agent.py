@@ -24684,6 +24684,8 @@ def test_req067_emulation_simulator_route():
                    [sys.executable, script]),
                "CAPABILITIES": "", "ENGINE": "robolectric",
                "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "SIMULATOR_READBACK_TRIES": "1",
+               "SIMULATOR_READBACK_SLEEP_S": "0",
                "REQUIRE_GRAFANA": "1"}
         os.environ["FAKE_MODE"] = "ok"
         pushed = []
@@ -24707,6 +24709,49 @@ def test_req067_emulation_simulator_route():
             readback_fn=lambda src, tok: [])
         assert rc == 1 and any(
             "simulator-grafana-readback-missing" in l for l in out)
+        # parallel lanes share source=emulator: foreign lines
+        # interleaved still exact when complete pushed sequence
+        # lands in order (#563 ordered subsequence)
+        store = []
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: store.append(
+                (src, line, tok)),
+            readback_fn=lambda src, tok: [
+                x for _, l, _ in store
+                for x in ("foreign lane line", l)])
+        assert rc == 0 and any(
+            "grafana-readback=exact" in l for l in out), out
+        def bad_query(src, tok):
+            raise RuntimeError("loki query down")
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], env,
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: None,
+            readback_fn=bad_query)
+        assert rc == 1 and any(
+            "simulator-grafana-readback-failed" in l
+            and "loki query down" in l for l in out), out
+        store = []
+        calls = []
+        def lagging_readback(src, tok):
+            calls.append(1)
+            return [] if len(calls) == 1 else [l for _, l, _ in store]
+        out = []
+        rc = log_agent.simulator_cli(
+            ["run"], {**env, "SIMULATOR_READBACK_TRIES": "2"},
+            cfg=emu_cfg("simulator", "x86_64", "x86_64", False),
+            emit=out.append,
+            push_fn=lambda src, line, tok: store.append(
+                (src, line, tok)),
+            readback_fn=lagging_readback)
+        assert rc == 0 and len(calls) == 2 and any(
+            "grafana-readback=exact" in l for l in out), out
         env2 = {**env, "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": ""}
         out = []
         rc = log_agent.simulator_cli(
