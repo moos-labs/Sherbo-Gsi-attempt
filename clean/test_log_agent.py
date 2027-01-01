@@ -24458,7 +24458,8 @@ def _emu_fakes(route, fail=(), boot="1", stubborn=False):
 
 
 def _emu_run(route, fail=(), boot="1", stubborn=False,
-             readback=True, control=None, emu=None):
+             readback=True, control=None, emu=None,
+             host_ram_mb=16384, host_vcpu=4):
     import log_agent
     state, runner, spawn, sleep = _emu_fakes(
         route, fail=fail, boot=boot, stubborn=stubborn)
@@ -24479,7 +24480,8 @@ def _emu_run(route, fail=(), boot="1", stubborn=False,
         emu or _emu_decl(route), secret, runner=runner, spawn=spawn,
         emit=lambda s, line: emitted.append((s, line)),
         control_lines=iter(control), sleep=sleep,
-        now=lambda: state["t"], host_ram_mb=16384, host_vcpu=4,
+        now=lambda: state["t"], host_ram_mb=host_ram_mb,
+        host_vcpu=host_vcpu,
         readback=lambda line: readback)
     return ev, state, emitted
 
@@ -24736,7 +24738,8 @@ def _emu_route_cases(route):
             emu, "emu-test-secret", runner=runner, spawn=bad_spawn,
             emit=lambda s, line: None,
             control_lines=iter([]), sleep=sleep,
-            now=lambda: state["t"], host_ram_mb=16384, host_vcpu=4,
+            now=lambda: state["t"], host_ram_mb=host_ram_mb,
+        host_vcpu=host_vcpu,
             readback=lambda line: True)
         assert "launch-failed" in ev["failures"], ev
     # CLI defaults: subprocess runner/spawn, Grafana emit/readback,
@@ -24781,6 +24784,112 @@ def _emu_route_cases(route):
         log_agent.subprocess.run = orig_run
         log_agent.subprocess.Popen = orig_popen
         log_agent.push, log_agent.query = orig_push, orig_query
+    # branch coverage: admission/died/launch/logcat/kernel/control
+    ev, _, _ = _emu_run(route, host_ram_mb=1024)
+    assert any(f.startswith("admission-failed")
+               for f in ev["failures"]), ev
+    ev, _, _ = _emu_run(route, fail=("logcat", "dmesg"))
+    assert "logcat-missing" in ev["failures"], ev
+    assert ev["kernel_lines"] == 1, ev  # uname fallback
+    ev, _, _ = _emu_run(route, fail=("screencap",))
+    assert "first-frame-missing" in ev["failures"], ev
+    assert "screenshot-missing" in ev["failures"], ev
+    ev, _, _ = _emu_run(route, fail=("input tap",))
+    assert "input-ack-missing" in ev["failures"], ev
+    secret = "emu-test-secret"
+    ev, _, _ = _emu_run(route, control=[
+        "", _emu_sign(secret, "e1", "bogus x"),
+        _emu_sign("wrong", "e2", "tap 1 1"),
+        _emu_sign(secret, "e3", "shell echo ok"),
+        _emu_sign(secret, "e4", "quit")],
+        fail=("echo ok",))
+    assert ev["unauth_rejected"], ev
+    if route == "android-emulator-kvm":
+        emu_none = _emu_decl(route)
+        emu_none["snapshot"] = {"mode": "none", "name": "none"}
+        ev, _, _ = _emu_run(route, emu=emu_none)
+        assert ev["failures"] == [], ev
+        assert ev["warm_boot_s"] is None, ev
+        # guest died at boot + warm spawn OSError, named
+        state, runner, spawn, sleep = _emu_fakes(route)
+        dead = _EmuProc(); dead.dead = True
+        ev = log_agent.emulation_run(
+            emu, secret, runner=runner, spawn=lambda cmd: dead,
+            emit=lambda s, line: None, control_lines=iter([]),
+            sleep=sleep, now=lambda: state["t"],
+            host_ram_mb=16384, host_vcpu=4,
+            readback=lambda line: True)
+        assert "guest-died" in ev["failures"], ev
+        state, runner, spawn, sleep = _emu_fakes(route)
+        calls = {"n": 0}
+        def flaky_spawn(cmd):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise OSError("warm spawn gone")
+            return spawn(cmd)
+        ev = log_agent.emulation_run(
+            emu, secret, runner=runner, spawn=flaky_spawn,
+            emit=lambda s, line: None, control_lines=iter([]),
+            sleep=sleep, now=lambda: state["t"],
+            host_ram_mb=16384, host_vcpu=4,
+            readback=lambda line: True)
+        assert "snapshot-failed" in ev["failures"], ev
+    else:
+        ev, _, _ = _emu_run(route, fail=("docker run",))
+        assert "launch-failed" in ev["failures"], ev
+        ev, _, _ = _emu_run(route, fail=("adb connect",))
+        assert "launch-failed" in ev["failures"], ev
+    # CLI: no argv (disabled default), no-token emit/readback,
+    # readback poll exhausts, default runner OSError named
+    assert log_agent.emulation_route_cli(
+        [], {"EMULATION_GUEST_SECRET": secret}) == 1
+    state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
+    orig_run = log_agent.subprocess.run
+    orig_popen = log_agent.subprocess.Popen
+    orig_push, orig_query = log_agent.push, log_agent.query
+    orig_sleep = log_agent.time.sleep
+    try:
+        log_agent.subprocess.run = lambda cmd, \
+            capture_output=True, timeout=None: \
+            _types.SimpleNamespace(
+                returncode=fake_runner(cmd, timeout=timeout)[0],
+                stdout=fake_runner(cmd, timeout=timeout)[1],
+                stderr=b"")
+        log_agent.subprocess.Popen = lambda cmd, stdout=None, \
+            stderr=None: fake_spawn(cmd)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".fifo", delete=False) as f:
+            f.write(_emu_sign("wrong", "f0", "tap 1 1") + "\n")
+            f.write(_emu_sign(secret, "f1", "quit") + "\n")
+            fifo2 = f.name
+        rc = log_agent.emulation_route_cli(
+            [cfg_path], {"EMULATION_GUEST_SECRET": secret,
+                         "EMU_CONTROL_FIFO": fifo2},
+            sleep=sleep, now=lambda: state["t"])
+        assert rc == 0, rc
+        log_agent.query = lambda s, tok, run=None: []
+        log_agent.time.sleep = lambda s: None
+        rc = log_agent.emulation_route_cli(
+            [cfg_path],
+            {"EMULATION_GUEST_SECRET": secret,
+             "REQUIRE_GRAFANA": "1", "LOKI_WRITE_TOKEN": "w",
+             "LOKI_READ_TOKEN": "r",
+             "EMU_CONTROL_FIFO": fifo2},
+            sleep=sleep, now=lambda: state["t"])
+        assert rc == 1, rc
+        def raising_run(cmd, capture_output=True, timeout=None):
+            raise OSError("binary gone")
+        log_agent.subprocess.run = raising_run
+        rc = log_agent.emulation_route_cli(
+            [cfg_path], {"EMULATION_GUEST_SECRET": secret,
+                         "EMU_CONTROL_FIFO": fifo2},
+            sleep=sleep, now=lambda: state["t"])
+        assert rc == 1, rc
+    finally:
+        log_agent.subprocess.run = orig_run
+        log_agent.subprocess.Popen = orig_popen
+        log_agent.push, log_agent.query = orig_push, orig_query
+        log_agent.time.sleep = orig_sleep
 
 
 if __name__ == "__main__":
