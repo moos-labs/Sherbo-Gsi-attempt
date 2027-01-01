@@ -7889,7 +7889,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
         ".github/workflows/emulation-routes.yml":
-            [30, 2, 5, 20, 30, 2, 10, 15, 15, 2, 12],
+            [30, 2, 5, 20, 30, 2, 10, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -25453,6 +25453,20 @@ def _emu_route_cases(route):
                       if k != "EMULATION_GUEST_SECRET"})
     assert _r.returncode == 1, _r.stdout
     assert "control-secret-missing" in _r.stdout, _r.stdout
+    import runpy as _runpy
+    _argv, _env = sys.argv, dict(os.environ)
+    try:
+        sys.argv = ["clean/log_agent.py", "emulation-route"]
+        os.environ.pop("EMULATION_GUEST_SECRET", None)
+        try:
+            _runpy.run_path("clean/log_agent.py",
+                            run_name="__main__")
+            raise AssertionError("dispatch did not exit")
+        except SystemExit as _e:
+            assert _e.code == 1, _e.code
+    finally:
+        sys.argv = _argv
+        os.environ.clear(); os.environ.update(_env)
     state, fake_runner, fake_spawn, sleep = _emu_fakes(route)
     orig_run = log_agent.subprocess.run
     orig_popen = log_agent.subprocess.Popen
@@ -25488,12 +25502,17 @@ def _emu_route_cases(route):
                 stderr=b"")
         log_agent.subprocess.Popen = lambda cmd, stdout=None, \
             stderr=None: fake_spawn(cmd)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".fifo", delete=False) as f:
+            f.write(_emu_sign("wrong", "f0", "tap 1 1") + "\n")
+            f.write(_emu_sign(secret, "f1", "quit") + "\n")
+            fifo3 = f.name
         rc = log_agent.emulation_route_cli(
             [cfg_path],
             {"EMULATION_GUEST_SECRET": secret,
              "REQUIRE_GRAFANA": "1", "LOKI_WRITE_TOKEN": "w",
              "LOKI_READ_TOKEN": "r",
-             "EMU_CONTROL_FIFO": fifo2},
+             "EMU_CONTROL_FIFO": fifo3},
             sleep=sleep, now=lambda: state["t"])
         assert rc == 1, rc
         def raising_run(cmd, capture_output=True, timeout=None):
