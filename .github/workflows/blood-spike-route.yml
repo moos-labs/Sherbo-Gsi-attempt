@@ -33,7 +33,10 @@ jobs:
         timeout-minutes: 20
         run: |
           set -o pipefail
-          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          ls /usr/lib/jvm/ || true
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME_21_X64:-$JAVA_HOME}}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME"
           java -version
           gradle --version | head -20
           cd blood-spike
