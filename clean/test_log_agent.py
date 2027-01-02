@@ -27403,6 +27403,22 @@ if apk == "hang.apk":
     assert "#555" not in gaps and "TPKG-EMU-09" not in gaps
 
 
+
+def test_553_emu08_flip_complete():
+    # #553 flip: EMU-08 COMPLETE only on final-main live proof +
+    # record; recount and gaps exact, EMU-07 already complete.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    assert "127/136 packages COMPLETE = 93.4%" in funcs
+    assert "| Emulation layer (REQ-067) | 10/10 |" in funcs
+    assert "[TPKG-EMU-08 \u00b7 COMPLETE \u00b7 live run 53291386752" in funcs
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "#553" not in gaps and "TPKG-EMU-08" not in gaps
+    assert os.path.exists(os.path.join(
+        root, "docs/live-log-records/53291386752.md"))
+
 if __name__ == "__main__":
     test_req067_emulation_blood_spike_route(); test_req067_emulation_verdicts_teardown(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control(); test_req067_emulation_live_proof_record()
     test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
@@ -27446,4 +27462,5 @@ if __name__ == "__main__":
     test_tpkg_tpkg_tpl_02_complete(); test_tpkg_tpkg_tpl_03_complete()
     test_tpkg_tpkg_tpl_07_complete()
     test_kill_207_proof52023241288_other_log_agent_exact()
+    test_553_emu08_flip_complete()
     print("fixtures ok")
