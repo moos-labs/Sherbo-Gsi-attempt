@@ -6167,6 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives",), {"flush": True})], printed
             "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
@@ -18093,6 +18094,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives\n")
         "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
@@ -25611,8 +25613,8 @@ def test_req067_emulation_live_proof_record():
         "unauthenticated": "control-unauthenticated"}, negatives
     # template-only filled config: default route, declared window,
     # sources exact, both validators accept it as filled
-    cfg = json.load(open(os.path.join(
-        root, "attempt.emu08.config.json")))
+    cfg = log_agent.load_config(os.path.join(
+        root, "attempt.emu08.config.json"))
     decl = log_agent.emulation_declaration(cfg)
     assert decl["enabled"] is True
     assert decl["route"] == "android-emulator-kvm"

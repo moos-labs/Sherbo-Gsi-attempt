@@ -6373,8 +6373,8 @@ def qemu_cli(argv, env, cfg=None, emit=None, push_fn=None,
 # emulator/guest-kernel/guest-logcat Grafana sources with exact
 # readback, admission RAM/PSS-first, teardown leak verdicts.
 # Exit 0 alone never passes: emulation_guest_verdict names every
-# missing piece. No ROM; stability window is #553, never claimed
-# from boot alone.
+# missing piece. No ROM; stability (#553) is responsive/no-ANR
+# probes over the declared window, never claimed from boot alone.
 EMULATION_ENABLED_ROUTES = ("android-emulator-kvm", "redroid")
 
 def emulation_route_plan(emu):
@@ -6498,6 +6498,15 @@ def emulation_guest_verdict(route, ev):
         out.append("control-ack-missing")
     if ev.get("timed_out"):
         out.append("boot-timeout")
+    if ev.get("stability_window_s"):
+        if not ev.get("stability_probes"):
+            out.append("stability-probes-missing")
+        if ev.get("anr_count"):
+            out.append("stability-anr")
+        if ev.get("responsive_failures"):
+            out.append("stability-unresponsive")
+        if not ev.get("logcat_ok", True):
+            out.append("logcat-stopped")
     out += ["teardown-leak:" + leak
             for leak in ev.get("teardown_leaks", [])]
     if not ev.get("credential_destroyed", True):
@@ -6615,6 +6624,125 @@ def _emu_stop(proc):
         proc.kill(); proc.wait()
 
 
+def emulation_stability(emu, serial, runner, proc, sleep, now,
+                        emit):
+    """REQ-067 (#553): responsive/no-ANR probes over the declared
+    stability window. Each probe: boot_completed still 1, UI input
+    acked, logcat readable and ANR-free. Guest death, logcat stop,
+    unresponsiveness and ANR are counted by name, never masked;
+    death stops the window early instead of waiting it out."""
+    window = int(emu["boot"]["stability_window_s"])
+    interval = 30 if window >= 300 else max(5, window // 6)
+    disp = emu["resources"]["display"]
+    out = {"probes": 0, "anr_count": 0, "responsive_failures": 0,
+           "guest_alive": True, "logcat_ok": True,
+           "window_s": window}
+    emit("emulator", f"EMU route={emu['route']} "
+         f"phase=stability-start window_s={window} "
+         f"interval_s={interval}")
+    deadline = now() + window
+    while True:
+        out["probes"] += 1
+        if proc is not None and proc.poll() is not None:
+            out["guest_alive"] = False
+            break
+        rc, prop = runner(["adb", "-s", serial, "shell",
+                           "getprop", "sys.boot_completed"])
+        if rc != 0 or prop.decode(
+                "utf-8", "replace").strip() != "1":
+            out["guest_alive"] = False
+            break
+        if runner(["adb", "-s", serial, "shell", "input", "tap",
+                   str(disp["width"] // 2),
+                   str(disp["height"] // 2)])[0] != 0:
+            out["responsive_failures"] += 1
+        rc, logcat = runner(["adb", "-s", serial, "shell",
+                             "logcat", "-d", "-t", "100"])
+        text = logcat.decode("utf-8", "replace") if rc == 0 else ""
+        if rc != 0 or not text.strip():
+            out["logcat_ok"] = False
+        if "ANR in" in text or "am_anr" in text:
+            out["anr_count"] += 1
+        if now() >= deadline:
+            break
+        sleep(min(interval, deadline - now()))
+    emit("emulator", f"EMU route={emu['route']} phase=stability "
+         f"probes={out['probes']} anr_count={out['anr_count']} "
+         f"responsive_failures={out['responsive_failures']} "
+         f"guest_alive={str(out['guest_alive']).lower()} "
+         f"logcat_ok={str(out['logcat_ok']).lower()} "
+         f"window_s={window}")
+    return out
+
+def emulation_negative_set(emu, secret):
+    """REQ-067 (#553): made-to-fail negative set, each case rejected
+    by its own name through the same validator/verdict/probe/parse
+    code the live run uses; a case that stops rejecting is named
+    not-rejected, never passed."""
+    import copy
+    out = []
+    for case, mutate in (
+            ("bad-route", lambda e: e.update(
+                enabled=False, route="blood")),
+            ("bad-arch", lambda e: e.update(
+                host_arch="arm64", guest_arch="arm64"))):
+        bad = copy.deepcopy(emu); mutate(bad)
+        try:
+            _validate_emulation({"emulation": bad})
+            out.append((case, "not-rejected"))
+        except RuntimeError as e:
+            out.append((case, str(e).split()[1]))
+    probe = emulation_probe_verdict(
+        "android-emulator-kvm",
+        {"kvm_device": True, "kvm_writable": True,
+         "kvm_accel": False})
+    out.append(("probe-failure", probe[0]))
+    clock = {"t": 0.0}
+    def _sleep(seconds):
+        clock["t"] += seconds
+    decl = copy.deepcopy(emu)
+    decl["boot"]["stability_window_s"] = 60
+    killed = emulation_stability(
+        decl, "emulator-5554",
+        lambda cmd, timeout=None: (1, b"device offline"),
+        None, _sleep, lambda: clock["t"], lambda s, line: None)
+    out.append(("guest-kill",
+                "guest-died" if not killed["guest_alive"]
+                else "not-rejected"))
+    def _nolog(cmd, timeout=None):
+        if "logcat" in cmd:
+            return 1, b"logcat read failure"
+        if "getprop" in cmd:
+            return 0, b"1\n"
+        return 0, b"OK\n"
+    stopped = emulation_stability(
+        decl, "emulator-5554", _nolog, None, _sleep,
+        lambda: clock["t"], lambda s, line: None)
+    out.append(("logcat-stop",
+                "logcat-stopped" if not stopped["logcat_ok"]
+                else "not-rejected"))
+    mac = hmac.new(b"wrong-secret", b"n0 tap 10 10",
+                   hashlib.sha256).hexdigest()
+    name, _argv, _nonce = emulation_control_parse(
+        emu, "emulator-5554", f"n0 {mac} tap 10 10", secret, set())
+    out.append(("unauthenticated", name))
+    return out
+
+def emulation_negatives_cli(argv, env):
+    cfg = load_config(argv[0]) if argv else CONFIG
+    secret = env.get("EMULATION_GUEST_SECRET", "")
+    if not secret:
+        print("REJECT control-secret-missing "
+              "ref=EMULATION_GUEST_SECRET", flush=True)
+        return 1
+    negatives = emulation_negative_set(cfg["emulation"], secret)
+    for case, name in negatives:
+        print(f"NEGATIVE case={case} rejected={name}", flush=True)
+    ok = all(name != "not-rejected" for _case, name in negatives)
+    print(f"NEGATIVES verdict={'pass' if ok else 'fail'} "
+          f"cases={len(negatives)}", flush=True)
+    return 0 if ok else 1
+
 def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                   sleep, now, host_ram_mb, host_vcpu, readback,
                   frame_sink=None):
@@ -6629,6 +6757,11 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
           "unauth_rejected": False, "grafana_readback": False,
           "guest_alive": True, "timed_out": False,
           "teardown_leaks": [], "cold_boot_s": None,
+          "stability_window_s": int(
+              emu["boot"]["stability_window_s"]),
+          "stability_probes": 0, "anr_count": 0,
+          "responsive_failures": 0, "logcat_ok": True,
+          "warm_boot_s": None, "credential_destroyed": False}
           "warm_boot_s": None, "credential_destroyed": False,
           "guest_liveness": "silent", "screen_latency_ms": 0,
           "screen_latency_bound_ms": int(
@@ -6745,6 +6878,14 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         for line in klines[-20:]:
             emit("guest-kernel", "kernel: " + line[:500])
         ev["kernel_lines"] = len(klines)
+        stab = emulation_stability(
+            emu, serial, runner, proc, sleep, now, emit)
+        ev["stability_probes"] = stab["probes"]
+        ev["anr_count"] = stab["anr_count"]
+        ev["responsive_failures"] = stab["responsive_failures"]
+        ev["logcat_ok"] = stab["logcat_ok"]
+        ev["guest_alive"] = ev["guest_alive"] and \
+            stab["guest_alive"]
         last_guest_evidence = now()
         seen = set()
         for raw in control_lines:
@@ -6865,7 +7006,10 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
             f"cold_boot_s={ev['cold_boot_s']} "
             f"warm_boot_s={ev['warm_boot_s']} "
             f"control_acks={ev['control_acks']} "
-            f"screenshot_bytes={ev['screenshot_bytes']}")
+            f"screenshot_bytes={ev['screenshot_bytes']} "
+            f"stability_window_s={ev['stability_window_s']} "
+            f"stability_probes={ev['stability_probes']} "
+            f"anr_count={ev['anr_count']}")
     ev["verdict_line"] = line
     emit("emulator", line)
     if not readback(line):
@@ -7386,6 +7530,8 @@ if __name__ == "__main__":
         sys.exit(rc)
     if cmd == "emulation-route":
         sys.exit(emulation_route_cli(sys.argv[2:], os.environ))
+    if cmd == "emulation-negatives":
+        sys.exit(emulation_negatives_cli(sys.argv[2:], os.environ))
     if cmd == "diag":
         sys.exit(diag(w, r, control))
     if cmd == "control-check":
@@ -7395,5 +7541,6 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives", flush=True)
           "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route", flush=True)
     sys.exit(1)
