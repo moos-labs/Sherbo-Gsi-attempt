@@ -10259,7 +10259,7 @@ def test_req068_lane_silence_watchdog_exact():
     funcs = open(os.path.join(ROOT, "docs", "plan-functionalities.md")).read()
     for needle in ("### REQ-068", "req~req-068~1", "own heartbeat"):
         assert needle in plan, needle
-    for needle in ("TPKG-LIVE-12", "120/136"):
+    for needle in ("[TPKG-LIVE-12 \u00b7 COMPLETE \u00b7 issue #565, test_req068_lane_silence_watchdog_exact]", "| **Total** | **122/136 = 89.7%** |"):
         assert needle in funcs, needle
 
 
