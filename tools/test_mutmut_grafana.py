@@ -7227,7 +7227,9 @@ def test_diag_owned_duplicate_line_477_exact():
         rows = [(1, 1, "return True", 1, "skipped", "h"),
                 (2, 4, "return True", 4, "untested", ""),
                 (3, 8, "x = 1", 8, "ok_killed", "old"),
-                (4, 12, "y = 2", 12, "bad_survived", "old")]
+                (4, 12, "y = 2", 12, "bad_survived", "old"),
+                (5, 20, "w = 4", 20, None, "h"),
+                (6, 24, "v = 5", 24, "", "h")]
         for lid, ln, text, _n, status, tested in rows:
             con.execute("INSERT INTO Line VALUES (?,?,?,?)",
                         (lid, 1, text, ln))
@@ -7237,7 +7239,8 @@ def test_diag_owned_duplicate_line_477_exact():
         ids = [mid(1, 0, "return True"),
                mid(4, 0, "return True"),
                mid(8, 0, "x = 1"), mid(12, 0, "y = 2"),
-               mid(16, 0, "z = 3")]
+               mid(16, 0, "z = 3"), mid(20, 0, "w = 4"),
+               mid(24, 0, "v = 5")]
         got = mr.cached_statuses_exact(
             "f.py", ids, "h", cache_path=cache)
         assert got[ids[0]] == "skipped", got
@@ -7245,6 +7248,8 @@ def test_diag_owned_duplicate_line_477_exact():
         assert got[ids[2]] == "ok_killed", got
         assert got[ids[3]] == "untested", got
         assert got[ids[4]] == "untested", got
+        assert got[ids[5]] == "untested", got
+        assert got[ids[6]] == "untested", got
         # missing cache rejects by name, never a traceback
         try:
             mr.cached_statuses_exact(
@@ -7253,6 +7258,16 @@ def test_diag_owned_duplicate_line_477_exact():
             raise AssertionError("missing cache accepted")
         except RuntimeError as e:
             assert "enhanced-cache-missing" in str(e), e
+        # malformed cache rejects by name, never a traceback
+        bad = os.path.join(td, "bad.db")
+        with open(bad, "w") as fh:
+            fh.write("not sqlite")
+        try:
+            mr.cached_statuses_exact(
+                "f.py", ids, "h", cache_path=bad)
+            raise AssertionError("malformed cache accepted")
+        except RuntimeError as e:
+            assert "enhanced-cache-unreadable" in str(e), e
         # terminal reconciliation: the owned duplicate is
         # the one untested remaining; a skipped count that
         # changes mid-run (premark landing between reads)
@@ -7270,7 +7285,14 @@ def test_diag_owned_duplicate_line_477_exact():
             lambda f, m, h, r=r: r, "h")) for r in reads]
         assert seen == [2, 1, 0], seen
         assert mr._untested_code([]) == 0
-        assert mr._untested_code([("f.py", 4, 0)]) == 16
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = mr._untested_code([("f.py", 4, 0)])
+        assert code == 16, code
+        assert buf.getvalue().strip() == (
+            "REJECT enhanced-untested-remaining count=1 "
+            "first=f.py:4:0"), buf.getvalue()
     # runner integration: premark and the mutant loop read
     # exact statuses, never the text-keyed mutmut reader
     root = os.path.dirname(os.path.dirname(
