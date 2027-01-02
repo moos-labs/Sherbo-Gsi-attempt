@@ -804,6 +804,7 @@ def _main_enhanced(argv):
             import importlib
             importlib.reload(_cache)
     from mutmut.cache import (cached_hash_of_tests, cached_test_time,
+                              # exact statuses: cached_statuses_exact (#477)
                               hash_of_tests, set_cached_test_time,
                               update_mutant_status)
     # covering-test selection hook from the shard cwd, exact
@@ -1035,19 +1036,9 @@ def _main_enhanced(argv):
                   f"status={status} done={done}/{total} "
                   f"elapsed_s={time.monotonic() - start:.3f}",
                   flush=True)
-    print(f"enhanced-done total={total} counts={counts} "
-          f"hash={enum_hash}", flush=True)
-    remaining = untested_remaining(
-        mutations_by_file, opts["paths"],
-        cached_statuses_exact, tests_hash)
-    code = 0
-    if remaining:
-        print(f"REJECT enhanced-untested-remaining "
-              f"count={len(remaining)} "
-              f"first={remaining[0][0]}:"
-              f"{remaining[0][1] + 1}:{remaining[0][2]}",
-              flush=True)
-        code |= 16
+    print(f"enhanced-done total={total} counts={counts} hash={enum_hash}", flush=True)
+    remaining = untested_remaining(mutations_by_file, opts["paths"], cached_statuses_exact, tests_hash)
+    code = _untested_code(remaining)
     if counts["bad_survived"]:
         code |= 2
     if counts["bad_timeout"]:
@@ -1378,6 +1369,18 @@ def untested_remaining(mutations_by_file, paths, get_cached,
                                   mutation_id.line_number,
                                   mutation_id.index))
     return remaining
+
+
+def _untested_code(remaining):
+    """#477: terminal mismatch rejects by name, code 16."""
+    if not remaining:
+        return 0
+    print(f"REJECT enhanced-untested-remaining "
+          f"count={len(remaining)} "
+          f"first={remaining[0][0]}:"
+          f"{remaining[0][1] + 1}:{remaining[0][2]}",
+          flush=True)
+    return 16
 
 
 def premark_non_owned(mutations_by_file, paths, get_cached,
