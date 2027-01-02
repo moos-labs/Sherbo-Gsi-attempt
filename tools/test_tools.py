@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 4577,  # 4276 kvm/redroid + blood-spike #555 + guest control #551 + EMU-08 stability/negatives #553
+        "clean/log_agent.py": 4728,  # 4276 kvm/redroid + blood-spike #555 + guest control #551 + EMU-08 stability/negatives #553 + verdicts/teardown #552 = 4728
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,
@@ -10284,7 +10284,7 @@ def test_req068_lane_silence_watchdog_exact():
     funcs = open(os.path.join(ROOT, "docs", "plan-functionalities.md")).read()
     for needle in ("### REQ-068", "req~req-068~1", "own heartbeat"):
         assert needle in plan, needle
-    for needle in ("[TPKG-LIVE-12 \u00b7 COMPLETE \u00b7 issue #565, test_req068_lane_silence_watchdog_exact]", "| **Total** | **125/136 = 91.9%** |"):
+    for needle in ("[TPKG-LIVE-12 \u00b7 COMPLETE \u00b7 issue #565, test_req068_lane_silence_watchdog_exact]", "| **Total** | **126/136 = 92.6%** |"):
         assert needle in funcs, needle
 
 
