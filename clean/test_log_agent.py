@@ -25642,6 +25642,26 @@ def test_req067_emulation_live_proof_record():
     assert "attempt.emu08.config.json" in doc
     assert "emulation-proof" in doc
     assert "EMU-VERDICT" in doc and "anr_count=0" in doc
+    # negatives CLI: all rejected rc=0, missing secret rc=1 by name
+    assert log_agent.emulation_negatives_cli(
+        [os.path.join(root, "attempt.emu08.config.json")],
+        {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 0
+    assert log_agent.emulation_negatives_cli(
+        [os.path.join(root, "attempt.emu08.config.json")],
+        {}) == 1
+    # a validator that stops rejecting is named, never passed
+    orig_validate = log_agent._validate_emulation
+    log_agent._validate_emulation = lambda cfg, sources=(): cfg
+    try:
+        weakened = dict(log_agent.emulation_negative_set(
+            _emu_decl("android-emulator-kvm"), "emu-test-secret"))
+    finally:
+        log_agent._validate_emulation = orig_validate
+    assert weakened["bad-route"] == "not-rejected", weakened
+    assert weakened["bad-arch"] == "not-rejected", weakened
+    # dead host process alone names guest-died, probes stop early
+    dead_proc = _EmuProc(); dead_proc.dead = True
+    assert stab(ok_runner, proc=dead_proc)["guest_alive"] is False
 
 # [utest->req~req-067~1]
 def test_req067_emulation_grafana_control():
