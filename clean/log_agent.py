@@ -444,6 +444,15 @@ def _validate_emulation(cfg, sources=()):
     if any(logs.get(k, v) != v for k, v in _EMU_LOGS.items()):
         raise RuntimeError(
             f"REJECT config-emulation-logs-source logs={logs!r}")
+    if emu.get("enabled") and any(
+            isinstance(src, dict) and src.get("plantable")
+            and src.get("name") in _EMU_LOGS.values()
+            for src in sources or ()):
+        # #551: guest sources are plantable=false always; a plantable
+        # guest source could fake its own heartbeat/challenge lines
+        raise RuntimeError(
+            "REJECT config-emulation-logs-source "
+            "guest-plantable=false")
     route_vars = _EMU_VARS.get(emu.get("route"))
     img = emu.get("image", {})
     if (("name" in img and (not isinstance(img["name"], str)
@@ -684,6 +693,14 @@ def _validate_config(cfg):
     if absent:
         raise RuntimeError(
             f"REJECT config-missing-field fields={','.join(absent)}")
+    if isinstance(emu, dict) and emu.get("enabled"):
+        # #551 TPKG-EMU-06: an enabled route adds the guest sources
+        # plantable=false, so panels, the owner selector, challenge
+        # last-5 and stream heartbeats all include the guest
+        have = {src["name"] for src in sources}
+        sources = sources + [{"name": name, "plantable": False}
+                             for name in _EMU_LOGS.values()
+                             if name not in have]
     return {"attempt": attempt, "grafana": home, "sources": sources,
             "runtime_tests": names,
             "control": control_declaration(cfg),
@@ -6483,6 +6500,13 @@ def emulation_guest_verdict(route, ev):
         out.append("boot-timeout")
     out += ["teardown-leak:" + leak
             for leak in ev.get("teardown_leaks", [])]
+    if not ev.get("credential_destroyed", True):
+        out.append("credential-not-destroyed")
+    if ev.get("guest_liveness", "alive") != "alive":
+        out.append("guest-silent")
+    if ev.get("screen_latency_ms", 0) > ev.get(
+            "screen_latency_bound_ms", 1 << 62):
+        out.append("screen-latency-exceeded")
     return out
 
 def emulation_control_parse(emu, serial, line, secret, seen):
@@ -6494,8 +6518,10 @@ def emulation_control_parse(emu, serial, line, secret, seen):
     nonce, mac, cmd = parts
     want = hmac.new(secret.encode(), f"{nonce} {cmd}".encode(),
                     hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(mac, want):
+    if mac == "-":
         return "control-unauthenticated", None, nonce
+    if not hmac.compare_digest(mac, want):
+        return "control-wrong-credential", None, nonce
     if nonce in seen:
         return "control-replay", None, nonce
     seen.add(nonce)
@@ -6522,9 +6548,17 @@ def emulation_control_parse(emu, serial, line, secret, seen):
             "exec-out", "screencap", "-p"], nonce
     if verb == "shell" and args:
         return "control-ack-shell", adb + ["shell"] + args, nonce
+    if verb == "root-shell" and args:
+        return "control-ack-root-shell", adb + [
+            "shell", "su", "0"] + args, nonce
+    if verb == "kill-guest" and not args:
+        return "control-ack-kill-guest", None, nonce
+    if verb == "restart-guest" and not args:
+        return "control-ack-restart-guest", None, nonce
     if verb == "quit" and not args:
         return "control-ack-quit", None, nonce
     if verb in ("tap", "type", "key", "screenshot", "shell",
+                "root-shell", "kill-guest", "restart-guest",
                 "quit"):
         return "control-malformed", None, nonce
     return "control-unknown-command", None, nonce
@@ -6582,7 +6616,8 @@ def _emu_stop(proc):
 
 
 def emulation_run(emu, secret, runner, spawn, emit, control_lines,
-                  sleep, now, host_ram_mb, host_vcpu, readback):
+                  sleep, now, host_ram_mb, host_vcpu, readback,
+                  frame_sink=None):
     plan = emulation_route_plan(emu)
     route, serial = plan["route"], plan["serial"]
     ev = {"route": route, "probe_failures": [],
@@ -6594,8 +6629,12 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
           "unauth_rejected": False, "grafana_readback": False,
           "guest_alive": True, "timed_out": False,
           "teardown_leaks": [], "cold_boot_s": None,
-          "warm_boot_s": None, "credential_destroyed": False}
+          "warm_boot_s": None, "credential_destroyed": False,
+          "guest_liveness": "silent", "screen_latency_ms": 0,
+          "screen_latency_bound_ms": int(
+              emu["control"]["screen_latency_bound_ms"])}
     proc = None
+    last_guest_evidence = None
     try:
         ev["probe_failures"] = _emu_probe(route, runner, emit)
         ev["admission_failures"] = emulation_admission_verdict(
@@ -6641,6 +6680,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
              f"cold_boot_s={ev['cold_boot_s']}")
         if not booted:
             raise RuntimeError("emu-boot-failed")
+        last_guest_evidence = now()
         rc, shot = runner(["adb", "-s", serial, "exec-out",
                            "screencap", "-p"])
         ev["first_frame_bytes"] = len(shot) if rc == 0 and \
@@ -6705,6 +6745,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         for line in klines[-20:]:
             emit("guest-kernel", "kernel: " + line[:500])
         ev["kernel_lines"] = len(klines)
+        last_guest_evidence = now()
         seen = set()
         for raw in control_lines:
             if not raw.strip():
@@ -6714,18 +6755,78 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
             emit("emulator", f"EMU route={route} phase=control "
                  f"ack={name}")
             if name in ("control-unauthenticated",
+                        "control-wrong-credential",
                         "control-replay"):
                 ev["unauth_rejected"] = True
             if name.startswith("control-ack-"):
                 ok = True
-                if argv is not None:
+                if name == "control-ack-kill-guest":
+                    runner(plan["teardown_cmd"])
+                    if route == "android-emulator-kvm" \
+                            and proc is not None:
+                        _emu_stop(proc)
+                    ev["guest_alive"] = False
+                elif name == "control-ack-restart-guest":
+                    if route == "android-emulator-kvm":
+                        try:
+                            proc = spawn(plan["launch_cmd"])
+                        except OSError:
+                            proc = None
+                        ok = proc is not None
+                    else:
+                        ok = runner(plan["launch_cmd"])[0] == 0 \
+                            and runner(
+                                ["adb", "connect", serial])[0] == 0
+                    if ok:
+                        booted, timed_out, alive = _emu_wait_boot(
+                            emu, plan, runner, proc, sleep, now,
+                            emit)
+                        ok = booted
+                        ev["guest_alive"] = alive
+                        ev["boot_completed"] = booted
+                elif argv is not None:
+                    shot_started = now()
                     crc, cout = runner(argv)
                     ok = crc == 0
+                    if name == "control-ack-root-shell" and not ok:
+                        # ATD/redroid root route: adb root, then the
+                        # same command in the root shell
+                        runner(["adb", "-s", serial, "root"])
+                        crc, cout = runner(
+                            ["adb", "-s", serial, "shell"]
+                            + argv[6:])
+                        ok = crc == 0
                     if name == "control-ack-screenshot" and ok:
-                        ev["screenshot_bytes"] = len(cout) if \
-                            cout.startswith(b"\x89PNG") else 0
+                        frame = cout if cout.startswith(
+                            b"\x89PNG") else b""
+                        ev["screenshot_bytes"] = len(frame)
+                        latency_ms = int(round(
+                            (now() - shot_started) * 1000))
+                        ev["screen_latency_ms"] = latency_ms
+                        width = height = 0
+                        if len(frame) >= 24 and \
+                                frame[12:16] == b"IHDR":
+                            width = int.from_bytes(
+                                frame[16:20], "big")
+                            height = int.from_bytes(
+                                frame[20:24], "big")
+                        bound = ev["screen_latency_bound_ms"]
+                        emit("emulator",
+                             f"EMU route={route} "
+                             f"phase=screen-frame format=png "
+                             f"bytes={len(frame)} width={width} "
+                             f"height={height} sha256="
+                             f"{hashlib.sha256(frame).hexdigest()} "
+                             f"latency_ms={latency_ms} "
+                             f"bound_ms={bound} verdict="
+                             f"{'pass' if latency_ms <= bound else 'fail'}")
+                        if frame_sink is not None and frame:
+                            frame_sink(_nonce, frame)
                 if ok:
                     ev["control_acks"] += 1
+                    if name not in ("control-ack-quit",
+                                    "control-ack-kill-guest"):
+                        last_guest_evidence = now()
             if name == "control-ack-quit":
                 break
     except RuntimeError:
@@ -6744,6 +6845,18 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                 ev["teardown_leaks"].append("container-alive")
         secret = ""
         ev["credential_destroyed"] = secret == ""
+    bound_s = int(emu["boot"]["guest_silence_bound_s"])
+    age_s = None if last_guest_evidence is None else round(
+        now() - last_guest_evidence, 3)
+    ev["guest_liveness"] = "alive" if (
+        ev["guest_alive"] and age_s is not None
+        and age_s <= bound_s) else "silent"
+    emit("emulator", f"EMU route={route} phase=guest-liveness "
+         f"verdict={ev['guest_liveness']} age_s={age_s} "
+         f"bound_s={bound_s} stream_heartbeat=separate")
+    emit("emulator", f"EMU route={route} phase=credential "
+         f"destroyed={str(ev['credential_destroyed']).lower()} "
+         f"ref=EMULATION_GUEST_SECRET")
     ev["grafana_readback"] = True
     ev["failures"] = emulation_guest_verdict(route, ev)
     line = (f"EMU-VERDICT route={route} "
@@ -6807,7 +6920,15 @@ def emulation_route_cli(argv, env, runner=None, spawn=None,
             for _attempt in range(7):
                 landed = {v[1] for v in query(
                     "emulator", rtoken, run=RUN)}
-                if f"{line} run={RUN} mono=0" in landed:
+                guest = {src: [v[1] for v in
+                               query(src, rtoken, run=RUN)]
+                         for src in ("guest-kernel",
+                                     "guest-logcat")}
+                if f"{line} run={RUN} mono=0" in landed and \
+                        any(l.startswith("kernel: ")
+                            for l in guest["guest-kernel"]) and \
+                        any(l.startswith("logcat: ")
+                            for l in guest["guest-logcat"]):
                     return True
                 time.sleep(5)
             return False
@@ -6818,17 +6939,25 @@ def emulation_route_cli(argv, env, runner=None, spawn=None,
         control_lines = fifo
     host_ram = os.sysconf("SC_PAGE_SIZE") * \
         os.sysconf("SC_PHYS_PAGES") // (1024 * 1024)
+    def frame_sink(nonce, frame):
+        print(f"EMU-FRAME nonce={nonce} bytes={len(frame)} "
+              f"sha256={hashlib.sha256(frame).hexdigest()} "
+              f"data_b64={base64.b64encode(frame).decode()}",
+              flush=True)
     try:
         ev = emulation_run(
             emu, secret, runner=runner, spawn=spawn, emit=emit,
             control_lines=control_lines,
             sleep=sleep or time.sleep, now=now or time.monotonic,
             host_ram_mb=host_ram, host_vcpu=os.cpu_count() or 1,
-            readback=readback)
+            readback=readback, frame_sink=frame_sink)
     except RuntimeError as e:
         print(e, flush=True)
         return 1
     finally:
+        # per-attempt guest credential destroyed at teardown
+        env.pop("EMULATION_GUEST_SECRET", None)
+        os.environ.pop("EMULATION_GUEST_SECRET", None)
         if fifo is not None and fifo is not sys.stdin:
             fifo.close()
     return 0 if not ev["failures"] else 1
