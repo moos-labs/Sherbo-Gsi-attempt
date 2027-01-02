@@ -9475,7 +9475,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 551, 552, 553, 555, 556]
+                   551, 552, 553, 555]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 136 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -24386,7 +24386,7 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-    # docs motion exact: REQ-067, packages 120/135, EMU 4/10,
+    # docs motion exact: REQ-067, packages 123/136, EMU 6/10,
     # Known gaps exactly the 17 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
@@ -24395,26 +24395,32 @@ def test_req067_emulation_config_validation():
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
                    "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("121/136 packages COMPLETE = 89.0%",
-                   "| Emulation layer (REQ-067) | 4/10 |",
-                   "| **Total** | **121/136 = 89.0%** |"):
+    for needle in ("123/136 packages COMPLETE = 90.4%",
+                   "| Emulation layer (REQ-067) | 6/10 |",
+                   "| **Total** | **123/136 = 90.4%** |"):
         assert needle in funcs, needle
-    for n in (1, 6, 7, 8):
+    for n in (6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
     for n, run in ((2, 53153117411), (3, 53175784627),
                    (4, 53175784627), (5, 53153117455)):
         assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
                 f"live run {run} success") in funcs, n
-    for n, issue in ((9, 555), (10, 556)):
-        assert (f"[TPKG-EMU-{n:02d} \u00b7 INCOMPLETE \u00b7 "
-                f"issue #{issue},") in funcs, n
+    assert ("[TPKG-EMU-09 \u00b7 INCOMPLETE \u00b7 "
+            "issue #555,") in funcs
+    # flip pin (#546/#556): COMPLETE only on enabled-route launch
+    # evidence EMU-02..05; on base docs this reds by name.
+    for n in (1, 10):
+        line = next(ln for ln in funcs.split("\n")
+                    if f"[TPKG-EMU-{n:02d} \u00b7 COMPLETE \u00b7 " in ln)
+        for run in (53175784627, 53153117411, 53153117455):
+            assert f"live run {run} success" in line, (n, run)
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
-                      431, 477, 546, 551, 552,
-                      553, 555, 556], listed
-    assert len(listed) == 17
+                      431, 477, 551, 552,
+                      553, 555], listed
+    assert len(listed) == 15
 
 
 # [utest->req~req-067~1]
@@ -25484,7 +25490,7 @@ def test_req067_emulation_kvm_route():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "121/136 packages COMPLETE = 89.0%" in funcs
+    assert "123/136 packages COMPLETE = 90.4%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #548 " not in "\n" + gaps
@@ -25504,7 +25510,7 @@ def test_req067_emulation_redroid_probe():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "121/136 packages COMPLETE = 89.0%" in funcs
+    assert "123/136 packages COMPLETE = 90.4%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #549 " not in "\n" + gaps
