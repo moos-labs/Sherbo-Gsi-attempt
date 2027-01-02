@@ -24417,7 +24417,7 @@ def test_req067_emulation_config_validation():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
                       431, 477], listed
-    assert len(listed) == 12
+    assert len(listed) == 11
 
 
 # [utest->req~req-067~1]
