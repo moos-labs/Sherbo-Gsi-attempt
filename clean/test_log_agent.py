@@ -25617,7 +25617,8 @@ def test_req067_emulation_live_proof_record():
         "probe-failure": "kvm-accel-unusable",
         "guest-kill": "guest-died",
         "logcat-stop": "logcat-stopped",
-        "unauthenticated": "control-wrong-credential"}, negatives
+        "unauthenticated": "control-unauthenticated",
+        "wrong-credential": "control-wrong-credential"}, negatives
     # template-only filled config: default route, declared window,
     # sources exact, both validators accept it as filled
     cfg = log_agent.load_config(os.path.join(
@@ -25643,6 +25644,8 @@ def test_req067_emulation_live_proof_record():
     assert "phase=grafana readback=exact" in wf
     assert "guest-died" in wf and "logcat-stopped" in wf
     assert "config-emulation-route" in wf
+    assert "ack=control-unauthenticated" in wf
+    assert "ack=control-wrong-credential" in wf
     assert "probe-failed" in wf
     # fresh-agent handoff doc: repo link + filled config alone
     doc = open(os.path.join(
