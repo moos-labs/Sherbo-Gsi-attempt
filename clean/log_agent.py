@@ -361,11 +361,11 @@ def _validate_emulation(cfg, sources=()):
         raise RuntimeError(
             f"REJECT config-emulation-unknown-key keys={sorted(unknown)}")
     if "enabled" in emu and (not isinstance(emu["enabled"], bool)
-            or (emu["enabled"] and emu.get("route") not in ("simulator", "qemu-tcg", "android-emulator-kvm", "redroid"))):
-        # #547/#550/#548/#549 launchers landed; others reject by name
+            or (emu["enabled"] and emu.get("route") not in ("simulator", "qemu-tcg", "android-emulator-kvm", "redroid", "blood-spike"))):
+        # #547/#550/#548/#549/#555 launchers landed; others reject
         raise RuntimeError(
             "REJECT config-emulation-enabled "
-            "pinned=simulator-qemu-kvm-redroid-only")
+            "pinned=simulator-qemu-kvm-redroid-blood-spike-only")
     if "route" in emu and emu["route"] not in EMULATION_ROUTES:
         raise RuntimeError(
             f"REJECT config-emulation-route route={emu['route']!r} "
@@ -456,7 +456,7 @@ def _validate_emulation(cfg, sources=()):
                 not isinstance(img["version"], str)
                 or img["version"].lower() in _EMU_MUTABLE
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
-                                    img["version"])))):
+                                    img["version"]))) or (emu.get("enabled") is True and emu.get("route") == "blood-spike" and img.get("version") != "v0.7.0-beta.2")):
         raise RuntimeError(
             f"REJECT config-emulation-image image={img!r}")
     snap = emu.get("snapshot", {})
@@ -6834,6 +6834,240 @@ def emulation_route_cli(argv, env, runner=None, spawn=None,
     return 0 if not ev["failures"] else 1
 
 
+# REQ-067 (#555) TPKG-EMU-09 blood-spike route: bloodsim beta,
+# x86_64 spike only, never default/arm64, alpha/beta watch class.
+# Launcher drives the pinned binary over MCP against real APKs;
+# unique-string UI + tap/type state + semantic screenshot digest
+# are required, bloodsim-test PASS alone never passes, and the
+# empty/broken/wrong false-pass set must reject by name.
+BLOOD_SPIKE_TAG = "v0.7.0-beta.2"
+BLOOD_SPIKE_SHA256 = (
+    "f37e5f061d64fe630a7bceed010fc9bfbc442b43c01d593e3f7876c2bff5947d")
+
+def blood_spike_preflight(decl):
+    """Reject by name before launch: disabled/other route, non-x86_64
+    arch, unpinned image version. Never false-pass."""
+    if not decl or decl.get("enabled") is not True or \
+            decl.get("route") != "blood-spike":
+        raise RuntimeError(
+            "REJECT blood-spike-route-not-enabled "
+            f"route={(decl or {}).get('route')!r} "
+            f"enabled={(decl or {}).get('enabled')!r}")
+    if decl.get("host_arch") != "x86_64" or \
+            decl.get("guest_arch") != "x86_64":
+        raise RuntimeError(
+            "REJECT blood-spike-arch "
+            f"host_arch={decl.get('host_arch')!r} "
+            f"guest_arch={decl.get('guest_arch')!r} pinned=x86_64-only")
+    if (decl.get("image") or {}).get("version") != BLOOD_SPIKE_TAG:
+        raise RuntimeError(
+            "REJECT blood-spike-image-unpinned "
+            f"version={(decl.get('image') or {}).get('version')!r} "
+            f"pinned={BLOOD_SPIKE_TAG}")
+    return decl
+
+def blood_spike_probe(binary, apk, title, emit):
+    """One real APK through pinned bloodsim MCP: initialize, ui_tree
+    unique title + Count: 0, 3 taps -> Count: 3, type+greet ->
+    Hello, SpikeQ9!, semantic screenshot digest nonblank. Every
+    missing state rejects by name; exit/test PASS alone never passes."""
+    proc = subprocess.Popen(
+        [binary, "run", apk, "--headless", "--mcp"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, bufsize=1,
+        env={k: v for k, v in os.environ.items()
+             if not k.startswith("LOKI_")})
+    mid = [0]
+    def raw(method, params=None):
+        mid[0] += 1
+        proc.stdin.write(json.dumps(
+            {"jsonrpc": "2.0", "id": mid[0], "method": method,
+             "params": params or {}}) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError(
+                f"REJECT blood-spike-mcp-eof method={method} "
+                f"rc={proc.poll()} apk={os.path.basename(apk)}")
+        return json.loads(line)
+    def call(name, args=None):
+        resp = raw("tools/call", {"name": name, "arguments": args or {}})
+        if "error" in resp:
+            raise RuntimeError(
+                f"REJECT blood-spike-mcp-error tool={name} "
+                f"detail={resp['error']}")
+        text = resp["result"]["content"][0]["text"]
+        try:
+            return json.loads(text)
+        except ValueError:
+            return {"nodes": []}
+    def texts(tree):
+        return [n.get("text") for n in tree.get("nodes", [])]
+    try:
+        t0 = time.monotonic()
+        raw("initialize", {"protocolVersion": "2024-11-05",
+                           "capabilities": {},
+                           "clientInfo": {"name": "blood-spike",
+                                          "version": "1.0"}})
+        tree = call("ui_tree")
+        boot_s = round(time.monotonic() - t0, 3)
+        if title not in texts(tree) or "Count: 0" not in texts(tree):
+            raise RuntimeError(
+                "REJECT blood-spike-ui-missing "
+                f"apk={os.path.basename(apk)} want={title!r},'Count: 0' "
+                f"nodes={len(tree.get('nodes', []))} "
+                f"texts={texts(tree)}")
+        for _ in range(3):
+            call("tap", {"node_id": "btn_increment"})
+        if "Count: 3" not in texts(call("ui_tree")):
+            raise RuntimeError(
+                "REJECT blood-spike-tap-state-missing "
+                f"apk={os.path.basename(apk)} want='Count: 3'")
+        call("type_text", {"node_id": "name_input", "text": "SpikeQ9"})
+        call("tap", {"node_id": "btn_greet"})
+        if "Hello, SpikeQ9!" not in texts(call("ui_tree")):
+            raise RuntimeError(
+                "REJECT blood-spike-greet-state-missing "
+                f"apk={os.path.basename(apk)} want='Hello, SpikeQ9!'")
+        shot = call("screenshot")
+        if not shot.get("pixels_digest"):
+            raise RuntimeError(
+                "REJECT blood-spike-screenshot-blank "
+                f"apk={os.path.basename(apk)} shot={sorted(shot)}")
+        emit(f"EMULATION blood-spike probe apk={os.path.basename(apk)} "
+             f"package={tree.get('package')} "
+             f"nodes={len(tree.get('nodes', []))} boot_s={boot_s} "
+             f"screenshot_digest={shot['pixels_digest']} verdict=PASS")
+        return {"verdict": "PASS", "nodes": len(tree.get("nodes", [])),
+                "boot_s": boot_s}
+    finally:
+        try:
+            proc.stdin.close(); proc.wait(timeout=10)
+        except Exception:
+            proc.kill(); proc.wait()
+
+def blood_spike_run(decl, binary, cases, emit=None, push_fn=None):
+    """Spike launcher: pass cases must probe PASS exact, fail cases
+    (empty/broken/wrong) must reject by name or the run reds
+    blood-spike-false-pass. Lines stream to emit + Grafana host."""
+    blood_spike_preflight(decl)
+    if emit is None:
+        def emit(line):
+            print(line, flush=True)
+    def out(line):
+        emit(line)
+        if push_fn is not None:
+            push_fn(decl["logs"]["host_source"], line)
+    out(f"EMULATION blood-spike launch route=blood-spike "
+        f"tag={BLOOD_SPIKE_TAG} arch=x86_64 spike-only=true "
+        f"run={RUN} cases={len(cases)}")
+    passed, rejected = [], []
+    for case in cases:
+        if case["expect"] == "pass":
+            blood_spike_probe(binary, case["apk"], case["title"], out)
+            passed.append(case["label"])
+        else:
+            try:
+                blood_spike_probe(binary, case["apk"], case["title"], out)
+            except RuntimeError as e:
+                rejected.append({"label": case["label"],
+                                 "reject": str(e)})
+                out(f"EMULATION blood-spike false-pass-control "
+                    f"label={case['label']} rejected-by-name {e}")
+            else:
+                raise RuntimeError(
+                    "REJECT blood-spike-false-pass "
+                    f"label={case['label']} apk={case['apk']}")
+    out(f"EMULATION blood-spike verdict PASS route=blood-spike "
+        f"tag={BLOOD_SPIKE_TAG} passed={','.join(passed)} "
+        f"rejected={','.join(r['label'] for r in rejected)} "
+        f"run={RUN} phase=terminal")
+    return {"verdict": "PASS", "passed": passed, "rejected": rejected}
+
+def blood_spike_cli(argv, env, cfg=None, emit=None, push_fn=None,
+                    readback_fn=None):
+    """emulation-blood-spike run: launch the declared blood-spike
+    route (BLOODSIM_BINARY + BLOOD_SPIKE_CASES json), stream logs to
+    Grafana and read the verdict back exact when tokens are present
+    (REQUIRE_GRAFANA=1 makes them mandatory)."""
+    if emit is None:
+        def emit(line):
+            print(line, flush=True)
+    if not argv or argv[0] != "run":
+        emit(f"REJECT blood-spike-cli-mode mode={argv[:1]!r} allowed=run")
+        return 1
+    try:
+        cases = json.loads(env.get("BLOOD_SPIKE_CASES") or "")
+        if not isinstance(cases, list) or not cases or not all(
+                isinstance(c, dict) and
+                set(c) == {"label", "apk", "title", "expect"} and
+                all(isinstance(c[k], str) for k in
+                    ("label", "apk", "title")) and
+                c["expect"] in ("pass", "fail") for c in cases):
+            raise ValueError("bad cases")
+    except ValueError:
+        emit("REJECT blood-spike-cases-invalid "
+             "want=json-list-of-label-apk-title-expect")
+        return 1
+    binary = env.get("BLOODSIM_BINARY") or ""
+    if not binary:
+        emit("REJECT blood-spike-binary-missing want=BLOODSIM_BINARY")
+        return 1
+    wtoken = env.get("LOKI_WRITE_TOKEN", "")
+    rtoken = env.get("LOKI_READ_TOKEN", "")
+    if env.get("REQUIRE_GRAFANA") == "1" and not (wtoken and rtoken):
+        emit("REJECT blood-spike-grafana-token-missing "
+             "want=LOKI_WRITE_TOKEN,LOKI_READ_TOKEN")
+        return 1
+    decl = emulation_declaration(CONFIG if cfg is None else cfg)
+    pushed = []
+    def push2(source, line):
+        pushed.append(line)
+        if push_fn is not None:
+            push_fn(source, line, wtoken)
+        elif wtoken:
+            push(source, line, wtoken)
+    try:
+        blood_spike_run(
+            decl, binary, cases, emit=emit,
+            push_fn=push2 if (wtoken or push_fn is not None) else None)
+    except RuntimeError as e:
+        emit(str(e))
+        return 1
+    if wtoken and rtoken:
+        want = list(pushed)
+        tries = int(env.get("BLOOD_SPIKE_READBACK_TRIES") or 7)
+        nap = float(env.get("BLOOD_SPIKE_READBACK_SLEEP_S") or 5)
+        landed = []
+        for attempt in range(max(1, tries)):
+            if readback_fn is not None:
+                landed = readback_fn(decl["logs"]["host_source"], rtoken)
+            else:
+                landed = [v[1] for v in query(
+                    decl["logs"]["host_source"], rtoken)]
+            pos = 0
+            for landed_line in landed:
+                if pos < len(want) and landed_line == want[pos]:
+                    pos += 1
+            if pos == len(want):
+                break
+            if attempt < tries - 1:
+                time.sleep(nap)
+        else:
+            line = ("REJECT blood-spike-grafana-readback-missing "
+                    f"source={decl['logs']['host_source']} run={RUN} "
+                    f"want={len(want)} landed={len(landed)}")
+            emit(line); push2(decl["logs"]["host_source"], line)
+            return 1
+        line = (f"EMULATION blood-spike grafana-readback=exact "
+                f"source={decl['logs']['host_source']} run={RUN} "
+                f"lines={len(want)}")
+        emit(line); push2(decl["logs"]["host_source"], line)
+    else:
+        emit("EMULATION blood-spike grafana=skipped reason=no-token")
+    return 0
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "validate":  # #42 gate step: env-only inputs, reject by name
@@ -6976,6 +7210,7 @@ if __name__ == "__main__":
         sys.exit(_cli_owner_watch(cmd, sys.argv, os.environ))
     if cmd == "emulation-simulator": sys.exit(simulator_cli(sys.argv[2:], os.environ, cfg=CONFIG))
     if cmd == "emulation-qemu": sys.exit(qemu_cli(sys.argv[2:], os.environ, cfg=CONFIG))
+    if cmd == "emulation-blood-spike": sys.exit(blood_spike_cli(sys.argv[2:], os.environ, cfg=CONFIG))
     if cmd == "control-controller":
         sys.exit(control_controller_cli(
             sys.argv[2:3], os.environ, cfg=CONFIG))
@@ -7031,5 +7266,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route", flush=True)
     sys.exit(1)
