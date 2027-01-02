@@ -414,7 +414,7 @@ jobs:
                       "coverage-mutmut.yml",
                       "coverage-mutmut-merge.yml",
                       "grafana-effective.yml", "mutmut-parallel.yml",
-                      "runner-handoff-120.yml")
+                      "runner-handoff-120.yml", "emulation-proof.yml")
           workflows = get("/actions/workflows?per_page=100")[
               "workflows"]
           files = []
