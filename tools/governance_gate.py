@@ -1455,7 +1455,7 @@ def check_live_log_record(text):
 # name on every governance run until the record lands.
 LAUNCHED_WORKFLOWS = ("clean-audit", "clean-owner", "coverage-mutmut",
                       "coverage-mutmut-merge", "grafana-effective",
-                      "mutmut-parallel", "runner-handoff-120")
+                      "mutmut-parallel", "runner-handoff-120", "emulation-proof")
 RECORD_EPOCH = "2026-12-25T08:08:11Z"
 RECORD_GRACE_S = 1800
 
@@ -1767,6 +1767,7 @@ WORKFLOW_JOB_LIMITS_M = {
     "mutmut-parallel": (10, 350),
     "runner-handoff-120": (65, 10),
     "runner-control": (15,),  # REQ-063 control agent job 15m
+    "emulation-proof": (60,),  # REQ-067 proof job 60m
 }
 _JOB_LIMIT_SLUG_RE = re.compile(r"^(.+)-(\d+)m-job-limit$")
 
