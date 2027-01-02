@@ -25798,7 +25798,7 @@ def _emu_route_cases(route):
     for other, want_ok in (("android-emulator-kvm", True),
                            ("redroid", True), ("simulator", True),
                            ("qemu-tcg", True),
-                           ("blood-spike", False)):
+                           ("blood-spike", True)):
         cfg = _full_cfg()
         cfg["emulation"] = _emu_decl(other) \
             if other in ("android-emulator-kvm", "redroid") else \
@@ -25828,7 +25828,7 @@ def _emu_route_cases(route):
                 snapshot={"mode": "cow", "name": "default"},
                 input={"mode": "mcp"},
                 screenshot={"mode": "semantic"})
-            cfg["emulation"]["resources"]["ram_mb"] = 512
+            cfg["emulation"]["resources"].update(vcpu=1, ram_mb=512)
         try:
             log_agent._validate_config(copy.deepcopy(cfg))
             ok = True
