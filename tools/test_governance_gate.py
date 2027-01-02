@@ -2827,7 +2827,7 @@ def test_mutmut207b_governance_exact():
     assert gov.LAUNCHED_WORKFLOWS == (
         "clean-audit", "clean-owner", "coverage-mutmut",
         "coverage-mutmut-merge", "grafana-effective",
-        "mutmut-parallel", "runner-handoff-120")
+        "mutmut-parallel", "runner-handoff-120", "emulation-proof")
     assert gov.RECORD_GRACE_S == 1800
     base = {"event": "workflow_dispatch", "name": "mutmut-parallel",
             "status": "completed",
