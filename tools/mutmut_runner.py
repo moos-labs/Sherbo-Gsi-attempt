@@ -1336,6 +1336,9 @@ def cached_statuses_exact(filename, mutations, tests_hash,
             "JOIN Line l ON m.line = l.id "
             "JOIN SourceFile sf ON l.sourcefile = sf.id "
             "WHERE sf.filename = ?", (filename,)).fetchall()
+    except sqlite3.DatabaseError:
+        raise RuntimeError(
+            f"REJECT enhanced-cache-unreadable path={cache_path!r}") from None
     finally:
         con.close()
     by_key = {(ln, idx): (status, tested)
@@ -1345,7 +1348,10 @@ def cached_statuses_exact(filename, mutations, tests_hash,
         status, tested = by_key.get(
             (mutation_id.line_number, mutation_id.index),
             ("untested", ""))
-        if status != "ok_killed" and tested != tests_hash:
+        if status not in ("ok_killed", "bad_survived",
+                          "ok_suspicious", "bad_timeout",
+                          "skipped") or (status != "ok_killed"
+                                         and tested != tests_hash):
             status = "untested"
         result[mutation_id] = status
     return result
