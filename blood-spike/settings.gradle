@@ -5,4 +5,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "blood-spike"
-include ":xmlapp", ":composeapp"
+include ":xmlapp", ":composeapp", ":emptyapp"

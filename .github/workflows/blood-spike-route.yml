@@ -1,8 +1,10 @@
 name: blood-spike-route
 # REQ-067 (#555) TPKG-EMU-09: blood-spike x86_64 spike-only route live
-# proof. Pinned bloodsim (sha256-verified, ephemeral runner, no secrets
-# in the bloodsim step) vs real Gradle-built XML + Compose APKs with
-# unique strings; broken/empty/wrong APKs must fail by name.
+# proof, never default/arm64. Pinned bloodsim v0.7.0-beta.2
+# (sha256-verified, ephemeral runner, no secrets in the bloodsim
+# step) vs real Gradle-built XML + Compose APKs with unique strings;
+# empty/broken/wrong APKs must fail by name (false-pass set). Logs
+# stream to Grafana emulator source, verdict read back exact.
 on:
   push:
     branches: [feat/555-blood-spike]
@@ -10,45 +12,65 @@ on:
 permissions:
   contents: read
 jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
   blood-spike:
+    needs: traceability
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       RUN_ID: blood-spike-${{ github.run_id }}-${{ github.run_attempt }}
+      ATTEMPT_CONFIG: /tmp/blood-spike.config.json
+      REQUIRE_GRAFANA: "1"
+      BLOODSIM_BINARY: /tmp/bloodsim/bloodsim
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
-      - name: fetch pinned bloodsim, sha256 verify
+      - name: validate blood-spike declaration + fetch pinned bloodsim
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          uname -m
           test "$(uname -m)" = "x86_64"
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.config.json"))
+          cfg["emulation"]["enabled"] = True
+          cfg["emulation"]["route"] = "blood-spike"
+          cfg["emulation"]["host_arch"] = "x86_64"
+          cfg["emulation"]["guest_arch"] = "x86_64"
+          cfg["emulation"]["probe_required"] = False
+          cfg["emulation"]["image"] = {"name": "bloodsim-apk", "version": "v0.7.0-beta.2", "format": "apk"}
+          cfg["emulation"]["snapshot"] = {"mode": "cow", "name": "default"}
+          cfg["emulation"]["input"] = {"mode": "mcp"}
+          cfg["emulation"]["screenshot"] = {"mode": "semantic"}
+          cfg["emulation"]["resources"]["ram_mb"] = 512
+          cfg["emulation"]["resources"]["vcpu"] = 1
+          json.dump(cfg, open("/tmp/blood-spike.config.json", "w"))
+          print("INPUTS OK kind=blood-spike-route route=blood-spike")
+          PY
+          bash tools/validate-config.sh /tmp/blood-spike.config.json
           curl -fsSL -o /tmp/bloodsim.tar.gz https://github.com/rfaturriza/bloodsim/releases/download/v0.7.0-beta.2/bloodsim-v0.7.0-beta.2-linux-x86_64.tar.gz
           echo "f37e5f061d64fe630a7bceed010fc9bfbc442b43c01d593e3f7876c2bff5947d  /tmp/bloodsim.tar.gz" | sha256sum -c -
           mkdir -p /tmp/bloodsim && tar -xzf /tmp/bloodsim.tar.gz -C /tmp/bloodsim
-          ls -la /tmp/bloodsim
-          /tmp/bloodsim/bloodsim --version || true
-      - name: build real XML + Compose APKs (Gradle)
+          /tmp/bloodsim/bloodsim --version
+      - name: build real XML + Compose + empty APKs (Gradle)
         timeout-minutes: 20
         run: |
           set -o pipefail
-          ls /usr/lib/jvm/ || true
           export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME_21_X64:-$JAVA_HOME}}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          echo "JAVA_HOME=$JAVA_HOME"
           java -version
-          gradle --version | head -20
+          gradle --version | head -5
           cd blood-spike
-          gradle --no-daemon -q :xmlapp:assembleDebug :composeapp:assembleDebug 2>&1 | tee /tmp/gradle.log
-          ls -la xmlapp/build/outputs/apk/debug/ composeapp/build/outputs/apk/debug/
-      - name: probe XML APK
-        timeout-minutes: 5
+          gradle --no-daemon -q :xmlapp:assembleDebug :composeapp:assembleDebug :emptyapp:assembleDebug 2>&1 | tee /tmp/gradle.log
+          ls -la xmlapp/build/outputs/apk/debug/ composeapp/build/outputs/apk/debug/ emptyapp/build/outputs/apk/debug/
+          head -c 100000 xmlapp/build/outputs/apk/debug/xmlapp-debug.apk > /tmp/broken.apk
+          ls -la /tmp/broken.apk
+      - name: blood-spike launcher, real-APK false-pass set, Grafana logs
+        timeout-minutes: 10
         run: |
           set -o pipefail
-          python3 -u blood-spike/probe.py /tmp/bloodsim/bloodsim blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk XmlSpikeQ9Title 2>&1 | tee /tmp/probe-xml.out
-      - name: probe Compose APK
-        timeout-minutes: 5
-        run: |
-          set -o pipefail
-          python3 -u blood-spike/probe.py /tmp/bloodsim/bloodsim blood-spike/composeapp/build/outputs/apk/debug/composeapp-debug.apk ComposeSpikeQ9Title 2>&1 | tee /tmp/probe-compose.out
+          export BLOOD_SPIKE_CASES='[{"label":"xml","apk":"blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk","title":"XmlSpikeQ9Title","expect":"pass"},{"label":"compose","apk":"blood-spike/composeapp/build/outputs/apk/debug/composeapp-debug.apk","title":"ComposeSpikeQ9Title","expect":"pass"},{"label":"empty","apk":"blood-spike/emptyapp/build/outputs/apk/debug/emptyapp-debug.apk","title":"XmlSpikeQ9Title","expect":"fail"},{"label":"broken","apk":"/tmp/broken.apk","title":"XmlSpikeQ9Title","expect":"fail"},{"label":"wrong","apk":"blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk","title":"ComposeSpikeQ9Title","expect":"fail"}]'
+          python3 -u clean/log_agent.py emulation-blood-spike run 2>&1 | tee /tmp/blood-spike-route.out
