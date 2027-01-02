@@ -61,7 +61,7 @@ DENOMINATORS = {
     "tools/mutmut_parallel_plan.py": 59,
     "tools/validate_dispatch_inputs.py": 37,
     "tools/mutmut_grafana.py": 840,  # #477 ETA exact
-    "tools/mutmut_runner.py": 792,  # #477 premark_non_owned
+    "tools/mutmut_runner.py": 825,  # #477 exact reader + terminal reconciliation
     "tools/mutmut_silence_watchdog.py": 146,
 }
 TEST_FILES = (
