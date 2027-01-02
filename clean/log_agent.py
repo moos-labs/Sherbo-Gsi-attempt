@@ -7549,6 +7549,5 @@ if __name__ == "__main__":
     # #49: an unknown/missing command rejects by name, never silent exit 0
     print(f"REJECT unknown-command cmd={cmd!r} allowed=validate,new-runner,"
           "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives", flush=True)
-          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route", flush=True)
+          "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route,emulation-negatives", flush=True)
     sys.exit(1)

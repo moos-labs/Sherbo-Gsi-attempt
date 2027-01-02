@@ -6167,8 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives",), {"flush": True})], printed
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route,emulation-negatives",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -18097,8 +18096,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route,emulation-negatives\n")
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route,emulation-negatives\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
