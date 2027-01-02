@@ -25617,7 +25617,7 @@ def test_req067_emulation_live_proof_record():
         "probe-failure": "kvm-accel-unusable",
         "guest-kill": "guest-died",
         "logcat-stop": "logcat-stopped",
-        "unauthenticated": "control-unauthenticated"}, negatives
+        "unauthenticated": "control-wrong-credential"}, negatives
     # template-only filled config: default route, declared window,
     # sources exact, both validators accept it as filled
     cfg = log_agent.load_config(os.path.join(

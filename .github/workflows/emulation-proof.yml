@@ -138,7 +138,7 @@ jobs:
           grep -q "phase=stability probes=" /tmp/emu-route.out
           grep -q "anr_count=0" /tmp/emu-route.out
           grep -q "stability_window_s=900" /tmp/emu-route.out
-          grep -q "ack=control-unauthenticated" /tmp/emu-route.out
+          grep -q "ack=control-wrong-credential" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
           test "$rc" -eq 0
           echo "MAIN PROOF PASS stability_window_s=900 anr_count=0 grafana=exact unauthenticated=rejected"
