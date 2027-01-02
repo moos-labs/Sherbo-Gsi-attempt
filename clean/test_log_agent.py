@@ -25797,7 +25797,7 @@ def test_req067_emulation_grafana_control():
     for line, want in (
             ("u1 - tap 1 1", "control-unauthenticated"),
             (_emu_sign("wrong-secret", "u2", "tap 1 1"),
-             "control-unauthenticated")):
+             "control-wrong-credential")):
         name, argv, _ = log_agent.emulation_control_parse(
             emu, "emulator-5554", line, secret, seen)
         assert name == want and argv is None, (want, name)
@@ -25805,6 +25805,9 @@ def test_req067_emulation_grafana_control():
         emu, "emulator-5554",
         _emu_sign(secret, "u3", "tap 1 1"), secret, seen)
     assert name == "control-ack-tap"
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, "emulator-5554",
+        _emu_sign(secret, "u3", "tap 1 1"), secret, seen)
     assert name == "control-replay" and argv is None
     # full control verbs: root shell + kill/restart parse by name
     for cmd, want in (("root-shell id", "control-ack-root-shell"),
@@ -26279,7 +26282,7 @@ def _emu_route_cases(route):
     assert name == "control-replay" and argv is None
     for line, want in (
             (_emu_sign("wrong", "a2", "tap 1 1"),
-             "control-unauthenticated"),
+             "control-wrong-credential"),
             ("garbage", "control-malformed"),
             (_emu_sign(secret, "a3", "bogus x"),
              "control-unknown-command"),
