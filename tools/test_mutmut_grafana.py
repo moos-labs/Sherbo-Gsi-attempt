@@ -7269,6 +7269,8 @@ def test_diag_owned_duplicate_line_477_exact():
             {"f.py": ids[:2]}, ["f.py"],
             lambda f, m, h, r=r: r, "h")) for r in reads]
         assert seen == [2, 1, 0], seen
+        assert mr._untested_code([]) == 0
+        assert mr._untested_code([("f.py", 4, 0)]) == 16
     # runner integration: premark and the mutant loop read
     # exact statuses, never the text-keyed mutmut reader
     root = os.path.dirname(os.path.dirname(
