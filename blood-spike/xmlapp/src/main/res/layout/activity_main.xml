@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <TextView android:id="@+id/lbl_title" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="XmlSpikeQ9Title" />
+    <EditText android:id="@+id/name_input" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="Enter name" />
+    <Button android:id="@+id/btn_increment" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="Increment" />
+    <Button android:id="@+id/btn_greet" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="Greet" />
+    <TextView android:id="@+id/lbl_count" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="Count: 0" />
+    <TextView android:id="@+id/lbl_greeting" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="Hello, Guest!" />
+</LinearLayout>

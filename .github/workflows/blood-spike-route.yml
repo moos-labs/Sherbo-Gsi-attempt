@@ -1,0 +1,51 @@
+name: blood-spike-route
+# REQ-067 (#555) TPKG-EMU-09: blood-spike x86_64 spike-only route live
+# proof. Pinned bloodsim (sha256-verified, ephemeral runner, no secrets
+# in the bloodsim step) vs real Gradle-built XML + Compose APKs with
+# unique strings; broken/empty/wrong APKs must fail by name.
+on:
+  push:
+    branches: [feat/555-blood-spike]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blood-spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUN_ID: blood-spike-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: fetch pinned bloodsim, sha256 verify
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          uname -m
+          test "$(uname -m)" = "x86_64"
+          curl -fsSL -o /tmp/bloodsim.tar.gz https://github.com/rfaturriza/bloodsim/releases/download/v0.7.0-beta.2/bloodsim-v0.7.0-beta.2-linux-x86_64.tar.gz
+          echo "f37e5f061d64fe630a7bceed010fc9bfbc442b43c01d593e3f7876c2bff5947d  /tmp/bloodsim.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/bloodsim && tar -xzf /tmp/bloodsim.tar.gz -C /tmp/bloodsim
+          ls -la /tmp/bloodsim
+          /tmp/bloodsim/bloodsim --version || true
+      - name: build real XML + Compose APKs (Gradle)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          java -version
+          gradle --version | head -20
+          cd blood-spike
+          gradle --no-daemon -q :xmlapp:assembleDebug :composeapp:assembleDebug 2>&1 | tee /tmp/gradle.log
+          ls -la xmlapp/build/outputs/apk/debug/ composeapp/build/outputs/apk/debug/
+      - name: probe XML APK
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 -u blood-spike/probe.py /tmp/bloodsim/bloodsim blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk XmlSpikeQ9Title 2>&1 | tee /tmp/probe-xml.out
+      - name: probe Compose APK
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 -u blood-spike/probe.py /tmp/bloodsim/bloodsim blood-spike/composeapp/build/outputs/apk/debug/composeapp-debug.apk ComposeSpikeQ9Title 2>&1 | tee /tmp/probe-compose.out
