@@ -456,10 +456,7 @@ def _validate_emulation(cfg, sources=()):
                 not isinstance(img["version"], str)
                 or img["version"].lower() in _EMU_MUTABLE
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
-                                    img["version"])))
-            or (emu.get("enabled") is True
-                and emu.get("route") == "blood-spike"
-                and img.get("version") != "v0.7.0-beta.2")):
+                                    img["version"]))) or (emu.get("enabled") is True and emu.get("route") == "blood-spike" and img.get("version") != "v0.7.0-beta.2")):
         raise RuntimeError(
             f"REJECT config-emulation-image image={img!r}")
     snap = emu.get("snapshot", {})
