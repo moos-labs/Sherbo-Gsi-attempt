@@ -24393,7 +24393,7 @@ def test_req067_emulation_config_validation():
         assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
                 f"live run {run} success") in funcs, n
     assert ("[TPKG-EMU-09 \u00b7 COMPLETE \u00b7 "
-            "live run 53263207341 success") in funcs
+            "live run 53264045732 success") in funcs
     assert ("[TPKG-EMU-10 \u00b7 INCOMPLETE \u00b7 "
             "issue #556,") in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
