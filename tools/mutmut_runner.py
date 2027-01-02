@@ -804,7 +804,7 @@ def _main_enhanced(argv):
             import importlib
             importlib.reload(_cache)
     from mutmut.cache import (cached_hash_of_tests, cached_test_time,
-                              # exact statuses: cached_statuses_exact (#477)
+                              # exact statuses reader (#477)
                               hash_of_tests, set_cached_test_time,
                               update_mutant_status)
     # covering-test selection hook from the shard cwd, exact
