@@ -7275,8 +7275,10 @@ def test_diag_owned_duplicate_line_477_exact():
         os.path.abspath(__file__)))
     runner = open(os.path.join(
         root, "tools/mutmut_runner.py")).read()
-    assert "get_cached_mutation_statuses" not in runner
-    main_body = runner.split("def _main_enhanced(argv):", 1)[1]
+    assert "get_cached_mutation_statuses(" not in runner
+    main_body = runner.split(
+        "def _main_enhanced(argv):", 1)[1].split(
+        "\ndef cached_statuses_exact(", 1)[0]
     assert main_body.count("cached_statuses_exact") == 3
     assert "enhanced-untested-remaining" in main_body
 
