@@ -7183,6 +7183,7 @@ def test_diag_owned_denominator_477_exact():
         main_body.index("done += 1")
 
 
+# [utest->req~req-062~1]
 def test_diag_owned_duplicate_line_477_exact():
     # #477 terminal smoke 53090049794: shard 0 diag 430/448
     # un=18 vs enhanced-done owned 430. mutmut 2.5.1
