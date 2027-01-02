@@ -456,7 +456,10 @@ def _validate_emulation(cfg, sources=()):
                 not isinstance(img["version"], str)
                 or img["version"].lower() in _EMU_MUTABLE
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*",
-                                    img["version"])))):
+                                    img["version"])))
+            or (emu.get("enabled") is True
+                and emu.get("route") == "blood-spike"
+                and img.get("version") != "v0.7.0-beta.2")):
         raise RuntimeError(
             f"REJECT config-emulation-image image={img!r}")
     snap = emu.get("snapshot", {})
@@ -6871,10 +6874,12 @@ def blood_spike_probe(binary, apk, title, emit):
     unique title + Count: 0, 3 taps -> Count: 3, type+greet ->
     Hello, SpikeQ9!, semantic screenshot digest nonblank. Every
     missing state rejects by name; exit/test PASS alone never passes."""
-    proc = subprocess.Popen([binary, "run", apk, "--headless", "--mcp"],
-                            stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, bufsize=1)
+    proc = subprocess.Popen(
+        [binary, "run", apk, "--headless", "--mcp"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, bufsize=1,
+        env={k: v for k, v in os.environ.items()
+             if not k.startswith("LOKI_")})
     mid = [0]
     def raw(method, params=None):
         mid[0] += 1
@@ -6999,6 +7004,8 @@ def blood_spike_cli(argv, env, cfg=None, emit=None, push_fn=None,
         if not isinstance(cases, list) or not cases or not all(
                 isinstance(c, dict) and
                 set(c) == {"label", "apk", "title", "expect"} and
+                all(isinstance(c[k], str) for k in
+                    ("label", "apk", "title")) and
                 c["expect"] in ("pass", "fail") for c in cases):
             raise ValueError("bad cases")
     except ValueError:

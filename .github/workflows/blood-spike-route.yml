@@ -23,8 +23,6 @@ jobs:
       ATTEMPT_CONFIG: /tmp/blood-spike.config.json
       REQUIRE_GRAFANA: "1"
       BLOODSIM_BINARY: /tmp/bloodsim/bloodsim
-      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
-      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         timeout-minutes: 2
@@ -70,6 +68,9 @@ jobs:
           ls -la /tmp/broken.apk
       - name: blood-spike launcher, real-APK false-pass set, Grafana logs
         timeout-minutes: 10
+        env:
+          LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+          LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
         run: |
           set -o pipefail
           export BLOOD_SPIKE_CASES='[{"label":"xml","apk":"blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk","title":"XmlSpikeQ9Title","expect":"pass"},{"label":"compose","apk":"blood-spike/composeapp/build/outputs/apk/debug/composeapp-debug.apk","title":"ComposeSpikeQ9Title","expect":"pass"},{"label":"empty","apk":"blood-spike/emptyapp/build/outputs/apk/debug/emptyapp-debug.apk","title":"XmlSpikeQ9Title","expect":"fail"},{"label":"broken","apk":"/tmp/broken.apk","title":"XmlSpikeQ9Title","expect":"fail"},{"label":"wrong","apk":"blood-spike/xmlapp/build/outputs/apk/debug/xmlapp-debug.apk","title":"ComposeSpikeQ9Title","expect":"fail"}]'

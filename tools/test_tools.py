@@ -2622,7 +2622,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_silence_watchdog.py": 99.45,
     }, gate.TARGETS
     assert gate.DENOMINATORS == {
-        "clean/log_agent.py": 4415,  # REQ-067 all-routes+simulator+qemu #550 + push sentinel
+        "clean/log_agent.py": 4415,  # REQ-067 blood-spike #555 (4276 kvm/redroid, 4415 blood-spike)
         "clean/coverage_gate.py": 207,
         "mutmut_config.py": 64,
         "mutmut_merge.py": 147,

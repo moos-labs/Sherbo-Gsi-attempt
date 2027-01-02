@@ -486,7 +486,9 @@ if jqok 'has("emulation")'; then
                     "production") | not)
           and (.image.version | contains("\n") | not)
           and (.image.version
-               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))' \
+               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))
+    and ((.enabled != true or $route != "blood-spike")
+         or .image.version == "v0.7.0-beta.2")' \
     || reject "config-emulation-image"
   emuok '(.route // "") as $route | def modes: {"simulator":["none"],"redroid":["none"],
       "android-emulator-kvm":["quick-boot","none"],

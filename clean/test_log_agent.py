@@ -24177,7 +24177,8 @@ def test_req067_emulation_config_validation():
     cfg["emulation"] = {**copy.deepcopy(want), "enabled": True,
                         "route": "blood-spike",
                         "image": {"name": "bloodsim-apk",
-                                  "version": "0.1.0", "format": "apk"},
+                                  "version": "v0.7.0-beta.2",
+                                  "format": "apk"},
                         "snapshot": {"mode": "none", "name": "none"},
                         "input": {"mode": "mcp"},
                         "screenshot": {"mode": "semantic"}}
@@ -24903,7 +24904,7 @@ def test_req067_emulation_qemu_tcg_route():
                     {"mode": "none", "name": "none"},
                     {"mode": "adb"}, {"mode": "adb-screencap"}),
         "blood-spike": ({"name": "bloodsim-apk",
-                         "version": "bloodsim-alpha-pinned",
+                         "version": "v0.7.0-beta.2",
                          "format": "apk"},
                         {"mode": "none", "name": "none"},
                         {"mode": "mcp"}, {"mode": "semantic"})}
@@ -25826,7 +25827,7 @@ def _emu_route_cases(route):
         if other == "blood-spike":
             cfg["emulation"].update(
                 image={"name": "bloodsim-apk",
-                       "version": "v0.5.0-alpha.1", "format": "apk"},
+                       "version": "v0.7.0-beta.2", "format": "apk"},
                 snapshot={"mode": "cow", "name": "default"},
                 input={"mode": "mcp"},
                 screenshot={"mode": "semantic"})
@@ -26213,8 +26214,8 @@ def test_req067_emulation_blood_spike_route():
              "blood-spike-route-not-enabled"),
             ({**decl, "host_arch": "arm64"}, "blood-spike-arch"),
             ({**decl, "guest_arch": "arm64"}, "blood-spike-arch"),
-            (log_agent.emulation_declaration(
-                blood_cfg(version="v0.5.0-alpha.1")),
+            ({**decl, "image": {**decl["image"],
+                                "version": "v0.5.0-alpha.1"}},
              "blood-spike-image-unpinned")):
         try:
             log_agent.blood_spike_preflight(bad)
@@ -26226,6 +26227,8 @@ def test_req067_emulation_blood_spike_route():
     fake = r'''
 import json, os, sys
 mode, apk = sys.argv[1], os.path.basename(sys.argv[2])
+if os.environ.get("LOKI_WRITE_TOKEN"):
+    sys.exit(9)
 title = {"xml.apk": "XmlSpikeQ9Title",
          "compose.apk": "ComposeSpikeQ9Title"}.get(apk, "OtherTitle")
 if mode == "test":
@@ -26322,9 +26325,13 @@ for line in sys.stdin:
             {"label": "wrong", "apk": apk("wrong.apk"),
              "title": "XmlSpikeQ9Title", "expect": "fail"}]
         lines, pushed = [], []
-        got = log_agent.blood_spike_run(
+        os.environ["LOKI_WRITE_TOKEN"] = "must-not-leak"
+        try:
+            got = log_agent.blood_spike_run(
             decl, binary, cases, emit=lines.append,
             push_fn=lambda s, l: pushed.append((s, l)))
+        finally:
+            del os.environ["LOKI_WRITE_TOKEN"]
         assert got["verdict"] == "PASS", got
         assert got["passed"] == ["xml", "compose"], got
         assert [r["label"] for r in got["rejected"]] == [
@@ -26358,6 +26365,26 @@ for line in sys.stdin:
             ["run"], {"BLOOD_SPIKE_CASES": json.dumps(cases)},
             cfg=blood_cfg(), emit=out.append) == 1
         assert "blood-spike-binary-missing" in out[-1], out
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOODSIM_BINARY": binary, "BLOOD_SPIKE_CASES":
+                      json.dumps([dict(cases[0], apk=123)])},
+            cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-cases-invalid" in out[-1], out
+        for cfg in (blood_cfg(version="v0.5.0-alpha.1"),):
+            try:
+                log_agent.emulation_declaration(cfg)
+            except RuntimeError as e:
+                assert "config-emulation-image" in str(e), e
+            else:
+                raise AssertionError("unpinned enabled accepted")
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as f:
+                json.dump(cfg, f); path = f.name
+            r = subprocess.run(
+                ["bash", "tools/validate-config.sh", path], cwd=root,
+                capture_output=True, text=True, check=False)
+            assert r.returncode == 1 and \
+                "config-emulation-image" in r.stdout, r.stdout
         env = {"BLOODSIM_BINARY": binary,
                "BLOOD_SPIKE_CASES": json.dumps(cases),
                "REQUIRE_GRAFANA": "1"}
@@ -26379,7 +26406,8 @@ for line in sys.stdin:
         assert log_agent.blood_spike_cli(
             ["run"], env, cfg=blood_cfg(), emit=out.append,
             push_fn=lambda s, l, t: landed.append(l),
-            readback_fn=lambda s, t: list(landed)) == 0, out
+            readback_fn=lambda s, t: [x for l in landed
+                                      for x in ("foreign-lane-line", l)]) == 0, out
         assert any("grafana-readback=exact" in l for l in out), out
         assert log_agent.blood_spike_cli(
             ["run"], env, cfg=blood_cfg(), emit=out.append,
