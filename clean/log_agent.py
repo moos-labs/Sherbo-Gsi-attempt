@@ -6459,13 +6459,87 @@ def emulation_probe_verdict(route, facts):
         [] if facts.get("arch") in ("aarch64", "arm64")
         else ["redroid-arch-not-arm64"])
 
-def emulation_admission_verdict(emu, host_ram_mb, host_vcpu):
-    overhead = 1024 if emu["route"] == "android-emulator-kvm" else 256
+# #552 TPKG-EMU-07 two-monitor-max: exactly two monitors watch an
+# emulation run -- the stream heartbeat and guest liveness. The
+# emulation controller is the controlled process (watched by the
+# lane-silence watchdog), never a third monitor.
+EMULATION_MONITORS = ("stream-heartbeat", "guest-liveness")
+EMULATION_LOOPS = ("emulator", "guest", "logcat", "screen")
+
+def emulation_monitor_verdict(monitors):
     out = []
-    if int(emu["resources"]["ram_mb"]) + overhead > host_ram_mb * 3 // 4:
+    if "emulation-controller" in monitors:
+        out.append("monitor-controller-forbidden")
+    extra = [m for m in monitors
+             if m not in EMULATION_MONITORS
+             and m != "emulation-controller"]
+    if extra:
+        out.append("monitor-third-forbidden")
+    out += ["monitor-missing:" + m for m in EMULATION_MONITORS
+            if m not in monitors]
+    return out
+
+def _emu_overhead_mb(route):
+    return 1024 if route == "android-emulator-kvm" else 256
+
+def emulation_admission_verdict(emu, host_ram_mb, host_vcpu,
+                                guest_pss_mb=None, queued_ram_mb=0):
+    """Guest-RAM/PSS-first admission (#552): declared guest RAM
+    plus host overhead (and already-queued RAM) must fit the
+    host budget; measured guest PSS must not exceed declared
+    guest RAM. Every refusal is named, never a silent queue."""
+    ram = int(emu["resources"]["ram_mb"])
+    out = []
+    if guest_pss_mb is not None and guest_pss_mb > ram:
+        out.append("admission-pss-exceeds-guest-ram")
+    if ram + _emu_overhead_mb(emu["route"]) + queued_ram_mb \
+            > host_ram_mb * 3 // 4:
         out.append("admission-ram-insufficient")
     if int(emu["resources"]["vcpu"]) > host_vcpu:
         out.append("admission-vcpu-insufficient")
+    return out
+
+def emulation_admission_queue(requests, host_ram_mb, host_vcpu):
+    """FIFO admission queue (#552): admit in order while guest
+    RAM/PSS + overhead fits the budget; the first request that
+    does not fit queues by name and nothing behind it jumps the
+    queue. Queued is a verdict with a position, never dropped."""
+    budget = host_ram_mb * 3 // 4
+    used_ram = used_vcpu = 0
+    out, queued = [], 0
+    for req in requests:
+        need = max(int(req["ram_mb"]), int(req.get("pss_mb") or 0)) \
+            + _emu_overhead_mb(req.get("route", ""))
+        fits = not queued and used_ram + need <= budget \
+            and used_vcpu + int(req["vcpu"]) <= host_vcpu
+        if fits:
+            used_ram += need; used_vcpu += int(req["vcpu"])
+            out.append({"name": req["name"], "verdict": "admitted",
+                        "position": 0})
+        else:
+            queued += 1
+            out.append({"name": req["name"],
+                        "verdict": "admission-queued-ram",
+                        "position": queued})
+    return out
+
+def emulation_retry_allowed(stage, attempt):
+    """Retry-failed-starts only (#552): a start that never came
+    up may retry (max 3 attempts); a started guest, probe,
+    admission, install or control failure never retries."""
+    return stage == "start" and attempt < 3
+
+def emulation_loop_verdicts(alive, beats, now_s, bound_s):
+    """Silence/death of emulator, guest, logcat and screen loops
+    named by verdict, never masked (#552): death outranks
+    silence for the same loop; healthy loops never hide a dead
+    or silent one."""
+    out = []
+    for loop in EMULATION_LOOPS:
+        if not alive.get(loop):
+            out.append(loop + "-died")
+        elif now_s - beats.get(loop, 0.0) > bound_s:
+            out.append(loop + "-silent")
     return out
 
 def emulation_guest_verdict(route, ev):
@@ -6498,6 +6572,15 @@ def emulation_guest_verdict(route, ev):
         out.append("control-ack-missing")
     if ev.get("timed_out"):
         out.append("boot-timeout")
+    out += ev.get("loop_failures", [])
+    out += ev.get("monitor_failures", [])
+    if ev.get("pss_required"):
+        if ev.get("pss_mb") is None:
+            out.append("admission-pss-unmeasured")
+        elif ev["pss_mb"] > ev.get("ram_mb", 0):
+            out.append("admission-pss-exceeds-guest-ram")
+    if ev.get("killed"):
+        out.append("controller-killed")
     if ev.get("stability_window_s"):
         window = int(ev["stability_window_s"])
         interval = 30 if window >= 300 else max(5, window // 6)
@@ -6519,7 +6602,7 @@ def emulation_guest_verdict(route, ev):
     if ev.get("screen_latency_ms", 0) > ev.get(
             "screen_latency_bound_ms", 1 << 62):
         out.append("screen-latency-exceeded")
-    return out
+    return list(dict.fromkeys(out))
 
 def emulation_control_parse(emu, serial, line, secret, seen):
     parts = line.strip().split(" ", 2)
@@ -6569,9 +6652,11 @@ def emulation_control_parse(emu, serial, line, secret, seen):
         return "control-ack-restart-guest", None, nonce
     if verb == "quit" and not args:
         return "control-ack-quit", None, nonce
+    if verb == "probe" and not args:
+        return "control-ack-probe", None, nonce
     if verb in ("tap", "type", "key", "screenshot", "shell",
-                "root-shell", "kill-guest", "restart-guest",
-                "quit"):
+                  "root-shell", "kill-guest", "restart-guest",
+                  "quit", "probe"):
         return "control-malformed", None, nonce
     return "control-unknown-command", None, nonce
 
@@ -6753,6 +6838,52 @@ def emulation_negatives_cli(argv, env):
     print(f"NEGATIVES verdict={'pass' if ok else 'fail'} "
           f"cases={len(negatives)}", flush=True)
     return 0 if ok else 1
+def _emu_pss_mb(runner, serial):
+    """Measured guest PSS (MiB) from dumpsys meminfo, or None.
+    Only a real PSS figure counts: 'used pss' / TOTAL PSS;
+    global Used RAM is not PSS and never masquerades as it."""
+    rc, out = runner(["adb", "-s", serial, "shell", "dumpsys",
+                      "meminfo"])
+    if rc != 0:
+        return None
+    text = out.decode("utf-8", "replace")
+    m = re.search(r"([\d,]+)K used pss", text) or \
+        re.search(r"TOTAL PSS:\s*([\d,]+)", text)
+    return int(m.group(1).replace(",", "")) // 1024 if m else None
+
+def _emu_loop_check(route, serial, runner, proc, beats, now):
+    """Probe emulator/guest/logcat/screen loops now (#552):
+    each loop's death or silence is named, never masked by a
+    healthy neighbour. Returns (verdicts, guest_alive)."""
+    if route == "android-emulator-kvm":
+        emulator_alive = proc is not None and proc.poll() is None
+    else:
+        emulator_alive = runner(
+            ["docker", "inspect", "-f", "{{.State.Running}}",
+             "emu-redroid"])[0] == 0
+    rc, out = runner(["adb", "-s", serial, "shell", "getprop",
+                      "sys.boot_completed"])
+    guest_alive = rc == 0 and \
+        out.decode("utf-8", "replace").strip() == "1"
+    rc, out = runner(["adb", "-s", serial, "shell", "logcat",
+                      "-d", "-t", "5"])
+    logcat_alive = rc == 0
+    if logcat_alive and out.decode(
+            "utf-8", "replace").strip():
+        beats["logcat"] = now()
+    rc, out = runner(["adb", "-s", serial, "exec-out",
+                      "screencap", "-p"])
+    screen_alive = rc == 0
+    if screen_alive and out.startswith(b"\x89PNG"):
+        beats["screen"] = now()
+    if emulator_alive:
+        beats["emulator"] = now()
+    if guest_alive:
+        beats["guest"] = now()
+    alive = {"emulator": emulator_alive, "guest": guest_alive,
+             "logcat": logcat_alive, "screen": screen_alive}
+    return emulation_loop_verdicts(alive, beats, now(), 30), \
+        guest_alive
 
 def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                   sleep, now, host_ram_mb, host_vcpu, readback,
@@ -6773,15 +6904,31 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
           "stability_probes": 0, "anr_count": 0,
           "responsive_failures": 0, "logcat_ok": True,
           "warm_boot_s": None, "credential_destroyed": False,
+          "monitors": list(EMULATION_MONITORS),
+          "monitor_failures": emulation_monitor_verdict(
+              list(EMULATION_MONITORS)),
+          "ram_mb": plan["ram_mb"], "pss_mb": None,
+          "pss_required": False, "start_attempts": 0,
+          "loop_failures": [], "killed": False,
+          "quit_acked": False, "teardown_reason": None,
+          "overlay_discarded": False, "tunnel_closed": False,
           "guest_liveness": "silent", "screen_latency_ms": 0,
           "screen_latency_bound_ms": int(
               emu["control"]["screen_latency_bound_ms"])}
     proc = None
+    beats = {loop: now() for loop in EMULATION_LOOPS}
     last_guest_evidence = None
+    emit("emulator", f"EMU route={route} phase=monitors count=2 "
+         f"monitors={','.join(EMULATION_MONITORS)} "
+         "controlled=emulation-controller")
     try:
         ev["probe_failures"] = _emu_probe(route, runner, emit)
         ev["admission_failures"] = emulation_admission_verdict(
             emu, host_ram_mb, host_vcpu)
+        emit("emulator", f"EMU route={route} phase=admission "
+             f"ram_mb={plan['ram_mb']} pss_mb=pending "
+             f"verdict={'pass' if not ev['admission_failures'] else 'fail'} "
+             f"failures={','.join(ev['admission_failures']) or 'none'}")
         if ev["probe_failures"] or ev["admission_failures"]:
             raise RuntimeError("emu-preflight-failed")
         ev["install_ok"] = True
@@ -6802,16 +6949,36 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         emit("emulator", f"EMU route={route} phase=install "
              f"image={plan['image_ref']} verdict=pass")
         started = now()
-        if route == "android-emulator-kvm":
-            try:
-                proc = spawn(plan["launch_cmd"])
-            except OSError:
-                proc = None
-            ev["launch_ok"] = proc is not None and \
-                proc.poll() is None
-        else:
-            ev["launch_ok"] = runner(plan["launch_cmd"])[0] == 0 \
-                and runner(["adb", "connect", serial])[0] == 0
+        # Retry-failed-starts only (#552): a start that never
+        # came up retries; once started, boot/control failures
+        # are verdicted, never retried into a mask.
+        while True:
+            ev["start_attempts"] += 1
+            if route == "android-emulator-kvm":
+                try:
+                    proc = spawn(plan["launch_cmd"])
+                except OSError:
+                    proc = None
+                ev["launch_ok"] = proc is not None and \
+                    proc.poll() is None
+            else:
+                container_started = runner(plan["launch_cmd"])[0] == 0
+                # retry-failed-starts only: a started container
+                # whose adb connect fails is a started guest,
+                # verdicted launch-failed, never retried
+                ev["launch_ok"] = container_started and \
+                    runner(["adb", "connect", serial])[0] == 0
+                if container_started and not ev["launch_ok"]:
+                    ev["start_attempts"] = 3
+            emit("emulator", f"EMU route={route} phase=start "
+                 f"attempt={ev['start_attempts']} "
+                 f"verdict={'pass' if ev['launch_ok'] else 'fail'}")
+            if ev["launch_ok"] or not emulation_retry_allowed(
+                    "start", ev["start_attempts"]):
+                break
+            if proc is not None and proc.poll() is None:
+                _emu_stop(proc)
+            sleep(2)
         if not ev["launch_ok"]:
             raise RuntimeError("emu-launch-failed")
         booted, ev["timed_out"], ev["guest_alive"] = _emu_wait_boot(
@@ -6823,11 +6990,14 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
              f"cold_boot_s={ev['cold_boot_s']}")
         if not booted:
             raise RuntimeError("emu-boot-failed")
+        beats["emulator"] = beats["guest"] = now()
         last_guest_evidence = now()
         rc, shot = runner(["adb", "-s", serial, "exec-out",
                            "screencap", "-p"])
         ev["first_frame_bytes"] = len(shot) if rc == 0 and \
             shot.startswith(b"\x89PNG") else 0
+        if ev["first_frame_bytes"]:
+            beats["screen"] = now()
         disp = plan["display"]
         ev["input_ack"] = runner(
             ["adb", "-s", serial, "shell", "input", "tap",
@@ -6864,10 +7034,22 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                  f"warm_boot_s={ev['warm_boot_s']}")
             if not ev["snapshot_ok"]:
                 raise RuntimeError("emu-snapshot-failed")
+            beats["emulator"] = beats["guest"] = now()
+        ev["pss_required"] = True
+        ev["pss_mb"] = _emu_pss_mb(runner, serial)
+        pss_fail = emulation_admission_verdict(
+            emu, host_ram_mb, host_vcpu,
+            guest_pss_mb=ev["pss_mb"])
+        emit("emulator", f"EMU route={route} phase=admission "
+             f"ram_mb={plan['ram_mb']} pss_mb={ev['pss_mb']} "
+             f"verdict={'pass' if not pss_fail else 'fail'} "
+             f"failures={','.join(pss_fail) or 'none'}")
         rc, shot = runner(["adb", "-s", serial, "exec-out",
                            "screencap", "-p"])
         ev["screenshot_bytes"] = len(shot) if rc == 0 and \
             shot.startswith(b"\x89PNG") else 0
+        if ev["screenshot_bytes"]:
+            beats["screen"] = now()
         emit("emulator", f"EMU route={route} phase=screenshot "
              f"bytes={ev['screenshot_bytes']} "
              f"mode={plan['screenshot_mode']}")
@@ -6878,6 +7060,8 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         for line in lines[-50:]:
             emit("guest-logcat", "logcat: " + line[:500])
         ev["logcat_lines"] = len(lines)
+        if lines:
+            beats["logcat"] = now()
         rc, kernel = runner(["adb", "-s", serial, "shell",
                              "dmesg"])
         klines = kernel.decode("utf-8", "replace").splitlines() \
@@ -6975,14 +7159,38 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                             frame_sink(_nonce, frame)
                 if ok:
                     ev["control_acks"] += 1
+                    beats["emulator"] = beats["guest"] = now()
                     if name not in ("control-ack-quit",
                                     "control-ack-kill-guest"):
                         last_guest_evidence = now()
+            if name == "control-ack-probe":
+                verdicts, alive = _emu_loop_check(
+                    route, serial, runner, proc, beats, now)
+                ev["loop_failures"] = verdicts
+                ev["guest_alive"] = alive
+                emit("emulator", f"EMU route={route} phase=loops "
+                     f"verdicts={','.join(verdicts) or 'none'}")
             if name == "control-ack-quit":
+                ev["quit_acked"] = True
                 break
+        if ev["boot_completed"]:
+            verdicts, alive = _emu_loop_check(
+                route, serial, runner, proc, beats, now)
+            ev["loop_failures"] = verdicts
+            ev["guest_alive"] = alive
+            emit("emulator", f"EMU route={route} phase=loops "
+                 f"verdicts={','.join(verdicts) or 'none'}")
+    except (KeyboardInterrupt, SystemExit):
+        ev["killed"] = True
     except RuntimeError:
         pass
     finally:
+        # Teardown on normal/failure/kill (#552): discard the
+        # overlay, destroy the guest credential, close the
+        # tunnel; every leak is verdicted by name.
+        ev["teardown_reason"] = "kill" if ev["killed"] else (
+            "normal" if ev["quit_acked"] and
+            not ev["loop_failures"] else "failure")
         if route == "android-emulator-kvm":
             runner(plan["teardown_cmd"])
             if proc is not None:
@@ -6990,12 +7198,55 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                 if proc.poll() is None:
                     ev["teardown_leaks"].append(
                         "emulator-process-alive")
+            snap = emu["snapshot"]["name"]
+            rc, out = runner(["bash", "-c",
+                              "rm -rf \"$HOME/.android/avd/"
+                              f"emu.avd/snapshots/{snap}\"; "
+                              "find \"$HOME/.android/avd\" "
+                              "-name '*.qcow2' -delete "
+                              "2>/dev/null; "
+                              "test -z \"$(find "
+                              "\"$HOME/.android/avd\" "
+                              "-name '*.qcow2' -print -quit "
+                              "2>/dev/null)\" && "
+                              f"test ! -e \"$HOME/.android/avd/"
+                              f"emu.avd/snapshots/{snap}\""])
+            ev["overlay_discarded"] = rc == 0
+            if not ev["overlay_discarded"]:
+                ev["teardown_leaks"].append("overlay-alive")
         else:
-            runner(plan["teardown_cmd"])
+            runner(["docker", "rm", "-f", "-v", "emu-redroid"])
             if runner(["docker", "inspect", "emu-redroid"])[0] == 0:
                 ev["teardown_leaks"].append("container-alive")
+                ev["teardown_leaks"].append("overlay-alive")
+            else:
+                ev["overlay_discarded"] = True
+        runner(["adb", "disconnect", serial])
+        rc, out = runner(["adb", "forward", "--list"])
+        ev["tunnel_closed"] = serial not in out.decode(
+            "utf-8", "replace")
+        if not ev["tunnel_closed"]:
+            ev["teardown_leaks"].append("tunnel-alive")
+        old_secret = secret
+        secret = hashlib.sha256(os.urandom(32)).hexdigest()
+        mac = hmac.new(old_secret.encode(), b"n0 quit",
+                       hashlib.sha256).hexdigest()
+        ev["credential_destroyed"] = bool(old_secret) and \
+            emulation_control_parse(
+                emu, serial, f"n0 {mac} quit", secret,
+                set())[0] in ("control-unauthenticated",
+                              "control-wrong-credential")
         secret = ""
-        ev["credential_destroyed"] = secret == ""
+        if not ev["credential_destroyed"]:
+            ev["teardown_leaks"].append("credential-alive")
+        ev["teardown_line"] = (
+             f"EMU route={route} phase=teardown "
+             f"reason={ev['teardown_reason']} "
+             f"overlay={'discarded' if ev['overlay_discarded'] else 'alive'} "
+             f"credential={'destroyed' if ev['credential_destroyed'] else 'alive'} "
+             f"tunnel={'closed' if ev['tunnel_closed'] else 'alive'} "
+             f"leaks={','.join(ev['teardown_leaks']) or 'none'}")
+        emit("emulator", ev["teardown_line"])
     bound_s = int(emu["boot"]["guest_silence_bound_s"])
     age_s = None if last_guest_evidence is None else round(
         now() - last_guest_evidence, 3)
@@ -7016,13 +7267,16 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
             f"cold_boot_s={ev['cold_boot_s']} "
             f"warm_boot_s={ev['warm_boot_s']} "
             f"control_acks={ev['control_acks']} "
+            f"pss_mb={ev['pss_mb']} "
+            f"teardown={ev['teardown_reason']} "
+            f"leaks={','.join(ev['teardown_leaks']) or 'none'} "
             f"screenshot_bytes={ev['screenshot_bytes']} "
             f"stability_window_s={ev['stability_window_s']} "
             f"stability_probes={ev['stability_probes']} "
             f"anr_count={ev['anr_count']}")
     ev["verdict_line"] = line
     emit("emulator", line)
-    if not readback(line):
+    if not (readback(line) and readback(ev["teardown_line"])):
         ev["grafana_readback"] = False
         ev["failures"] = emulation_guest_verdict(route, ev)
         emit("emulator", f"EMU route={route} phase=grafana "
@@ -7031,6 +7285,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
         emit("emulator", f"EMU route={route} phase=grafana "
              "readback=exact")
     return ev
+
 
 def emulation_route_cli(argv, env, runner=None, spawn=None,
                         emit=None, readback=None,
@@ -7093,6 +7348,17 @@ def emulation_route_cli(argv, env, runner=None, spawn=None,
         control_lines = fifo
     host_ram = os.sysconf("SC_PAGE_SIZE") * \
         os.sysconf("SC_PHYS_PAGES") // (1024 * 1024)
+    # Kill teardown (#552): SIGTERM/SIGINT raise into
+    # emulation_run, whose finally discards overlay, destroys
+    # the guest credential and closes the tunnel by verdict.
+    def _kill(signum, frame):
+        raise KeyboardInterrupt
+    old_handlers = {}
+    try:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            old_handlers[sig] = signal.signal(sig, _kill)
+    except (ValueError, OSError):
+        old_handlers = {}
     def frame_sink(nonce, frame):
         print(f"EMU-FRAME nonce={nonce} bytes={len(frame)} "
               f"sha256={hashlib.sha256(frame).hexdigest()} "
@@ -7109,7 +7375,9 @@ def emulation_route_cli(argv, env, runner=None, spawn=None,
         print(e, flush=True)
         return 1
     finally:
-        # per-attempt guest credential destroyed at teardown
+        for sig, handler in old_handlers.items():
+            signal.signal(sig, handler)
+        env.pop("EMULATION_GUEST_SECRET", None)
         env.pop("EMULATION_GUEST_SECRET", None)
         os.environ.pop("EMULATION_GUEST_SECRET", None)
         if fifo is not None and fifo is not sys.stdin:

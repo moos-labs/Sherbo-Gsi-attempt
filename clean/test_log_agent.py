@@ -7814,6 +7814,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                       "default": "both",
                       "options": ["both", "android-emulator-kvm",
                                   "redroid"]}},
+        ".github/workflows/emulation-verdicts.yml": {},
         ".github/workflows/emulation-proof.yml": {},
         ".github/workflows/simulator-route.yml": {
             "engine": {"type": "choice", "required": "false",
@@ -7894,6 +7895,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/blood-spike-route.yml": [30, 2, 5, 20, 10],
         ".github/workflows/emulation-routes.yml":
             [30, 2, 5, 20, 5, 30, 2, 10, 15, 5],
+        ".github/workflows/emulation-verdicts.yml": [30, 2, 5, 20, 20],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
         ".github/workflows/emulation-proof.yml":
             [60, 2, 10, 35, 15],
@@ -9487,7 +9489,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   552, 553]
+                   553]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 136 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -24392,11 +24394,11 @@ def test_req067_emulation_config_validation():
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
                    "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("125/136 packages COMPLETE = 91.9%",
-                   "| Emulation layer (REQ-067) | 8/10 |",
-                   "| **Total** | **125/136 = 91.9%** |"):
+    for needle in ("126/136 packages COMPLETE = 92.6%",
+                   "| Emulation layer (REQ-067) | 9/10 |",
+                   "| **Total** | **126/136 = 92.6%** |"):
         assert needle in funcs, needle
-    for n in (7, 8):
+    for n in (8,):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
                 f"issue #{545 + n},") in funcs, n
     for n, run in ((2, 53153117411), (3, 53175784627),
@@ -24413,9 +24415,9 @@ def test_req067_emulation_config_validation():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
-                      431, 477, 552,
+                      431, 477,
                       553], listed
-    assert len(listed) == 13
+    assert len(listed) == 12
 
 
 # [utest->req~req-067~1]
@@ -25487,7 +25489,7 @@ def test_req067_emulation_kvm_route():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "125/136 packages COMPLETE = 91.9%" in funcs
+    assert "126/136 packages COMPLETE = 92.6%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #548 " not in "\n" + gaps
@@ -25507,10 +25509,375 @@ def test_req067_emulation_redroid_probe():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "125/136 packages COMPLETE = 91.9%" in funcs
+    assert "126/136 packages COMPLETE = 92.6%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #549 " not in "\n" + gaps
+
+# [utest->req~req-067~1]
+def test_req067_emulation_verdicts_teardown():
+    # #552 TPKG-EMU-07: two-monitor-max, admission guest-RAM/PSS
+    # queue + retry-failed-starts only, silence/death of emulator,
+    # guest, logcat, screen named never masked, teardown on
+    # normal/failure/kill discards overlay, destroys guest
+    # credential, closes tunnel, leak verdicts by name.
+    import copy, os
+    import log_agent
+    # two-monitor-max: controller is controlled, never a monitor
+    assert log_agent.EMULATION_MONITORS == (
+        "stream-heartbeat", "guest-liveness")
+    assert log_agent.emulation_monitor_verdict(
+        list(log_agent.EMULATION_MONITORS)) == []
+    assert log_agent.emulation_monitor_verdict(
+        ["stream-heartbeat", "guest-liveness",
+         "emulation-controller"]) == ["monitor-controller-forbidden"]
+    assert log_agent.emulation_monitor_verdict(
+        ["stream-heartbeat", "guest-liveness", "extra"]) == \
+        ["monitor-third-forbidden"]
+    assert log_agent.emulation_monitor_verdict(
+        ["stream-heartbeat"]) == ["monitor-missing:guest-liveness"]
+    # admission: PSS over guest RAM named; queue FIFO exact
+    emu = _emu_decl("android-emulator-kvm")
+    assert log_agent.emulation_admission_verdict(
+        emu, 16384, 4, guest_pss_mb=1024) == []
+    assert log_agent.emulation_admission_verdict(
+        emu, 16384, 4, guest_pss_mb=4096) == \
+        ["admission-pss-exceeds-guest-ram"]
+    reqs = [{"name": n, "route": "android-emulator-kvm",
+             "ram_mb": r, "vcpu": v} for n, r, v in
+            (("a", 2048, 2), ("b", 2048, 2), ("c", 512, 1))]
+    got = log_agent.emulation_admission_queue(reqs, 6144, 4)
+    assert [(g["name"], g["verdict"], g["position"]) for g in got] == \
+        [("a", "admitted", 0), ("b", "admission-queued-ram", 1),
+         ("c", "admission-queued-ram", 2)], got
+    got = log_agent.emulation_admission_queue(reqs, 16384, 8)
+    assert [g["verdict"] for g in got] == ["admitted"] * 3, got
+    # retry-failed-starts only: start failure retries, a started
+    # guest / probe / admission / install failure never retries
+    for stage, want in (("start", True), ("boot", False),
+                        ("probe", False), ("admission", False),
+                        ("install", False), ("control", False)):
+        assert log_agent.emulation_retry_allowed(stage, 1) is want, stage
+    assert log_agent.emulation_retry_allowed("start", 3) is False
+    # silence/death per loop named, death never masked by silence
+    alive = {k: True for k in
+             ("emulator", "guest", "logcat", "screen")}
+    beats = {k: 100.0 for k in alive}
+    assert log_agent.emulation_loop_verdicts(
+        alive, beats, 110.0, 30) == []
+    for loop in alive:
+        dead = dict(alive); dead[loop] = False
+        assert log_agent.emulation_loop_verdicts(
+            dead, beats, 110.0, 30) == [loop + "-died"], loop
+        stale = dict(beats); stale[loop] = 0.0
+        assert log_agent.emulation_loop_verdicts(
+            alive, stale, 110.0, 30) == [loop + "-silent"], loop
+        assert log_agent.emulation_loop_verdicts(
+            dead, stale, 110.0, 30) == [loop + "-died"], loop
+    # happy run: monitors/admission/pss/teardown lines exact
+    ev, state, emitted = _emu_run("android-emulator-kvm")
+    assert ev["failures"] == [], ev
+    assert ev["monitors"] == list(log_agent.EMULATION_MONITORS)
+    assert ev["pss_mb"] is not None and ev["pss_mb"] <= 2048
+    assert ev["teardown_reason"] == "normal"
+    assert ev["teardown_leaks"] == [] and ev["overlay_discarded"]
+    assert ev["credential_destroyed"] and ev["tunnel_closed"]
+    lines = [line for _, line in emitted]
+    assert any("phase=monitors count=2" in l and
+               "controlled=emulation-controller" in l for l in lines)
+    assert any("phase=admission" in l and "pss_mb=" in l
+               for l in lines)
+    assert any("phase=teardown reason=normal" in l and
+               "overlay=discarded" in l and
+               "credential=destroyed" in l and
+               "tunnel=closed" in l and "leaks=none" in l
+               for l in lines), lines
+    joined = [" ".join(c) for c in state["cmds"]]
+    assert any("qcow2" in c and "snapshots/default" in c for c in joined), joined
+    assert any(c.startswith("adb disconnect") for c in joined)
+    # forced guest kill mid-control: death named, teardown exact
+    def killed():
+        yield _emu_sign("emu-test-secret", "k1", "tap 10 10")
+        for p in state2["procs"]:
+            p.dead = True
+        yield _emu_sign("emu-test-secret", "k2", "probe")
+        yield _emu_sign("emu-test-secret", "k3", "quit")
+    state2, runner2, spawn2, sleep2 = _emu_fakes(
+        "android-emulator-kvm")
+    emitted2 = []
+    ev2 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret",
+        runner=runner2, spawn=spawn2,
+        emit=lambda s, line: emitted2.append((s, line)),
+        control_lines=killed(), sleep=sleep2,
+        now=lambda: state2["t"], host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "guest-died" in ev2["failures"], ev2
+    assert "emulator-died" in ev2["failures"], ev2
+    assert ev2["teardown_reason"] == "failure"
+    assert ev2["teardown_leaks"] == [], ev2
+    assert any("phase=loops" in l and "guest-died" in l
+               for _, l in emitted2), emitted2
+    # kill of the controller: teardown still runs, reason=kill
+    def interrupted():
+        yield _emu_sign("emu-test-secret", "i1", "tap 10 10")
+        raise KeyboardInterrupt
+    state3, runner3, spawn3, sleep3 = _emu_fakes(
+        "android-emulator-kvm")
+    ev3 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret",
+        runner=runner3, spawn=spawn3,
+        emit=lambda s, line: None, control_lines=interrupted(),
+        sleep=sleep3, now=lambda: state3["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "controller-killed" in ev3["failures"], ev3
+    assert ev3["teardown_reason"] == "kill"
+    assert ev3["teardown_leaks"] == [] and ev3["overlay_discarded"]
+    assert ev3["credential_destroyed"] and ev3["tunnel_closed"]
+    # leak verdicts by name: overlay / tunnel / credential
+    ev4, _, _ = _emu_run("android-emulator-kvm",
+                         fail=("qcow2",))
+    assert "teardown-leak:overlay-alive" in ev4["failures"], ev4
+    ev5, _, _ = _emu_run("redroid", fail=("docker-rm",))
+    assert any("container-alive" in f for f in ev5["failures"]), ev5
+    assert ev5["teardown_reason"] == "normal"  # leak is the failure
+    # failed start retries (redroid docker run fails twice, then
+    # the third start is admitted); boot failure never retries
+    calls = {"run": 0}
+    state6, runner6, spawn6, sleep6 = _emu_fakes("redroid")
+    def flaky(cmd, timeout=None):
+        if list(cmd)[:2] == ["docker", "run"]:
+            calls["run"] += 1
+            if calls["run"] < 3:
+                return 1, b"start failed"
+        return runner6(cmd, timeout=timeout)
+    ev6 = log_agent.emulation_run(
+        _emu_decl("redroid"), "emu-test-secret", runner=flaky,
+        spawn=spawn6, emit=lambda s, line: None,
+        control_lines=iter([
+            _emu_sign("wrong-secret", "r0", "tap 10 10"),
+            _emu_sign("emu-test-secret", "r1", "tap 10 10"),
+            _emu_sign("emu-test-secret", "r2", "screenshot"),
+            _emu_sign("emu-test-secret", "r3", "quit")]),
+        sleep=sleep6, now=lambda: state6["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert calls["run"] == 3 and ev6["start_attempts"] == 3, ev6
+    assert ev6["failures"] == [], ev6
+    # verdict branches: pss unmeasured/exceeds, killed, monitors,
+    # queued RAM admission, tunnel leak, started-no-retry
+    base_ev = {"probe_failures": [], "admission_failures": [],
+               "install_ok": True, "launch_ok": True,
+               "boot_completed": True, "snapshot_ok": True,
+               "first_frame_bytes": 2008, "input_ack": True,
+               "screenshot_bytes": 2008, "logcat_lines": 2,
+               "kernel_lines": 2, "control_acks": 3,
+               "unauth_rejected": True, "grafana_readback": True,
+               "guest_alive": True, "timed_out": False,
+               "teardown_leaks": [], "pss_required": True,
+               "pss_mb": None, "ram_mb": 2048, "killed": True,
+               "monitor_failures": ["monitor-third-forbidden"],
+               "loop_failures": ["screen-silent"]}
+    got = log_agent.emulation_guest_verdict(
+        "android-emulator-kvm", base_ev)
+    for name in ("admission-pss-unmeasured", "controller-killed",
+                 "monitor-third-forbidden", "screen-silent"):
+        assert name in got, (name, got)
+    base_ev["pss_mb"] = 4096
+    assert "admission-pss-exceeds-guest-ram" in \
+        log_agent.emulation_guest_verdict(
+            "android-emulator-kvm", base_ev)
+    assert "admission-ram-insufficient" in \
+        log_agent.emulation_admission_verdict(
+            emu, 16384, 4, queued_ram_mb=99999)
+    ev7, _, _ = _emu_run("android-emulator-kvm",
+                         fail=("forward --list",))
+    # forward-list failure output has no serial: tunnel closed;
+    # a listed serial is the leak, exercised via runner below
+    state7, runner7, spawn7, sleep7 = _emu_fakes(
+        "android-emulator-kvm")
+    def tunnel_leak(cmd, timeout=None):
+        if list(cmd)[:2] == ["adb", "forward"]:
+            return 0, b"emulator-5554 tcp:5555 tcp:5555"
+        return runner7(cmd, timeout=timeout)
+    ev7 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret",
+        runner=tunnel_leak, spawn=spawn7,
+        emit=lambda s, line: None,
+        control_lines=iter([
+            _emu_sign("wrong-secret", "t0", "tap 10 10"),
+            _emu_sign("emu-test-secret", "t1", "tap 10 10"),
+            _emu_sign("emu-test-secret", "t2", "quit")]),
+        sleep=sleep7, now=lambda: state7["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "teardown-leak:tunnel-alive" in ev7["failures"], ev7
+    # started redroid guest, adb connect fails: never retries
+    state8, runner8, spawn8, sleep8 = _emu_fakes("redroid")
+    runs8 = {"n": 0}
+    def connect_fail(cmd, timeout=None):
+        if list(cmd)[:2] == ["docker", "run"]:
+            runs8["n"] += 1
+        if list(cmd)[:2] == ["adb", "connect"]:
+            return 1, b"connect failed"
+        return runner8(cmd, timeout=timeout)
+    ev8 = log_agent.emulation_run(
+        _emu_decl("redroid"), "emu-test-secret",
+        runner=connect_fail, spawn=spawn8,
+        emit=lambda s, line: None, control_lines=iter([]),
+        sleep=sleep8, now=lambda: state8["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert runs8["n"] == 1 and "launch-failed" in ev8["failures"], ev8
+    # kvm spawn OSError is a failed start: retries, then passes
+    state9, runner9, spawn9, sleep9 = _emu_fakes(
+        "android-emulator-kvm")
+    spawns9 = {"n": 0}
+    def flaky_spawn(cmd):
+        spawns9["n"] += 1
+        if spawns9["n"] == 1:
+            raise OSError("emulator binary missing")
+        return spawn9(cmd)
+    ev9 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret",
+        runner=runner9, spawn=flaky_spawn,
+        emit=lambda s, line: None,
+        control_lines=iter([
+            _emu_sign("wrong-secret", "s0", "tap 10 10"),
+            _emu_sign("emu-test-secret", "s1", "tap 10 10"),
+            _emu_sign("emu-test-secret", "s2", "quit")]),
+        sleep=sleep9, now=lambda: state9["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert ev9["start_attempts"] == 2 and ev9["failures"] == [], ev9
+    # kill teardown via CLI: KeyboardInterrupt into the run,
+    # reason=kill, credential destroyed, env secret popped
+    import json as _json, tempfile as _tf
+    statek, runnerk, spawnk, sleepk = _emu_fakes(
+        "android-emulator-kvm")
+    linesk = []
+    def killed_lines():
+        yield _emu_sign("wrong-secret", "k0", "tap 10 10")
+        yield _emu_sign("emu-test-secret", "k1", "tap 10 10")
+        raise KeyboardInterrupt
+    cfgk = _json.load(open("attempt.config.json"))
+    cfgk["emulation"] = _emu_decl("android-emulator-kvm")
+    with _tf.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as fh:
+        _json.dump(cfgk, fh)
+        cfg_path = fh.name
+    envk = {"EMULATION_GUEST_SECRET": "emu-test-secret"}
+    rck = log_agent.emulation_route_cli(
+        [cfg_path], envk, runner=runnerk, spawn=spawnk,
+        emit=lambda src, line: linesk.append(line),
+        readback=lambda line: True,
+        control_lines=killed_lines(), sleep=sleepk,
+        now=lambda: statek["t"])
+    assert rck == 1 and "EMULATION_GUEST_SECRET" not in envk, rck
+    assert any("phase=teardown reason=kill" in ln
+               and "leaks=none" in ln for ln in linesk), linesk
+    assert any("controller-killed" in ln for ln in linesk), linesk
+    # guest-control verdict branches named, never masked
+    evb = dict(base_ev, pss_mb=512, killed=False,
+               monitor_failures=[], loop_failures=[],
+               credential_destroyed=False,
+               guest_liveness="silent", screen_latency_ms=9000,
+               screen_latency_bound_ms=5000)
+    gotb = log_agent.emulation_guest_verdict(
+        "android-emulator-kvm", evb)
+    for name in ("credential-not-destroyed", "guest-silent",
+                 "screen-latency-exceeded"):
+        assert name in gotb, (name, gotb)
+    assert log_agent.emulation_monitor_verdict(
+        ["stream-heartbeat"]) == ["monitor-missing:guest-liveness"]
+    assert log_agent.emulation_monitor_verdict(
+        ["emulation-controller", "stream-heartbeat",
+         "guest-liveness", "extra"]) == [
+        "monitor-controller-forbidden", "monitor-third-forbidden"]
+    # queue/admission/loop branches exact
+    q = log_agent.emulation_admission_queue(
+        [{"name": "a", "ram_mb": 2048, "vcpu": 4,
+          "route": "android-emulator-kvm"},
+         {"name": "b", "ram_mb": 512, "vcpu": 1, "route": "redroid"},
+         {"name": "c", "ram_mb": 512, "vcpu": 1, "route": "redroid"}],
+        16384, 4)
+    assert [x["verdict"] for x in q] == [
+        "admitted", "admission-queued-ram",
+        "admission-queued-ram"] and q[2]["position"] == 2, q
+    assert "admission-vcpu-insufficient" in \
+        log_agent.emulation_admission_verdict(emu, 16384, 1)
+    lv = log_agent.emulation_loop_verdicts(
+        {"emulator": True, "guest": True, "logcat": True,
+         "screen": False},
+        {"emulator": 0, "guest": 100, "logcat": 100,
+         "screen": 100}, 100, 30)
+    assert lv == ["emulator-silent", "screen-died"], lv
+    assert not log_agent.emulation_retry_allowed("boot", 1)
+    assert not log_agent.emulation_retry_allowed("start", 3)
+    assert log_agent.emulation_retry_allowed("start", 2)
+    # retry stops a live-but-failed start; empty secret leaks
+    state10, runner10, spawn10, sleep10 = _emu_fakes(
+        "android-emulator-kvm")
+    class FlakyProc:
+        def __init__(self): self.polls = 0; self.stopped = False
+        def poll(self):
+            self.polls += 1
+            return 1 if self.polls == 1 else None
+        def terminate(self): self.stopped = True
+        def wait(self, timeout=None): return 0
+        def kill(self): self.stopped = True
+    flaky = FlakyProc(); spawns10 = {"n": 0}
+    def flaky_spawn10(cmd):
+        spawns10["n"] += 1
+        return flaky if spawns10["n"] == 1 else spawn10(cmd)
+    ev10 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret",
+        runner=runner10, spawn=flaky_spawn10,
+        emit=lambda s, line: None,
+        control_lines=iter([
+            _emu_sign("wrong-secret", "f0", "tap 10 10"),
+            _emu_sign("emu-test-secret", "f1", "tap 10 10"),
+            _emu_sign("emu-test-secret", "f2", "quit")]),
+        sleep=sleep10, now=lambda: state10["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert ev10["start_attempts"] == 2 and flaky.stopped, ev10
+    state11, runner11, spawn11, sleep11 = _emu_fakes(
+        "android-emulator-kvm")
+    ev11 = log_agent.emulation_run(
+        _emu_decl("android-emulator-kvm"), "",
+        runner=runner11, spawn=spawn11,
+        emit=lambda s, line: None, control_lines=iter([]),
+        sleep=sleep11, now=lambda: state11["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "credential-alive" in ev11["teardown_leaks"], ev11
+    # PSS parse: real PSS figures only, exact command
+    seen_cmds = []
+    def _dumpsys(cmd, timeout=None):
+        seen_cmds.append(list(cmd))
+        return 0, b"Used RAM: 1,327,104K (1,048,576K used pss + 278,528K kernel)"
+    assert log_agent._emu_pss_mb(_dumpsys, "s") == 1024
+    assert seen_cmds == [["adb", "-s", "s", "shell", "dumpsys",
+                          "meminfo"]], seen_cmds
+    assert log_agent._emu_pss_mb(
+        lambda c, timeout=None: (0, b"TOTAL PSS: 524288"), "s") == 512
+    assert log_agent._emu_pss_mb(
+        lambda c, timeout=None: (0, b"Used RAM: 1,327,104K"),
+        "s") is None
+    assert log_agent._emu_pss_mb(
+        lambda c, timeout=None: (1, b""), "s") is None
+    # flip pin (#552): COMPLETE only on live verdicts proof,
+    # Known gaps line removed in the same motion
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    assert "[TPKG-EMU-07 \u00b7 COMPLETE \u00b7 live run " in funcs
+    assert "forced guest kill" in funcs
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "\n- #552 " not in "\n" + gaps
 
 
 # [utest->req~req-067~1]
@@ -25740,7 +26107,7 @@ def test_req067_emulation_grafana_control():
     funcs = open("docs/plan-functionalities.md").read()
     plan = open("PLAN.md").read()
     assert "TPKG-EMU-06 \u00b7 COMPLETE" in funcs
-    assert "125/136" in plan and "125/136" in funcs
+    assert "126/136" in plan and "126/136" in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "#551" not in gaps and "TPKG-EMU-06" not in gaps
     assert "assert len(lines) == 5, (src, len(lines))" not in wf
@@ -26116,6 +26483,14 @@ def _emu_fakes(route, fail=(), boot="1", stubborn=False):
         for token in fail:
             if token in joined:
                 return 1, b"forced failure"
+        if c[:1] == ["adb"] and state["procs"] and \
+                state["procs"][-1].dead and any(
+                    t in c for t in ("getprop", "screencap",
+                                     "logcat", "dumpsys",
+                                     "dmesg", "input")):
+            return 1, b"device offline"
+        if "dumpsys" in c:
+            return 0, b"TOTAL PSS: 524288\n"
         if c[:2] == ["uname", "-m"]:
             return 0, b"aarch64\n"
         if c[:2] == ["uname", "-a"]:
@@ -27024,13 +27399,13 @@ if apk == "hang.apk":
     funcs = open(os.path.join(
         root, "docs/plan-functionalities.md")).read()
     assert "TPKG-EMU-09 · COMPLETE" in funcs
-    assert "125/136" in plan and "125/136" in funcs
+    assert "126/136" in plan and "126/136" in funcs
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "#555" not in gaps and "TPKG-EMU-09" not in gaps
 
 
 if __name__ == "__main__":
-    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control(); test_req067_emulation_live_proof_record()
+    test_req067_emulation_blood_spike_route(); test_req067_emulation_verdicts_teardown(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control(); test_req067_emulation_live_proof_record()
     test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()

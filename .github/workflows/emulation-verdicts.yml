@@ -1,0 +1,168 @@
+name: emulation-verdicts
+# REQ-067 (#552) TPKG-EMU-07: verdicts/admission/teardown live
+# proof on android-emulator-kvm, no ROM. Normal run: two-monitor
+# line, guest-RAM/PSS admission, teardown reason=normal leaks=none.
+# Forced guest kill run: adb emu kill mid-control, death named
+# guest-died/emulator-died, teardown reason=failure leaks=none,
+# Grafana readback exact both runs. Push trigger scoped to the
+# feature branch because workflow_dispatch only indexes workflows
+# on the default branch; after merge, dispatch is the route.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/552-emu-verdicts-teardown]
+    paths: [.github/workflows/emulation-verdicts.yml, clean/log_agent.py]
+permissions:
+  contents: read
+concurrency:
+  group: emulation-verdicts-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  verdicts:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REQUIRE_GRAFANA: "1"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: kvm route config + probe tools
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          which sdkmanager adb
+          ls -l /dev/kvm
+          sudo chmod 666 /dev/kvm
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.config.json"))
+          emu = cfg["emulation"]
+          emu["enabled"] = True
+          emu["route"] = "android-emulator-kvm"
+          emu["input"] = {"mode": "adb"}
+          emu["screenshot"] = {"mode": "adb-screencap"}
+          emu["boot"]["stability_window_s"] = 60
+          # guest sources auto-added plantable=false (#551)
+          json.dump(cfg, open("/tmp/emu.config.json", "w"))
+          print("INPUTS OK kind=emulation-verdicts route=android-emulator-kvm")
+          PY
+          bash tools/validate-config.sh /tmp/emu.config.json
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "emulator" "platform-tools"
+      - name: normal teardown proof
+        timeout-minutes: 20
+        env:
+          RUN_ID: emu-verdicts-normal-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(openssl rand -hex 16)"
+          export EMU_CONTROL_FIFO=/tmp/emu-control.fifo
+          rm -f "$EMU_CONTROL_FIFO"; mkfifo "$EMU_CONTROL_FIFO"
+          exec 3<>"$EMU_CONTROL_FIFO"
+          python3 -u clean/log_agent.py emulation-route /tmp/emu.config.json > /tmp/emu-normal.out 2>&1 &
+          launcher=$!
+          for i in $(seq 1 120); do
+            grep -q "phase=boot boot_completed=true" /tmp/emu-normal.out && break
+            grep -q "EMU-VERDICT" /tmp/emu-normal.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          tail -n 50 /tmp/emu-normal.out
+          python3 - <<'PY' >&3
+          import hashlib, hmac, os
+          secret = os.environ["EMULATION_GUEST_SECRET"]
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          sign("w0", "tap 10 10", key="wrong-secret")
+          sign("w1", "tap 360 640")
+          sign("w2", "screenshot")
+          sign("w3", "probe")
+          sign("w4", "quit")
+          PY
+          rc=0
+          wait "$launcher" || rc=$?
+          cat /tmp/emu-normal.out
+          echo "launcher rc=$rc"
+          grep -q "phase=monitors count=2" /tmp/emu-normal.out
+          grep -q "phase=admission ram_mb=2048 pss_mb=" /tmp/emu-normal.out
+          grep -q "phase=loops verdicts=none" /tmp/emu-normal.out
+          grep -q "phase=teardown reason=normal overlay=discarded credential=destroyed tunnel=closed leaks=none" /tmp/emu-normal.out
+          grep -q "EMU-VERDICT route=android-emulator-kvm verdict=pass" /tmp/emu-normal.out
+          grep -q "phase=grafana readback=exact" /tmp/emu-normal.out
+          test "$rc" -eq 0
+      - name: forced guest kill proof
+        timeout-minutes: 20
+        env:
+          RUN_ID: emu-verdicts-kill-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(openssl rand -hex 16)"
+          export EMU_CONTROL_FIFO=/tmp/emu-control.fifo
+          rm -f "$EMU_CONTROL_FIFO"; mkfifo "$EMU_CONTROL_FIFO"
+          exec 3<>"$EMU_CONTROL_FIFO"
+          python3 -u clean/log_agent.py emulation-route /tmp/emu.config.json > /tmp/emu-kill.out 2>&1 &
+          launcher=$!
+          for i in $(seq 1 120); do
+            grep -q "phase=boot boot_completed=true" /tmp/emu-kill.out && break
+            grep -q "EMU-VERDICT" /tmp/emu-kill.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          tail -n 50 /tmp/emu-kill.out
+          python3 - <<'PY' >&3
+          import hashlib, hmac, os
+          secret = os.environ["EMULATION_GUEST_SECRET"]
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          sign("k0", "tap 10 10", key="wrong-secret")
+          sign("k1", "tap 360 640")
+          PY
+          for i in $(seq 1 60); do
+            grep -q "ack=control-ack-tap" /tmp/emu-kill.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          grep -q "ack=control-ack-tap" /tmp/emu-kill.out
+          adb -s emulator-5554 emu kill
+          echo "forced guest kill sent"
+          sleep 5
+          python3 - <<'PY' >&3
+          import hashlib, hmac, os
+          secret = os.environ["EMULATION_GUEST_SECRET"]
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          sign("k2", "probe")
+          sign("k3", "quit")
+          PY
+          rc=0
+          wait "$launcher" || rc=$?
+          cat /tmp/emu-kill.out
+          echo "launcher rc=$rc"
+          grep -q "guest-died" /tmp/emu-kill.out
+          grep -q "emulator-died" /tmp/emu-kill.out
+          grep -q "phase=teardown reason=failure overlay=discarded credential=destroyed tunnel=closed leaks=none" /tmp/emu-kill.out
+          grep -q "EMU-VERDICT route=android-emulator-kvm verdict=fail" /tmp/emu-kill.out
+          grep -q "phase=grafana readback=exact" /tmp/emu-kill.out
+          test "$rc" -ne 0
