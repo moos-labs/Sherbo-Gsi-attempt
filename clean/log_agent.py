@@ -6769,7 +6769,6 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
               emu["boot"]["stability_window_s"]),
           "stability_probes": 0, "anr_count": 0,
           "responsive_failures": 0, "logcat_ok": True,
-          "warm_boot_s": None, "credential_destroyed": False}
           "warm_boot_s": None, "credential_destroyed": False,
           "guest_liveness": "silent", "screen_latency_ms": 0,
           "screen_latency_bound_ms": int(
