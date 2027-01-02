@@ -7892,7 +7892,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/qemu-tcg-route.yml": [20, 2, 2, 10, 15],
         ".github/workflows/blood-spike-route.yml": [30, 2, 5, 20, 10],
         ".github/workflows/emulation-routes.yml":
-            [30, 2, 5, 20, 30, 2, 10, 15],
+            [30, 2, 5, 20, 5, 30, 2, 10, 15, 5],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
@@ -9108,7 +9108,7 @@ def test_mutmut_holes_139():
 # [utest->req~req-017~1,req~req-052~1]
 def test_validate_config_shell_137():
     # #137 shell denominator: every reject site in
-    # tools/validate-config.sh (65) plus the CONFIG OK path is
+    # tools/validate-config.sh (66) plus the CONFIG OK path is
     # exercised by name; a new site without a case reds the count.
     import copy, json, re, subprocess, tempfile
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -9117,7 +9117,7 @@ def test_validate_config_shell_137():
                       if not l.lstrip().startswith("#"))
     sites = len(re.findall(
         r'(?:^|\s|&&|\|\|)reject\s|echo "REJECT: [a-z]', code, re.M))
-    assert sites == 66, sites
+    assert sites == 67, sites
     base = json.load(open(os.path.join(root, "attempt.config.json")))
     def run(cfg=None, args=None, raw=None):
         if args is not None:
@@ -9267,6 +9267,13 @@ def test_validate_config_shell_137():
             ("config-emulation-logs-source",
              lambda c: c["emulation"]["logs"].update(
                  host_source="github-runner")),
+            ("config-emulation-logs-source guest-plantable=false",
+             lambda c: (c["emulation"].update(enabled=True),
+                        c.update(sources=[
+                            {"name": "emulator",
+                             "plantable": True},
+                            {"name": "github-runner",
+                             "plantable": False}]))),
             ("config-emulation-image",
              lambda c: c["emulation"]["image"].update(
                  version="latest")),
@@ -25503,6 +25510,331 @@ def test_req067_emulation_redroid_probe():
     assert "\n- #549 " not in "\n" + gaps
 
 
+
+# [utest->req~req-067~1]
+def test_req067_emulation_grafana_control():
+    # #551 TPKG-EMU-06: enabled route adds emulator/guest-kernel/
+    # guest-logcat plantable=false (panels + owner selector +
+    # challenge last-5 incl. guest), guest liveness separate from
+    # stream heartbeat, full control (root shell, post-boot input,
+    # kill/restart), per-attempt credential destroyed at teardown,
+    # unauthenticated/wrong/replay rejected by distinct names,
+    # screen frame metadata in Grafana + bytes over the control
+    # channel + latency bound verdict. Made-to-fail by name.
+    import copy, hashlib, json, subprocess, tempfile
+    import log_agent
+    guest = ["emulator", "guest-kernel", "guest-logcat"]
+    # sources: enabled adds the three guest sources plantable=false
+    cfg = _full_cfg(); cfg["emulation"] = _emu_decl(
+        "android-emulator-kvm")
+    assert [s["name"] for s in cfg["sources"]] == ["github-runner"]
+    eff = log_agent._validate_config(copy.deepcopy(cfg))
+    assert eff["sources"] == [
+        {"name": "github-runner", "plantable": True}] + [
+        {"name": n, "plantable": False} for n in guest], eff["sources"]
+    # already-declared guest sources are not duplicated
+    cfg2 = copy.deepcopy(cfg)
+    cfg2["sources"] += [{"name": n, "plantable": False}
+                        for n in guest]
+    assert log_agent._validate_config(cfg2)["sources"] == \
+        eff["sources"]
+    # disabled creates nothing
+    cfg3 = _full_cfg()
+    assert log_agent._validate_config(cfg3)["sources"] == \
+        cfg3["sources"]
+    # guest source plantable=true rejects by name, both validators
+    cfg4 = copy.deepcopy(cfg)
+    cfg4["sources"] = [{"name": "emulator", "plantable": True},
+                       {"name": "github-runner",
+                        "plantable": False}]
+    try:
+        log_agent._validate_config(copy.deepcopy(cfg4))
+    except RuntimeError as e:
+        assert "config-emulation-logs-source" in str(e), e
+    else:
+        raise AssertionError("plantable guest source accepted")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as f:
+        json.dump(cfg4, f); bad_path = f.name
+    r = subprocess.run(["bash", "tools/validate-config.sh", bad_path],
+                       cwd=root, capture_output=True, text=True)
+    assert r.returncode != 0 and \
+        "config-emulation-logs-source" in r.stdout, r.stdout
+    # owner selector admits exactly the effective sources + audit
+    sel = log_agent.owner_read_selector(eff["sources"])
+    for n in guest + ["github-runner"]:
+        assert n in sel, sel
+    # challenge frame carries guest sources; last-5 reads each guest
+    frame = log_agent.challenge_frame(
+        "chal-secret", "run-1", "n1", 1, 100,
+        [s["name"] for s in eff["sources"]])
+    parsed = log_agent.challenge_parse(frame, "chal-secret", "run-1")
+    assert parsed["sources"] == ["github-runner"] + guest
+    saved_query = log_agent.query
+    try:
+        log_agent.query = lambda source, token, end_ns=None, \
+            run=None: [(i, f"{source} line{i}") for i in range(8)]
+        for n in guest:
+            assert log_agent.last5(n, "tok", 0, "run-1") == \
+                [f"{n} line{i}" for i in range(3, 8)]
+    finally:
+        log_agent.query = saved_query
+    # control auth: unauthenticated / wrong / replay distinct names
+    emu = _emu_decl("android-emulator-kvm")
+    secret, seen = "emu-test-secret", set()
+    for line, want in (
+            ("u1 - tap 1 1", "control-unauthenticated"),
+            (_emu_sign("wrong-secret", "u2", "tap 1 1"),
+             "control-wrong-credential")):
+        name, argv, _ = log_agent.emulation_control_parse(
+            emu, "emulator-5554", line, secret, seen)
+        assert name == want and argv is None, (want, name)
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, "emulator-5554",
+        _emu_sign(secret, "u3", "tap 1 1"), secret, seen)
+    assert name == "control-ack-tap"
+    name, argv, _ = log_agent.emulation_control_parse(
+        emu, "emulator-5554",
+        _emu_sign(secret, "u3", "tap 1 1"), secret, seen)
+    assert name == "control-replay" and argv is None
+    # full control verbs: root shell + kill/restart parse by name
+    for cmd, want in (("root-shell id", "control-ack-root-shell"),
+                      ("kill-guest", "control-ack-kill-guest"),
+                      ("restart-guest", "control-ack-restart-guest")):
+        name, argv, _ = log_agent.emulation_control_parse(
+            emu, "emulator-5554",
+            _emu_sign(secret, "v-" + want, cmd), secret, seen)
+        assert name == want, (cmd, name)
+        if want == "control-ack-root-shell":
+            assert argv == ["adb", "-s", "emulator-5554", "shell",
+                            "su", "0", "id"], argv
+    # guest verdict gates: liveness, credential, screen latency
+    ev = {"probe_failures": [], "admission_failures": [],
+          "install_ok": True, "launch_ok": True,
+          "boot_completed": True, "snapshot_ok": True,
+          "first_frame_bytes": 2008, "input_ack": True,
+          "screenshot_bytes": 2008, "logcat_lines": 2,
+          "kernel_lines": 2, "control_acks": 3,
+          "unauth_rejected": True, "grafana_readback": True,
+          "guest_alive": True, "timed_out": False,
+          "teardown_leaks": [], "credential_destroyed": True,
+          "guest_liveness": "alive", "screen_latency_ms": 10,
+          "screen_latency_bound_ms": 5000}
+    assert log_agent.emulation_guest_verdict(
+        "android-emulator-kvm", ev) == []
+    for key, value, want in (
+            ("credential_destroyed", False,
+             "credential-not-destroyed"),
+            ("guest_liveness", "silent", "guest-silent"),
+            ("screen_latency_ms", 9000,
+             "screen-latency-exceeded")):
+        bad = dict(ev); bad[key] = value
+        got = log_agent.emulation_guest_verdict(
+            "android-emulator-kvm", bad)
+        assert want in got, (want, got)
+    # live-shaped run: frame bytes over control channel, frame
+    # metadata emitted, guest liveness separate, kill/restart acked
+    frames = []
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    emitted = []
+    control = [
+        "w0 - tap 10 10",
+        _emu_sign("wrong-secret", "w1", "tap 10 10"),
+        _emu_sign(secret, "w2", "tap 360 640"),
+        _emu_sign(secret, "w2", "tap 360 640"),
+        _emu_sign(secret, "w3", "root-shell id"),
+        _emu_sign(secret, "w4", "screenshot"),
+        _emu_sign(secret, "w5", "kill-guest"),
+        _emu_sign(secret, "w6", "restart-guest"),
+        _emu_sign(secret, "w7", "shell echo after-restart"),
+        _emu_sign(secret, "w8", "quit"),
+    ]
+    ev = log_agent.emulation_run(
+        emu, secret, runner=runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        control_lines=iter(control), sleep=sleep,
+        now=lambda: state["t"], host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: (
+            ("emulator", line) in emitted and
+            any(src == "guest-logcat" and
+                l.startswith("logcat: ") for src, l in emitted) and
+            any(src == "guest-kernel" and
+                l.startswith("kernel: ") for src, l in emitted)),
+        frame_sink=lambda nonce, data: frames.append((nonce, data)))
+    assert ev["failures"] == [], ev
+    assert ev["guest_liveness"] == "alive", ev
+    assert ev["credential_destroyed"] is True
+    assert frames and frames[0][0] == "w4" and \
+        frames[0][1].startswith(b"\x89PNG"), frames
+    lines = [line for _, line in emitted]
+    meta = [l for l in lines if "phase=screen-frame" in l]
+    assert meta and "format=png" in meta[-1] and \
+        "width=720" in meta[-1] and "height=1280" in meta[-1] and \
+        "sha256=" + hashlib.sha256(frames[0][1]).hexdigest() \
+        in meta[-1] and "latency_ms=" in meta[-1] and \
+        "bound_ms=5000" in meta[-1] and \
+        "verdict=pass" in meta[-1], meta
+    assert any("phase=guest-liveness" in l and
+               "verdict=alive" in l and
+               "stream_heartbeat=separate" in l for l in lines), lines
+    for ack in ("control-unauthenticated",
+                "control-wrong-credential", "control-replay",
+                "control-ack-root-shell", "control-ack-kill-guest",
+                "control-ack-restart-guest"):
+        assert any("ack=" + ack in l for l in lines), (ack, lines)
+    # guest silence: clock jumps past the bound with no guest
+    # evidence -> guest-silent by name, stream heartbeat separate
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    emitted = []
+    def slow_control():
+        state["t"] += 1000  # guest evidence ages past the bound
+        yield _emu_sign(secret, "s1", "quit")
+    ev = log_agent.emulation_run(
+        emu, secret, runner=runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        control_lines=slow_control(),
+        sleep=sleep, now=lambda: state["t"],
+        host_ram_mb=16384, host_vcpu=4,
+        readback=lambda line: True)
+    assert "guest-silent" in ev["failures"], ev
+    assert ev["guest_liveness"] == "silent"
+    # CLI destroys the per-attempt credential in the env it was given
+    cfg5 = _full_cfg(); cfg5["emulation"] = emu
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False) as f:
+        json.dump(cfg5, f); cfg_path = f.name
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    env = {"EMULATION_GUEST_SECRET": secret}
+    rc = log_agent.emulation_route_cli(
+        [cfg_path], env, runner=runner, spawn=spawn,
+        emit=lambda s, line: None, readback=lambda line: True,
+        control_lines=iter([
+            "c0 - tap 1 1",
+            _emu_sign(secret, "c1", "tap 360 640"),
+            _emu_sign(secret, "c2", "screenshot"),
+            _emu_sign(secret, "c3", "quit")]),
+        sleep=sleep, now=lambda: state["t"])
+    assert rc == 0, rc
+    assert "EMULATION_GUEST_SECRET" not in env, env
+    # redroid kill/restart + root-shell adb-root fallback covered
+    ev, state, emitted = _emu_run("redroid", control=[
+        "r0 - tap 1 1",
+        _emu_sign(secret, "r1", "kill-guest"),
+        _emu_sign(secret, "r2", "restart-guest"),
+        _emu_sign(secret, "r3", "root-shell id"),
+        _emu_sign(secret, "r4", "quit")])
+    assert ev["failures"] == [], ev
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    def su_fail_runner(cmd, timeout=None):
+        if "su" in cmd:
+            return 1, b"su: not found"
+        return runner(cmd, timeout=timeout)
+    emitted = []
+    ev = log_agent.emulation_run(
+        emu, secret, runner=su_fail_runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        control_lines=iter([
+            "f0 - tap 1 1",
+            _emu_sign(secret, "f1", "root-shell id"),
+            _emu_sign(secret, "f2", "quit")]),
+        sleep=sleep, now=lambda: state["t"], host_ram_mb=16384,
+        host_vcpu=4, readback=lambda line: True)
+    assert ev["failures"] == [], ev
+    assert any(c[-1] == "root" for c in state["cmds"]), state["cmds"]
+    # screen latency over bound verdicts fail by name
+    emu_slow = copy.deepcopy(emu)
+    emu_slow["control"]["screen_latency_bound_ms"] = 100
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    shots = [0]
+    def slow_runner(cmd, timeout=None):
+        if "screencap" in cmd:
+            shots[0] += 1
+            if shots[0] >= 3:
+                state["t"] += 1
+        return runner(cmd, timeout=timeout)
+    emitted = []
+    ev = log_agent.emulation_run(
+        emu_slow, secret, runner=slow_runner, spawn=spawn,
+        emit=lambda s, line: emitted.append((s, line)),
+        control_lines=iter([
+            "g0 - tap 1 1",
+            _emu_sign(secret, "g1", "screenshot"),
+            _emu_sign(secret, "g2", "quit")]),
+        sleep=sleep, now=lambda: state["t"], host_ram_mb=16384,
+        host_vcpu=4, readback=lambda line: True)
+    assert "screen-latency-exceeded" in ev["failures"], ev
+    assert any("phase=screen-frame" in l and "verdict=fail" in l
+               for _, l in emitted), emitted
+    # CLI default Grafana readback: three sources exact-shape
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    emitted = []
+    saved_query = log_agent.query
+    try:
+        def fake_query(source, token, end_ns=None, run=None):
+            if source == "emulator":
+                return [(0, l + f" run={log_agent.RUN} mono=0")
+                        for src, l in emitted if src == "emulator"]
+            return [(0, f"{source.split('-')[1]}: line "
+                        f"run={log_agent.RUN} mono=0")]
+        log_agent.query = fake_query
+        env = {"EMULATION_GUEST_SECRET": secret,
+               "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "REQUIRE_GRAFANA": "1"}
+        rc = log_agent.emulation_route_cli(
+            [cfg_path], env, runner=runner, spawn=spawn,
+            emit=lambda s, line: emitted.append((s, line)),
+            control_lines=iter([
+                "h0 - tap 1 1",
+                _emu_sign(secret, "h1", "screenshot"),
+                _emu_sign(secret, "h2", "quit")]),
+            sleep=sleep, now=lambda: state["t"])
+    finally:
+        log_agent.query = saved_query
+    assert rc == 0, (rc, emitted[-3:])
+    assert "EMULATION_GUEST_SECRET" not in env
+    # restart spawn OSError acked not-ok, never masked
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    spawns = [0]
+    def flaky_spawn(cmd):
+        spawns[0] += 1
+        if spawns[0] >= 3:
+            raise OSError("spawn denied")
+        return spawn(cmd)
+    ev = log_agent.emulation_run(
+        emu, secret, runner=runner, spawn=flaky_spawn,
+        emit=lambda s, line: None,
+        control_lines=iter([
+            "i0 - tap 1 1",
+            _emu_sign(secret, "i1", "kill-guest"),
+            _emu_sign(secret, "i2", "restart-guest"),
+            _emu_sign(secret, "i3", "quit")]),
+        sleep=sleep, now=lambda: state["t"], host_ram_mb=16384,
+        host_vcpu=4, readback=lambda line: True)
+    assert ev["guest_alive"] is False, ev
+    # CLI default readback exhausts retries -> named missing, rc 1
+    state, runner, spawn, sleep = _emu_fakes("android-emulator-kvm")
+    saved_query, saved_sleep = log_agent.query, log_agent.time.sleep
+    try:
+        log_agent.query = lambda *a, **k: []
+        log_agent.time.sleep = lambda s: None
+        env = {"EMULATION_GUEST_SECRET": secret,
+               "LOKI_WRITE_TOKEN": "w", "LOKI_READ_TOKEN": "r",
+               "REQUIRE_GRAFANA": "1"}
+        rc = log_agent.emulation_route_cli(
+            [cfg_path], env, runner=runner, spawn=spawn,
+            emit=lambda s, line: None,
+            control_lines=iter([
+                "j0 - tap 1 1",
+                _emu_sign(secret, "j1", "quit")]),
+            sleep=sleep, now=lambda: state["t"])
+    finally:
+        log_agent.query = saved_query
+        log_agent.time.sleep = saved_sleep
+    assert rc == 1, rc
+
+
+
 def _emu_decl(route):
     import copy, log_agent
     emu = copy.deepcopy(log_agent.EMULATION_DEFAULT)
@@ -25552,7 +25884,10 @@ class _EmuProc:
 
 def _emu_fakes(route, fail=(), boot="1", stubborn=False):
     state = {"cmds": [], "alive": False, "t": 0.0, "procs": []}
-    png = b"\x89PNG\r\n\x1a\n" + b"x" * 2000
+    png = (b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big")
+           + b"IHDR" + (720).to_bytes(4, "big")
+           + (1280).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+           + b"\x00\x00\x00\x00" + b"x" * 2000)
 
     def runner(cmd, timeout=None):
         state["cmds"].append(list(cmd))
@@ -25737,7 +26072,7 @@ def _emu_route_cases(route):
     assert name == "control-replay" and argv is None
     for line, want in (
             (_emu_sign("wrong", "a2", "tap 1 1"),
-             "control-unauthenticated"),
+             "control-wrong-credential"),
             ("garbage", "control-malformed"),
             (_emu_sign(secret, "a3", "bogus x"),
              "control-unknown-command"),
@@ -26475,7 +26810,7 @@ if apk == "hang.apk":
 
 
 if __name__ == "__main__":
-    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe()
+    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control()
     test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()

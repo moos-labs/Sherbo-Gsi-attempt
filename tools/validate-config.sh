@@ -465,6 +465,17 @@ if jqok 'has("emulation")'; then
       <<<"$emu_json" >/dev/null 2>&1; then
     reject "config-emulation-logs-source"
   fi
+  # #551: guest sources plantable=false when emulation enabled
+  if jqok '.emulation.enabled == true' && jq -e '
+      [.sources[]? | select(
+        ((type == "string" and (. == "emulator"
+           or . == "guest-kernel" or . == "guest-logcat"))
+         or (type == "object" and (.plantable // true) == true
+           and (.name == "emulator" or .name == "guest-kernel"
+                or .name == "guest-logcat"))))] | length > 0' \
+      "$cfg" >/dev/null 2>&1; then
+    reject "config-emulation-logs-source guest-plantable=false"
+  fi
   emuok '(.route // "") as $route | def vars: {"simulator":["robolectric-android-all",["jar"]],
       "redroid":["redroid-android13",["container-image"]],
       "android-emulator-kvm":["google-atd-api35",["system-image"]],
