@@ -3504,7 +3504,7 @@ def control_parse(body, secret, run, seen, seen_lock=None):
     if not hmac.compare_digest(
             sig, control_sign(secret, run, nonce, command)):
         raise RuntimeError(
-            f"REJECT runner-control-wrong-credential nonce={nonce}")
+            f"REJECT runner-control-unauthenticated nonce={nonce}")
     # atomic check-and-add: same nonce on tunnel + fallback
     # concurrently executes exactly once (cross-channel replay)
     with seen_lock or contextlib.nullcontext():
@@ -5132,7 +5132,7 @@ def control_credential_verify(bootstrap, run, presented, revoked=False):
     if not hmac.compare_digest(
             presented or "", control_credential(bootstrap, run)):
         raise RuntimeError(
-            f"REJECT runner-control-wrong-credential run={run}")
+            f"REJECT runner-control-unauthenticated run={run}")
     return True
 
 def control_verdicts(run, decl, last_beat_s, now_s, latency_samples,
@@ -6531,7 +6531,7 @@ def emulation_control_parse(emu, serial, line, secret, seen):
     want = hmac.new(secret.encode(), f"{nonce} {cmd}".encode(),
                     hashlib.sha256).hexdigest()
     if mac == "-":
-        return "control-wrong-credential", None, nonce
+        return "control-unauthenticated", None, nonce
     if not hmac.compare_digest(mac, want):
         return "control-wrong-credential", None, nonce
     if nonce in seen:
@@ -6902,8 +6902,8 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
                 emu, serial, raw, secret, seen)
             emit("emulator", f"EMU route={route} phase=control "
                  f"ack={name}")
-            if name in ("control-wrong-credential",
-                        "control-wrong-credential",
+            if name in ("control-unauthenticated",
+                        "control-unauthenticated",
                         "control-replay"):
                 ev["unauth_rejected"] = True
             if name.startswith("control-ack-"):

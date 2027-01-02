@@ -19752,7 +19752,7 @@ def test_runner_control_489_auth_replay_silence():
     try:
         log_agent.control_parse(bad, secret, run, seen); assert False
     except RuntimeError as e:
-        assert "runner-control-wrong-credential" in str(e), e
+        assert "runner-control-unauthenticated" in str(e), e
     # wrong run rejects by name even with valid sig for that run
     sig2 = log_agent.control_sign(secret, "other-run", "n3", "echo hi")
     wrong = f"RUNNER-CONTROL run=other-run nonce=n3 sig={sig2}\n```\necho hi\n```"
@@ -19817,7 +19817,7 @@ def test_runner_control_489_agent_fake_github():
     assert "RUNNER-CONTROL ready" in text, text
     assert "RUNNER-CONTROL heartbeat" in text, text
     assert "live-5" in text, text
-    assert "runner-control-wrong-credential" in text, text
+    assert "runner-control-unauthenticated" in text, text
     assert "pwned" not in text, text
     assert "RUNNER-CONTROL done nonce=a1 rc=0" in text, text
     assert replied and "nonce=a1 rc=0" in replied[0], replied
@@ -20140,7 +20140,7 @@ def test_req064_tunnel_ws_transport_auth():
             conn.sendall(log_agent.ws_encode_frame(
                 payload, opcode=10, mask_key=b"\x05\x06\x07\x08"))
             op, payload = log_agent.ws_recv_frame(conn, expect_masked=False)
-        assert b"runner-control-wrong-credential" in payload, payload
+        assert b"runner-control-unauthenticated" in payload, payload
         conn.close()
         time.sleep(0.3)
         text = "\n".join(lines)
@@ -20971,7 +20971,7 @@ def test_req064_fallback_pagination_run_id():
     text = "\n".join(pushed)
     assert "paged-499" in text, text
     assert "pwned-499" not in text, text
-    assert "runner-control-wrong-credential" in text, text
+    assert "runner-control-unauthenticated" in text, text
     assert "route=signed-comment-fallback" in text, text
     assert "latency=not-sub-second" in text, text
     for kind in ("ready", "heartbeat", "exec", "out", "done", "end"):
@@ -21064,7 +21064,7 @@ def test_req064_controller_auto_create_teardown():
     assert log_agent.control_credential_verify(
         "bootstrap-test", "run-1-1", cred1) is True
     for presented, revoked, name in (
-            (cred2, False, "runner-control-wrong-credential"),
+            (cred2, False, "runner-control-unauthenticated"),
             (cred1, True, "runner-control-credential-revoked")):
         try:
             log_agent.control_credential_verify(
@@ -25617,7 +25617,7 @@ def test_req067_emulation_live_proof_record():
         "probe-failure": "kvm-accel-unusable",
         "guest-kill": "guest-died",
         "logcat-stop": "logcat-stopped",
-        "unauthenticated": "control-wrong-credential"}, negatives
+        "unauthenticated": "control-unauthenticated"}, negatives
     # template-only filled config: default route, declared window,
     # sources exact, both validators accept it as filled
     cfg = log_agent.load_config(os.path.join(
@@ -25795,9 +25795,9 @@ def test_req067_emulation_grafana_control():
     emu = _emu_decl("android-emulator-kvm")
     secret, seen = "emu-test-secret", set()
     for line, want in (
-            ("u1 - tap 1 1", "control-wrong-credential"),
+            ("u1 - tap 1 1", "control-unauthenticated"),
             (_emu_sign("wrong-secret", "u2", "tap 1 1"),
-             "control-wrong-credential")):
+             "control-unauthenticated")):
         name, argv, _ = log_agent.emulation_control_parse(
             emu, "emulator-5554", line, secret, seen)
         assert name == want and argv is None, (want, name)
@@ -25885,8 +25885,8 @@ def test_req067_emulation_grafana_control():
     assert any("phase=guest-liveness" in l and
                "verdict=alive" in l and
                "stream_heartbeat=separate" in l for l in lines), lines
-    for ack in ("control-wrong-credential",
-                "control-wrong-credential", "control-replay",
+    for ack in ("control-unauthenticated",
+                "control-unauthenticated", "control-replay",
                 "control-ack-root-shell", "control-ack-kill-guest",
                 "control-ack-restart-guest"):
         assert any("ack=" + ack in l for l in lines), (ack, lines)
@@ -26279,7 +26279,7 @@ def _emu_route_cases(route):
     assert name == "control-replay" and argv is None
     for line, want in (
             (_emu_sign("wrong", "a2", "tap 1 1"),
-             "control-wrong-credential"),
+             "control-unauthenticated"),
             ("garbage", "control-malformed"),
             (_emu_sign(secret, "a3", "bogus x"),
              "control-unknown-command"),

@@ -31,7 +31,7 @@ destroyed at teardown.
    # NEGATIVE case=probe-failure rejected=kvm-accel-unusable
    # NEGATIVE case=guest-kill rejected=guest-died
    # NEGATIVE case=logcat-stop rejected=logcat-stopped
-   # NEGATIVE case=unauthenticated rejected=control-wrong-credential
+   # NEGATIVE case=unauthenticated rejected=control-unauthenticated
    # NEGATIVES verdict=pass cases=6
    ```
 
@@ -75,7 +75,7 @@ The negative set runs in the same workflow, each rejected by name:
 bad route (`config-emulation-route`) and bad arch
 (`config-emulation-route-arch`) by both validators, probe failure
 (`probe-failed:kvm-accel-unusable`), an unauthenticated control line
-in the main run (`ack=control-wrong-credential`, while signed
+in the main run (`ack=control-unauthenticated`, while signed
 tap/type/key/screenshot/shell/quit ack), and two live short-window
 runs where the guest is killed mid-stability (`guest-died`) and
 logd is stopped mid-stability (`logcat-stopped`). The setup step
