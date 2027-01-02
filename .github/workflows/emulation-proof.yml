@@ -94,6 +94,7 @@ jobs:
                              hashlib.sha256).hexdigest()
               print(f"{nonce} {mac} {cmd}", flush=True)
           if sys.argv[1] == "full":
+              print("wu - tap 10 10", flush=True)
               sign("w0", "tap 10 10", key="wrong-secret")
               sign("w1", "tap 360 640")
               sign("w2", "type hello emu")
@@ -138,6 +139,7 @@ jobs:
           grep -q "phase=stability probes=" /tmp/emu-route.out
           grep -q "anr_count=0" /tmp/emu-route.out
           grep -q "stability_window_s=900" /tmp/emu-route.out
+          grep -q "ack=control-unauthenticated" /tmp/emu-route.out
           grep -q "ack=control-wrong-credential" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
           test "$rc" -eq 0

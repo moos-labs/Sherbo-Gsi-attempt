@@ -6729,11 +6729,14 @@ def emulation_negative_set(emu, secret):
     out.append(("logcat-stop",
                 "logcat-stopped" if not stopped["logcat_ok"]
                 else "not-rejected"))
-    mac = hmac.new(b"wrong-secret", b"n0 tap 10 10",
-                   hashlib.sha256).hexdigest()
-    name, _argv, _nonce = emulation_control_parse(
-        emu, "emulator-5554", f"n0 {mac} tap 10 10", secret, set())
-    out.append(("unauthenticated", name))
+    for case, frame in (
+            ("unauthenticated", "n0 - tap 10 10"),
+            ("wrong-credential", "n1 " + hmac.new(
+                b"wrong-secret", b"n1 tap 10 10",
+                hashlib.sha256).hexdigest() + " tap 10 10")):
+        name, _argv, _nonce = emulation_control_parse(
+            emu, "emulator-5554", frame, secret, set())
+        out.append((case, name))
     return out
 
 def emulation_negatives_cli(argv, env):
