@@ -25668,6 +25668,30 @@ def test_req067_emulation_live_proof_record():
         log_agent._validate_emulation = orig_validate
     assert weakened["bad-route"] == "not-rejected", weakened
     assert weakened["bad-arch"] == "not-rejected", weakened
+    # rendered-frame failure counts unresponsive by name
+    def noframe_runner(cmd, timeout=None):
+        if "screencap" in cmd:
+            return 1, b"no frame"
+        return ok_runner(cmd, timeout)
+    assert stab(noframe_runner)["responsive_failures"] >= 1
+    # negatives CLI with no argv uses the default declaration;
+    # __main__ dispatch rejects missing secret by name
+    assert log_agent.emulation_negatives_cli(
+        [], {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 0
+    import runpy as _runpy2
+    _argv2, _env2 = sys.argv, dict(os.environ)
+    try:
+        sys.argv = ["clean/log_agent.py", "emulation-negatives"]
+        os.environ.pop("EMULATION_GUEST_SECRET", None)
+        try:
+            _runpy2.run_path("clean/log_agent.py",
+                             run_name="__main__")
+            raise AssertionError("dispatch did not exit")
+        except SystemExit as _e2:
+            assert _e2.code == 1, _e2.code
+    finally:
+        sys.argv = _argv2
+        os.environ.clear(); os.environ.update(_env2)
     # dead host process alone names guest-died, probes stop early
     dead_proc = _EmuProc(); dead_proc.dead = True
     assert stab(ok_runner, proc=dead_proc)["guest_alive"] is False
