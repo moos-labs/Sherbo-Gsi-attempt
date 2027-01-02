@@ -2630,7 +2630,7 @@ def test_tpkg_tpkg_test_03_complete():
         "tools/mutmut_parallel_plan.py": 59,
         "tools/validate_dispatch_inputs.py": 37,
         "tools/mutmut_grafana.py": 840,  # #477 ETA exact
-        "tools/mutmut_runner.py": 792,
+        "tools/mutmut_runner.py": 826,
         "tools/mutmut_silence_watchdog.py": 146,
     }, gate.DENOMINATORS
     for rel, pinned in gate.DENOMINATORS.items():
@@ -8075,11 +8075,17 @@ def _kill_207_proof52176997157_runner_exact_body():
         fake_cache.set_cached_test_time = \
             lambda *a: None
         fake_cache.update_line_numbers = lambda f: None
-        fake_cache.get_cached_mutation_statuses = (
-            lambda filename, mids, tests_hash:
-            dict(cached))
-        fake_cache.update_mutant_status = (
-            lambda **kw: updates.append(kw))
+        # #477: exact-reader seam, stateful so terminal
+        # reconciliation reads the updates back exact
+        state = dict(cached)
+        def fake_exact(filename, mids, tests_hash,
+                       cache_path=".mutmut-cache"):
+            return {m: state.get(m, "untested")
+                    for m in mids}
+        def fake_update(**kw):
+            updates.append(kw)
+            state[kw["mutation_id"]] = kw["status"]
+        fake_cache.update_mutant_status = fake_update
         fake.cache = fake_cache
         results = list(fork_results)
         def fake_forked(nodeids, timeout_s, cap_s=300.0,
@@ -8095,11 +8101,13 @@ def _kill_207_proof52176997157_runner_exact_body():
         saved_forked = mr.run_tests_forked
         saved_capture = mr.capture_sites
         saved_mutated = mr.mutated_source
+        saved_exact = mr.cached_statuses_exact
         saved_waitpid = os.waitpid
         saved_slots = os.environ.get("MUTMUT_BASELINE_SLOTS")
         sys.modules["mutmut"] = fake
         sys.modules["mutmut.cache"] = fake_cache
         mr.run_tests_forked = fake_forked
+        mr.cached_statuses_exact = fake_exact
         mr.capture_sites = (
             lambda filename, source, config=None: (None, [
                 (m.line_number, m.index, m.line, None,
@@ -8130,6 +8138,7 @@ def _kill_207_proof52176997157_runner_exact_body():
             mr.run_tests_forked = saved_forked
             mr.capture_sites = saved_capture
             mr.mutated_source = saved_mutated
+            mr.cached_statuses_exact = saved_exact
             os.waitpid = saved_waitpid
             for k, mod in saved_modules.items():
                 if mod is None:
@@ -8922,10 +8931,15 @@ def test_kill_207_smoke52266220316_runner_exact():
         fake_cache.hash_of_tests = lambda dirs: "h"
         fake_cache.set_cached_test_time = lambda *a: None
         fake_cache.update_line_numbers = lambda f: None
-        fake_cache.get_cached_mutation_statuses = (
-            lambda filename, mids, tests_hash: {})
-        fake_cache.update_mutant_status = (
-            lambda **kw: updates.append(kw))
+        state = {}
+        def fake_exact(filename, mids, tests_hash,
+                       cache_path=".mutmut-cache"):
+            return {m: state.get(m, "untested")
+                    for m in mids}
+        def fake_update(**kw):
+            updates.append(kw)
+            state[kw["mutation_id"]] = kw["status"]
+        fake_cache.update_mutant_status = fake_update
         fake.cache = fake_cache
         results = list(fork_results)
         def fake_forked(nodeids, timeout_s, cap_s=300.0,
@@ -8938,11 +8952,13 @@ def test_kill_207_smoke52266220316_runner_exact():
         saved_forked = mr.run_tests_forked
         saved_capture = mr.capture_sites
         saved_mutated = mr.mutated_source
+        saved_exact = mr.cached_statuses_exact
         saved_slots = os.environ.get(
             "MUTMUT_BASELINE_SLOTS")
         sys.modules["mutmut"] = fake
         sys.modules["mutmut.cache"] = fake_cache
         mr.run_tests_forked = fake_forked
+        mr.cached_statuses_exact = fake_exact
         mr.capture_sites = (
             lambda filename, source, config=None: (None, [
                 (m.line_number, m.index, m.line, None,
@@ -8969,6 +8985,7 @@ def test_kill_207_smoke52266220316_runner_exact():
             mr.run_tests_forked = saved_forked
             mr.capture_sites = saved_capture
             mr.mutated_source = saved_mutated
+            mr.cached_statuses_exact = saved_exact
             for k, mod in saved_modules.items():
                 if mod is None:
                     sys.modules.pop(k, None)
@@ -9682,9 +9699,14 @@ def test_kill_207_proof52321739960_runner_exact():
         fake_cache.hash_of_tests = lambda dirs: "h"
         fake_cache.set_cached_test_time = lambda *a: None
         fake_cache.update_line_numbers = lambda f: None
-        fake_cache.get_cached_mutation_statuses = (
-            lambda filename, mids, tests_hash: {})
-        fake_cache.update_mutant_status = lambda **kw: None
+        state = {}
+        def fake_exact(filename, mids, tests_hash,
+                       cache_path=".mutmut-cache"):
+            return {m: state.get(m, "untested")
+                    for m in mids}
+        def fake_update(**kw):
+            state[kw["mutation_id"]] = kw["status"]
+        fake_cache.update_mutant_status = fake_update
         fake.cache = fake_cache
         fork_calls, fork_env, fork_files = [], [], []
         def fake_forked(nodeids, timeout_s, cap_s=300.0,
@@ -9701,6 +9723,7 @@ def test_kill_207_proof52321739960_runner_exact():
         saved_forked = mr.run_tests_forked
         saved_capture = mr.capture_sites
         saved_mutated = mr.mutated_source
+        saved_exact = mr.cached_statuses_exact
         env_keys = ("MUTMUT_BASELINE_SLOTS",
                     "MUTMUT_BASELINE_SLOT_DIR",
                     "ENHANCED_BASELINE_ACTIVE")
@@ -9716,6 +9739,7 @@ def test_kill_207_proof52321739960_runner_exact():
         sys.modules["mutmut"] = fake
         sys.modules["mutmut.cache"] = fake_cache
         mr.run_tests_forked = fake_forked
+        mr.cached_statuses_exact = fake_exact
         if real_capture:
             mr.capture_sites = (
                 lambda filename, source, config=None:
@@ -9755,6 +9779,7 @@ def test_kill_207_proof52321739960_runner_exact():
             mr.run_tests_forked = saved_forked
             mr.capture_sites = saved_capture
             mr.mutated_source = saved_mutated
+            mr.cached_statuses_exact = saved_exact
             for k, mod in saved_modules.items():
                 if mod is None:
                     sys.modules.pop(k, None)

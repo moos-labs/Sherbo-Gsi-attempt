@@ -804,7 +804,7 @@ def _main_enhanced(argv):
             import importlib
             importlib.reload(_cache)
     from mutmut.cache import (cached_hash_of_tests, cached_test_time,
-                              get_cached_mutation_statuses,
+                              # exact statuses reader (#477)
                               hash_of_tests, set_cached_test_time,
                               update_mutant_status)
     # covering-test selection hook from the shard cwd, exact
@@ -934,11 +934,11 @@ def _main_enhanced(argv):
           f"baseline_s={baseline:.3f}", flush=True)
     counts = {"ok_killed": 0, "bad_survived": 0, "ok_suspicious": 0,
               "bad_timeout": 0, "skipped": 0}; done = 0
-    premark_non_owned(mutations_by_file, opts["paths"], get_cached_mutation_statuses, update_mutant_status, tests_hash)  # #477
+    premark_non_owned(mutations_by_file, opts["paths"], cached_statuses_exact, update_mutant_status, tests_hash)  # #477
     for filename in opts["paths"]:
         source, tree, sites = held[filename]
         remove_newline = bool(source) and not source.endswith("\n")
-        cached = get_cached_mutation_statuses(
+        cached = cached_statuses_exact(
             filename, mutations_by_file[filename], tests_hash)
         for mutation_id, site in zip(mutations_by_file[filename],
                                      sites):
@@ -1036,9 +1036,9 @@ def _main_enhanced(argv):
                   f"status={status} done={done}/{total} "
                   f"elapsed_s={time.monotonic() - start:.3f}",
                   flush=True)
-    print(f"enhanced-done total={total} counts={counts} "
-          f"hash={enum_hash}", flush=True)
-    code = 0
+    print(f"enhanced-done total={total} counts={counts} hash={enum_hash}", flush=True)
+    remaining = untested_remaining(mutations_by_file, opts["paths"], cached_statuses_exact, tests_hash)
+    code = _untested_code(remaining)
     if counts["bad_survived"]:
         code |= 2
     if counts["bad_timeout"]:
@@ -1306,6 +1306,87 @@ def _worker_death(status):
     if os.WIFEXITED(status):
         return f"exit={os.WEXITSTATUS(status)}"
     return f"status={status}"
+
+
+def cached_statuses_exact(filename, mutations, tests_hash,
+                          cache_path=".mutmut-cache"):
+    """#477: mutmut 2.5.1 get_cached_mutation_statuses keys
+    its Line cache by line TEXT, so an owned mutant whose
+    line duplicates an earlier non-owned line reads back
+    skipped (pre-marked), is counted skipped and never
+    tested; its DB row stays untested and diag un= never
+    reaches 0 (smoke 53090049794 shard 0 diag 430/448
+    un=18 vs enhanced-done owned 430, false shard-dead
+    killed shard 1 unfinished). Read statuses exact by
+    (line_number, index); hash rule mirrors mutmut: killed
+    stays killed, any other status under a mismatched
+    tests hash reads untested, missing row untested."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(
+            f"file:{cache_path}?mode=ro", uri=True)
+    except sqlite3.OperationalError:
+        raise RuntimeError(
+            f"REJECT enhanced-cache-missing path={cache_path!r}"
+        ) from None
+    try:
+        rows = con.execute(
+            "SELECT l.line_number, m.\"index\", m.status, "
+            "m.tested_against_hash FROM Mutant m "
+            "JOIN Line l ON m.line = l.id "
+            "JOIN SourceFile sf ON l.sourcefile = sf.id "
+            "WHERE sf.filename = ?", (filename,)).fetchall()
+    except sqlite3.DatabaseError:
+        raise RuntimeError(
+            f"REJECT enhanced-cache-unreadable path={cache_path!r}") from None
+    finally:
+        con.close()
+    by_key = {(ln, idx): (status, tested)
+              for ln, idx, status, tested in rows}
+    result = {}
+    for mutation_id in mutations:
+        status, tested = by_key.get(
+            (mutation_id.line_number, mutation_id.index),
+            ("untested", ""))
+        if status not in ("ok_killed", "bad_survived",
+                          "ok_suspicious", "bad_timeout",
+                          "skipped") or (status != "ok_killed"
+                                         and tested != tests_hash):
+            status = "untested"
+        result[mutation_id] = status
+    return result
+
+
+def untested_remaining(mutations_by_file, paths, get_cached,
+                       tests_hash):
+    """#477 terminal reconciliation: mutants still untested
+    after the loop, exact by (file, line_number, index).
+    A completed shard whose diag owned count differs from
+    enhanced-done owned rejects by name in the shard out,
+    never a silent rc0 mismatch (smoke 53090049794)."""
+    remaining = []
+    for filename in paths:
+        cached = get_cached(filename,
+                            mutations_by_file[filename],
+                            tests_hash)
+        for mutation_id in mutations_by_file[filename]:
+            if cached.get(mutation_id, "untested") == "untested":
+                remaining.append((filename,
+                                  mutation_id.line_number,
+                                  mutation_id.index))
+    return remaining
+
+
+def _untested_code(remaining):
+    """#477: terminal mismatch rejects by name, code 16."""
+    if not remaining:
+        return 0
+    print(f"REJECT enhanced-untested-remaining "
+          f"count={len(remaining)} "
+          f"first={remaining[0][0]}:"
+          f"{remaining[0][1] + 1}:{remaining[0][2]}",
+          flush=True)
+    return 16
 
 
 def premark_non_owned(mutations_by_file, paths, get_cached,

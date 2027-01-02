@@ -6566,9 +6566,14 @@ def test_kill_207_smoke_52138399275_survivors_exact():
         fake_cache.cached_hash_of_tests = lambda: "hash19"
         fake_cache.cached_test_time = lambda: 1.0
         fake_cache.set_cached_test_time = lambda *a: None
-        fake_cache.get_cached_mutation_statuses = (
-            lambda f, ids, h: {})
-        fake_cache.update_mutant_status = lambda **kw: None
+        state = {}
+        def fake_exact(filename, mids, tests_hash,
+                       cache_path=".mutmut-cache"):
+            return {m: state.get(m, "untested")
+                    for m in mids}
+        def fake_update(**kw):
+            state[kw["mutation_id"]] = kw["status"]
+        fake_cache.update_mutant_status = fake_update
         fake_cache.update_line_numbers = lambda f: None
         fake_mutmut = types.ModuleType("mutmut")
         fake_mutmut.cache = fake_cache
@@ -6585,11 +6590,13 @@ def test_kill_207_smoke_52138399275_survivors_exact():
         real_capture, real_mutated = (
             mr.capture_sites, mr.mutated_source)
         real_run = mr.run_tests_forked
+        real_exact = mr.cached_statuses_exact
         sys.modules["mutmut"] = fake_mutmut
         sys.modules["mutmut.cache"] = fake_cache
         mr.capture_sites = lambda f, s, c=None: (
             None, [(0, 0, "x = 1", None, None, None, None)])
         mr.mutated_source = lambda tree, site, rm=False: "x = 2\n"
+        mr.cached_statuses_exact = fake_exact
         mr.run_tests_forked = lambda nodeids, timeout_s, cap_s=300.0: (
             captured.__setitem__("nodeids", list(nodeids))
             or (0, {}, 0.01))
@@ -6611,6 +6618,7 @@ def test_kill_207_smoke_52138399275_survivors_exact():
             mr.capture_sites, mr.mutated_source = (
                 real_capture, real_mutated)
             mr.run_tests_forked = real_run
+            mr.cached_statuses_exact = real_exact
             for key, mod in saved_modules.items():
                 if mod is None:
                     sys.modules.pop(key, None)
@@ -7183,6 +7191,122 @@ def test_diag_owned_denominator_477_exact():
         main_body.index("done += 1")
 
 
+# [utest->req~req-062~1]
+def test_diag_owned_duplicate_line_477_exact():
+    # #477 terminal smoke 53090049794: shard 0 diag 430/448
+    # un=18 vs enhanced-done owned 430. mutmut 2.5.1
+    # get_cached_mutation_statuses keys its Line cache by
+    # line TEXT: an owned mutant duplicating an earlier
+    # non-owned line (pre-marked skipped) reads back skipped,
+    # is counted skipped and never tested, DB row untested.
+    # The exact reader keys by (line_number, index).
+    import collections, importlib.util, sqlite3, tempfile
+    spec = importlib.util.spec_from_file_location(
+        "mutmut_runner_477dup", os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "mutmut_runner.py"))
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+    mid = collections.namedtuple("Mid", "line_number index line")
+    with tempfile.TemporaryDirectory() as td:
+        cache = os.path.join(td, ".mutmut-cache")
+        con = sqlite3.connect(cache)
+        con.executescript(
+            "CREATE TABLE SourceFile (id INTEGER PRIMARY KEY,"
+            " filename TEXT, hash TEXT);"
+            "CREATE TABLE Line (id INTEGER PRIMARY KEY,"
+            " sourcefile INTEGER, line TEXT,"
+            " line_number INTEGER);"
+            "CREATE TABLE Mutant (id INTEGER PRIMARY KEY,"
+            " line INTEGER, \"index\" INTEGER,"
+            " tested_against_hash TEXT, status TEXT);"
+            "INSERT INTO SourceFile VALUES (1, 'f.py', 'h');")
+        # line 1 non-owned skipped, line 4 owned untested,
+        # identical text; line 8 killed under an old hash;
+        # line 12 survived under an old hash
+        rows = [(1, 1, "return True", 1, "skipped", "h"),
+                (2, 4, "return True", 4, "untested", ""),
+                (3, 8, "x = 1", 8, "ok_killed", "old"),
+                (4, 12, "y = 2", 12, "bad_survived", "old"),
+                (5, 20, "w = 4", 20, None, "h"),
+                (6, 24, "v = 5", 24, "", "h")]
+        for lid, ln, text, _n, status, tested in rows:
+            con.execute("INSERT INTO Line VALUES (?,?,?,?)",
+                        (lid, 1, text, ln))
+            con.execute("INSERT INTO Mutant VALUES (?,?,?,?,?)",
+                        (lid, lid, 0, tested, status))
+        con.commit(); con.close()
+        ids = [mid(1, 0, "return True"),
+               mid(4, 0, "return True"),
+               mid(8, 0, "x = 1"), mid(12, 0, "y = 2"),
+               mid(16, 0, "z = 3"), mid(20, 0, "w = 4"),
+               mid(24, 0, "v = 5")]
+        got = mr.cached_statuses_exact(
+            "f.py", ids, "h", cache_path=cache)
+        assert got[ids[0]] == "skipped", got
+        assert got[ids[1]] == "untested", got
+        assert got[ids[2]] == "ok_killed", got
+        assert got[ids[3]] == "untested", got
+        assert got[ids[4]] == "untested", got
+        assert got[ids[5]] == "untested", got
+        assert got[ids[6]] == "untested", got
+        # missing cache rejects by name, never a traceback
+        try:
+            mr.cached_statuses_exact(
+                "f.py", ids, "h",
+                cache_path=os.path.join(td, "missing.db"))
+            raise AssertionError("missing cache accepted")
+        except RuntimeError as e:
+            assert "enhanced-cache-missing" in str(e), e
+        # malformed cache rejects by name, never a traceback
+        bad = os.path.join(td, "bad.db")
+        with open(bad, "w") as fh:
+            fh.write("not sqlite")
+        try:
+            mr.cached_statuses_exact(
+                "f.py", ids, "h", cache_path=bad)
+            raise AssertionError("malformed cache accepted")
+        except RuntimeError as e:
+            assert "enhanced-cache-unreadable" in str(e), e
+        # terminal reconciliation: the owned duplicate is
+        # the one untested remaining; a skipped count that
+        # changes mid-run (premark landing between reads)
+        # is read exact each time, never cached by text
+        remaining = mr.untested_remaining(
+            {"f.py": ids[:2]}, ["f.py"],
+            lambda f, m, h: mr.cached_statuses_exact(
+                f, m, h, cache_path=cache), "h")
+        assert remaining == [("f.py", 4, 0)], remaining
+        reads = [{ids[0]: "untested", ids[1]: "untested"},
+                 {ids[0]: "skipped", ids[1]: "untested"},
+                 {ids[0]: "skipped", ids[1]: "ok_killed"}]
+        seen = [len(mr.untested_remaining(
+            {"f.py": ids[:2]}, ["f.py"],
+            lambda f, m, h, r=r: r, "h")) for r in reads]
+        assert seen == [2, 1, 0], seen
+        assert mr._untested_code([]) == 0
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = mr._untested_code([("f.py", 4, 0)])
+        assert code == 16, code
+        assert buf.getvalue().strip() == (
+            "REJECT enhanced-untested-remaining count=1 "
+            "first=f.py:5:0"), buf.getvalue()
+    # runner integration: premark and the mutant loop read
+    # exact statuses, never the text-keyed mutmut reader
+    root = os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))
+    runner = open(os.path.join(
+        root, "tools/mutmut_runner.py")).read()
+    assert "get_cached_mutation_statuses(" not in runner
+    main_body = runner.split(
+        "def _main_enhanced(argv):", 1)[1].split(
+        "\ndef cached_statuses_exact(", 1)[0]
+    assert main_body.count("cached_statuses_exact") == 3
+    assert "enhanced-untested-remaining" in runner
+
+
 if __name__ == "__main__":
     test_mutmut_named_silence_verdict()
     test_mutmut_grafana()
@@ -7251,3 +7375,4 @@ if __name__ == "__main__":
     test_kill_207_proof52176997157_grafana_exact()
     test_465_default_base_ship_isolation_exact()
     test_diag_owned_denominator_477_exact()
+    test_diag_owned_duplicate_line_477_exact()
