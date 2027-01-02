@@ -6167,7 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route,emulation-negatives",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7814,6 +7814,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                       "default": "both",
                       "options": ["both", "android-emulator-kvm",
                                   "redroid"]}},
+        ".github/workflows/emulation-proof.yml": {},
         ".github/workflows/simulator-route.yml": {
             "engine": {"type": "choice", "required": "false",
                        "default": "robolectric",
@@ -7894,6 +7895,8 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/emulation-routes.yml":
             [30, 2, 5, 20, 5, 30, 2, 10, 15, 5],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
+        ".github/workflows/emulation-proof.yml":
+            [60, 2, 10, 35, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -18093,7 +18096,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route,emulation-negatives\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -25510,6 +25513,211 @@ def test_req067_emulation_redroid_probe():
     assert "\n- #549 " not in "\n" + gaps
 
 
+# [utest->req~req-067~1]
+def test_req067_emulation_live_proof_record():
+    # #553 TPKG-EMU-08: live heavy proof + handoff. Stability is
+    # responsive/no-ANR over the declared window (boot alone never
+    # claims it); negative set rejected by name; template-only
+    # filled config + proof workflow + fresh-agent handoff doc.
+    import copy, json, os
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # stability window through the full run (fakes, fake clock)
+    emu = _emu_decl("android-emulator-kvm")
+    emu["boot"]["stability_window_s"] = 90
+    ev, state, emitted = _emu_run(
+        "android-emulator-kvm", emu=emu)
+    assert ev["failures"] == [], ev
+    assert ev["stability_window_s"] == 90
+    assert ev["stability_probes"] >= 5, ev
+    assert ev["anr_count"] == 0 and ev["responsive_failures"] == 0
+    assert ev["logcat_ok"] is True
+    assert any("phase=stability" in line and "anr_count=0" in line
+               and "window_s=90" in line for _, line in emitted)
+    assert "stability_probes=" in ev["verdict_line"]
+    assert "anr_count=0" in ev["verdict_line"]
+    # stability defects red by name via the same probe code
+    def stab(runner, proc=None, window=60):
+        e = _emu_decl("android-emulator-kvm")
+        e["boot"]["stability_window_s"] = window
+        clock = {"t": 0.0}
+        return log_agent.emulation_stability(
+            e, "emulator-5554", runner, proc,
+            sleep=lambda s: clock.__setitem__(
+                "t", clock["t"] + s),
+            now=lambda: clock["t"],
+            emit=lambda s, line: None)
+    def ok_runner(cmd, timeout=None):
+        if "getprop" in cmd:
+            return 0, b"1\n"
+        if "logcat" in cmd:
+            return 0, b"I logcat one\n"
+        if "screencap" in cmd:
+            return 0, b"\x89PNG" + b"x" * 2000
+        return 0, b"OK\n"
+    good = stab(ok_runner)
+    assert good["probes"] >= 5 and good["anr_count"] == 0
+    assert good["guest_alive"] and good["logcat_ok"]
+    def anr_runner(cmd, timeout=None):
+        if "logcat" in cmd:
+            return 0, b"E ActivityManager: ANR in com.example\n"
+        return ok_runner(cmd, timeout)
+    assert stab(anr_runner)["anr_count"] >= 1
+    def dead_runner(cmd, timeout=None):
+        return 1, b"error: device offline"
+    killed = stab(dead_runner, proc=_EmuProc())
+    assert killed["guest_alive"] is False
+    def nolog_runner(cmd, timeout=None):
+        if "logcat" in cmd:
+            return 1, b"logcat read failure"
+        return ok_runner(cmd, timeout)
+    assert stab(nolog_runner)["logcat_ok"] is False
+    def emptylog_runner(cmd, timeout=None):
+        if "logcat" in cmd:
+            return 0, b""
+        return ok_runner(cmd, timeout)
+    assert stab(emptylog_runner)["logcat_ok"] is False
+    def unresponsive_runner(cmd, timeout=None):
+        if "input" in cmd:
+            return 1, b"input failed"
+        return ok_runner(cmd, timeout)
+    assert stab(unresponsive_runner)["responsive_failures"] >= 1
+    # verdict names every stability defect, boot alone never passes
+    base = {"probe_failures": [], "admission_failures": [],
+            "install_ok": True, "launch_ok": True,
+            "boot_completed": True, "snapshot_ok": True,
+            "first_frame_bytes": 2008, "input_ack": True,
+            "screenshot_bytes": 2008, "logcat_lines": 2,
+            "kernel_lines": 2, "control_acks": 3,
+            "unauth_rejected": True, "grafana_readback": True,
+            "guest_alive": True, "timed_out": False,
+            "teardown_leaks": [], "stability_window_s": 900,
+            "stability_probes": 31, "anr_count": 0,
+            "responsive_failures": 0, "logcat_ok": True}
+    assert log_agent.emulation_guest_verdict(
+        "android-emulator-kvm", base) == []
+    for key, value, name in (
+            ("stability_probes", 0, "stability-probes-missing"),
+            ("stability_probes", 1, "stability-probes-missing"),
+            ("stability_probes", 29, "stability-probes-missing"),
+            ("anr_count", 2, "stability-anr"),
+            ("responsive_failures", 1, "stability-unresponsive"),
+            ("logcat_ok", False, "logcat-stopped"),
+            ("guest_alive", False, "guest-died")):
+        bad = dict(base); bad[key] = value
+        got = log_agent.emulation_guest_verdict(
+            "android-emulator-kvm", bad)
+        assert name in got, (name, got)
+    # negative set: every case rejected by its own name
+    negatives = dict(log_agent.emulation_negative_set(
+        _emu_decl("android-emulator-kvm"), "emu-test-secret"))
+    assert negatives == {
+        "bad-route": "config-emulation-route",
+        "bad-arch": "config-emulation-route-arch",
+        "probe-failure": "kvm-accel-unusable",
+        "guest-kill": "guest-died",
+        "logcat-stop": "logcat-stopped",
+        "unauthenticated": "control-unauthenticated",
+        "wrong-credential": "control-wrong-credential"}, negatives
+    # template-only filled config: default route, declared window,
+    # sources exact, both validators accept it as filled
+    cfg = log_agent.load_config(os.path.join(
+        root, "attempt.emu08.config.json"))
+    decl = log_agent.emulation_declaration(cfg)
+    assert decl["enabled"] is True
+    assert decl["route"] == "android-emulator-kvm"
+    assert decl["host_arch"] == decl["guest_arch"] == "x86_64"
+    assert decl["boot"]["stability_window_s"] == 900
+    assert [s["name"] for s in cfg["sources"]] == [
+        "github-runner", "emulator", "guest-kernel",
+        "guest-logcat"]
+    assert [s["plantable"] for s in cfg["sources"]] == [
+        True, False, False, False]
+    # proof workflow: dispatch with no inputs, filled config only,
+    # live negative set + stability + Grafana exact gates
+    wf = open(os.path.join(
+        root, ".github/workflows/emulation-proof.yml")).read()
+    assert "workflow_dispatch:" in wf
+    assert "attempt.emu08.config.json" in wf
+    assert "emulation-negatives" in wf
+    assert "phase=stability" in wf and "anr_count=0" in wf
+    assert "phase=grafana readback=exact" in wf
+    assert "guest-died" in wf and "logcat-stopped" in wf
+    assert "config-emulation-route" in wf
+    assert "ack=control-unauthenticated" in wf
+    assert "ack=control-wrong-credential" in wf
+    assert "probe-failed" in wf
+    # fresh-agent handoff doc: repo link + filled config alone
+    doc = open(os.path.join(
+        root, "docs/emulation-handoff.md")).read()
+    assert "https://github.com/moos-labs/Sherbo-Gsi-attempt" in doc
+    assert "attempt.emu08.config.json" in doc
+    assert "emulation-proof" in doc
+    assert "EMU-VERDICT" in doc and "anr_count=0" in doc
+    # negatives CLI: all rejected rc=0, missing secret rc=1 by name
+    assert log_agent.emulation_negatives_cli(
+        [os.path.join(root, "attempt.emu08.config.json")],
+        {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 0
+    assert log_agent.emulation_negatives_cli(
+        [os.path.join(root, "attempt.emu08.config.json")],
+        {}) == 1
+    # a validator that stops rejecting is named, never passed
+    orig_validate = log_agent._validate_emulation
+    log_agent._validate_emulation = lambda cfg, sources=(): cfg
+    try:
+        weakened = dict(log_agent.emulation_negative_set(
+            _emu_decl("android-emulator-kvm"), "emu-test-secret"))
+    finally:
+        log_agent._validate_emulation = orig_validate
+    assert weakened["bad-route"] == "not-rejected", weakened
+    assert weakened["bad-arch"] == "not-rejected", weakened
+    # rendered-frame failure counts unresponsive by name
+    def noframe_runner(cmd, timeout=None):
+        if "screencap" in cmd:
+            return 1, b"no frame"
+        return ok_runner(cmd, timeout)
+    assert stab(noframe_runner)["responsive_failures"] >= 1
+    # negatives CLI with no argv uses the default declaration;
+    # __main__ dispatch rejects missing secret by name
+    assert log_agent.emulation_negatives_cli(
+        [], {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 0
+    import runpy as _runpy2
+    _argv2, _env2 = sys.argv, dict(os.environ)
+    try:
+        sys.argv = ["clean/log_agent.py", "emulation-negatives"]
+        os.environ.pop("EMULATION_GUEST_SECRET", None)
+        try:
+            _runpy2.run_path("clean/log_agent.py",
+                             run_name="__main__")
+            raise AssertionError("dispatch did not exit")
+        except SystemExit as _e2:
+            assert _e2.code == 1, _e2.code
+    finally:
+        sys.argv = _argv2
+        os.environ.clear(); os.environ.update(_env2)
+    # negatives CLI fail path: a not-rejected case reds rc=1
+    orig_negatives = log_agent.emulation_negative_set
+    log_agent.emulation_negative_set = lambda emu, secret: [
+        ("bad-route", "not-rejected")]
+    try:
+        assert log_agent.emulation_negatives_cli(
+            [], {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 1
+    finally:
+        log_agent.emulation_negative_set = orig_negatives
+    # guest-kill/logcat-stop that stop rejecting are named
+    orig_stability = log_agent.emulation_stability
+    log_agent.emulation_stability = lambda *a, **k: {
+        "guest_alive": True, "logcat_ok": True}
+    try:
+        weakened2 = dict(log_agent.emulation_negative_set(
+            _emu_decl("android-emulator-kvm"), "emu-test-secret"))
+    finally:
+        log_agent.emulation_stability = orig_stability
+    assert weakened2["guest-kill"] == "not-rejected", weakened2
+    assert weakened2["logcat-stop"] == "not-rejected", weakened2
+    # dead host process alone names guest-died, probes stop early
+    dead_proc = _EmuProc(); dead_proc.dead = True
+    assert stab(ok_runner, proc=dead_proc)["guest_alive"] is False
 
 # [utest->req~req-067~1]
 def test_req067_emulation_grafana_control():
@@ -26816,7 +27024,7 @@ if apk == "hang.apk":
 
 
 if __name__ == "__main__":
-    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control()
+    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control(); test_req067_emulation_live_proof_record()
     test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()

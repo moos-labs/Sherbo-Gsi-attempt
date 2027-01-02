@@ -1,0 +1,183 @@
+name: emulation-proof
+# REQ-067 (#553) TPKG-EMU-08: live heavy proof + handoff.
+# Filled-config-only launch of the default android-emulator-kvm route
+# from the filled attempt.emu08.config.json as committed (no field
+# mutated by this workflow), declared 900s stability window
+# responsive/no-ANR, negative set rejected by name (bad route/arch,
+# probe failure, guest kill, logcat stop, unauthenticated), Grafana
+# readback exact. Dispatch takes no inputs: the filled config is
+# the whole declaration. Push trigger is scoped to the feature
+# branch because workflow_dispatch only indexes workflows on the
+# default branch; after merge, dispatch is the route. No schedule.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/553-emu08-live-proof]
+    paths:
+      - .github/workflows/emulation-proof.yml
+      - attempt.emu08.config.json
+      - clean/log_agent.py
+permissions:
+  contents: read
+concurrency:
+  group: emulation-proof-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  traceability:
+    uses: ./.github/workflows/traceability.yml
+  proof:
+    needs: traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUN_ID: emu-proof-${{ github.run_id }}-${{ github.run_attempt }}
+      REQUIRE_GRAFANA: "1"
+      LOKI_WRITE_TOKEN: ${{ secrets.LOKI_WRITE_TOKEN }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+      - name: setup sdk kvm filled-config negatives
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          ls -l /dev/kvm
+          sudo chmod 666 /dev/kvm
+          bash tools/validate-config.sh attempt.emu08.config.json
+          export EMULATION_GUEST_SECRET="$(openssl rand -hex 16)"
+          echo "$EMULATION_GUEST_SECRET" > /tmp/emu-secret
+          python3 -u clean/log_agent.py emulation-negatives attempt.emu08.config.json 2>&1 | tee /tmp/negatives.out
+          grep -q "NEGATIVES verdict=pass" /tmp/negatives.out
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("attempt.emu08.config.json"))
+          bad = json.loads(json.dumps(cfg))
+          bad["emulation"]["enabled"] = False
+          bad["emulation"]["route"] = "blood"
+          json.dump(bad, open("/tmp/bad-route.json", "w"))
+          bad = json.loads(json.dumps(cfg))
+          bad["emulation"]["host_arch"] = "arm64"
+          bad["emulation"]["guest_arch"] = "arm64"
+          json.dump(bad, open("/tmp/bad-arch.json", "w"))
+          short = json.loads(json.dumps(cfg))
+          short["emulation"]["snapshot"] = {"mode": "none", "name": "none"}
+          short["emulation"]["boot"]["stability_window_s"] = 60
+          json.dump(short, open("/tmp/emu-short.json", "w"))
+          print("negative configs written")
+          PY
+          if bash tools/validate-config.sh /tmp/bad-route.json > /tmp/bad-route.out 2>&1; then echo "bad-route accepted"; exit 1; fi
+          cat /tmp/bad-route.out
+          grep -q "config-emulation-route" /tmp/bad-route.out
+          if bash tools/validate-config.sh /tmp/bad-arch.json > /tmp/bad-arch.out 2>&1; then echo "bad-arch accepted"; exit 1; fi
+          cat /tmp/bad-arch.out
+          grep -q "config-emulation-route-arch" /tmp/bad-arch.out
+          mkdir -p /tmp/shim
+          printf '#!/bin/sh\nexit 1\n' > /tmp/shim/emulator
+          chmod +x /tmp/shim/emulator
+          if PATH="/tmp/shim:$PATH" LOKI_WRITE_TOKEN= LOKI_READ_TOKEN= REQUIRE_GRAFANA=0 python3 -u clean/log_agent.py emulation-route attempt.emu08.config.json > /tmp/probe-fail.out 2>&1; then echo "probe-failure accepted"; exit 1; fi
+          cat /tmp/probe-fail.out
+          grep -q "probe-failed:kvm-accel-unusable" /tmp/probe-fail.out
+          cat > /tmp/sign.py <<'PY'
+          import hashlib, hmac, sys
+          secret = open("/tmp/emu-secret").read().strip()
+          def sign(nonce, cmd, key=None):
+              mac = hmac.new((key or secret).encode(),
+                             f"{nonce} {cmd}".encode(),
+                             hashlib.sha256).hexdigest()
+              print(f"{nonce} {mac} {cmd}", flush=True)
+          if sys.argv[1] == "full":
+              print("wu - tap 10 10", flush=True)
+              sign("w0", "tap 10 10", key="wrong-secret")
+              sign("w1", "tap 360 640")
+              sign("w2", "type hello emu")
+              sign("w3", "key HOME")
+              sign("w4", "screenshot")
+              sign("w5", "shell echo emu-ok")
+              sign("w6", "quit")
+          else:
+              sign("q0", "quit")
+          PY
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "emulator" "platform-tools"
+          echo "SETUP OK negatives=pass bad-route/bad-arch/probe-failure rejected by name"
+      - name: main heavy proof filled-config stability grafana
+        timeout-minutes: 35
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(cat /tmp/emu-secret)"
+          export EMU_CONTROL_FIFO=/tmp/emu-control.fifo
+          mkfifo "$EMU_CONTROL_FIFO"
+          exec 3<>"$EMU_CONTROL_FIFO"
+          python3 -u clean/log_agent.py emulation-route attempt.emu08.config.json 2>&1 | tee /tmp/emu-route.out &
+          launcher=$!
+          for i in $(seq 1 120); do
+            grep -q "phase=boot boot_completed=true" /tmp/emu-route.out && break
+            grep -q "EMU-VERDICT" /tmp/emu-route.out && break
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 5
+          done
+          tail -n 20 /tmp/emu-route.out
+          python3 /tmp/sign.py full >&3
+          elapsed=0
+          while kill -0 "$launcher" 2>/dev/null; do
+            sleep 60; elapsed=$((elapsed + 60))
+            echo "PROOF-WAIT elapsed_s=$elapsed"
+            tail -n 5 /tmp/emu-route.out
+          done
+          rc=0
+          wait "$launcher" || rc=$?
+          echo "launcher rc=$rc"
+          grep -q "EMU-VERDICT route=android-emulator-kvm verdict=pass" /tmp/emu-route.out
+          grep -q "phase=stability probes=" /tmp/emu-route.out
+          grep -q "anr_count=0" /tmp/emu-route.out
+          grep -q "stability_window_s=900" /tmp/emu-route.out
+          grep -q "ack=control-unauthenticated" /tmp/emu-route.out
+          grep -q "ack=control-wrong-credential" /tmp/emu-route.out
+          grep -q "phase=grafana readback=exact" /tmp/emu-route.out
+          test "$rc" -eq 0
+          echo "MAIN PROOF PASS stability_window_s=900 anr_count=0 grafana=exact unauthenticated=rejected"
+      - name: live negatives guest-kill logcat-stop
+        timeout-minutes: 15
+        env:
+          REQUIRE_GRAFANA: "0"
+          LOKI_WRITE_TOKEN: ""
+          LOKI_READ_TOKEN: ""
+        run: |
+          set -o pipefail
+          export EMULATION_GUEST_SECRET="$(cat /tmp/emu-secret)"
+          run_negative() {
+            name="$1"; action="$2"; want="$3"
+            rm -f /tmp/emu-neg.fifo /tmp/emu-neg.out
+            mkfifo /tmp/emu-neg.fifo
+            exec 3<>/tmp/emu-neg.fifo
+            EMU_CONTROL_FIFO=/tmp/emu-neg.fifo python3 -u clean/log_agent.py emulation-route /tmp/emu-short.json > /tmp/emu-neg.out 2>&1 &
+            launcher=$!
+            for i in $(seq 1 120); do
+              grep -q "phase=stability-start" /tmp/emu-neg.out && break
+              grep -q "EMU-VERDICT" /tmp/emu-neg.out && break
+              kill -0 "$launcher" 2>/dev/null || break
+              sleep 5
+            done
+            tail -n 20 /tmp/emu-neg.out
+            eval "$action" || true
+            python3 /tmp/sign.py quit >&3
+            rc=0
+            wait "$launcher" || rc=$?
+            cat /tmp/emu-neg.out
+            echo "negative $name rc=$rc want=$want"
+            test "$rc" -ne 0
+            grep -q "$want" /tmp/emu-neg.out
+            exec 3>&-
+            echo "NEGATIVE-LIVE case=$name rejected=$want"
+          }
+          run_negative guest-kill "adb -s emulator-5554 emu kill" "guest-died"
+          run_negative logcat-stop "adb -s emulator-5554 root; sleep 3; adb -s emulator-5554 shell logcat -c; adb -s emulator-5554 shell stop logd" "logcat-stopped"
+          echo "LIVE NEGATIVES PASS guest-kill=guest-died logcat-stop=logcat-stopped"

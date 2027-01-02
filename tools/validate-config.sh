@@ -470,7 +470,7 @@ if jqok 'has("emulation")'; then
       [.sources[]? | select(
         ((type == "string" and (. == "emulator"
            or . == "guest-kernel" or . == "guest-logcat"))
-         or (type == "object" and (.plantable // true) == true
+         or (type == "object" and .plantable != false
            and (.name == "emulator" or .name == "guest-kernel"
                 or .name == "guest-logcat"))))] | length > 0' \
       "$cfg" >/dev/null 2>&1; then

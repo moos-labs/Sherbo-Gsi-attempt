@@ -1,0 +1,146 @@
+{
+  "_comment": [
+    "THE TEMPLATE \u2014 ONE FILE ONLY (Muhammad, 2026-12-24).",
+    "Copy this file, fill it with the new runner's data, and that is the whole handoff: any agent (internal subagent or another assistant) given only this filled file + the repo link must be able to launch runner(s) whose logs link automatically to Grafana, one stream per log source listed below.",
+    "Nothing else is called the template: clean/log_agent.py is the controller code, clean-audit.yml is the audit workflow, runner-<slug>.yml is a generated runner workflow.",
+    "HOW TO USE (no other explanation should be needed):",
+    "1. Copy this file; set 'attempt' to the new attempt name and list every log source in 'sources' (name + plantable: true if lines can be planted in that source's own log, false if heartbeats/challenges must go direct into its Grafana stream). The 'grafana' home is pinned (pinkimpatiens2422/logs-prod-039): filling another push/query/user rejects by name (config-grafana-home); only datasource_uid may vary and is verified live on that stack. There is no run_id field: run identity is the workflow RUN_ID (clean-<github.run_id>-<github.run_attempt>), and a run_id key rejects unknown.",
+    "2. Generate the runner workflow: python3 clean/log_agent.py new-runner <slug> <this-file>  (writes .github/workflows/runner-<slug>.yml with this config pinned in; dispatch-only, nothing widened, collisions reject by name).",
+    "3. Admit the sources to the owner read token, once per new source (bootstrap; token from environment only, never a runner secret): GRAFANA_CLOUD_TOKEN=... python3 clean/log_agent.py owner-selector <this-file>",
+    "4. Commit + push, then dispatch runner-<slug>.yml (control=none, duration_s=900 for the goal run). The runner itself creates the attempt's Grafana folder + dashboard (one panel per source plus 'log agent audit'), streams each source live line-by-line, and runs the embedded runtime_tests below automatically.",
+    "Secrets are NEVER in this file: repo secrets LOKI_WRITE_TOKEN, LOKI_READ_TOKEN, LOKI_OWNER_READ_TOKEN, LOKI_OWNER_WRITE_TOKEN, GRAFANA_FOLDER_URL, GRAFANA_FOLDER_TOKEN, RUNNER_CONTROL_SECRET, CHALLENGE_CHANNEL_SECRET must already exist.",
+    "JSON has no comments, so explanation lives in '_comment' fields; the controller strips them before validation (text only).",
+    "runtime_tests are this template's OWN operation tests, embedded here and executed by every run; the full set is required (a subset rejects by name), each is announced phase=announced then phase=executed, and prove gates each on its real evidence (folder readback, heartbeat liveness, challenge last-5, stream identity, owner watch). Build-time tests that built the template live separately in clean/test_log_agent.py."
+  ],
+  "attempt": "Sherbo-Gsi-emu08-proof",
+  "_comment_attempt": "Filled copy of THE template attempt.config.json for the EMU-08 (#553) live heavy proof: default android-emulator-kvm route enabled, stability_window_s=900 declared. Given only this file + the repo link, docs/emulation-handoff.md reproduces the proof.",
+  "grafana": {
+    "_comment": "Grafana home pinned: Moos stack pinkimpatiens2422, logs-prod-039. push_url/query_url/user_id must equal these exact values or config rejects config-grafana-home; datasource_uid is verified live on that stack before any run proceeds. These fields drive the controller's Loki push/query/uid; a disagreeing LOKI_PUSH_URL/LOKI_USER_ID env rejects config-grafana-env-mismatch.",
+    "push_url": "https://logs-prod-039.grafana.net/loki/api/v1/push",
+    "query_url": "https://logs-prod-039.grafana.net/loki/api/v1/query_range",
+    "user_id": "1929518",
+    "datasource_uid": "grafanacloud-logs"
+  },
+  "sources": [
+    {
+      "_comment": "Primary source, plantable.",
+      "name": "github-runner",
+      "plantable": true
+    },
+    {
+      "_comment": "Emulator host log, direct into stream.",
+      "name": "emulator",
+      "plantable": false
+    },
+    {
+      "_comment": "Guest kernel log, direct into stream.",
+      "name": "guest-kernel",
+      "plantable": false
+    },
+    {
+      "_comment": "Guest logcat, direct into stream.",
+      "name": "guest-logcat",
+      "plantable": false
+    }
+  ],
+  "inspection": {
+    "_comment": "Random challenge gaps in seconds; may only narrow the pinned 60-600 countdown, never widen it.",
+    "challenge_gap_min_s": 60,
+    "challenge_gap_max_s": 600
+  },
+  "control": {
+    "_comment": "REQ-064 realtime runner control declared here: tunnel-primary route on the fixed own-relay host_pattern *.t.moos.sherbeeny.com (REQ-066 sish primary, pinggy next), signed-comment-fallback only when both tunnels fail (fallback latency not sub-second), auth is a credential NAME reference only (never a value), heartbeat gap bound <=15s, primary latency bound sub-second; invalid shapes reject by name (config-control-*).",
+    "enabled": true,
+    "route": "tunnel-primary",
+    "fallback_route": "signed-comment-fallback",
+    "host_pattern": "*.t.moos.sherbeeny.com",
+    "auth": {
+      "credential_name": "RUNNER_CONTROL_SECRET"
+    },
+    "heartbeat_max_gap_s": 15,
+    "latency_bound_s": 0.9,
+    "challenge": {
+      "_comment": "REQ-065: owner answers random challenges over this control channel (pinggy tunnel primary, signed-comment fallback named by verdict); auth is a credential NAME only, separate from command auth so the owner cannot command; answer_window_s may only narrow the pinned 180s; clean-owner answer dispatch deleted after flip-gate proof (#530); answers mirrored to Grafana audit stream.",
+      "enabled": true,
+      "route": "control-channel-primary",
+      "fallback_route": "signed-comment-fallback",
+      "auth": {
+        "credential_name": "CHALLENGE_CHANNEL_SECRET"
+      },
+      "answer_window_s": 180,
+      "mirror": "grafana-audit-stream"
+    }
+  },
+  "emulation": {
+    "_comment": "REQ-067 EMU-08 filled declaration: enabled=true, default route android-emulator-kvm x86_64, google-atd-api35 system image, quick-boot snapshot, adb input/screenshot (the landed launcher modes), stability_window_s=900 responsive/no-ANR probes, auth EMULATION_GUEST_SECRET name only. No field is mutated by the proof workflow: it launches this file as filled.",
+    "enabled": true,
+    "route": "android-emulator-kvm",
+    "host_arch": "x86_64",
+    "guest_arch": "x86_64",
+    "probe_required": false,
+    "resources": {
+      "vcpu": 4,
+      "ram_mb": 2048,
+      "display": {
+        "width": 720,
+        "height": 1280,
+        "dpi": 320
+      }
+    },
+    "boot": {
+      "install_timeout_s": 600,
+      "boot_timeout_s": 600,
+      "stability_window_s": 900,
+      "guest_silence_bound_s": 60
+    },
+    "control": {
+      "route": "control-channel-primary",
+      "auth": {
+        "credential_name": "EMULATION_GUEST_SECRET"
+      },
+      "screen_latency_bound_ms": 5000
+    },
+    "logs": {
+      "host_source": "emulator",
+      "kernel_source": "guest-kernel",
+      "logcat_source": "guest-logcat"
+    },
+    "image": {
+      "name": "google-atd-api35",
+      "version": "android-35-google_atd-x86_64",
+      "format": "system-image"
+    },
+    "snapshot": {
+      "mode": "quick-boot",
+      "name": "default"
+    },
+    "input": {
+      "mode": "adb"
+    },
+    "screenshot": {
+      "mode": "adb-screencap"
+    }
+  },
+  "runtime_tests": [
+    {
+      "name": "folder-readback",
+      "_comment": "Attempt folder + dashboard created/reused and read back exact, one panel per source + audit."
+    },
+    {
+      "name": "heartbeat-liveness",
+      "_comment": "Fixed heartbeats per source; age over 15s fails by name."
+    },
+    {
+      "name": "challenge-last5",
+      "_comment": "Random countdown challenge asks last 5 lines of every source; owner answers exact over the control channel (REQ-065), mirrored to Grafana."
+    },
+    {
+      "name": "stream-identity",
+      "_comment": "Prove job: exact-line identity vs job log, interleaving, whole-log accounting remainder 0."
+    },
+    {
+      "name": "owner-watch",
+      "_comment": "Owner log agent watches live, reports anomalies to audit stream; missing watch report fails proof."
+    }
+  ]
+}
