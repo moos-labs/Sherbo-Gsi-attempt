@@ -25701,6 +25701,17 @@ def test_req067_emulation_live_proof_record():
             [], {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 1
     finally:
         log_agent.emulation_negative_set = orig_negatives
+    # guest-kill/logcat-stop that stop rejecting are named
+    orig_stability = log_agent.emulation_stability
+    log_agent.emulation_stability = lambda *a, **k: {
+        "guest_alive": True, "logcat_ok": True}
+    try:
+        weakened2 = dict(log_agent.emulation_negative_set(
+            _emu_decl("android-emulator-kvm"), "emu-test-secret"))
+    finally:
+        log_agent.emulation_stability = orig_stability
+    assert weakened2["guest-kill"] == "not-rejected", weakened2
+    assert weakened2["logcat-stop"] == "not-rejected", weakened2
     # dead host process alone names guest-died, probes stop early
     dead_proc = _EmuProc(); dead_proc.dead = True
     assert stab(ok_runner, proc=dead_proc)["guest_alive"] is False
