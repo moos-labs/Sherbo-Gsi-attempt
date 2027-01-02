@@ -6566,9 +6566,14 @@ def test_kill_207_smoke_52138399275_survivors_exact():
         fake_cache.cached_hash_of_tests = lambda: "hash19"
         fake_cache.cached_test_time = lambda: 1.0
         fake_cache.set_cached_test_time = lambda *a: None
-        fake_cache.get_cached_mutation_statuses = (
-            lambda f, ids, h: {})
-        fake_cache.update_mutant_status = lambda **kw: None
+        state = {}
+        def fake_exact(filename, mids, tests_hash,
+                       cache_path=".mutmut-cache"):
+            return {m: state.get(m, "untested")
+                    for m in mids}
+        def fake_update(**kw):
+            state[kw["mutation_id"]] = kw["status"]
+        fake_cache.update_mutant_status = fake_update
         fake_cache.update_line_numbers = lambda f: None
         fake_mutmut = types.ModuleType("mutmut")
         fake_mutmut.cache = fake_cache
@@ -6585,11 +6590,13 @@ def test_kill_207_smoke_52138399275_survivors_exact():
         real_capture, real_mutated = (
             mr.capture_sites, mr.mutated_source)
         real_run = mr.run_tests_forked
+        real_exact = mr.cached_statuses_exact
         sys.modules["mutmut"] = fake_mutmut
         sys.modules["mutmut.cache"] = fake_cache
         mr.capture_sites = lambda f, s, c=None: (
             None, [(0, 0, "x = 1", None, None, None, None)])
         mr.mutated_source = lambda tree, site, rm=False: "x = 2\n"
+        mr.cached_statuses_exact = fake_exact
         mr.run_tests_forked = lambda nodeids, timeout_s, cap_s=300.0: (
             captured.__setitem__("nodeids", list(nodeids))
             or (0, {}, 0.01))
@@ -6611,6 +6618,7 @@ def test_kill_207_smoke_52138399275_survivors_exact():
             mr.capture_sites, mr.mutated_source = (
                 real_capture, real_mutated)
             mr.run_tests_forked = real_run
+            mr.cached_statuses_exact = real_exact
             for key, mod in saved_modules.items():
                 if mod is None:
                     sys.modules.pop(key, None)
