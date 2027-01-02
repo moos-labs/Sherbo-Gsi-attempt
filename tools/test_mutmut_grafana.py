@@ -7237,6 +7237,30 @@ def test_diag_owned_duplicate_line_477_exact():
         assert got[ids[2]] == "ok_killed", got
         assert got[ids[3]] == "untested", got
         assert got[ids[4]] == "untested", got
+        # missing cache rejects by name, never a traceback
+        try:
+            mr.cached_statuses_exact(
+                "f.py", ids, "h",
+                cache_path=os.path.join(td, "missing.db"))
+            raise AssertionError("missing cache accepted")
+        except RuntimeError as e:
+            assert "enhanced-cache-missing" in str(e), e
+        # terminal reconciliation: the owned duplicate is
+        # the one untested remaining; a skipped count that
+        # changes mid-run (premark landing between reads)
+        # is read exact each time, never cached by text
+        remaining = mr.untested_remaining(
+            {"f.py": ids[:2]}, ["f.py"],
+            lambda f, m, h: mr.cached_statuses_exact(
+                f, m, h, cache_path=cache), "h")
+        assert remaining == [("f.py", 4, 0)], remaining
+        reads = [{ids[0]: "untested", ids[1]: "untested"},
+                 {ids[0]: "skipped", ids[1]: "untested"},
+                 {ids[0]: "skipped", ids[1]: "ok_killed"}]
+        seen = [len(mr.untested_remaining(
+            {"f.py": ids[:2]}, ["f.py"],
+            lambda f, m, h, r=r: r, "h")) for r in reads]
+        assert seen == [2, 1, 0], seen
     # runner integration: premark and the mutant loop read
     # exact statuses, never the text-keyed mutmut reader
     root = os.path.dirname(os.path.dirname(
@@ -7245,7 +7269,8 @@ def test_diag_owned_duplicate_line_477_exact():
         root, "tools/mutmut_runner.py")).read()
     assert "get_cached_mutation_statuses" not in runner
     main_body = runner.split("def _main_enhanced(argv):", 1)[1]
-    assert main_body.count("cached_statuses_exact") == 2
+    assert main_body.count("cached_statuses_exact") == 3
+    assert "enhanced-untested-remaining" in main_body
 
 
 if __name__ == "__main__":
