@@ -6903,7 +6903,7 @@ def emulation_run(emu, secret, runner, spawn, emit, control_lines,
             emit("emulator", f"EMU route={route} phase=control "
                  f"ack={name}")
             if name in ("control-unauthenticated",
-                        "control-unauthenticated",
+                        "control-wrong-credential",
                         "control-replay"):
                 ev["unauth_rejected"] = True
             if name.startswith("control-ack-"):
