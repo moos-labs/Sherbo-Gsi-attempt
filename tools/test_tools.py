@@ -10253,6 +10253,8 @@ def test_req068_lane_silence_watchdog_exact():
                                timeout=10)
             assert r.returncode == 1, (r.returncode, r.stdout, r.stderr)
             assert r.stdout == "ALERT lane-watchdog lock-timeout\n", r.stdout
+        # Released: the next poll alerts normally (timeout ate no bucket).
+        assert run(now + 900) == "ALERT lane=dead silent=5m\n"
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     funcs = open(os.path.join(ROOT, "docs", "plan-functionalities.md")).read()
     for needle in ("### REQ-068", "req~req-068~1", "own heartbeat"):
