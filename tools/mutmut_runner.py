@@ -1037,7 +1037,17 @@ def _main_enhanced(argv):
                   flush=True)
     print(f"enhanced-done total={total} counts={counts} "
           f"hash={enum_hash}", flush=True)
+    remaining = untested_remaining(
+        mutations_by_file, opts["paths"],
+        cached_statuses_exact, tests_hash)
     code = 0
+    if remaining:
+        print(f"REJECT enhanced-untested-remaining "
+              f"count={len(remaining)} "
+              f"first={remaining[0][0]}:"
+              f"{remaining[0][1] + 1}:{remaining[0][2]}",
+              flush=True)
+        code |= 16
     if counts["bad_survived"]:
         code |= 2
     if counts["bad_timeout"]:
@@ -1321,8 +1331,13 @@ def cached_statuses_exact(filename, mutations, tests_hash,
     stays killed, any other status under a mismatched
     tests hash reads untested, missing row untested."""
     import sqlite3
-    con = sqlite3.connect(
-        f"file:{cache_path}?mode=ro", uri=True)
+    try:
+        con = sqlite3.connect(
+            f"file:{cache_path}?mode=ro", uri=True)
+    except sqlite3.OperationalError:
+        raise RuntimeError(
+            f"REJECT enhanced-cache-missing path={cache_path!r}"
+        ) from None
     try:
         rows = con.execute(
             "SELECT l.line_number, m.\"index\", m.status, "
@@ -1343,6 +1358,26 @@ def cached_statuses_exact(filename, mutations, tests_hash,
             status = "untested"
         result[mutation_id] = status
     return result
+
+
+def untested_remaining(mutations_by_file, paths, get_cached,
+                       tests_hash):
+    """#477 terminal reconciliation: mutants still untested
+    after the loop, exact by (file, line_number, index).
+    A completed shard whose diag owned count differs from
+    enhanced-done owned rejects by name in the shard out,
+    never a silent rc0 mismatch (smoke 53090049794)."""
+    remaining = []
+    for filename in paths:
+        cached = get_cached(filename,
+                            mutations_by_file[filename],
+                            tests_hash)
+        for mutation_id in mutations_by_file[filename]:
+            if cached.get(mutation_id, "untested") == "untested":
+                remaining.append((filename,
+                                  mutation_id.line_number,
+                                  mutation_id.index))
+    return remaining
 
 
 def premark_non_owned(mutations_by_file, paths, get_cached,
