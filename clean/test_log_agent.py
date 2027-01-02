@@ -25573,7 +25573,9 @@ def test_req067_emulation_live_proof_record():
         return ok_runner(cmd, timeout)
     assert stab(nolog_runner)["logcat_ok"] is False
     def emptylog_runner(cmd, timeout=None):
+        if "logcat" in cmd:
             return 0, b""
+        return ok_runner(cmd, timeout)
     assert stab(emptylog_runner)["logcat_ok"] is False
     def unresponsive_runner(cmd, timeout=None):
         if "input" in cmd:
