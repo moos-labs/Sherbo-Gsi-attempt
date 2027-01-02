@@ -25889,7 +25889,7 @@ def test_req067_emulation_grafana_control():
                "verdict=alive" in l and
                "stream_heartbeat=separate" in l for l in lines), lines
     for ack in ("control-unauthenticated",
-                "control-unauthenticated", "control-replay",
+                "control-wrong-credential", "control-replay",
                 "control-ack-root-shell", "control-ack-kill-guest",
                 "control-ack-restart-guest"):
         assert any("ack=" + ack in l for l in lines), (ack, lines)
