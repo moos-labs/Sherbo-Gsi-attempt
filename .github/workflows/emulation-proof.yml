@@ -1,6 +1,6 @@
 name: emulation-proof
 # REQ-067 (#553) TPKG-EMU-08: live heavy proof + handoff.
-# Template-only launch of the default android-emulator-kvm route
+# Filled-config-only launch of the default android-emulator-kvm route
 # from the filled attempt.emu08.config.json as committed (no field
 # mutated by this workflow), declared 900s stability window
 # responsive/no-ANR, negative set rejected by name (bad route/arch,
@@ -107,7 +107,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "emulator" "platform-tools"
           echo "SETUP OK negatives=pass bad-route/bad-arch/probe-failure rejected by name"
-      - name: main heavy proof template-only stability grafana
+      - name: main heavy proof filled-config stability grafana
         timeout-minutes: 35
         run: |
           set -o pipefail
