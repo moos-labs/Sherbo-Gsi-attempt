@@ -9475,7 +9475,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 551, 552, 553, 555, 556, 565]
+                   546, 551, 552, 553, 555, 556]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 136 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -24395,9 +24395,9 @@ def test_req067_emulation_config_validation():
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
                    "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("120/136 packages COMPLETE = 88.2%",
+    for needle in ("121/136 packages COMPLETE = 89.0%",
                    "| Emulation layer (REQ-067) | 4/10 |",
-                   "| **Total** | **120/136 = 88.2%** |"):
+                   "| **Total** | **121/136 = 89.0%** |"):
         assert needle in funcs, needle
     for n in (1, 6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
@@ -24413,8 +24413,8 @@ def test_req067_emulation_config_validation():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
                       431, 477, 546, 551, 552,
-                      553, 555, 556, 565], listed
-    assert len(listed) == 18
+                      553, 555, 556], listed
+    assert len(listed) == 17
 
 
 # [utest->req~req-067~1]
@@ -25484,7 +25484,7 @@ def test_req067_emulation_kvm_route():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "120/136 packages COMPLETE = 88.2%" in funcs
+    assert "121/136 packages COMPLETE = 89.0%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #548 " not in "\n" + gaps
@@ -25504,7 +25504,7 @@ def test_req067_emulation_redroid_probe():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "120/136 packages COMPLETE = 88.2%" in funcs
+    assert "121/136 packages COMPLETE = 89.0%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #549 " not in "\n" + gaps
