@@ -25692,6 +25692,15 @@ def test_req067_emulation_live_proof_record():
     finally:
         sys.argv = _argv2
         os.environ.clear(); os.environ.update(_env2)
+    # negatives CLI fail path: a not-rejected case reds rc=1
+    orig_negatives = log_agent.emulation_negative_set
+    log_agent.emulation_negative_set = lambda emu, secret: [
+        ("bad-route", "not-rejected")]
+    try:
+        assert log_agent.emulation_negatives_cli(
+            [], {"EMULATION_GUEST_SECRET": "emu-test-secret"}) == 1
+    finally:
+        log_agent.emulation_negative_set = orig_negatives
     # dead host process alone names guest-died, probes stop early
     dead_proc = _EmuProc(); dead_proc.dead = True
     assert stab(ok_runner, proc=dead_proc)["guest_alive"] is False
