@@ -24916,17 +24916,19 @@ def test_req067_emulation_qemu_tcg_route():
             "guest_arch": guest, "probe_required": probe,
             "image": copy.deepcopy(img), "snapshot": dict(snap),
             "input": dict(inp), "screenshot": dict(shot)}
-        cfg["emulation"]["resources"]["ram_mb"] = 1024
-        cfg["emulation"]["resources"]["vcpu"] = 2
+        cfg["emulation"]["resources"]["ram_mb"] = \
+            512 if route == "blood-spike" else 1024
+        cfg["emulation"]["resources"]["vcpu"] = \
+            1 if route == "blood-spike" else 2
         return cfg
-    # enabled=true: qemu-tcg + simulator launch, others reject in
+    # enabled=true: all landed routes launch in
     # BOTH validators (parity)
     for route, host, guest, probe, ok in (
             ("qemu-tcg", "arm64", "arm64", False, True),
             ("simulator", "x86_64", "x86_64", False, True),
             ("android-emulator-kvm", "x86_64", "x86_64", False, True),
             ("redroid", "arm64", "arm64", True, True),
-            ("blood-spike", "x86_64", "x86_64", False, False)):
+            ("blood-spike", "x86_64", "x86_64", False, True)):
         cfg = emu_cfg(route, host, guest, probe)
         if ok:
             decl = log_agent._validate_config(cfg)["emulation"]
