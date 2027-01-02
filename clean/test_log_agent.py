@@ -27404,6 +27404,7 @@ if apk == "hang.apk":
 
 
 
+# [utest->req~req-067~1]
 def test_553_emu08_flip_complete():
     # #553 flip: EMU-08 COMPLETE only on final-main live proof +
     # record; recount and gaps exact, EMU-07 already complete.
