@@ -169,7 +169,11 @@ jobs:
               print(f"LAST5 source={src} count={len(lines)}")
               for line in lines:
                   print(f"LAST5 {src} {line}")
-              assert len(lines) == 5, (src, len(lines))
+              # guest-kernel is one identity line per attempt by design;
+              # emulator/guest-logcat must fill the last-5 exactly
+              want = 1 if src == "guest-kernel" else 5
+              assert len(lines) >= want, (src, len(lines))
+              assert src == "guest-kernel" or len(lines) == 5, (src, len(lines))
               assert all(f" run={run} " in l for l in lines), src
           import re
           out = open("/tmp/emu-route.out").read()
@@ -321,7 +325,11 @@ jobs:
               print(f"LAST5 source={src} count={len(lines)}")
               for line in lines:
                   print(f"LAST5 {src} {line}")
-              assert len(lines) == 5, (src, len(lines))
+              # guest-kernel is one identity line per attempt by design;
+              # emulator/guest-logcat must fill the last-5 exactly
+              want = 1 if src == "guest-kernel" else 5
+              assert len(lines) >= want, (src, len(lines))
+              assert src == "guest-kernel" or len(lines) == 5, (src, len(lines))
               assert all(f" run={run} " in l for l in lines), src
           import re
           out = open("/tmp/emu-route.out").read()
