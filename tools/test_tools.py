@@ -10224,7 +10224,7 @@ def test_req068_lane_silence_watchdog_exact():
         state = os.path.join(td, "state")
         def run(at):
             r = subprocess.run(["bash", script, armed, exp, state, str(at)],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, check=False)
             assert r.returncode == 0, r.stderr
             return r.stdout
         with open(os.path.join(armed, "dead.since"), "w") as fh:
@@ -10243,6 +10243,18 @@ def test_req068_lane_silence_watchdog_exact():
         os.utime(hb, (now + 600, now + 600))
         os.remove(os.path.join(exp, "never.since"))
         assert run(now + 600) == ""
+        # Held lock: bounded wait, named failure -- never silence later polls.
+        import fcntl
+        with open(state + ".lock", "w") as lock_fh:
+            fcntl.flock(lock_fh, fcntl.LOCK_EX)
+            r = subprocess.run(["bash", script, armed, exp, state,
+                                str(now + 900), "1"],
+                               capture_output=True, text=True, check=False,
+                               timeout=10)
+            assert r.returncode == 1, (r.returncode, r.stdout, r.stderr)
+            assert r.stdout == "ALERT lane-watchdog lock-timeout\n", r.stdout
+        # Released: the next poll alerts normally (timeout ate no bucket).
+        assert run(now + 900) == "ALERT lane=dead silent=5m\n"
     plan = open(os.path.join(ROOT, "PLAN.md")).read()
     funcs = open(os.path.join(ROOT, "docs", "plan-functionalities.md")).read()
     for needle in ("### REQ-068", "req~req-068~1", "own heartbeat"):
