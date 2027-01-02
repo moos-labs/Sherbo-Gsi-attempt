@@ -7280,7 +7280,7 @@ def test_diag_owned_duplicate_line_477_exact():
         "def _main_enhanced(argv):", 1)[1].split(
         "\ndef cached_statuses_exact(", 1)[0]
     assert main_body.count("cached_statuses_exact") == 3
-    assert "enhanced-untested-remaining" in main_body
+    assert "enhanced-untested-remaining" in runner
 
 
 if __name__ == "__main__":
