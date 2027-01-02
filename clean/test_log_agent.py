@@ -26414,6 +26414,30 @@ for line in sys.stdin:
             push_fn=lambda s, l, t: None,
             readback_fn=lambda s, t: []) == 1
         assert "blood-spike-grafana-readback-missing" in out[-1], out
+        # default emit + real push/query seams + readback retry sleep
+        assert log_agent.blood_spike_run(
+            decl, binary, cases[:1])["verdict"] == "PASS"
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOODSIM_BINARY": binary,
+                      "BLOOD_SPIKE_CASES": json.dumps(cases[:1])},
+            cfg=blood_cfg()) == 0
+        real_push, real_query = log_agent.push, log_agent.query
+        shipped = []
+        log_agent.push = lambda s, l, t: shipped.append(l)
+        tries = {"n": 0}
+        def flaky_query(source, token):
+            tries["n"] += 1
+            return [(0, l) for l in shipped] if tries["n"] > 1 else []
+        log_agent.query = flaky_query
+        try:
+            env2 = dict(env, BLOOD_SPIKE_READBACK_TRIES="3",
+                        BLOOD_SPIKE_READBACK_SLEEP_S="0.01")
+            assert log_agent.blood_spike_cli(
+                ["run"], env2, cfg=blood_cfg(),
+                emit=out.append) == 0, out
+        finally:
+            log_agent.push, log_agent.query = real_push, real_query
+        assert tries["n"] == 2 and shipped, (tries, shipped)
         bad = [dict(cases[0], title="NopeTitle")]
         assert log_agent.blood_spike_cli(
             ["run"], {"BLOODSIM_BINARY": binary,
