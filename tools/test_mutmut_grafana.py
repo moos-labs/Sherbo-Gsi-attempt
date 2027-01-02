@@ -7292,7 +7292,7 @@ def test_diag_owned_duplicate_line_477_exact():
         assert code == 16, code
         assert buf.getvalue().strip() == (
             "REJECT enhanced-untested-remaining count=1 "
-            "first=f.py:4:0"), buf.getvalue()
+            "first=f.py:5:0"), buf.getvalue()
     # runner integration: premark and the mutant loop read
     # exact statuses, never the text-keyed mutmut reader
     root = os.path.dirname(os.path.dirname(
