@@ -6167,7 +6167,7 @@ def test_mutmut99_arithmetic_exact_c():
         assert printed == [((
             "REJECT unknown-command cmd='bogus' allowed=validate,new-runner,"
             "owner-selector,grafana-audit,grafana-effective,audit,folder,reset-seq,tee,watch,diag,"
-            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route",), {"flush": True})], printed
+            "control-check,prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route",), {"flush": True})], printed
         with tempfile.TemporaryDirectory() as td:
             wf = os.path.join(td, ".github", "workflows")
             os.makedirs(wf)
@@ -7808,6 +7808,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                                               "tunnel-death"]}},
         ".github/workflows/traceability.yml": {},
         ".github/workflows/qemu-tcg-route.yml": {},
+        ".github/workflows/blood-spike-route.yml": {},
         ".github/workflows/emulation-routes.yml": {
             "route": {"type": "choice", "required": "false",
                       "default": "both",
@@ -7889,6 +7890,7 @@ def test_tpkg_tpkg_ctrl_08_complete():
             [65, 2, 2, 2, 2, 5, 5, 15, 2, 40, 15, 10, 2, 8, 10, 2, 8],
         ".github/workflows/traceability.yml": [5, 2, 2, 3],
         ".github/workflows/qemu-tcg-route.yml": [20, 2, 2, 10, 15],
+        ".github/workflows/blood-spike-route.yml": [30, 2, 5, 20, 10],
         ".github/workflows/emulation-routes.yml":
             [30, 2, 5, 20, 30, 2, 10, 15],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
@@ -9475,7 +9477,7 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   551, 552, 553, 555]
+                   551, 552, 553]
     assert listed == open_issues, (listed, open_issues)
     # test-package inventory: 136 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
@@ -18084,7 +18086,7 @@ def test_mutmut219_survivors_diag_cli_exact():
         1, "REJECT unknown-command cmd='bogus' allowed=validate,"
         "new-runner,owner-selector,grafana-audit,grafana-effective,"
         "audit,folder,reset-seq,tee,watch,diag,control-check,"
-        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-route\n")
+        "prove,runtime-tests,control-agent,control-controller,tunnel-client,emulation-simulator,emulation-qemu,emulation-blood-spike,emulation-route\n")
     rc, out = cli("grafana-effective", env={
         "LOKI_WRITE_TOKEN": "", "LOKI_READ_TOKEN": "",
         "LOKI_OWNER_READ_TOKEN": "", "LOKI_OWNER_WRITE_TOKEN": ""})
@@ -24165,8 +24167,8 @@ def test_req067_emulation_config_validation():
         assert "config-emulation-shape" in str(e), e
     else:
         raise AssertionError("display shape not rejected")
-    # enabled=true rejects by name for routes without a launcher
-    # (blood-spike): never silently ignored, sources or not
+    # enabled=true blood-spike accepted: launcher landed (#555),
+    # never silently ignored, sources or not
     cfg = _full_cfg(sources=[
         {"name": "github-runner", "plantable": True},
         {"name": "emulator", "plantable": False},
@@ -24175,17 +24177,13 @@ def test_req067_emulation_config_validation():
     cfg["emulation"] = {**copy.deepcopy(want), "enabled": True,
                         "route": "blood-spike",
                         "image": {"name": "bloodsim-apk",
-                                  "version": "0.1.0", "format": "apk"},
+                                  "version": "v0.7.0-beta.2",
+                                  "format": "apk"},
                         "snapshot": {"mode": "none", "name": "none"},
                         "input": {"mode": "mcp"},
                         "screenshot": {"mode": "semantic"}}
     cfg["emulation"]["resources"].update(vcpu=1, ram_mb=512)
-    try:
-        log_agent._validate_config(cfg)
-    except RuntimeError as e:
-        assert "config-emulation-enabled" in str(e), e
-    else:
-        raise AssertionError("enabled=true accepted without launcher")
+    assert log_agent._validate_config(cfg)["emulation"]["enabled"]
     def mutated(fn):
         cfg = _full_cfg(); fn(cfg); return cfg
     cases = [
@@ -24246,17 +24244,6 @@ def test_req067_emulation_config_validation():
         ("config-emulation-logs-source",
          lambda c: c["emulation"]["logs"].update(
              host_source="github-runner")),
-        ("config-emulation-enabled",
-         lambda c: c["emulation"].update(
-             enabled=True, route="blood-spike",
-             image={"name": "bloodsim-apk", "version": "0.1.0",
-                    "format": "apk"},
-             snapshot={"mode": "none", "name": "none"},
-             input={"mode": "mcp"},
-             screenshot={"mode": "semantic"},
-             resources={"vcpu": 1, "ram_mb": 512,
-                        "display": {"width": 720, "height": 1280,
-                                    "dpi": 320}})),
         ("config-emulation-route-arch",
          lambda c: c["emulation"].update(host_arch=["x86_64"])),
         ("config-emulation-shape",
@@ -24386,7 +24373,7 @@ def test_req067_emulation_config_validation():
                            check=False)
         assert r.returncode == 1 and name in r.stdout, (
             name, r.returncode, r.stdout)
-    # docs motion exact: REQ-067, packages 123/136, EMU 6/10,
+    # docs motion exact: REQ-067, packages 120/135, EMU 4/10,
     # Known gaps exactly the 17 open issues
     plan = open(os.path.join(root, "PLAN.md")).read()
     funcs = open(os.path.join(
@@ -24395,9 +24382,9 @@ def test_req067_emulation_config_validation():
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
                    "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("123/136 packages COMPLETE = 90.4%",
-                   "| Emulation layer (REQ-067) | 6/10 |",
-                   "| **Total** | **123/136 = 90.4%** |"):
+    for needle in ("124/136 packages COMPLETE = 91.2%",
+                   "| Emulation layer (REQ-067) | 7/10 |",
+                   "| **Total** | **124/136 = 91.2%** |"):
         assert needle in funcs, needle
     for n in (6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
@@ -24406,10 +24393,8 @@ def test_req067_emulation_config_validation():
                    (4, 53175784627), (5, 53153117455)):
         assert (f"[TPKG-EMU-0{n} \u00b7 COMPLETE \u00b7 "
                 f"live run {run} success") in funcs, n
-    assert ("[TPKG-EMU-09 \u00b7 INCOMPLETE \u00b7 "
-            "issue #555,") in funcs
-    # flip pin (#546/#556): COMPLETE only on enabled-route launch
-    # evidence EMU-02..05; on base docs this reds by name.
+    assert ("[TPKG-EMU-09 \u00b7 COMPLETE \u00b7 "
+            "live run 53264045732 success") in funcs
     for n in (1, 10):
         line = next(ln for ln in funcs.split("\n")
                     if f"[TPKG-EMU-{n:02d} \u00b7 COMPLETE \u00b7 " in ln)
@@ -24419,8 +24404,8 @@ def test_req067_emulation_config_validation():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
                       431, 477, 551, 552,
-                      553, 555], listed
-    assert len(listed) == 15
+                      553], listed
+    assert len(listed) == 14
 
 
 # [utest->req~req-067~1]
@@ -24922,7 +24907,7 @@ def test_req067_emulation_qemu_tcg_route():
                     {"mode": "none", "name": "none"},
                     {"mode": "adb"}, {"mode": "adb-screencap"}),
         "blood-spike": ({"name": "bloodsim-apk",
-                         "version": "bloodsim-alpha-pinned",
+                         "version": "v0.7.0-beta.2",
                          "format": "apk"},
                         {"mode": "none", "name": "none"},
                         {"mode": "mcp"}, {"mode": "semantic"})}
@@ -24935,17 +24920,19 @@ def test_req067_emulation_qemu_tcg_route():
             "guest_arch": guest, "probe_required": probe,
             "image": copy.deepcopy(img), "snapshot": dict(snap),
             "input": dict(inp), "screenshot": dict(shot)}
-        cfg["emulation"]["resources"]["ram_mb"] = 1024
-        cfg["emulation"]["resources"]["vcpu"] = 2
+        cfg["emulation"]["resources"]["ram_mb"] = \
+            512 if route == "blood-spike" else 1024
+        cfg["emulation"]["resources"]["vcpu"] = \
+            1 if route == "blood-spike" else 2
         return cfg
-    # enabled=true: qemu-tcg + simulator launch, others reject in
+    # enabled=true: all landed routes launch in
     # BOTH validators (parity)
     for route, host, guest, probe, ok in (
             ("qemu-tcg", "arm64", "arm64", False, True),
             ("simulator", "x86_64", "x86_64", False, True),
             ("android-emulator-kvm", "x86_64", "x86_64", False, True),
             ("redroid", "arm64", "arm64", True, True),
-            ("blood-spike", "x86_64", "x86_64", False, False)):
+            ("blood-spike", "x86_64", "x86_64", False, True)):
         cfg = emu_cfg(route, host, guest, probe)
         if ok:
             decl = log_agent._validate_config(cfg)["emulation"]
@@ -25490,7 +25477,7 @@ def test_req067_emulation_kvm_route():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "123/136 packages COMPLETE = 90.4%" in funcs
+    assert "124/136 packages COMPLETE = 91.2%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #548 " not in "\n" + gaps
@@ -25510,7 +25497,7 @@ def test_req067_emulation_redroid_probe():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "123/136 packages COMPLETE = 90.4%" in funcs
+    assert "124/136 packages COMPLETE = 91.2%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #549 " not in "\n" + gaps
@@ -25817,7 +25804,7 @@ def _emu_route_cases(route):
     for other, want_ok in (("android-emulator-kvm", True),
                            ("redroid", True), ("simulator", True),
                            ("qemu-tcg", True),
-                           ("blood-spike", False)):
+                           ("blood-spike", True)):
         cfg = _full_cfg()
         cfg["emulation"] = _emu_decl(other) \
             if other in ("android-emulator-kvm", "redroid") else \
@@ -25843,11 +25830,11 @@ def _emu_route_cases(route):
         if other == "blood-spike":
             cfg["emulation"].update(
                 image={"name": "bloodsim-apk",
-                       "version": "v0.5.0-alpha.1", "format": "apk"},
+                       "version": "v0.7.0-beta.2", "format": "apk"},
                 snapshot={"mode": "cow", "name": "default"},
                 input={"mode": "mcp"},
                 screenshot={"mode": "semantic"})
-            cfg["emulation"]["resources"]["ram_mb"] = 512
+            cfg["emulation"]["resources"].update(vcpu=1, ram_mb=512)
         try:
             log_agent._validate_config(copy.deepcopy(cfg))
             ok = True
@@ -26171,8 +26158,324 @@ def _emu_route_cases(route):
         log_agent.time.sleep = orig_sleep
 
 
+# [utest->req~req-067~1]
+def test_req067_emulation_blood_spike_route():
+    # #555 TPKG-EMU-09 REQ-067: blood-spike launcher, x86_64 spike
+    # only, never default/arm64. Pinned bloodsim vs real Gradle XML +
+    # Compose APKs (unique strings, tap/type state verified, semantic
+    # screenshot digest); empty/broken/wrong APKs fail by name, a
+    # bloodsim-test PASS alone never passes (false-pass set).
+    import copy, json, os, subprocess, tempfile
+    import log_agent
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert log_agent.BLOOD_SPIKE_TAG == "v0.7.0-beta.2"
+    assert log_agent.BLOOD_SPIKE_SHA256 == (
+        "f37e5f061d64fe630a7bceed010fc9bfbc442b43c01d593e3f7876c2bff5947d")
+    def blood_cfg(enabled=True, host="x86_64", guest="x86_64",
+                  version="v0.7.0-beta.2"):
+        cfg = _full_cfg()
+        cfg["emulation"] = {
+            **copy.deepcopy(log_agent.DEFAULT_CONFIG["emulation"]),
+            "enabled": enabled, "route": "blood-spike",
+            "host_arch": host, "guest_arch": guest,
+            "probe_required": False,
+            "image": {"name": "bloodsim-apk", "version": version,
+                      "format": "apk"},
+            "snapshot": {"mode": "cow", "name": "default"},
+            "input": {"mode": "mcp"},
+            "screenshot": {"mode": "semantic"}}
+        cfg["emulation"]["resources"]["ram_mb"] = 512
+        cfg["emulation"]["resources"]["vcpu"] = 1
+        return cfg
+    # enabled=true accepted in BOTH validators (parity); arm64 rejects
+    decl = log_agent.emulation_declaration(blood_cfg())
+    assert decl["enabled"] is True and decl["route"] == "blood-spike"
+    for cfg, want_rc, name in (
+            (blood_cfg(), 0, None),
+            (blood_cfg(host="arm64", guest="arm64"), 1,
+             "config-emulation-route-arch")):
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f); path = f.name
+        r = subprocess.run(["bash", "tools/validate-config.sh", path],
+                           cwd=root, capture_output=True, text=True,
+                           check=False)
+        assert r.returncode == want_rc, (name, r.stdout)
+        if name:
+            assert name in r.stdout, r.stdout
+    try:
+        log_agent.emulation_declaration(
+            blood_cfg(host="arm64", guest="arm64"))
+    except RuntimeError as e:
+        assert "config-emulation-route-arch" in str(e), e
+    else:
+        raise AssertionError("arm64 blood-spike accepted")
+    # preflight rejects by name before launch
+    assert log_agent.blood_spike_preflight(decl) == decl
+    for bad, name in (
+            (log_agent.emulation_declaration(blood_cfg(enabled=False)),
+             "blood-spike-route-not-enabled"),
+            ({**decl, "host_arch": "arm64"}, "blood-spike-arch"),
+            ({**decl, "guest_arch": "arm64"}, "blood-spike-arch"),
+            ({**decl, "image": {**decl["image"],
+                                "version": "v0.5.0-alpha.1"}},
+             "blood-spike-image-unpinned")):
+        try:
+            log_agent.blood_spike_preflight(bad)
+        except RuntimeError as e:
+            assert name in str(e), (name, e)
+        else:
+            raise AssertionError(f"{name} accepted")
+    # fake bloodsim: behaviour keyed by apk basename
+    fake = r'''
+import json, os, sys
+mode, apk = sys.argv[1], os.path.basename(sys.argv[2])
+if os.environ.get("LOKI_WRITE_TOKEN"):
+    sys.exit(9)
+title = {"xml.apk": "XmlSpikeQ9Title",
+         "compose.apk": "ComposeSpikeQ9Title"}.get(apk, "OtherTitle")
+if mode == "test":
+    if apk in ("empty.apk", "broken.apk"):
+        print("FAIL test: passed=0/1 failed=1"); sys.exit(1)
+    print("PASS test: passed=1/1 failed=0"); sys.exit(0)
+if apk == "broken.apk":
+    sys.exit(3)
+count, name, greeting = 0, "", "Hello, Guest!"
+def nodes():
+    if apk == "empty.apk":
+        return []
+    return [{"test_tag": t, "text": x} for t, x in (
+        ("lbl_title", title), ("name_input", name),
+        ("btn_increment", "Increment"), ("btn_greet", "Greet"),
+        ("lbl_count", "Count: %d" % count),
+        ("lbl_greeting", greeting))]
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": req["id"],
+                          "result": {}}), flush=True)
+        continue
+    tool = req["params"]["name"]; args = req["params"].get("arguments") or {}
+    if apk == "mcperror.apk" and tool == "ui_tree":
+        print(json.dumps({"jsonrpc": "2.0", "id": req["id"],
+                          "error": {"code": -1, "message": "boom"}}),
+              flush=True)
+        continue
+    if tool == "ui_tree":
+        payload = "not-json" if apk == "rawtext.apk" else json.dumps(
+            {"package": "com.moos.bloodspike", "activity": ".Main",
+             "nodes": nodes()})
+    elif tool == "tap":
+        if args.get("node_id") == "btn_increment" and apk != "notap.apk":
+            count += 1
+        if args.get("node_id") == "btn_greet" and apk != "nogreet.apk":
+            greeting = "Hello, %s!" % (name.strip() or "Guest")
+        payload = json.dumps({"status": "ok", "hit": True})
+    elif tool == "type_text":
+        name = args.get("text", "")
+        payload = json.dumps({"status": "ok", "updated": True})
+    elif tool == "screenshot":
+        payload = json.dumps({"width": 360, "height": 640,
+            "pixels_digest": 0 if apk == "blankshot.apk" else 424242})
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result":
+        {"content": [{"type": "text", "text": payload}]}}), flush=True)
+if apk == "hang.apk":
+    import time; time.sleep(30)
+'''
+    with tempfile.TemporaryDirectory() as td:
+        binary = os.path.join(td, "bloodsim")
+        with open(binary, "w") as f:
+            f.write("#!/usr/bin/env python3\n" + fake)
+        os.chmod(binary, 0o755)
+        def apk(name):
+            p = os.path.join(td, name)
+            open(p, "wb").write(b"PK fake")
+            return p
+        lines = []
+        got = log_agent.blood_spike_probe(
+            binary, apk("xml.apk"), "XmlSpikeQ9Title", lines.append)
+        assert got["nodes"] == 6 and got["verdict"] == "PASS", got
+        assert any("blood-spike probe" in l and "nodes=6" in l
+                   for l in lines), lines
+        for name, title, reject in (
+                ("empty.apk", "XmlSpikeQ9Title", "blood-spike-ui-missing"),
+                ("wrong.apk", "XmlSpikeQ9Title", "blood-spike-ui-missing"),
+                ("rawtext.apk", "XmlSpikeQ9Title",
+                 "blood-spike-ui-missing"),
+                ("broken.apk", "XmlSpikeQ9Title", "blood-spike-mcp-eof"),
+                ("mcperror.apk", "XmlSpikeQ9Title",
+                 "blood-spike-mcp-error"),
+                ("notap.apk", "OtherTitle",
+                 "blood-spike-tap-state-missing"),
+                ("nogreet.apk", "OtherTitle",
+                 "blood-spike-greet-state-missing"),
+                ("blankshot.apk", "OtherTitle",
+                 "blood-spike-screenshot-blank")):
+            try:
+                log_agent.blood_spike_probe(
+                    binary, apk(name), title, lambda l: None)
+            except RuntimeError as e:
+                assert reject in str(e), (name, e)
+            else:
+                raise AssertionError(f"{name} passed probe")
+        cases = [
+            {"label": "xml", "apk": apk("xml.apk"),
+             "title": "XmlSpikeQ9Title", "expect": "pass"},
+            {"label": "compose", "apk": apk("compose.apk"),
+             "title": "ComposeSpikeQ9Title", "expect": "pass"},
+            {"label": "empty", "apk": apk("empty.apk"),
+             "title": "XmlSpikeQ9Title", "expect": "fail"},
+            {"label": "broken", "apk": apk("broken.apk"),
+             "title": "XmlSpikeQ9Title", "expect": "fail"},
+            {"label": "wrong", "apk": apk("wrong.apk"),
+             "title": "XmlSpikeQ9Title", "expect": "fail"}]
+        lines, pushed = [], []
+        os.environ["LOKI_WRITE_TOKEN"] = "must-not-leak"
+        try:
+            got = log_agent.blood_spike_run(
+            decl, binary, cases, emit=lines.append,
+            push_fn=lambda s, l: pushed.append((s, l)))
+        finally:
+            del os.environ["LOKI_WRITE_TOKEN"]
+        assert got["verdict"] == "PASS", got
+        assert got["passed"] == ["xml", "compose"], got
+        assert [r["label"] for r in got["rejected"]] == [
+            "empty", "broken", "wrong"], got
+        assert all("blood-spike-" in r["reject"]
+                   for r in got["rejected"]), got
+        assert pushed and all(s == "emulator" for s, _ in pushed)
+        assert any("verdict PASS" in l and "route=blood-spike" in l
+                   for l in lines), lines
+        # false-pass control: a bad case that probes PASS reds by name
+        try:
+            log_agent.blood_spike_run(
+                decl, binary,
+                [{"label": "sneaky", "apk": apk("xml.apk"),
+                  "title": "XmlSpikeQ9Title", "expect": "fail"}],
+                emit=lambda l: None)
+        except RuntimeError as e:
+            assert "blood-spike-false-pass" in str(e), e
+        else:
+            raise AssertionError("false-pass accepted")
+        # CLI: mode/cases/binary/grafana rejects, run + readback exact
+        out = []
+        assert log_agent.blood_spike_cli(
+            ["bogus"], {}, cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-cli-mode" in out[-1], out
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOOD_SPIKE_CASES": "{nope"},
+            cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-cases-invalid" in out[-1], out
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOOD_SPIKE_CASES": json.dumps(cases)},
+            cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-binary-missing" in out[-1], out
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOODSIM_BINARY": binary, "BLOOD_SPIKE_CASES":
+                      json.dumps([dict(cases[0], apk=123)])},
+            cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-cases-invalid" in out[-1], out
+        for cfg in (blood_cfg(version="v0.5.0-alpha.1"),):
+            try:
+                log_agent.emulation_declaration(cfg)
+            except RuntimeError as e:
+                assert "config-emulation-image" in str(e), e
+            else:
+                raise AssertionError("unpinned enabled accepted")
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as f:
+                json.dump(cfg, f); path = f.name
+            r = subprocess.run(
+                ["bash", "tools/validate-config.sh", path], cwd=root,
+                capture_output=True, text=True, check=False)
+            assert r.returncode == 1 and \
+                "config-emulation-image" in r.stdout, r.stdout
+        env = {"BLOODSIM_BINARY": binary,
+               "BLOOD_SPIKE_CASES": json.dumps(cases),
+               "REQUIRE_GRAFANA": "1"}
+        assert log_agent.blood_spike_cli(
+            ["run"], env, cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-grafana-token-missing" in out[-1], out
+        env = {"BLOODSIM_BINARY": binary,
+               "BLOOD_SPIKE_CASES": json.dumps(cases)}
+        assert log_agent.blood_spike_cli(
+            ["run"], env, cfg=blood_cfg(), emit=out.append) == 0, out
+        assert any("grafana=skipped" in l for l in out), out
+        env = {"BLOODSIM_BINARY": binary,
+               "BLOOD_SPIKE_CASES": json.dumps(cases),
+               "REQUIRE_GRAFANA": "1", "LOKI_WRITE_TOKEN": "w",
+               "LOKI_READ_TOKEN": "r",
+               "BLOOD_SPIKE_READBACK_TRIES": "1",
+               "BLOOD_SPIKE_READBACK_SLEEP_S": "0"}
+        landed = []
+        assert log_agent.blood_spike_cli(
+            ["run"], env, cfg=blood_cfg(), emit=out.append,
+            push_fn=lambda s, l, t: landed.append(l),
+            readback_fn=lambda s, t: [x for l in landed
+                                      for x in ("foreign-lane-line", l)]) == 0, out
+        assert any("grafana-readback=exact" in l for l in out), out
+        assert log_agent.blood_spike_cli(
+            ["run"], env, cfg=blood_cfg(), emit=out.append,
+            push_fn=lambda s, l, t: None,
+            readback_fn=lambda s, t: []) == 1
+        assert "blood-spike-grafana-readback-missing" in out[-1], out
+        # default emit + real push/query seams + readback retry sleep
+        assert log_agent.blood_spike_run(
+            decl, binary, cases[:1])["verdict"] == "PASS"
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOODSIM_BINARY": binary,
+                      "BLOOD_SPIKE_CASES": json.dumps(cases[:1])},
+            cfg=blood_cfg()) == 0
+        real_push, real_query = log_agent.push, log_agent.query
+        shipped = []
+        log_agent.push = lambda s, l, t: shipped.append(l)
+        tries = {"n": 0}
+        def flaky_query(source, token):
+            tries["n"] += 1
+            return [(0, l) for l in shipped] if tries["n"] > 1 else []
+        log_agent.query = flaky_query
+        try:
+            env2 = dict(env, BLOOD_SPIKE_READBACK_TRIES="3",
+                        BLOOD_SPIKE_READBACK_SLEEP_S="0.01")
+            assert log_agent.blood_spike_cli(
+                ["run"], env2, cfg=blood_cfg(),
+                emit=out.append) == 0, out
+        finally:
+            log_agent.push, log_agent.query = real_push, real_query
+        assert tries["n"] == 2 and shipped, (tries, shipped)
+        # hung bloodsim after PASS is killed by name path, never hangs
+        assert log_agent.blood_spike_probe(
+            binary, apk("hang.apk"), "OtherTitle",
+            lambda l: None)["verdict"] == "PASS"
+        bad = [dict(cases[0], title="NopeTitle")]
+        assert log_agent.blood_spike_cli(
+            ["run"], {"BLOODSIM_BINARY": binary,
+                      "BLOOD_SPIKE_CASES": json.dumps(bad)},
+            cfg=blood_cfg(), emit=out.append) == 1
+        assert "blood-spike-ui-missing" in out[-1], out
+    # workflow + docs pins: pinned binary, real APK sources, flip exact
+    wf = open(os.path.join(
+        root, ".github/workflows/blood-spike-route.yml")).read()
+    for needle in ("v0.7.0-beta.2", log_agent.BLOOD_SPIKE_SHA256,
+                   "traceability", "emulation-blood-spike run",
+                   "xmlapp:assembleDebug", "composeapp:assembleDebug",
+                   "emptyapp:assembleDebug", "REQUIRE_GRAFANA"):
+        assert needle in wf, needle
+    for rel in ("blood-spike/xmlapp/build.gradle",
+                "blood-spike/composeapp/build.gradle",
+                "blood-spike/emptyapp/build.gradle"):
+        assert os.path.exists(os.path.join(root, rel)), rel
+    plan = open(os.path.join(root, "PLAN.md")).read()
+    funcs = open(os.path.join(
+        root, "docs/plan-functionalities.md")).read()
+    assert "TPKG-EMU-09 · COMPLETE" in funcs
+    assert "124/136" in plan and "124/136" in funcs
+    gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+    assert "#555" not in gaps and "TPKG-EMU-09" not in gaps
+
+
 if __name__ == "__main__":
-    test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe()
+    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe()
     test_req067_emulation_qemu_tcg_route(); test_req067_emulation_simulator_route(); test_req067_emulation_config_validation(); test_req067_emulation_allroutes_variables(); test_req066_live_proof_record(); test_req066_sish_auth_identity(); test_req066_fixed_tunnel_host_pattern(); test_req065_challenge_config_validation(); test_req065_challenge_tunnel_frames(); test_req065_challenge_comment_fallback(); test_req065_owner_challenge_endpoint(); test_req065_challenge_runner_integration(); test_req065_challenge_verdicts_deprecation(); test_req065_live_proof_record()
     test_req064_tunnel_provider_pinggy_primary(); test_req064_tunnel_client_alpn_idle_pool(); test_req064_controller_auto_create_teardown(); test_req064_monitor_silence_latency_verdicts(); test_req064_controller_cli_and_default_starters(); test_req064_controller_failure_branches(); test_req064_controller_agent_not_ready_fallback(); test_req064_tunnel_ws_transport_auth(); test_req064_tunnel_ws_client_cli_branches(); test_req064_template_control_config_validation(); test_req064_heartbeat_independent_of_exec(); test_req064_fallback_pagination_run_id()
     test_runner_control_489_auth_replay_silence(); test_runner_control_489_agent_fake_github(); test_runner_control_489_failure_paths(); test_runner_control_489_cli_branches()

@@ -358,11 +358,11 @@ if jqok 'has("emulation")'; then
       ((.screenshot | [keys[] | select(startswith("_comment") | not)] - ["mode"])[] | "screenshot.\(.)")] | join(",")' <<<"$emu_json")
   [ -n "$emu_unknown" ] && reject "config-emulation-unknown-key keys=$emu_unknown"
   if emuok 'has("enabled")'; then
-    # #547/#550/#548/#549 launchers; enabled=true only there
+    # #547/#550/#548/#549/#555 launchers; enabled=true only there
     emuok '(.enabled | type == "boolean")
           and (.enabled == false or (.route | IN("simulator",
-                "qemu-tcg","android-emulator-kvm","redroid")))' \
-      || reject "config-emulation-enabled pinned=simulator-qemu-kvm-redroid-only"
+                "qemu-tcg","android-emulator-kvm","redroid","blood-spike")))' \
+      || reject "config-emulation-enabled pinned=simulator-qemu-kvm-redroid-blood-spike-only"
   fi
   if emuok 'has("route")'; then
     emuok '.route | IN("simulator","redroid",
@@ -486,7 +486,9 @@ if jqok 'has("emulation")'; then
                     "production") | not)
           and (.image.version | contains("\n") | not)
           and (.image.version
-               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))' \
+               | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))))
+    and ((.enabled != true or $route != "blood-spike")
+         or .image.version == "v0.7.0-beta.2")' \
     || reject "config-emulation-image"
   emuok '(.route // "") as $route | def modes: {"simulator":["none"],"redroid":["none"],
       "android-emulator-kvm":["quick-boot","none"],
