@@ -26276,6 +26276,8 @@ for line in sys.stdin:
             "pixels_digest": 0 if apk == "blankshot.apk" else 424242})
     print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result":
         {"content": [{"type": "text", "text": payload}]}}), flush=True)
+if apk == "hang.apk":
+    import time; time.sleep(30)
 '''
     with tempfile.TemporaryDirectory() as td:
         binary = os.path.join(td, "bloodsim")
@@ -26438,6 +26440,10 @@ for line in sys.stdin:
         finally:
             log_agent.push, log_agent.query = real_push, real_query
         assert tries["n"] == 2 and shipped, (tries, shipped)
+        # hung bloodsim after PASS is killed by name path, never hangs
+        assert log_agent.blood_spike_probe(
+            binary, apk("hang.apk"), "OtherTitle",
+            lambda l: None)["verdict"] == "PASS"
         bad = [dict(cases[0], title="NopeTitle")]
         assert log_agent.blood_spike_cli(
             ["run"], {"BLOODSIM_BINARY": binary,
