@@ -27017,6 +27017,7 @@ if apk == "hang.apk":
 
 
 if __name__ == "__main__":
+    test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_live_proof_record()
     test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_live_proof_record()
     test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe()
     test_req067_emulation_blood_spike_route(); test_req067_emulation_kvm_route(); test_req067_emulation_redroid_probe(); test_req067_emulation_grafana_control()
