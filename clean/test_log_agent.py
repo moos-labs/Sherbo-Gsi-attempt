@@ -7815,6 +7815,7 @@ def test_tpkg_tpkg_ctrl_09_complete():
                       "default": "both",
                       "options": ["both", "android-emulator-kvm",
                                   "redroid"]}},
+        ".github/workflows/emulation-proof.yml": {},
         ".github/workflows/simulator-route.yml": {
             "engine": {"type": "choice", "required": "false",
                        "default": "robolectric",
@@ -7895,6 +7896,8 @@ def test_tpkg_tpkg_ctrl_08_complete():
         ".github/workflows/emulation-routes.yml":
             [30, 2, 5, 20, 5, 30, 2, 10, 15, 5],
         ".github/workflows/simulator-route.yml": [20, 2, 2, 15],
+        ".github/workflows/emulation-proof.yml":
+            [60, 2, 10, 35, 15],
     }
     assert set(wf) == set(expected), sorted(wf)
     seq = {}
@@ -25551,6 +25554,8 @@ def test_req067_emulation_live_proof_record():
             return 0, b"1\n"
         if "logcat" in cmd:
             return 0, b"I logcat one\n"
+        if "screencap" in cmd:
+            return 0, b"\x89PNG" + b"x" * 2000
         return 0, b"OK\n"
     good = stab(ok_runner)
     assert good["probes"] >= 5 and good["anr_count"] == 0
@@ -25593,6 +25598,8 @@ def test_req067_emulation_live_proof_record():
         "android-emulator-kvm", base) == []
     for key, value, name in (
             ("stability_probes", 0, "stability-probes-missing"),
+            ("stability_probes", 1, "stability-probes-missing"),
+            ("stability_probes", 29, "stability-probes-missing"),
             ("anr_count", 2, "stability-anr"),
             ("responsive_failures", 1, "stability-unresponsive"),
             ("logcat_ok", False, "logcat-stopped"),

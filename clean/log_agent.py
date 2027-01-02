@@ -6499,7 +6499,10 @@ def emulation_guest_verdict(route, ev):
     if ev.get("timed_out"):
         out.append("boot-timeout")
     if ev.get("stability_window_s"):
-        if not ev.get("stability_probes"):
+        window = int(ev["stability_window_s"])
+        interval = 30 if window >= 300 else max(5, window // 6)
+        if ev.get("stability_probes", 0) < max(
+                2, window // interval):
             out.append("stability-probes-missing")
         if ev.get("anr_count"):
             out.append("stability-anr")
@@ -6655,6 +6658,11 @@ def emulation_stability(emu, serial, runner, proc, sleep, now,
         if runner(["adb", "-s", serial, "shell", "input", "tap",
                    str(disp["width"] // 2),
                    str(disp["height"] // 2)])[0] != 0:
+            out["responsive_failures"] += 1
+        rc, frame = runner(["adb", "-s", serial, "exec-out",
+                            "screencap", "-p"])
+        if rc != 0 or len(frame) < 1000 or \
+                not frame.startswith(b"\x89PNG"):
             out["responsive_failures"] += 1
         rc, logcat = runner(["adb", "-s", serial, "shell",
                              "logcat", "-d", "-t", "100"])
