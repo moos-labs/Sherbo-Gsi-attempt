@@ -25853,6 +25853,7 @@ def test_req067_emulation_grafana_control():
         "w0 - tap 10 10",
         _emu_sign("wrong-secret", "w1", "tap 10 10"),
         _emu_sign(secret, "w2", "tap 360 640"),
+        _emu_sign(secret, "w2", "tap 360 640"),
         _emu_sign(secret, "w3", "root-shell id"),
         _emu_sign(secret, "w4", "screenshot"),
         _emu_sign(secret, "w5", "kill-guest"),
