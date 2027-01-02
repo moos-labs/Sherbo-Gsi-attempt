@@ -10212,6 +10212,45 @@ def test_kill_207_proof52321739960_partition_exact():
         "result=killed", "result=equivalent")
     assert doctored != expected
 
+# [utest->req~req-068~1]
+def test_req068_lane_silence_watchdog_exact():
+    # #565: masking / unarmed / re-alert / fresh controls exact.
+    script = os.path.join(ROOT, "tools", "lane-silence-watchdog.sh")
+    assert os.path.isfile(script), "test_req068_lane_silence_watchdog_exact lane-silence-watchdog-missing"
+    now = 1798850000
+    with tempfile.TemporaryDirectory() as td:
+        armed = os.path.join(td, "armed"); exp = os.path.join(td, "expected")
+        os.makedirs(armed); os.makedirs(exp)
+        state = os.path.join(td, "state")
+        def run(at):
+            r = subprocess.run(["bash", script, armed, exp, state, str(at)],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return r.stdout
+        with open(os.path.join(armed, "dead.since"), "w") as fh:
+            fh.write(str(now - 600))
+        hb = os.path.join(armed, "dead.heartbeat"); open(hb, "w").close()
+        os.utime(hb, (now - 600, now - 600))
+        shared = os.path.join(td, "shared.md"); open(shared, "w").close()
+        os.utime(shared, (now, now))  # fresh shared checkpoint must not mask
+        assert run(now) == "ALERT lane=dead silent=10m\n"
+        assert run(now + 60) == ""  # same bucket deduped
+        assert run(now + 300) == "ALERT lane=dead silent=15m\n"  # re-alert
+        with open(os.path.join(exp, "never.since"), "w") as fh:
+            fh.write(str(now - 600))
+        out = run(now + 600)
+        assert "ALERT lane=never UNARMED silent=20m\n" in out, out
+        os.utime(hb, (now + 600, now + 600))
+        os.remove(os.path.join(exp, "never.since"))
+        assert run(now + 600) == ""
+    plan = open(os.path.join(ROOT, "PLAN.md")).read()
+    funcs = open(os.path.join(ROOT, "docs", "plan-functionalities.md")).read()
+    for needle in ("### REQ-068", "req~req-068~1", "own heartbeat"):
+        assert needle in plan, needle
+    for needle in ("TPKG-LIVE-12", "120/136"):
+        assert needle in funcs, needle
+
+
 if __name__ == "__main__":
     test_enhanced_python_mutant_engine_exact()
     test_enhanced_warm_bytecode_431_exact()
@@ -10257,5 +10296,6 @@ if __name__ == "__main__":
     test_kill_207_proof52321739960_runner_exact()
     test_kill_207_proof52321739960_other_exact()
     test_kill_207_proof52321739960_partition_exact()
+    test_req068_lane_silence_watchdog_exact()
     print("tools tests PASS")
 

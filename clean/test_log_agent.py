@@ -8506,15 +8506,15 @@ def test_traceability_gate():
         r"Verification: (test|demonstration|inspection)(\nNeeds: utest)?$",
         plan, re.M)
     ids = [s[0] for s in sections]
-    assert ids == [f"REQ-{i:03d}" for i in range(1, 68)], ids
+    assert ids == [f"REQ-{i:03d}" for i in range(1, 69)], ids
     assert all(s[0].lower() == s[1] for s in sections), sections
     classes = [s[2] for s in sections]
     assert (classes.count("test"), classes.count("demonstration"),
-            classes.count("inspection")) == (48, 8, 11), classes
+            classes.count("inspection")) == (49, 8, 11), classes
     assert all(bool(s[3]) == (s[2] == "test") for s in sections), sections
     testable = {s[1] for s in sections if s[2] == "test"}
-    assert f"{len(testable)}/{len(ids)}" == "48/67"
-    assert f"{len(testable) / len(ids):.1%}" == "71.6%"
+    assert f"{len(testable)}/{len(ids)}" == "49/68"
+    assert f"{len(testable) / len(ids):.1%}" == "72.1%"
     # every build-time test function in every test file carries its tag on
     # the line directly above the def; the tagged set is exactly the
     # testable REQ set (missing or extra fails by name, no false green).
@@ -8711,15 +8711,15 @@ def test_tpkg_tpkg_trace_04_complete():
         plan, re.M)
     counts = {c: sum(1 for s in sections if s[2] == c)
               for c in ("test", "demonstration", "inspection")}
-    assert counts == {"test": 48, "demonstration": 8,
+    assert counts == {"test": 49, "demonstration": 8,
                       "inspection": 11}, counts
     total = len(sections)
-    assert total == 48 + 8 + 11 == 67, total
+    assert total == 49 + 8 + 11 == 68, total
     headline = (f"{counts['test']}/{total} = "
                 f"{counts['test'] / total:.1%} build-covered")
-    assert headline == "48/67 = 71.6% build-covered", headline
+    assert headline == "49/68 = 72.1% build-covered", headline
     assert test_traceability_gate() == headline
-    assert "48/67" not in gate_wf and "71.6%" not in gate_wf, gate_wf
+    assert "49/68" not in gate_wf and "72.1%" not in gate_wf, gate_wf
     assert "test_traceability_gate()" in gate_wf, gate_wf
     # baseline pinned exact, arithmetic verified, both docs
     assert f"{40 / 60:.1%}" == "66.7%"
@@ -9475,16 +9475,16 @@ def test_docs_live_state_140():
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     open_issues = [207, 219, 286, 287, 351, 363, 377, 398, 409, 431, 477,
-                   546, 551, 552, 553, 555, 556]
+                   546, 551, 552, 553, 555, 556, 565]
     assert listed == open_issues, (listed, open_issues)
-    # test-package inventory: 135 unique TPKG codes, status each,
+    # test-package inventory: 136 unique TPKG codes, status each,
     # header total matches, incomplete names an open issue
     funcs = read("docs/plan-functionalities.md")
     pkgs = re.findall(r"\[(TPKG-[A-Z]+-\d+) · (COMPLETE|INCOMPLETE) · ([^\]]+)\]", funcs)
-    assert len(pkgs) == 135, len(pkgs)
-    assert len({c for c, _, _ in pkgs}) == 135
+    assert len(pkgs) == 136, len(pkgs)
+    assert len({c for c, _, _ in pkgs}) == 136
     done = sum(1 for _, st, _ in pkgs if st == "COMPLETE")
-    assert f"{done}/135 packages COMPLETE" in funcs, done
+    assert f"{done}/136 packages COMPLETE" in funcs, done
     for code, st, note in pkgs:
         if st == "INCOMPLETE":
             m = re.search(r"issue #(\d+)", note)
@@ -24395,9 +24395,9 @@ def test_req067_emulation_config_validation():
                    "simulator|redroid|android-emulator-kvm|qemu-tcg|blood-spike",
                    "NO ROM", "bloodsim", "120/135"):
         assert needle in plan, needle
-    for needle in ("120/135 packages COMPLETE = 88.9%",
+    for needle in ("120/136 packages COMPLETE = 88.2%",
                    "| Emulation layer (REQ-067) | 4/10 |",
-                   "| **Total** | **120/135 = 88.9%** |"):
+                   "| **Total** | **120/136 = 88.2%** |"):
         assert needle in funcs, needle
     for n in (1, 6, 7, 8):
         assert (f"[TPKG-EMU-0{n} \u00b7 INCOMPLETE \u00b7 "
@@ -24413,8 +24413,8 @@ def test_req067_emulation_config_validation():
     listed = [int(n) for n in re.findall(r"^- #(\d+) ", gaps, re.M)]
     assert listed == [207, 219, 286, 287, 351, 363, 377, 398, 409,
                       431, 477, 546, 551, 552,
-                      553, 555, 556], listed
-    assert len(listed) == 17
+                      553, 555, 556, 565], listed
+    assert len(listed) == 18
 
 
 # [utest->req~req-067~1]
@@ -25484,7 +25484,7 @@ def test_req067_emulation_kvm_route():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-03 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "120/135 packages COMPLETE = 88.9%" in funcs
+    assert "120/136 packages COMPLETE = 88.2%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #548 " not in "\n" + gaps
@@ -25504,7 +25504,7 @@ def test_req067_emulation_redroid_probe():
         root, "docs/plan-functionalities.md")).read()
     assert ("[TPKG-EMU-04 \u00b7 COMPLETE \u00b7 "
             "live run 53175784627 success") in funcs
-    assert "120/135 packages COMPLETE = 88.9%" in funcs
+    assert "120/136 packages COMPLETE = 88.2%" in funcs
     plan = open(os.path.join(root, "PLAN.md")).read()
     gaps = plan.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
     assert "\n- #549 " not in "\n" + gaps
