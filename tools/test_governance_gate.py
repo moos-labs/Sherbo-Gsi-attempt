@@ -6200,6 +6200,63 @@ def test_known_gaps_517_fold_exact():
         assert phrase in prose, \
             f"test_known_gaps_517_fold_exact fold prose missing {phrase}"
 
+# [utest->req~req-051~1]
+def test_live_log_record_53293583835_553_exact():
+    # #553: terminal emulation-proof run 53293583835 record exact.
+    # Red on base+test: docs/live-log-records/53293583835.md absent
+    # on main bf2fac44, so governance on main rejects by name
+    # live-log-record-missing:53293583835 (runs 53299234227 and
+    # 53299268067) until this record lands. Identity, verdict and
+    # source IDs are pinned, not shape only; a doctored head must
+    # not pass (made-to-fail control).
+    path = os.path.join(ROOT, "docs", "live-log-records",
+                        "53293583835.md")
+    assert os.path.exists(path), \
+        "test_live_log_record_53293583835_553_exact record absent"
+    record = open(path).read()
+    assert gov.check_live_log_record(record) == [], \
+        gov.check_live_log_record(record)
+    needles = (
+        "# Live-log record run 53293583835\n",
+        "Run: 53293583835\n",
+        "Workflow: emulation-proof\n",
+        "Issue: #553\n",
+        "Head: 83d51791d598d4f9509911c20d113c7f898a0675\n",
+        "Started: 2027-01-02T11:53:12Z\n",
+        "Job-Started: 2027-01-02T11:53:29Z\n",
+        "Terminal: 2027-01-02T12:13:43Z\n",
+        "Conclusion: success\n",
+        "NEGATIVES verdict=pass cases=7",
+        "stability probes=31 anr_count=0 responsive_failures=0",
+        "EMU-VERDICT verdict=pass failures=none "
+        "cold_boot_s=23.056 warm_boot_s=12.383 control_acks=6 "
+        "screenshot_bytes=6358 stability_window_s=900 "
+        "stability_probes=31 anr_count=0",
+        "Grafana readback=exact",
+        "LIVE NEGATIVES PASS guest-kill=guest-died "
+        "logcat-stop=logcat-stopped",
+        "github-run=53293583835 "
+        "github-jobs=165043310414,165043364496 "
+        "loki-source=emulator loki-lines=27 "
+        "loki-sha256=dbbd88a4618d8b85f06761a71676a9969b81c3"
+        "dd90d49c5f72bbe5d10234265c",
+    )
+    for needle in needles:
+        assert needle in record, \
+            f"test_live_log_record_53293583835_553_exact {needle!r}"
+    doctored = record.replace(needles[4], "Head: " + "0" * 40 + "\n", 1)
+    assert not all(n in doctored for n in needles), \
+        "test_live_log_record_53293583835_553_exact doctored"
+    checks = record.split("Checks:\n", 1)[1]
+    for needle in ("phase=terminal",
+                   "reconstructed from run/jobs API "
+                   "emulation-proof success jobs 2",
+                   'cpu_ram="no sampler reporting in '
+                   'reconstruction" browser=none-reconstructed'):
+        assert needle in checks, \
+            f"test_live_log_record_53293583835_553_exact check {needle!r}"
+
+
 if __name__ == "__main__":
     test_mutmut207_other_governance_survivors_exact()
     test_no_duplicate_test_function_names()
@@ -6258,6 +6315,7 @@ if __name__ == "__main__":
     test_runner_control_489_record_exact()
     test_runner_control_req_064_template_exact(); test_req064_live_heavy_proof()
     test_reconstructed_readback_517_exact(); test_known_gaps_517_fold_exact()
+    test_live_log_record_53293583835_553_exact()
     print("governance fixtures ok")
 
 
