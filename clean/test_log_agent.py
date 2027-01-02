@@ -25524,6 +25524,12 @@ def test_req067_emulation_grafana_control():
     import copy, hashlib, json, subprocess, tempfile
     import log_agent
     guest = ["emulator", "guest-kernel", "guest-logcat"]
+    # live last-5 gate shape: guest-kernel is one identity line per
+    # attempt; emulator/guest-logcat fill last-5 exactly (run
+    # 53275401308 red: AssertionError ('guest-kernel', 1))
+    wf = open(".github/workflows/emulation-routes.yml").read()
+    assert wf.count('want = 1 if src == "guest-kernel" else 5') == 2
+    assert "assert len(lines) == 5, (src, len(lines))" not in wf
     # sources: enabled adds the three guest sources plantable=false
     cfg = _full_cfg(); cfg["emulation"] = _emu_decl(
         "android-emulator-kvm")
