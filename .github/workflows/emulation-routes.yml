@@ -3,7 +3,9 @@ name: emulation-routes
 # redroid live proof on GitHub runners, no ROM. Boot/input/
 # screenshot/logs (Grafana emulator/guest-kernel/guest-logcat,
 # exact readback) + post-boot HMAC control chosen after the boot
-# marker, unauthenticated rejected by name. Push trigger is scoped
+# marker, unauthenticated/wrong/replay rejected by name, root
+# shell + kill/restart, screen frame metadata + bytes, guest
+# liveness separate, credential destroyed (#551 TPKG-EMU-06). Push trigger is scoped
 # to the feature branch + this file because workflow_dispatch only
 # indexes workflows on the default branch; after merge, dispatch
 # with route choice is the route. No schedule. Live rerun 37.
@@ -63,9 +65,8 @@ jobs:
           emu["route"] = "android-emulator-kvm"
           emu["input"] = {"mode": "adb"}
           emu["screenshot"] = {"mode": "adb-screencap"}
-          cfg["sources"] += [
-              {"name": n, "plantable": False} for n in
-              ("emulator", "guest-kernel", "guest-logcat")]
+          # #551: enabled route auto-adds emulator/guest-kernel/
+          # guest-logcat plantable=false in load_config
           json.dump(cfg, open("/tmp/emu.config.json", "w"))
           print("INPUTS OK kind=emulation-route route=android-emulator-kvm")
           PY
@@ -97,13 +98,20 @@ jobs:
                              f"{nonce} {cmd}".encode(),
                              hashlib.sha256).hexdigest()
               print(f"{nonce} {mac} {cmd}", flush=True)
-          sign("w0", "tap 10 10", key="wrong-secret")
-          sign("w1", "tap 360 640")
-          sign("w2", "type hello emu")
-          sign("w3", "key HOME")
-          sign("w4", "screenshot")
-          sign("w5", "shell echo emu-ok")
-          sign("w6", "quit")
+          print("w0 - tap 10 10", flush=True)
+          sign("w1", "tap 10 10", key="wrong-secret")
+          sign("w2", "tap 360 640")
+          sign("w2", "tap 360 640")
+          sign("w3", "type hello emu")
+          sign("w4", "key HOME")
+          sign("w5", "screenshot")
+          sign("w6", "shell echo emu-ok")
+          sign("w7", "root-shell id")
+          sign("w8", "kill-guest")
+          sign("w9", "restart-guest")
+          sign("w10", "shell echo after-restart")
+          sign("w11", "screenshot")
+          sign("w12", "quit")
           PY
           rc=0
           wait "$launcher" || rc=$?
@@ -113,7 +121,70 @@ jobs:
           echo "launcher rc=$rc"
           grep -q "EMU-VERDICT route=android-emulator-kvm verdict=pass" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
+          grep -q "ack=control-unauthenticated" /tmp/emu-route.out
+          grep -q "ack=control-wrong-credential" /tmp/emu-route.out
+          grep -q "ack=control-replay" /tmp/emu-route.out
+          grep -q "ack=control-ack-root-shell" /tmp/emu-route.out
+          grep -q "ack=control-ack-kill-guest" /tmp/emu-route.out
+          grep -q "ack=control-ack-restart-guest" /tmp/emu-route.out
+          grep -q "phase=screen-frame format=png" /tmp/emu-route.out
+          grep -q "verdict=pass" /tmp/emu-route.out
+          grep -q "EMU-FRAME nonce=w11" /tmp/emu-route.out
+          python3 - <<'PY'
+          import base64, hashlib, re
+          out = open("/tmp/emu-route.out").read()
+          m = re.search(r"EMU-FRAME nonce=w11 bytes=(\d+) "
+                        r"sha256=([0-9a-f]{64}) data_b64=(\S+)", out)
+          assert m, "frame bytes missing over control channel"
+          frame = base64.b64decode(m.group(3))
+          assert frame.startswith(b"\x89PNG"), "frame not png"
+          assert len(frame) == int(m.group(1))
+          assert hashlib.sha256(frame).hexdigest() == m.group(2)
+          meta = re.findall(r"phase=screen-frame .*sha256=([0-9a-f]{64})", out)
+          assert m.group(2) in meta, "frame hash not in Grafana metadata"
+          print(f"FRAME-BYTES verdict=pass bytes={len(frame)}")
+          PY
+          grep -q "phase=guest-liveness verdict=alive" /tmp/emu-route.out
+          grep -q "stream_heartbeat=separate" /tmp/emu-route.out
+          grep -q "phase=credential destroyed=true" /tmp/emu-route.out
           test "$rc" -eq 0
+      - name: grafana last-5 incl guest exact
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import os, sys, time
+          sys.path.insert(0, "clean")
+          import log_agent
+          run = os.environ["RUN_ID"]
+          token = os.environ["LOKI_READ_TOKEN"]
+          for src in ("emulator", "guest-kernel", "guest-logcat"):
+              lines = []
+              for _ in range(12):
+                  lines = log_agent.last5(
+                      src, token, int(time.time() * 1e9), run)
+                  if lines:
+                      break
+                  time.sleep(5)
+              print(f"LAST5 source={src} count={len(lines)}")
+              for line in lines:
+                  print(f"LAST5 {src} {line}")
+              assert len(lines) == 5, (src, len(lines))
+              assert all(f" run={run} " in l for l in lines), src
+          import re
+          out = open("/tmp/emu-route.out").read()
+          frame_sha = re.search(
+              r"EMU-FRAME nonce=w11 bytes=\d+ sha256=([0-9a-f]{64})",
+              out).group(1)
+          meta = [l for l in log_agent.query(
+              "emulator", token, run=run)
+              if "phase=screen-frame" in l[1]
+              and f"sha256={frame_sha}" in l[1]
+              and "verdict=pass" in l[1]]
+          assert meta, "screen-frame metadata not in Grafana"
+          print(f"SCREEN-FRAME-GRAFANA verdict=pass sha256={frame_sha}")
+          print("LAST5-INCL-GUEST verdict=pass")
+          PY
   redroid:
     needs: traceability
     if: github.event_name == 'push' || inputs.route == 'both' || inputs.route == 'redroid'
@@ -150,9 +221,8 @@ jobs:
           emu["input"] = {"mode": "adb"}
           emu["screenshot"] = {"mode": "adb-screencap"}
           emu["resources"].update(vcpu=2, ram_mb=2048)
-          cfg["sources"] += [
-              {"name": n, "plantable": False} for n in
-              ("emulator", "guest-kernel", "guest-logcat")]
+          # #551: enabled route auto-adds emulator/guest-kernel/
+          # guest-logcat plantable=false in load_config
           json.dump(cfg, open("/tmp/emu.config.json", "w"))
           print("INPUTS OK kind=emulation-route route=redroid")
           PY
@@ -182,13 +252,20 @@ jobs:
                              f"{nonce} {cmd}".encode(),
                              hashlib.sha256).hexdigest()
               print(f"{nonce} {mac} {cmd}", flush=True)
-          sign("w0", "tap 10 10", key="wrong-secret")
-          sign("w1", "tap 360 640")
-          sign("w2", "type hello emu")
-          sign("w3", "key HOME")
-          sign("w4", "screenshot")
-          sign("w5", "shell echo emu-ok")
-          sign("w6", "quit")
+          print("w0 - tap 10 10", flush=True)
+          sign("w1", "tap 10 10", key="wrong-secret")
+          sign("w2", "tap 360 640")
+          sign("w2", "tap 360 640")
+          sign("w3", "type hello emu")
+          sign("w4", "key HOME")
+          sign("w5", "screenshot")
+          sign("w6", "shell echo emu-ok")
+          sign("w7", "root-shell id")
+          sign("w8", "kill-guest")
+          sign("w9", "restart-guest")
+          sign("w10", "shell echo after-restart")
+          sign("w11", "screenshot")
+          sign("w12", "quit")
           PY
           rc=0
           wait "$launcher" || rc=$?
@@ -196,6 +273,69 @@ jobs:
           echo "launcher rc=$rc"
           grep -q "EMU-VERDICT route=redroid verdict=pass" /tmp/emu-route.out
           grep -q "phase=grafana readback=exact" /tmp/emu-route.out
+          grep -q "ack=control-unauthenticated" /tmp/emu-route.out
+          grep -q "ack=control-wrong-credential" /tmp/emu-route.out
+          grep -q "ack=control-replay" /tmp/emu-route.out
+          grep -q "ack=control-ack-root-shell" /tmp/emu-route.out
+          grep -q "ack=control-ack-kill-guest" /tmp/emu-route.out
+          grep -q "ack=control-ack-restart-guest" /tmp/emu-route.out
+          grep -q "phase=screen-frame format=png" /tmp/emu-route.out
+          grep -q "verdict=pass" /tmp/emu-route.out
+          grep -q "EMU-FRAME nonce=w11" /tmp/emu-route.out
+          python3 - <<'PY'
+          import base64, hashlib, re
+          out = open("/tmp/emu-route.out").read()
+          m = re.search(r"EMU-FRAME nonce=w11 bytes=(\d+) "
+                        r"sha256=([0-9a-f]{64}) data_b64=(\S+)", out)
+          assert m, "frame bytes missing over control channel"
+          frame = base64.b64decode(m.group(3))
+          assert frame.startswith(b"\x89PNG"), "frame not png"
+          assert len(frame) == int(m.group(1))
+          assert hashlib.sha256(frame).hexdigest() == m.group(2)
+          meta = re.findall(r"phase=screen-frame .*sha256=([0-9a-f]{64})", out)
+          assert m.group(2) in meta, "frame hash not in Grafana metadata"
+          print(f"FRAME-BYTES verdict=pass bytes={len(frame)}")
+          PY
+          grep -q "phase=guest-liveness verdict=alive" /tmp/emu-route.out
+          grep -q "stream_heartbeat=separate" /tmp/emu-route.out
+          grep -q "phase=credential destroyed=true" /tmp/emu-route.out
           test "$rc" -eq 0
+      - name: grafana last-5 incl guest exact
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import os, sys, time
+          sys.path.insert(0, "clean")
+          import log_agent
+          run = os.environ["RUN_ID"]
+          token = os.environ["LOKI_READ_TOKEN"]
+          for src in ("emulator", "guest-kernel", "guest-logcat"):
+              lines = []
+              for _ in range(12):
+                  lines = log_agent.last5(
+                      src, token, int(time.time() * 1e9), run)
+                  if lines:
+                      break
+                  time.sleep(5)
+              print(f"LAST5 source={src} count={len(lines)}")
+              for line in lines:
+                  print(f"LAST5 {src} {line}")
+              assert len(lines) == 5, (src, len(lines))
+              assert all(f" run={run} " in l for l in lines), src
+          import re
+          out = open("/tmp/emu-route.out").read()
+          frame_sha = re.search(
+              r"EMU-FRAME nonce=w11 bytes=\d+ sha256=([0-9a-f]{64})",
+              out).group(1)
+          meta = [l for l in log_agent.query(
+              "emulator", token, run=run)
+              if "phase=screen-frame" in l[1]
+              and f"sha256={frame_sha}" in l[1]
+              and "verdict=pass" in l[1]]
+          assert meta, "screen-frame metadata not in Grafana"
+          print(f"SCREEN-FRAME-GRAFANA verdict=pass sha256={frame_sha}")
+          print("LAST5-INCL-GUEST verdict=pass")
+          PY
 
 
